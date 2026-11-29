@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, SetStateAction } from 'react';
 
 import { api } from '../../../utils/api';
@@ -59,22 +59,37 @@ export const moveFolderListing = (
  */
 export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveFolderSuggestionsOptions) {
   const query = moveArgument(input);
-  const [suggestions, setSuggestions] = useState<MoveFolderSuggestion[]>([]);
+  const [loaded, setLoaded] = useState<{ directory: string; entries: MoveFolderSuggestion[] } | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const cache = useRef(new Map<string, { entries: MoveFolderSuggestion[]; at: number }>());
   const [selectedIndex, setSelectedIndex] = useState(-1);
 
   const listing = useMemo(() => (query === null ? null : moveFolderListing(query, basePath)), [basePath, query]);
 
+  const directory = listing?.directory ?? null;
+  const prefix = listing?.prefix.toLowerCase() ?? '';
+  const suggestions = useMemo(() => {
+    if (!directory || loaded?.directory !== directory || dismissed === input) return [];
+    return loaded.entries
+      .filter((entry) => !entry.name.startsWith('.') || prefix.startsWith('.'))
+      .filter((entry) => !prefix || entry.name.toLowerCase().startsWith(prefix))
+      .slice(0, 12);
+  }, [directory, loaded, prefix, dismissed, input]);
+
+  useEffect(() => { setSelectedIndex(-1); }, [input, loaded]);
+
   useEffect(() => {
-    setSelectedIndex(-1);
-    setSuggestions([]);
-    if (!listing?.directory) return;
+    if (!directory) return;
+    const cached = cache.current.get(directory);
+    if (cached && Date.now() - cached.at < 30_000) {
+      setLoaded({ directory, entries: cached.entries });
+      return;
+    }
     const controller = new AbortController();
-    // One keystroke should not become one request; a short pause is enough to
-    // keep the list in step with typing.
     const timer = window.setTimeout(() => {
-      void api.browseFilesystem(listing.directory ?? null)
+      void api.browseFilesystem(directory, { signal: controller.signal })
         .then(async (response) => {
-          if (!response.ok) return [];
+          if (!response.ok) return null;
           const payload = await response.json() as { suggestions?: Array<{ name?: unknown; path?: unknown; type?: unknown }> };
           return (payload.suggestions ?? [])
             .filter((entry) => entry.type === undefined || entry.type === 'directory')
@@ -82,27 +97,26 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
             .filter((entry) => entry.name && entry.path);
         })
         .then((entries) => {
-          if (controller.signal.aborted) return;
-          const prefix = listing.prefix.toLowerCase();
-          setSuggestions(entries
-            .filter((entry) => !entry.name.startsWith('.') || prefix.startsWith('.'))
-            .filter((entry) => !prefix || entry.name.toLowerCase().startsWith(prefix))
-            .slice(0, 12));
+          if (controller.signal.aborted || !entries) return;
+          if (cache.current.size >= 16) {
+            const oldest = cache.current.keys().next().value;
+            if (oldest !== undefined) cache.current.delete(oldest);
+          }
+          cache.current.set(directory, { entries, at: Date.now() });
+          setLoaded({ directory, entries });
         })
-        .catch((error: unknown) => {
-          if ((error as { name?: string })?.name !== 'AbortError') setSuggestions([]);
-        });
+        .catch(() => { /* Aborted or unavailable; do not publish stale results. */ });
     }, 120);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [listing]);
+  }, [directory]);
 
   const showSuggestions = query !== null && suggestions.length > 0;
 
   const choose = useCallback((suggestion: MoveFolderSuggestion) => {
-    setSuggestions([]);
+    setDismissed(`/move ${suggestion.path}`);
     setSelectedIndex(-1);
     setInput(`/move ${suggestion.path}`);
   }, [setInput]);
@@ -121,7 +135,7 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      setSuggestions([]);
+      setDismissed(input);
       setSelectedIndex(-1);
       return true;
     }
@@ -131,7 +145,7 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
       return true;
     }
     return false;
-  }, [choose, selectedIndex, showSuggestions, suggestions]);
+  }, [choose, input, selectedIndex, showSuggestions, suggestions]);
 
   return {
     showSuggestions,

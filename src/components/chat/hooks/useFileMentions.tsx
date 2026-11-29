@@ -27,7 +27,7 @@ const findMention = (text: string, position: number) => {
 const EMPTY_FILES: MentionableFile[] = [];
 
 export function useFileMentions({ selectedProject, sessionId, executionCwd, input, setInput, textareaRef }: UseFileMentionsOptions) {
-  const [listing, setListing] = useState<{ scope: string; files: MentionableFile[] } | null>(null);
+  const [listing, setListing] = useState<{ scope: string; files: MentionableFile[]; at: number } | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
   const [showFileDropdown, setShowFileDropdown] = useState(false);
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
@@ -39,11 +39,12 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
   const mention = useMemo(() => findMention(input, cursorPosition), [input, cursorPosition]);
   const wantsFiles = mention !== null;
   const loaded = listing?.scope === scope;
+  const fresh = loaded && Date.now() - listing.at < 30_000;
   const files = loaded && listing ? listing.files : EMPTY_FILES;
   const filteredFiles = useMemo(() => mention ? rankFiles(files, mention.query) : EMPTY_FILES, [files, mention]);
 
   useEffect(() => {
-    if (!projectId || !wantsFiles || loaded) return;
+    if (!projectId || !wantsFiles || fresh) return;
     const request = new AbortController();
 
     const load = async () => {
@@ -51,7 +52,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
         const response = await api.filePaths(projectId, { signal: request.signal }, sessionId ?? undefined);
         if (response.ok) {
           const files = collectFiles((await response.json()) as ProjectFileNode[]);
-          if (!request.signal.aborted) setListing({ scope, files });
+          if (!request.signal.aborted) setListing({ scope, files, at: Date.now() });
         }
       } catch (error) {
         if ((error as { name?: string })?.name !== 'AbortError') console.error('Error fetching files:', error);
@@ -60,7 +61,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
 
     void load();
     return () => request.abort();
-  }, [projectId, sessionId, scope, wantsFiles, loaded]);
+  }, [projectId, sessionId, scope, wantsFiles, fresh]);
 
   useEffect(() => {
     if (!mention) {

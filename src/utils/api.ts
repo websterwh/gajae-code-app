@@ -241,11 +241,11 @@ export const api = {
     authenticatedFetch(`/api/stats/overview${refresh ? '?refresh=1' : ''}`),
 
   // Browse filesystem for project suggestions
-  browseFilesystem: (dirPath: string | null = null) => {
+  browseFilesystem: (dirPath: string | null = null, options?: RequestInit) => {
     const params = new URLSearchParams();
     if (dirPath) params.append('path', dirPath);
 
-    return authenticatedFetch(`/api/browse-filesystem?${params}`);
+    return authenticatedFetch(`/api/browse-filesystem?${params}`, options);
   },
 
   createFolder: (folderPath: string) =>

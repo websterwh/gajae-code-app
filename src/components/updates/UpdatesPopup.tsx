@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, RotateCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Dialog, DialogContent, DialogTitle } from '../../shared/view/ui/Dialog';
@@ -74,15 +74,25 @@ export default function UpdatesPopup() {
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState('');
 
+  const refreshing = useRef(false);
   const refresh = useCallback(async () => {
-    const next = await readEnvelope<UpdatesOverview>('/api/updates').catch(() => null);
-    if (next) setOverview(next);
+    if (refreshing.current) return;
+    refreshing.current = true;
+    try {
+      const next = await readEnvelope<UpdatesOverview>('/api/updates').catch(() => null);
+      if (next) setOverview((current) => current?.job.status === 'running' && next.job.id !== current.job.id ? current : next);
+    } finally { refreshing.current = false; }
   }, []);
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, CHECK_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    const visibleRefresh = () => { if (document.visibilityState !== 'hidden') void refresh(); };
+    const timer = window.setInterval(visibleRefresh, CHECK_INTERVAL_MS);
+    document.addEventListener('visibilitychange', visibleRefresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', visibleRefresh);
+    };
   }, [refresh]);
 
   const job = overview?.job ?? null;
@@ -93,17 +103,20 @@ export default function UpdatesPopup() {
   useEffect(() => {
     if (!running) return undefined;
     let cancelled = false;
+    let pending = false;
     const timer = window.setInterval(() => {
+      if (pending) return;
+      pending = true;
       void (async () => {
         const next = await readEnvelope<{ job: UpdateJob; restartAvailable: boolean }>('/api/updates/job').catch(() => null);
         if (!next || cancelled) return;
-        setOverview((current) => (current ? { ...current, job: next.job, restartAvailable: next.restartAvailable } : current));
         if (next.job.status !== 'running') {
           window.clearInterval(timer);
           const settled = await readEnvelope<UpdatesOverview>('/api/updates').catch(() => null);
-          if (!cancelled && settled) setOverview(settled);
+          if (!cancelled && settled) { setOverview(settled); return; }
         }
-      })();
+        if (!cancelled) setOverview((current) => (current ? { ...current, job: next.job, restartAvailable: next.restartAvailable } : current));
+      })().finally(() => { pending = false; });
     }, JOB_POLL_MS);
     return () => {
       cancelled = true;
