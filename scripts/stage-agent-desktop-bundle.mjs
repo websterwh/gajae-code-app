@@ -11,7 +11,14 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-const RELEASES_API = 'https://api.github.com/repos/vercel-labs/agent-desktop/releases/latest';
+// A release workflow resolves the driver once for all platforms. Local builds
+// still default to the current release.
+const requestedTag = process.env.AGENT_DESKTOP_RELEASE_TAG?.trim();
+if (requestedTag && !/^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/u.test(requestedTag)) {
+  throw new Error('Invalid agent-desktop release tag');
+}
+const RELEASES_API = 'https://api.github.com/repos/vercel-labs/agent-desktop/releases/'
+  + (requestedTag ? 'tags/' + encodeURIComponent(requestedTag) : 'latest');
 
 /** Companion target name -> agent-desktop release target triple. */
 const TARGETS = {
@@ -38,6 +45,7 @@ const releaseResponse = await fetch(RELEASES_API, { headers: { 'User-Agent': 'ga
 if (!releaseResponse.ok) throw new Error(`GitHub releases API returned HTTP ${releaseResponse.status}`);
 const release = await releaseResponse.json();
 const version = release.tag_name;
+if (requestedTag && version !== requestedTag) throw new Error('Unexpected agent-desktop release tag');
 const assets = Array.isArray(release.assets) ? release.assets : [];
 const checksumsAsset = assets.find((asset) => asset.name === 'checksums.txt');
 if (!checksumsAsset) throw new Error(`release ${version} has no checksums.txt`);
@@ -62,6 +70,7 @@ for (const name of requested) {
   }
 
   const target = join('release', 'agent-desktop', name);
+  await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   const archive = join(target, assetName);
   await writeFile(archive, tarball);

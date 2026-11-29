@@ -45,7 +45,7 @@ const ARCHIVE_ROOT = join('release', 'agent-desktop');
 for (const name of names) {
   const { triple, binaryName } = TARGETS[name];
   const isNative = triple === nativeTriple;
-  const args = ['build', '--release'];
+  const args = ['build', '--release', '--locked'];
   if (!isNative) args.push('--target', triple);
   const result = spawnSync('cargo', args, { cwd: crateDir, stdio: 'inherit' });
   if (result.status !== 0) {

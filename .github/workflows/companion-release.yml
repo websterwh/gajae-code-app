@@ -1,117 +1,165 @@
-name: Publish agent-desktop Companion
+name: Build and release agent-desktop Companion
 
 on:
   push:
-    branches: [feat/agent-desktop-companion]
+    branches: [main]
     paths:
-      - companion-rs/**
-      - scripts/build-agent-desktop-companion.mjs
-      - scripts/stage-agent-desktop-bundle.mjs
-      - package.json
-      - .github/workflows/companion-release.yml
+      - 'companion-rs/**'
+      - 'scripts/build-agent-desktop-companion.mjs'
+      - 'scripts/stage-agent-desktop-bundle.mjs'
+      - '.github/workflows/companion-release.yml'
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable release tag (for example agent-desktop-companion-v0.1.0)
-        required: true
+        description: 'Optional new companion release tag (empty = build artifacts only)'
+        required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: companion-${{ github.ref }}-${{ inputs.tag || 'build' }}
+  cancel-in-progress: false
 
 jobs:
-  # Rust cross-compilation needs a matching OS (plus linker) for macOS/
-  # Windows targets, so each target builds on its native runner instead of
-  # cross-compiling from one box - there is no reliable way to produce a
-  # macOS binary from Linux CI without osxcross, and this project has no
-  # need to carry that complexity for a release workflow that already has
-  # free native runners for every target OS.
-  linux:
+  resolve:
+    name: Resolve one driver release for every platform
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      driver_tag: ${{ steps.driver.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Resolve and validate upstream stable release
+        id: driver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_TAG" && ! "$RELEASE_TAG" =~ ^agent-desktop-companion-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Use a new tag like agent-desktop-companion-v0.1.2."
+            exit 1
+          fi
+          driver="$(gh api repos/vercel-labs/agent-desktop/releases/latest --jq .tag_name)"
+          [[ "$driver" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          echo "tag=$driver" >> "$GITHUB_OUTPUT"
+          echo "Bundled agent-desktop: $driver" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Companion — ${{ matrix.os }}
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: Linux
+            runner: ubuntu-22.04
+            targets: linux-x64 linux-arm64
+            rust-targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+            artifact: linux
+          - os: macOS
+            runner: macos-latest
+            targets: darwin-x64 darwin-arm64
+            rust-targets: x86_64-apple-darwin,aarch64-apple-darwin
+            artifact: macos
+          - os: Windows
+            runner: windows-latest
+            targets: windows-x64
+            rust-targets: x86_64-pc-windows-msvc
+            artifact: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
-      # dtolnay/rust-toolchain's own target install can no-op when the
-      # requested toolchain was already the runner image's default (it takes
-      # an "update" path that does not re-apply the targets list), so add
-      # the non-native target explicitly rather than relying on that input.
-      - run: rustup target add aarch64-unknown-linux-gnu
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-      # Bundle the matching agent-desktop release into each archive so pairing
-      # needs no separate driver install. Fails the release rather than
-      # silently publishing a companion that still needs one.
-      - run: node scripts/stage-agent-desktop-bundle.mjs linux-x64 linux-arm64
-      - env:
+          targets: ${{ matrix.rust-targets }}
+      - name: Ensure every Rust target is installed
+        shell: bash
+        env:
+          RUST_TARGETS: ${{ matrix.rust-targets }}
+        run: rustup target add ${RUST_TARGETS//,/ }
+      - name: Install Linux ARM64 cross linker
+        if: matrix.artifact == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Run native companion tests
+        run: cargo test --locked --manifest-path companion-rs/Cargo.toml
+      - name: Stage checksum-verified agent-desktop driver
+        shell: bash
+        env:
+          AGENT_DESKTOP_RELEASE_TAG: ${{ needs.resolve.outputs.driver_tag }}
+          TARGETS: ${{ matrix.targets }}
+        run: node scripts/stage-agent-desktop-bundle.mjs $TARGETS
+      - name: Build and verify every requested companion archive
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: node scripts/build-agent-desktop-companion.mjs linux-x64 linux-arm64
-      - uses: actions/upload-artifact@v4
+        run: |
+          set -euo pipefail
+          node scripts/build-agent-desktop-companion.mjs $TARGETS
+          for target in $TARGETS; do
+            stem="release/companion-rs/gajae-agent-desktop-companion-$target"
+            binary="$stem"
+            [[ "$target" != windows-* ]] || binary="$stem.exe"
+            test -s "$binary"
+            test -s "$stem.tar.gz"
+            tar -tzf "$stem.tar.gz" > "$RUNNER_TEMP/companion-$target.txt"
+            grep -F "$(basename "$binary")" "$RUNNER_TEMP/companion-$target.txt" >/dev/null
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: companion-linux
-          path: release/companion-rs/gajae-agent-desktop-companion-linux-*
-          if-no-files-found: error
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin,aarch64-apple-darwin
-      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
-      - run: node scripts/stage-agent-desktop-bundle.mjs darwin-x64 darwin-arm64
-      - run: node scripts/build-agent-desktop-companion.mjs darwin-x64 darwin-arm64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: companion-macos
-          path: release/companion-rs/gajae-agent-desktop-companion-darwin-*
-          if-no-files-found: error
-
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - run: node scripts/stage-agent-desktop-bundle.mjs windows-x64
-      - run: node scripts/build-agent-desktop-companion.mjs windows-x64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: companion-windows
-          path: release/companion-rs/gajae-agent-desktop-companion-windows-x64*
+          name: companion-${{ matrix.artifact }}
+          path: release/companion-rs/gajae-agent-desktop-companion-*
           if-no-files-found: error
 
   publish:
-    needs: [linux, macos, windows]
+    name: Publish one verified multi-platform companion release
+    needs: [resolve, build]
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
     runs-on: ubuntu-22.04
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: companion-*
           path: release/companion-rs
           merge-multiple: true
-      - run: |
+      - name: Verify all five binaries and five bundles
+        shell: bash
+        run: |
+          set -euo pipefail
           cd release/companion-rs
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64; do
+            stem="gajae-agent-desktop-companion-$target"
+            binary="$stem"
+            [[ "$target" != windows-* ]] || binary="$stem.exe"
+            test -s "$binary"
+            test -s "$stem.tar.gz"
+          done
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 10
           sha256sum gajae-agent-desktop-companion-* > SHA256SUMS
           sha256sum --check SHA256SUMS
-      - env:
+      - name: Publish immutable release
+        env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || format('agent-desktop-companion-dev-{0}', github.sha) }}
-          # Only an explicit workflow_dispatch tagged release should claim the
-          # releases/latest/download/... slot the Docker image's companion
-          # download template depends on - a push-triggered dev build and a
-          # manual dispatch for the same commit previously raced for --latest
-          # with no deterministic winner, and the push build's dev-<sha> tag
-          # is never what anyone wants a download link to resolve to anyway.
-          # gh release create defaults to claiming latest when no --latest
-          # flag is passed at all, so the dev-build path must pass an
-          # explicit --latest=false rather than simply omitting the flag.
-          LATEST_FLAG: ${{ github.event_name == 'workflow_dispatch' && '--latest' || '--latest=false' }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "Gajae agent-desktop Companion $TAG" --generate-notes $LATEST_FLAG release/companion-rs/*
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          DRIVER_TAG: ${{ needs.resolve.outputs.driver_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --target "$GITHUB_SHA" \
+            --title "Gajae agent-desktop Companion $TAG" \
+            --notes "Bundled agent-desktop $DRIVER_TAG. Includes macOS, Linux and Windows binaries and self-contained archives." \
+            --latest release/companion-rs/*
