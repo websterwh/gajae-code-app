@@ -467,3 +467,20 @@ test('reasoning streams as thinking_delta previews and still ends in one thinkin
   assert.deepEqual(all(messages, 'thinking').map((message) => message.content), ['Weigh the options']);
   assert.deepEqual(messages.map((message) => message.kind), ['thinking_delta', 'thinking_delta', 'thinking', 'stream_delta']);
 });
+
+
+test('compaction publication failure takes precedence over success and does not leak diagnostics', () => {
+  for (const action of ['context-full', 'handoff']) {
+    const { messages } = forward([
+      { type: 'auto_compaction_start', reason: 'overflow', action },
+      { type: 'auto_compaction_end', action, result: {}, aborted: false,
+        publicationError: { message: 'private diagnostic', attemptedId: 'private-transcript' } },
+    ]);
+    const notices = all(messages, 'system_notice');
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].level, 'warning');
+    assert.match(String(notices[0].content), /could not confirm conversation history was saved/u);
+    assert.doesNotMatch(JSON.stringify(messages), /private diagnostic|private-transcript/u);
+    assert.equal(all(messages, 'status').at(-1)!.text, '');
+  }
+});

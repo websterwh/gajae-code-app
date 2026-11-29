@@ -26,7 +26,7 @@ export const SDK_EVENT_FIELDS_READ = {
   tool_execution_update: ['toolCallId', 'partialResult'],
   tool_execution_end: ['toolCallId', 'toolName', 'result', 'isError'],
   auto_compaction_start: ['reason', 'action'],
-  auto_compaction_end: ['action', 'result', 'aborted', 'errorMessage', 'skipped', 'continuationSkipReason'],
+  auto_compaction_end: ['action', 'result', 'aborted', 'errorMessage', 'skipped', 'continuationSkipReason', 'publicationError'],
   auto_retry_start: ['attempt', 'maxAttempts', 'delayMs', 'errorMessage', 'unbounded'],
   auto_retry_end: ['success', 'finalError'],
   model_fallback_switched: ['from', 'to', 'reason'],
@@ -143,6 +143,15 @@ function compactionStartText(event: RecordValue): string {
 function forwardCompactionEnd(event: RecordValue, writer: GjcWorkerWriter): void {
   clearStatus(writer);
   const isHandoff = event.action === 'handoff';
+  // SDK 0.22.3 can report a failed durable publication independently of the
+  // compaction outcome. Never report success or expose the opaque error object
+  // (which may include paths, provider data, or an attempted transcript ID).
+  if (event.publicationError !== undefined) {
+    systemNotice(writer, 'warning', isHandoff
+      ? 'Auto-handoff could not confirm conversation history was saved.'
+      : 'Context compaction could not confirm conversation history was saved.');
+    return;
+  }
   // A recovery that succeeded but will not auto-continue ends the turn with no
   // answer; saying so is the difference between "done" and "nothing happened".
   if (event.continuationSkipReason !== undefined && !isHandoff) {

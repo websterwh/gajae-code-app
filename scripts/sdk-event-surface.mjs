@@ -39,23 +39,41 @@ for (const [pkg, relative, name] of sources) {
   declarations[name] = events;
 }
 
-const snapshot = JSON.stringify(declarations, null, 2) + '\n';
+const sdkVersion = JSON.parse(await fs.readFile(path.join('node_modules', '@gajae-code/coding-agent', 'package.json'), 'utf8')).version;
+const snapshot = JSON.stringify({ sdkVersion, declarations }, null, 2) + '\n';
 const [mode, target] = process.argv.slice(2);
 if (!target || !['--snapshot', '--compare'].includes(mode)) throw new Error('Usage: sdk-event-surface.mjs --snapshot|--compare <file>');
 if (mode === '--snapshot') {
   await fs.writeFile(target, snapshot);
 } else {
   const baseline = JSON.parse(await fs.readFile(target, 'utf8'));
+  if (!baseline.sdkVersion || !baseline.declarations) throw new Error('SDK event snapshot lacks versioned declarations.');
   let changes = 0;
+  let reviewed = 0;
   for (const name of Object.keys(declarations)) {
-    const previous = baseline[name] ?? {};
+    const previous = baseline.declarations[name] ?? {};
     const current = declarations[name];
     for (const key of new Set([...Object.keys(previous), ...Object.keys(current)])) {
       if (previous[key] === current[key]) continue;
+      // Exact reviewed additive change: the adapter handles this field without
+      // forwarding its opaque diagnostic. Never accept unrelated drift, or
+      // extend this allowance to a different release pair.
+      if (baseline.sdkVersion === '0.20.0' && sdkVersion === '0.22.3'
+        && name === 'AgentSessionEvent' && key === 'auto_compaction_end'
+        && typeof previous[key] === 'string' && typeof current[key] === 'string') {
+        const anchor = tokens('errorMessage?: string;');
+        const insertion = tokens('publicationError?: unknown;');
+        if (previous[key].split(anchor).length === 2
+          && current[key] === previous[key].replace(anchor, anchor + ' ' + insertion)) {
+          reviewed++;
+          console.log('REVIEWED AgentSessionEvent/auto_compaction_end: publicationError?: unknown');
+          continue;
+        }
+      }
       changes++;
       console.error(name + '/' + key + ': ' + (!Object.hasOwn(previous, key) ? 'added' : !Object.hasOwn(current, key) ? 'removed' : 'payload changed'));
     }
   }
   if (changes) throw new Error(changes + ' SDK event changes require adapter review before automatic deployment.');
-  console.log('SDK event declaration surfaces are unchanged.');
+  console.log(reviewed ? 'SDK event declarations match, with ' + reviewed + ' reviewed additive change.' : 'SDK event declaration surfaces are unchanged.');
 }
