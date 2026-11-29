@@ -294,7 +294,7 @@ setup_apt_cache() {
     local key root
     key="$(
         { cat /etc/os-release; dpkg --print-architecture; dpkg --print-foreign-architectures
-          find /etc/apt -type f \\( -name '*.list' -o -name '*.sources' -o -name '*.gpg' -o -name '*.asc' \\) -print0 |
+          find /etc/apt -type f \( -name '*.list' -o -name '*.sources' -o -name '*.gpg' -o -name '*.asc' \) -print0 |
               sort -z | xargs -0 -r sha256sum
         } | sha256sum | cut -d' ' -f1
     )" || return 0
