@@ -132,6 +132,17 @@ function render({ commands, skills }) {
     );
   }
 
+  const nativeNames = new Set(kept.map((command) => command.name));
+  const duplicate = kept.find((command, index) => kept.findIndex((other) => other.name === command.name) !== index);
+  if (duplicate) throw new Error(`Duplicate upstream command: ${duplicate.name}.`);
+  for (const command of ADDED) {
+    if (nativeNames.has(command.name)) throw new Error(`App command ${command.name} is now native; review its dispatch policy.`);
+  }
+  for (const [alias, canonical] of Object.entries(ALIASES)) {
+    if (nativeNames.has(alias) || !nativeNames.has(canonical)) {
+      throw new Error(`Upstream command alias drift: ${alias} -> ${canonical}; review the dispatch policy.`);
+    }
+  }
   const entries = [...kept, ...ADDED].map((command) => {
     const hint = command.inputHint ? `, inputHint: ${JSON.stringify(command.inputHint)}` : '';
     return `  { name: ${JSON.stringify(command.name)}, description: ${JSON.stringify(command.description)}${hint} },`;

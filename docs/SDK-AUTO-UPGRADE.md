@@ -1,0 +1,31 @@
+# Embedded GJC SDK upgrades
+
+The standalone CLI and embedded SDK are distinct. The immutable Docker image
+contains the app's exact, tested SDK and its reviewed lifecycle patch. Never
+replace these packages in a running container.
+
+The SDK upgrade workflow checks the upstream stable GitHub release hourly,
+on manual dispatch, or on a repository_dispatch event named gjc-sdk-release
+(an upstream integration must explicitly send that event). All three npm
+packages must publish the same exact stable version. It replays every existing
+patch edit against pristine npm files, recomputes hashes, checks the original
+and patched content via the existing applier, compares SDK event declarations,
+regenerates runtime and command manifests and dependency notices, and runs
+the application verification suite. It commits to main only after verification
+and only if the tested base has not changed. It explicitly dispatches the Docker
+publisher because a push by GITHUB_TOKEN does not trigger other push workflows.
+An image is not published unless its Docker build succeeds.
+
+A changed or missing patch anchor, SDK event shape, manual command override,
+test failure, or permission error stops the upgrade. Review the failing run;
+do not weaken the hash contract or infer new event semantics from a rename.
+The existing app version remains usable on candidate failure. A failed Docker
+build after a verified commit leaves the previous image published. Branch
+protection or repository Actions permissions may require configuration before
+automated commits or dispatches can work.
+
+Manual porting remains necessary for genuinely changed lifecycle behavior.
+Run the rebase script on a pristine npm ci --ignore-scripts candidate, examine
+the reported conflicts, then use the existing exact-hash patch tests and the
+SDK event contract tests before accepting an adapted patch. The workflow does
+not automatically remove a patch merely because an upstream snippet changed.
