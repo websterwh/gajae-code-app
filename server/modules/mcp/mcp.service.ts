@@ -743,15 +743,15 @@ export class McpService {
 
   private async recordPin(name: string, entry: McpServerEntry): Promise<void> {
     await withPackageLock(async () => {
-    const ledger = await readLedger(this.ledgerFile());
-    const index = indexLedger(ledger);
-    const pkg = this.packageFor(name, entry, index);
-    if (!pkg) return;
-    const current = index[pkg.name]?.entry;
-    if (!current) return;
-    if (entry.pin) current.pin = entry.pin;
-    else delete current.pin;
-    await writeLedger(this.ledgerFile(), ledger);
+      const ledger = await readLedger(this.ledgerFile());
+      const index = indexLedger(ledger);
+      const pkg = this.packageFor(name, entry, index);
+      if (!pkg) return;
+      const current = index[pkg.name]?.entry;
+      if (!current) return;
+      if (entry.pin) current.pin = entry.pin;
+      else delete current.pin;
+      await writeLedger(this.ledgerFile(), ledger);
     });
   }
 

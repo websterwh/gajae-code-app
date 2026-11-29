@@ -371,3 +371,33 @@ test('the ledger lives under the config mount, not the data volume', () => {
   );
   assert.equal(ledgerFilePath({ GJC_PROVISION_LEDGER: '/tmp/custom.json' }), '/tmp/custom.json');
 });
+
+
+test('recent successful boot updates are skipped but expired checks still run', async () => {
+  const ledger = emptyLedger();
+  const calls: string[] = [];
+  const checked = '2026-11-29T10:00:00.000Z';
+  const runner = scripted({
+    'npm install -g --no-fund --no-audit demo@latest': { code: 0 },
+    'npm ls -g --json --depth=0 demo': { code: 0, stdout: '{"dependencies":{"demo":{"version":"1.2.3"}}}' },
+  }, calls);
+  recordInstalled(ledger, 'npm', 'demo', { spec: 'demo', version: '1.2.3', at: checked });
+  await autoUpdatePackages({ manager: 'npm', ledger, runner, now: () => checked, recentCheckMs: 3600000 });
+  assert.equal(ledger.packages.npm.demo.autoCheckedAt, checked);
+  calls.length = 0;
+  recordInstalled(ledger, 'npm', 'demo', { spec: 'demo', version: '1.2.3' });
+  await autoUpdatePackages({ manager: 'npm', ledger, runner, now: () => '2026-11-29T10:30:00.000Z', recentCheckMs: 3600000 });
+  assert.deepEqual(calls, []);
+  await autoUpdatePackages({ manager: 'npm', ledger, runner, now: () => '2026-11-29T11:01:00.000Z', recentCheckMs: 3600000 });
+  assert.ok(calls.includes('npm install -g --no-fund --no-audit demo@latest'));
+});
+
+test('new packages do not immediately run a redundant automatic upgrade', async () => {
+  const ledger = emptyLedger();
+  const calls: string[] = [];
+  recordInstalled(ledger, 'npm', 'demo', { spec: 'demo', version: '1.2.3' });
+  await autoUpdatePackages({ manager: 'npm', ledger, runner: scripted({}, calls),
+    freshlyInstalled: new Set(['demo']), recentCheckMs: 3600000 });
+  assert.deepEqual(calls, []);
+  assert.ok(ledger.packages.npm.demo.autoCheckedAt);
+});

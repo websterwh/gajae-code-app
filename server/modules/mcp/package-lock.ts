@@ -6,10 +6,10 @@ import { spawn } from 'node:child_process';
  * process exit, including a crash; never delete the lock file itself.
  * Outside that image there is no separate boot process to coordinate with.
  */
-export async function withPackageLock<T>(task: () => Promise<T>): Promise<T> {
+export async function withPackageLock<T>(task: () => Promise<T>, waitSeconds = 1800): Promise<T> {
   const file = process.env.GJC_PACKAGE_LOCK_FILE;
   if (!file) return task();
-  const child = spawn('flock', ['-x', '-w', '1800', file, 'sh', '-c', 'printf "locked\\n"; cat >/dev/null'], {
+  const child = spawn('flock', ['-x', '-w', String(waitSeconds), file, 'sh', '-c', 'printf "locked\\n"; cat >/dev/null'], {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   child.stdin.on('error', () => {});

@@ -344,8 +344,10 @@ export class UpdatesService {
   /** Starts the run and answers at once; the dialog polls `jobView()` for progress. */
   async apply(): Promise<UpdateJob> {
     if (this.job.status === 'running') throw new Error('An update is already running.');
-    const check = await withPackageLock(() => this.check(true));
-    if (this.job.status === 'running') throw new Error('An update is already running.');
+    // Do not hold an HTTP request open behind a long boot install. A retry
+    // after provisioning gets a fresh candidate list under the same lock.
+    const check = await withPackageLock(() => this.check(true), 0);
+    if (this.jobView().status === 'running') throw new Error('An update is already running.');
     if (check.candidates.length === 0) throw new Error('There is nothing to update.');
     const job: UpdateJob = {
       id: randomUUID(),

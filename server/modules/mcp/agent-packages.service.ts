@@ -218,36 +218,36 @@ export async function adoptAgentPackageInstalls(
   const runner = options.runner ?? spawnCommandRunner();
   const now = options.now ?? (() => new Date().toISOString());
   return withPackageLock(async () => {
-  const desired = await readDesired(desiredFile);
-  const ledger = await readLedger(ledgerFile);
-  const adopted: AgentPackageInstall[] = [];
-  for (const install of installs) {
-    // Already wanted and confirmed installed: nothing to write, and no reason
-    // to run a package manager's verifier on every later turn.
-    if (desired.packages[install.manager][install.name] && ledger.packages[install.manager][install.name]?.status === 'installed') continue;
-    const check = options.verify
-      ? await options.verify(install)
-      : await defaultVerify(install, runner).catch(() => ({ installed: false, version: null }));
-    if (!check.installed) continue;
-    upsertDesired(desired, {
-      manager: install.manager,
-      name: install.name,
-      spec: install.spec,
-      pin: null,
-      addedAt: now(),
-    });
-    recordInstalled(ledger, install.manager, install.name, {
-      spec: install.spec,
-      version: check.version,
-      at: now(),
-    });
-    adopted.push(install);
-  }
-  if (adopted.length > 0) {
-    await writeDesired(desiredFile, desired);
-    await writeLedger(ledgerFile, ledger);
-  }
-  return adopted;
+    const desired = await readDesired(desiredFile);
+    const ledger = await readLedger(ledgerFile);
+    const adopted: AgentPackageInstall[] = [];
+    for (const install of installs) {
+      // Already wanted and confirmed installed: nothing to write, and no reason
+      // to run a package manager's verifier on every later turn.
+      if (desired.packages[install.manager][install.name] && ledger.packages[install.manager][install.name]?.status === 'installed') continue;
+      const check = options.verify
+        ? await options.verify(install)
+        : await defaultVerify(install, runner).catch(() => ({ installed: false, version: null }));
+      if (!check.installed) continue;
+      upsertDesired(desired, {
+        manager: install.manager,
+        name: install.name,
+        spec: install.spec,
+        pin: null,
+        addedAt: now(),
+      });
+      recordInstalled(ledger, install.manager, install.name, {
+        spec: install.spec,
+        version: check.version,
+        at: now(),
+      });
+      adopted.push(install);
+    }
+    if (adopted.length > 0) {
+      await writeDesired(desiredFile, desired);
+      await writeLedger(ledgerFile, ledger);
+    }
+    return adopted;
   });
 }
 

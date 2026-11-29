@@ -670,7 +670,10 @@ export async function autoUpdatePackages(options: {
       log(`[${options.manager}] ${name} is pinned to ${pin}; auto-update skips it.`);
       continue;
     }
-    if (options.freshlyInstalled?.has(name) && !pin) continue;
+    if (options.freshlyInstalled?.has(name)) {
+      ledgerEntryChecked(options.ledger, options.manager, name, now());
+      continue;
+    }
     const age = Date.parse(now()) - Date.parse(entry.autoCheckedAt ?? '');
     if (options.recentCheckMs && age >= 0 && age < options.recentCheckMs) continue;
     const outcome = await upgradePackage({
