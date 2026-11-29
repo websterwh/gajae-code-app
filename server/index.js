@@ -392,7 +392,7 @@ app.use('/api/auth', authRoutes);
 // The signed-out landing page. It is registered ahead of the gate because it is
 // the one page a browser without a session must be able to load: a server-rendered
 // form with no bundle, no API call, and no dependency on the router.
-app.get('/login', (request, response) => {
+app.get('/login', asyncHandler((request, response) => {
     const config = readOidcConfig();
     if (!oidcEnforcing(config)) return response.redirect(302, '/');
     response.setHeader('Cache-Control', 'no-store');
@@ -405,7 +405,7 @@ app.get('/login', (request, response) => {
         localUsername: localLoginUsername(),
         error: typeof request.query.error === 'string' ? request.query.error.slice(0, 200) : null,
     }));
-});
+}));
 
 // Sign-in gate. Inert until an issuer, client id and secret are all configured,
 // so an unconfigured server keeps the implicit-owner behaviour it always had.
