@@ -879,8 +879,17 @@ async function resolveCopilotAutoModel(
   }
 }
 
+// SessionInfo extends a relocated, extensionless SessionMetadata declaration
+// in newer SDKs. Validate the actual stable fields at the boundary rather
+// than assuming the inherited declaration resolves under NodeNext.
+function hasSessionLocation(value: unknown): value is { id: string; path: string } {
+  return typeof value === 'object' && value !== null && 'id' in value && 'path' in value
+    && typeof value.id === 'string' && typeof value.path === 'string';
+}
+
 async function resumeManager(providerSessionId: string, sessionRoot: string): Promise<SessionManager> {
-  const matches = (await SessionManager.list('', sessionRoot)).filter((session) => session.id === providerSessionId);
+  const matches = (await SessionManager.list('', sessionRoot) as readonly unknown[])
+    .filter(hasSessionLocation).filter((session) => session.id === providerSessionId);
   if (matches.length !== 1) throw new Error(FAILURE);
   const manager = await SessionManager.open(matches[0].path, sessionRoot);
   if (manager.getSessionId() !== providerSessionId) throw new Error(FAILURE);
@@ -1361,8 +1370,8 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
   async #inspectGjcGoal(scope: GjcGoalScope, providerSessionId: string, sessionRoot: string): Promise<GjcGoalSnapshot> {
     // list/open can recover backups and persist replay sanitation. A goal read must
     // never acquire write ownership of a transcript an external CLI may be using.
-    const matches = (await SessionManager.listForResumePickerReadOnly('', sessionRoot))
-      .filter((session) => session.id === providerSessionId);
+    const matches = (await SessionManager.listForResumePickerReadOnly('', sessionRoot) as readonly unknown[])
+      .filter(hasSessionLocation).filter((session) => session.id === providerSessionId);
     if (matches.length !== 1) throw new Error(FAILURE);
     const captured = SessionManager.captureTranscriptStrict(matches[0].path);
     if (captured.kind !== 'captured') throw new Error(FAILURE);

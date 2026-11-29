@@ -356,6 +356,7 @@ export function useChatSessionState({
   const followScrollEnabled = !isLoadingMoreMessages && !isLoadingAllMessages && !searchInProgressRef.current;
   const {
     isFollowing,
+    isFollowingRef,
     setFollowing,
     scrollToBottom,
   } = useChatFollowScroll({ container: scrollContainer, enabled: followScrollEnabled });
@@ -724,8 +725,19 @@ export function useChatSessionState({
   // with following off. Wheel, touch and keys still reach handleScroll.
   const handlePaneScroll = useCallback(() => {
     if (initialScrollRef.current) return;
+    // Folded work blocks can expand or replace their row during a live turn.
+    // A layout-induced offset at the top is not a history request while
+    // following is still armed. Read the synchronous intent ref so a real
+    // wheel/touch/key gesture is respected even before React commits state.
+    if (isFollowingRef.current) {
+      if (followScrollEnabled && !isNearBottom()) {
+        const node = scrollContainerRef.current;
+        if (node) node.scrollTop = node.scrollHeight;
+      }
+      return;
+    }
     void handleScroll();
-  }, [handleScroll]);
+  }, [followScrollEnabled, handleScroll, isFollowingRef, isNearBottom]);
 
   useEffect(() => {
     const node = scrollContainer;

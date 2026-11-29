@@ -11,7 +11,7 @@ import { ACP_BUILTIN_SLASH_COMMANDS } from '@gajae-code/coding-agent/slash-comma
 import { createAgentSession, discoverAuthStorage, type AutomationTools } from '@gajae-code/coding-agent/sdk/session';
 import { ModelRegistry } from '@gajae-code/coding-agent/config/model-registry';
 import { Settings } from '@gajae-code/coding-agent/config/settings';
-import { CURRENT_SESSION_VERSION, SessionManager } from '@gajae-code/coding-agent/session/session-manager';
+import { SessionManager } from '@gajae-code/coding-agent/session/session-manager';
 import { SessionDisposalIncompleteError } from '@gajae-code/coding-agent/session/agent-session';
 import { AsyncJobManager } from '@gajae-code/coding-agent/async/job-manager';
 import { reset as resetCapabilityCache } from '@gajae-code/coding-agent/capability';
@@ -107,6 +107,10 @@ const generatedSurface = await readFile(
   join(process.cwd(), 'server/gjc-command-surface.generated.ts'),
   'utf8',
 );
+
+// Versions 0.20.0 and 0.22.3 both store v5 transcripts. This is the
+// fixture format, not a dependency on a moved internal SDK export.
+const FIXTURE_SESSION_VERSION = 5;
 
 test('every text builtin missing from the catalog is excluded with a written reason', () => {
   const catalog = new Set(GJC_APP_BUILTIN_COMMANDS.map((command) => command.name));
@@ -1736,7 +1740,7 @@ test('goal inspection never materializes image blobs or rewrites their shared st
     const id = 'image-goal';
     const path = join(cwd, 'image.jsonl');
     const records = [
-      { type: 'session', version: CURRENT_SESSION_VERSION, starredPatchVersion: 1, id, cwd, timestamp: new Date().toISOString() },
+      { type: 'session', version: FIXTURE_SESSION_VERSION, starredPatchVersion: 1, id, cwd, timestamp: new Date().toISOString() },
       { type: 'message', id: 'image-message', parentId: null, timestamp: new Date().toISOString(),
         message: { role: 'user', timestamp: Date.now(), content: [
           { type: 'image', mimeType: 'image/png', data: Buffer.alloc(128 * 1024, 1).toString('base64') },
@@ -1757,7 +1761,7 @@ test('goal inspection inventory leaves orphan backups and missing targets untouc
   const f = await fixture();
   try {
     const scope = { appSessionId: 'goal-inventory', owner: 'number:1', cwd: await realpath(f.root) };
-    const header = { type: 'session', version: CURRENT_SESSION_VERSION, id: 'orphan-goal', cwd: scope.cwd,
+    const header = { type: 'session', version: FIXTURE_SESSION_VERSION, id: 'orphan-goal', cwd: scope.cwd,
       timestamp: new Date().toISOString() };
     const target = join(f.root, 'orphan.jsonl');
     const backup = `${target}.123.bak`;
@@ -1781,7 +1785,7 @@ test('goal inspection rejects malformed and ambiguous transcripts without mutati
   const f = await fixture();
   try {
     const scope = { appSessionId: 'goal-invalid', owner: 'number:1', cwd: await realpath(f.root) };
-    const header = { type: 'session', version: CURRENT_SESSION_VERSION, id: 'malformed-goal', cwd: scope.cwd,
+    const header = { type: 'session', version: FIXTURE_SESSION_VERSION, id: 'malformed-goal', cwd: scope.cwd,
       timestamp: new Date().toISOString() };
     const malformed = join(f.root, 'malformed.jsonl');
     await writeFile(malformed, `${JSON.stringify(header)}\n{"type":\n`);

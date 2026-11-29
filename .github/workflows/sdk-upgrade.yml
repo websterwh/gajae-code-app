@@ -8,6 +8,8 @@ on:
       - 'scripts/rebase-sdk-lifecycle.mjs'
       - 'scripts/sdk-event-surface.mjs'
       - 'patches/gjc-sdk-lifecycle/ports/**'
+      - 'server/gjc-bun-sdk-adapter.ts'
+      - 'server/gjc-sdk-contract.bun.test.ts'
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:

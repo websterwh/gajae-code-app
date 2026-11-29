@@ -52,7 +52,7 @@ export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollA
     };
     const onTouchMove = (event: TouchEvent) => {
       const touchY = event.touches[0]?.clientY;
-      if (touchStartY !== null && touchY !== undefined && touchY > touchStartY) stopFollowing();
+      if (touchStartY !== null && touchY !== undefined && touchY > touchStartY && node.scrollTop > 0) stopFollowing();
     };
     const onPointerDown = (event: PointerEvent) => {
       // Only a grab of the vertical scrollbar track (past the client box) is a
@@ -62,7 +62,7 @@ export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollA
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
       const editing = target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
-      if (!editing && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) stopFollowing();
+      if (!editing && node.scrollTop > 0 && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) stopFollowing();
     };
 
     node.addEventListener('scroll', handleScroll, { passive: true });
@@ -131,5 +131,5 @@ export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollA
     };
   }, [container, enabled]);
 
-  return { isFollowing, setFollowing, follow, scrollToBottom, handleScroll };
+  return { isFollowing, isFollowingRef, setFollowing, follow, scrollToBottom, handleScroll };
 }

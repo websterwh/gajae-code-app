@@ -789,3 +789,26 @@ test('opening a session does not set the store owner state during the child rend
   } finally { console.error = originalError; }
   assert.deepEqual(errors.filter((line) => line.includes('Cannot update a component')), []);
 });
+
+
+for (const density of ['compact', 'balanced'] as const) {
+  test(`${density} live layout scroll cannot page history while following the tail`, async () => {
+    const harness = await setup({ density });
+    try {
+      const pane = harness.state().scrollContainerRef.current!;
+      let scrollTop = 0;
+      Object.defineProperties(pane, {
+        scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+        scrollHeight: { configurable: true, get: () => 900 },
+        clientHeight: { configurable: true, get: () => 400 },
+      });
+      act(() => harness.state().setIsUserScrolledUp(false));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)); });
+      scrollTop = 0;
+      await act(async () => { pane.dispatchEvent(new Event('scroll')); });
+      assert.equal(harness.pageRequests(), 0);
+      assert.equal(harness.state().isUserScrolledUp, false);
+      assert.equal(scrollTop, 900);
+    } finally { harness.close(); }
+  });
+}
