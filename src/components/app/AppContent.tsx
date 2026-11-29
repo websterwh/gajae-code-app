@@ -6,6 +6,7 @@ import Sidebar from '../sidebar/view/Sidebar';
 import MainContent from '../main-content/view/MainContent';
 import type { MainContentProps } from '../main-content/types/types';
 import CommandPalette from '../command-palette/CommandPalette';
+import UpdatesPopup from '../updates/UpdatesPopup';
 import StatsPage from '../stats/view/StatsPage';
 import { useWebSocket } from '../../contexts/WebSocketContext';
 import { usePaletteOpsRegister } from '../../stores/usePaletteOpsStore';
@@ -194,6 +195,10 @@ export default function AppContent() {
           newSessionTrigger={newSessionTrigger}
         />}
       </div>
+
+      {/* Updates live in the shell, not in a page: a check that finds a
+          package or CLI release is a notice on the side of any view. */}
+      <UpdatesPopup />
 
       <CommandPalette
         selectedProject={selectedProject}

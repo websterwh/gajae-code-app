@@ -1,0 +1,485 @@
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+import {
+  createRegistryClient,
+  ledgerFilePath,
+  normalizePin,
+  parsePackageSpec,
+  readLedger,
+  spawnCommandRunner,
+  type CommandRunner,
+  type InstallManager,
+} from '../mcp/index.js';
+
+/**
+ * The release the container's entrypoint installs the standalone CLI from.
+ * `INSTALL_GJC_CLI` creates `/data/bin/gjc`, and this module keeps that binary
+ * (and its version marker) on the same path the entrypoint uses.
+ */
+const GJC_REPOSITORY = 'Yeachan-Heo/gajae-code';
+const GJC_ASSET = 'gjc-linux-x64';
+const GJC_VERSION_FILE = '.gjc_version';
+const GJC_STANDALONE = 'gjc-standalone';
+
+/** A check is a handful of registry and GitHub calls; do not repeat it per poll. */
+const CHECK_TTL_MS = 5 * 60_000;
+const APT_CHECK_TIMEOUT_MS = 20_000;
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+
+const MANUAL_MANAGERS: readonly InstallManager[] = ['uv', 'pip', 'npm', 'aqua', 'apt'];
+
+export type UpdateCandidate = {
+  key: string;
+  kind: 'package' | 'gjc';
+  manager?: InstallManager;
+  name: string;
+  /** What a row shows: the package name, or `gjc` for the CLI. */
+  label: string;
+  currentVersion: string | null;
+  latestVersion: string;
+};
+
+export type UpdateCheck = {
+  checkedAt: string;
+  candidates: UpdateCandidate[];
+  /** Present when a CLI is installed here; null when there is nothing to update. */
+  gjc: { installed: string | null; latest: string | null } | null;
+  /** Sources that could not answer, so "no updates" is not claimed on their behalf. */
+  warnings: string[];
+};
+
+export type UpdateJobItem = UpdateCandidate & {
+  status: 'pending' | 'running' | 'updated' | 'failed';
+  updatedVersion: string | null;
+  error?: string;
+};
+
+export type UpdateJob = {
+  id: string;
+  status: 'idle' | 'running' | 'done' | 'failed';
+  startedAt: string | null;
+  finishedAt: string | null;
+  items: UpdateJobItem[];
+  /** The CLI is the one component a running worker keeps loaded; see `apply`. */
+  restartRequired: boolean;
+  error?: string;
+};
+
+type RegistryLike = { latestVersion(manager: 'npm' | 'pypi', name: string): Promise<string | null> };
+type PackageUpgrader = { upgrade(manager: InstallManager, name: string): Promise<{ version: string | null }> };
+type FetchLike = typeof fetch;
+
+export type UpdatesServiceOptions = {
+  env?: NodeJS.ProcessEnv;
+  runner?: CommandRunner;
+  registry?: RegistryLike;
+  fetchImpl?: FetchLike;
+  packages?: PackageUpgrader;
+  ledgerPath?: string;
+  binDir?: string;
+  now?: () => number;
+  ttlMs?: number;
+  /** True only where something supervises the server and restarts it after exit. */
+  restartAvailable?: () => boolean;
+  /** Injected in tests; the default asks the process to terminate gracefully. */
+  restart?: () => void;
+};
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** `v1.2.3`, `1.2.3-beta.1` and a bare tag all compare by their numeric parts. */
+function versionParts(value: string | null | undefined): number[] | null {
+  if (!value) return null;
+  const text = String(value).trim().replace(/^v/iu, '').split(/[+-]/u)[0] ?? '';
+  if (!text) return null;
+  const parts = text.split('.').map((part) => Number.parseInt(part, 10));
+  return parts.length > 0 && parts.every((part) => Number.isFinite(part)) ? parts : null;
+}
+
+/**
+ * Unknown formats are never reported as an update: a date tag or a git hash
+ * would otherwise compare as "newer" and offer an install that changes nothing.
+ */
+export function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
+  const next = versionParts(latest);
+  const installed = versionParts(current);
+  if (!next || !installed) return false;
+  for (let index = 0; index < Math.max(next.length, installed.length); index += 1) {
+    const left = next[index] ?? 0;
+    const right = installed[index] ?? 0;
+    if (left > right) return true;
+    if (left < right) return false;
+  }
+  return false;
+}
+
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    timer.unref?.();
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      () => { clearTimeout(timer); resolve(null); },
+    );
+  });
+}
+
+/**
+ * Reads the installed packages and the CLI, then names only what has a newer
+ * release. It never installs: the popup asks the user first, and `apply` runs
+ * the same upgrade paths Settings -> Packages uses.
+ */
+export class UpdatesService {
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly runner: CommandRunner;
+  private readonly registry: RegistryLike;
+  private readonly fetchImpl: FetchLike;
+  private packages: PackageUpgrader | null;
+  private readonly binDir: string;
+  private readonly now: () => number;
+  private readonly ttlMs: number;
+  private readonly restartAvailableFn: () => boolean;
+  private cached: UpdateCheck | null = null;
+  private cachedAt = 0;
+  private checking: Promise<UpdateCheck> | null = null;
+  private job: UpdateJob = {
+    id: 'idle', status: 'idle', startedAt: null, finishedAt: null, items: [], restartRequired: false,
+  };
+
+  constructor(private readonly options: UpdatesServiceOptions = {}) {
+    this.env = { ...process.env, ...(options.env ?? {}) };
+    this.runner = options.runner ?? spawnCommandRunner();
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.registry = options.registry ?? createRegistryClient({ fetchImpl: this.fetchImpl });
+    this.packages = options.packages ?? null;
+    this.binDir = options.binDir ?? this.env.GJC_CLI_BIN_DIR ?? '/data/bin';
+    this.now = options.now ?? (() => Date.now());
+    this.ttlMs = options.ttlMs ?? CHECK_TTL_MS;
+    // The entrypoint supervises `node cli.js start` in a loop, so terminating
+    // this process makes it start again. In a dev or desktop run nothing does
+    // that, and offering a restart would just stop the app.
+    this.restartAvailableFn = options.restartAvailable
+      ?? (() => existsSync('/.dockerenv') && existsSync('/opt/gajae-app/dist-server'));
+  }
+
+  private ledgerFile(): string {
+    return this.options.ledgerPath ?? ledgerFilePath(this.env);
+  }
+
+  private nowIso(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  /** `packagesService` is resolved lazily so importing this module never starts anything. */
+  private upgrader(): PackageUpgrader {
+    this.packages ??= loadPackagesService();
+    return this.packages;
+  }
+
+  jobView(): UpdateJob {
+    return this.job;
+  }
+
+  restartAvailable(): boolean {
+    return this.restartAvailableFn();
+  }
+
+  async check(force = false): Promise<UpdateCheck> {
+    if (!force && this.cached && this.now() - this.cachedAt < this.ttlMs) return this.cached;
+    if (this.checking) return this.checking;
+    this.checking = this.runCheck()
+      .then((check) => {
+        this.cached = check;
+        this.cachedAt = this.now();
+        return check;
+      })
+      .finally(() => { this.checking = null; });
+    return this.checking;
+  }
+
+  /** A failed check keeps the last good answer; it never reads as "up to date". */
+  private async runCheck(): Promise<UpdateCheck> {
+    const warnings: string[] = [];
+    const candidates: UpdateCandidate[] = [];
+    const ledger = await readLedger(this.ledgerFile());
+    const apt = await this.aptUpgradable(ledger, warnings);
+
+    const tasks: Array<Promise<void>> = [];
+    for (const manager of MANUAL_MANAGERS) {
+      for (const [name, entry] of Object.entries(ledger.packages[manager])) {
+        // A failed row is not running; a pinned row is deliberately old, so an
+        // update for it would only be undone by the pin.
+        if (entry.status !== 'installed' || !entry.version || normalizePin(entry.pin)) continue;
+        tasks.push((async () => {
+          try {
+            const latest = await this.latestFor(manager, name, entry, apt);
+            if (!latest || !isNewerVersion(latest, entry.version)) return;
+            candidates.push({
+              key: `${manager}:${name}`,
+              kind: 'package',
+              manager,
+              name,
+              label: name,
+              currentVersion: entry.version,
+              latestVersion: latest,
+            });
+          } catch (error) {
+            warnings.push(`${manager}:${name} — ${messageOf(error)}`);
+          }
+        })());
+      }
+    }
+    await Promise.all(tasks);
+
+    const gjc = await this.gjcState(warnings);
+    if (gjc?.installed && gjc.latest && isNewerVersion(gjc.latest, gjc.installed)) {
+      candidates.push({
+        key: 'gjc',
+        kind: 'gjc',
+        name: 'gjc',
+        label: 'GJC CLI',
+        currentVersion: gjc.installed,
+        latestVersion: gjc.latest,
+      });
+    }
+
+    // Stable order: the CLI first, then by manager and name, so the popup does
+    // not reshuffle between checks.
+    candidates.sort((a, b) => (a.kind === b.kind
+      ? a.label.localeCompare(b.label)
+      : a.kind === 'gjc' ? -1 : 1));
+
+    return { checkedAt: this.nowIso(), candidates, gjc, warnings };
+  }
+
+  private async latestFor(
+    manager: InstallManager,
+    name: string,
+    entry: { spec: string; version: string | null },
+    apt: Map<string, string>,
+  ): Promise<string | null> {
+    switch (manager) {
+      case 'npm':
+        return this.registry.latestVersion('npm', name);
+      case 'uv':
+      case 'pip': {
+        // A git checkout has no registry version; PyPI is asked for the
+        // distribution the spec names, which can differ from the binary.
+        const spec = parsePackageSpec(entry.spec);
+        if (spec.manager === 'git') return null;
+        return this.registry.latestVersion('pypi', spec.name || name);
+      }
+      case 'aqua':
+        return this.githubLatestTag(name);
+      case 'apt':
+        return apt.get(name) ?? null;
+      case 'android':
+        // `sdkmanager --list` is a network round trip measured in tens of
+        // seconds; checking it on every popup would make the check unusable.
+        return null;
+    }
+  }
+
+  private async aptUpgradable(ledger: Awaited<ReturnType<typeof readLedger>>, warnings: string[]): Promise<Map<string, string>> {
+    const upgradable = new Map<string, string>();
+    if (Object.keys(ledger.packages.apt).length === 0) return upgradable;
+    const result = await within(this.runner('apt-get', ['--just-print', 'upgrade']), APT_CHECK_TIMEOUT_MS);
+    if (!result) {
+      warnings.push('apt — the upgrade check timed out');
+      return upgradable;
+    }
+    if (result.code !== 0) return upgradable;
+    for (const line of String(result.stdout ?? '').split(/\r?\n/u)) {
+      // `Inst jq [1.6-2] (1.7-1 Debian:12.5/stable [amd64])`
+      const match = /^Inst\s+(\S+)\s+\[[^\]]*\]\s+\((\S+)/u.exec(line);
+      if (match?.[1] && match[2]) upgradable.set(match[1], match[2]);
+    }
+    return upgradable;
+  }
+
+  private async gjcState(warnings: string[]): Promise<UpdateCheck['gjc']> {
+    const versionFile = path.join(this.binDir, GJC_VERSION_FILE);
+    let installed: string | null = null;
+    try {
+      installed = (await readFile(versionFile, 'utf8')).trim() || null;
+    } catch {
+      installed = null;
+    }
+    if (!installed) {
+      // A CLI installed by other means has no version marker; `--version` is
+      // the only way to know it is there, and a hung binary is not an update.
+      const result = await within(this.runner('gjc', ['--version']), 5_000);
+      const output = `${result?.stdout ?? ''}\n${result?.stderr ?? ''}`;
+      const match = /(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/u.exec(output);
+      if (result?.code === 0 && match?.[1]) installed = match[1];
+    }
+    let latest: string | null = null;
+    try {
+      latest = await this.githubLatestTag(GJC_REPOSITORY);
+    } catch (error) {
+      warnings.push(`GJC CLI — ${messageOf(error)}`);
+    }
+    if (!installed && !latest) return null;
+    return { installed, latest };
+  }
+
+  private async githubLatestTag(repository: string): Promise<string | null> {
+    const response = await this.fetchImpl(`https://api.github.com/repos/${repository}/releases/latest`, {
+      headers: {
+        accept: 'application/vnd.github+json',
+        'user-agent': 'gajae-app',
+        ...(this.env.GITHUB_TOKEN ? { authorization: `Bearer ${this.env.GITHUB_TOKEN}` } : {}),
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`);
+    const body = await response.json() as { tag_name?: unknown };
+    return typeof body.tag_name === 'string' && body.tag_name.trim() ? body.tag_name.trim() : null;
+  }
+
+  /** Starts the run and answers at once; the dialog polls `jobView()` for progress. */
+  async apply(): Promise<UpdateJob> {
+    if (this.job.status === 'running') throw new Error('An update is already running.');
+    const check = await this.check(true);
+    if (check.candidates.length === 0) throw new Error('There is nothing to update.');
+    const job: UpdateJob = {
+      id: randomUUID(),
+      status: 'running',
+      startedAt: this.nowIso(),
+      finishedAt: null,
+      items: check.candidates.map((candidate) => ({
+        ...candidate,
+        status: 'pending' as const,
+        updatedVersion: null,
+      })),
+      restartRequired: false,
+    };
+    this.job = job;
+    // Answer with the queued state first; the run starts on the next turn so
+    // the caller's 202 is not serialized from a job that is already half done.
+    setTimeout(() => { void this.run(job); }, 0).unref?.();
+    return job;
+  }
+
+  private async run(job: UpdateJob): Promise<void> {
+    let failed = 0;
+    for (const item of job.items) {
+      item.status = 'running';
+      try {
+        if (item.kind === 'gjc') {
+          item.updatedVersion = await this.updateGjcCli();
+        } else if (item.manager) {
+          const row = await this.upgrader().upgrade(item.manager, item.name);
+          item.updatedVersion = row.version;
+        }
+        item.status = 'updated';
+      } catch (error) {
+        failed += 1;
+        item.status = 'failed';
+        item.error = messageOf(error);
+      }
+    }
+    // A restart is only needed for the CLI: a running worker keeps the
+    // executable it started with, and every later run picks up the new one.
+    // Packages updated in place are found by the next agent run already.
+    job.restartRequired = job.items.some((item) => item.kind === 'gjc' && item.status === 'updated');
+    job.status = job.items.length > 0 && failed === job.items.length ? 'failed' : 'done';
+    job.finishedAt = this.nowIso();
+    // The applied versions are what the next check should observe.
+    this.cached = null;
+    this.cachedAt = 0;
+  }
+
+  private async updateGjcCli(): Promise<string> {
+    const release = await this.githubRelease();
+    const asset = release.assets.find((entry) => entry.name === GJC_ASSET);
+    if (!asset) throw new Error(`The latest GJC release has no ${GJC_ASSET} asset.`);
+    const response = await this.fetchImpl(asset.url, {
+      headers: {
+        accept: 'application/octet-stream',
+        'user-agent': 'gajae-app',
+        ...(this.env.GITHUB_TOKEN ? { authorization: `Bearer ${this.env.GITHUB_TOKEN}` } : {}),
+      },
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`The GJC download returned HTTP ${response.status}.`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0) throw new Error('The GJC download was empty.');
+
+    await mkdir(this.binDir, { recursive: true });
+    const target = path.join(this.binDir, GJC_STANDALONE);
+    const temporary = `${target}.${process.pid}.tmp`;
+    await writeFile(temporary, bytes);
+    await chmod(temporary, 0o755);
+    // Rename last: a download interrupted above leaves the working binary be.
+    await rename(temporary, target);
+    await writeFile(path.join(this.binDir, GJC_VERSION_FILE), `${release.tag}\n`, 'utf8');
+    return release.tag;
+  }
+
+  private async githubRelease(): Promise<{ tag: string; assets: Array<{ name: string; url: string }> }> {
+    const response = await this.fetchImpl(`https://api.github.com/repos/${GJC_REPOSITORY}/releases/latest`, {
+      headers: {
+        accept: 'application/vnd.github+json',
+        'user-agent': 'gajae-app',
+        ...(this.env.GITHUB_TOKEN ? { authorization: `Bearer ${this.env.GITHUB_TOKEN}` } : {}),
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`);
+    const body = await response.json() as { tag_name?: unknown; assets?: unknown };
+    const tag = typeof body.tag_name === 'string' ? body.tag_name.trim() : '';
+    if (!tag) throw new Error('The GJC release has no tag.');
+    const assets = Array.isArray(body.assets)
+      ? body.assets.flatMap((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const value = entry as { name?: unknown; browser_download_url?: unknown };
+        return typeof value.name === 'string' && typeof value.browser_download_url === 'string'
+          ? [{ name: value.name, url: value.browser_download_url }]
+          : [];
+      })
+      : [];
+    return { tag, assets };
+  }
+
+  /**
+   * The entrypoint's supervisor restarts `node cli.js start` after it exits.
+   * SIGTERM runs the app's existing shutdown path before the supervisor loops.
+   */
+  restart(): void {
+    if (this.job.status === 'running') throw new Error('An update is still running.');
+    if (!this.restartAvailableFn()) {
+      throw new Error('This app is not running under the container supervisor, so it cannot restart itself.');
+    }
+    if (this.options.restart) {
+      this.options.restart();
+      return;
+    }
+    setTimeout(() => process.kill(process.pid, 'SIGTERM'), 250).unref();
+  }
+}
+
+/** Resolved on first use; `packagesService` imports the mcp layer this module reads. */
+function loadPackagesService(): PackageUpgrader {
+  // A static import would make the module graph load the installer before the
+  // server has decided anything is enabled, and the require cycle packages ->
+  // mcp -> updates is avoided by asking only when an upgrade is about to run.
+  return {
+    upgrade: async (manager, name) => {
+      const { packagesService } = await import('../packages/index.js');
+      return packagesService.upgrade(manager, name);
+    },
+  };
+}
+
+/** Exposed for the route layer, which returns both halves in one answer. */
+export type UpdatesOverview = {
+  check: UpdateCheck;
+  job: UpdateJob;
+  restartAvailable: boolean;
+};
+
+export const updatesService = new UpdatesService();

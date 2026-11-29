@@ -9,6 +9,7 @@ export {
   type AgentPackageManager,
 } from './agent-packages.service.js';
 export { createMcpRouter, default as mcpRoutes } from './mcp.routes.js';
+export { createRegistryClient, type RegistryClient } from './registry-client.js';
 export { McpService, mcpService, type McpServerView, type VerifyResult } from './mcp.service.js';
 export {
   REDACTED,

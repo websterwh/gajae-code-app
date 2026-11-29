@@ -122,6 +122,7 @@ import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';
 import { packagesRoutes } from './modules/packages/index.js';
+import { updatesRoutes } from './modules/updates/index.js';
 import { forgetProjectExport, projectExportsFilePath, projectExportsFor, readProjectExports } from './gjc-project-exports.js';
 import { restoreSavedGithubToken } from './modules/git/github-auth.service.js';
 import voiceRoutes, { handleVoiceStreamConnection } from './voice-proxy.js';
@@ -438,6 +439,11 @@ app.use('/api/browser', authenticateAutomation, authenticateToken, createBrowser
 app.use('/api/memory', authenticateToken, memoryRoutes);
 app.use('/api/mcp', authenticateToken, mcpRoutes);
 app.use('/api/packages', authenticateToken, packagesRoutes);
+
+// Update checks and in-place package/CLI upgrades. The boot's own AUTO_UPDATE
+// provisioning stays in the entrypoint; this only offers the same work while
+// the app is already running, so a package update needs no container restart.
+app.use('/api/updates', authenticateToken, updatesRoutes);
 
 // Lifetime usage across the transcripts on this machine (stats page).
 app.use('/api/stats', authenticateToken, statsRoutes);

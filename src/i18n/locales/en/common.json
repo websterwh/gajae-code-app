@@ -62,6 +62,35 @@
       "closeSidebar": "Hide sidebar"
     }
   },
+  "updates": {
+    "title": "Update available",
+    "summary_one": "{{count}} update available",
+    "summary_other": "{{count}} updates available",
+    "more": "+{{count}} more",
+    "update": "Update",
+    "dismiss": "Dismiss",
+    "later": "Not now",
+    "close": "Close",
+    "workingTitle": "Updating",
+    "preparing": "Starting the update…",
+    "progressCount": "{{done}} of {{total}} done",
+    "applying": "Updating…",
+    "updated": "Updated",
+    "doneTitle": "Updates complete",
+    "doneSummary": "Everything that was out of date is updated.",
+    "failedTitle": "Update failed",
+    "failedSummary": "The update did not finish. Retry, or use Settings → Packages.",
+    "failedToStart": "The update could not start.",
+    "restartTitle": "Restart to finish",
+    "restartBody": "The GJC CLI was updated. Restart so new runs use the new version.",
+    "restartManual": "Restart the app to finish the update.",
+    "restart": "Restart now",
+    "restarting": "Restarting…",
+    "restartFailed": "The restart request failed.",
+    "retry": "Try again",
+    "warnings_one": "Some update checks could not run; this list may be incomplete.",
+    "warnings_other": "Some update checks could not run; this list may be incomplete."
+  },
   "workspace": {
     "tasks": {
       "status": {
