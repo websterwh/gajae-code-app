@@ -698,7 +698,7 @@ test('fails safely when the native core cannot launch without a Node fallback', 
 
   await assert.rejects(
     spawn(supervisor, 'hello', {}, { send() {} }),
-    /GJC worker failed/,
+    /GJC worker could not be started\. Check the app server log, then restart the app server\./,
   );
   assert.deepEqual(commands, ['/missing/gajae-core']);
 });
@@ -895,7 +895,9 @@ test('malformed worker output fails active work once and starts a fresh generati
   firstPeer.status('app-session-1', firstStart.id, 4_242);
 
   first.stdout.write('not-json\n');
-  await assert.rejects(run, /GJC worker failed/);
+  // The generic sentence sent operators after a process that was alive and
+  // merely spoke something the protocol does not allow.
+  await assert.rejects(run, /GJC worker protocol failure\. Send the message again to restart it\./);
   assert.equal(first.killed, true);
   assert.equal(sent.filter((value) => (value as { kind?: string }).kind === 'complete').length, 1);
   assert.deepEqual(ownedProcessKills, [4_242]);
@@ -1521,6 +1523,23 @@ test('shutdown of an unresponsive worker is bounded separately from initializati
   await shutdown;
   assert.equal(child.killed, true);
   assert.equal(DEFAULT_SHUTDOWN_TIMEOUT_MS < DEFAULT_INITIALIZE_TIMEOUT_MS, true);
+});
+
+test('a start refused with an unclassified code names that code instead of the generic failure', async () => {
+  const child = new FakeChild();
+  const peer = new FakePeer(child);
+  peer.handle((request) => {
+    if (request.method === 'worker.initialize') peer.respond(request);
+    else if (request.method === 'session.start') {
+      peer.respond(request, { ok: false, error: { code: 'worker_busy', message: 'safe' } });
+    }
+  });
+  const supervisor = new GjcWorkerSupervisor(runtime(child));
+
+  const run = spawn(supervisor, 'hello', {}, { send() {} });
+  // "GJC worker failed." on its own could not be acted on; the protocol code
+  // says which refusal this was without exposing worker text.
+  await assert.rejects(run, /GJC worker failed \(code: worker_busy\)\./);
 });
 
 test('a start refused for a malformed permissions block tells the client why', async () => {

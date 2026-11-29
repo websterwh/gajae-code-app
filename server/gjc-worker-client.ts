@@ -200,6 +200,9 @@ const GJC_OAUTH_SUBMIT_MAX_LENGTH = 16 * 1024;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const SAFE_FAILURE = 'GJC worker failed.';
 const REQUEST_TIMEOUT = 'GJC worker request timed out.';
+const PROTOCOL_FAILURE = 'GJC worker protocol failure. Send the message again to restart it.';
+const RUN_OPTIONS_FAILURE = 'The run could not be sent to the GJC worker: its options were invalid.';
+const WORKER_START_FAILED = 'GJC worker could not be started. Check the app server log, then restart the app server.';
 /**
  * Short, cause-specific text for the chat. Protocol responses stay sanitized,
  * but "which part broke" and "what unblocks it" is what makes a failure
@@ -243,7 +246,9 @@ function runFailureMessage(response: GjcWorkerResponsePayload): string {
   if (!response.ok && response.error.code === AUTH_FAILED_CODE) {
     return 'The provider rejected the saved sign-in. Sign in again.';
   }
-  return SAFE_FAILURE;
+  // The code is a fixed protocol identifier, not worker text, and it is the one
+  // thing that separates "the worker is down" from "this request was refused".
+  return `GJC worker failed (code: ${!response.ok ? response.error.code : 'unknown'}).`;
 }
 
 function oauthIdentifier(value: unknown): value is string {
@@ -1142,7 +1147,14 @@ export class GjcWorkerSupervisor {
   private async startRun(run: Run, message: string): Promise<void> {
     const release = this.beginActivity('settling');
     try {
-      await this.ensureWorker();
+      try {
+        await this.ensureWorker();
+      } catch (error) {
+        // A worker that never came up is a start failure: the run could not
+        // begin, and retrying may restart it. A fence or restart-block keeps
+        // its own, more specific text.
+        throw error instanceof GjcConfigurationError ? error : new GjcConfigurationError(WORKER_START_FAILED, { cause: error });
+      }
       const startingChild = this.child;
       if (!this.canStartRun(run, startingChild)) return;
 
@@ -1167,7 +1179,7 @@ export class GjcWorkerSupervisor {
       // No await between the final ownership check and writing the request.
       if (!this.canStartRun(run, startingChild)) return;
       if (!options) {
-        this.finish(run, true, SAFE_FAILURE, 'not_started');
+        this.finish(run, true, RUN_OPTIONS_FAILURE, 'not_started');
         return;
       }
 
@@ -1211,14 +1223,26 @@ export class GjcWorkerSupervisor {
       // the worker; a run that never started is settled here, even while a reap
       // is still in flight, or an unconfirmed reap strands its promise forever.
       if (run.phase === 'request_issued' && (this.terminating || this.terminationFailure)) return;
-      this.finish(
-        run,
-        true,
-        error instanceof GjcConfigurationError ? error.message : SAFE_FAILURE,
-      );
+      // A typed cause this client owns - a request timeout, a protocol fault, a
+      // dead worker - is the difference between a report and a shrug. Only a
+      // failure with no name of its own falls back to the generic sentence.
+      this.finish(run, true, this.startFailureText(error));
     } finally {
       release();
     }
+  }
+
+  /**
+   * Fixed text for a start/resume failure, preferring the cause the client can
+   * name over the generic failure. Every sentence here is a constant this file
+   * owns (or a generation diagnostic it built), never worker-supplied text.
+   */
+  private startFailureText(error: unknown): string {
+    if (error instanceof GjcConfigurationError) return error.message;
+    if (this.generationFailure) return this.generationFailure;
+    if (error instanceof GjcWorkerProtocolError) return PROTOCOL_FAILURE;
+    if (error instanceof Error && error.message === REQUEST_TIMEOUT) return REQUEST_TIMEOUT;
+    return SAFE_FAILURE;
   }
 
   private ensureWorker(): Promise<void> {
@@ -1247,7 +1271,7 @@ export class GjcWorkerSupervisor {
     const bunPath = this.runtime.bunPath
       ?? (existsSync(bundledBunPath) ? bundledBunPath : undefined)
       ?? (!compiled && this.runtime.allowDevelopmentBun ? 'bun' : undefined);
-    if (!bunPath) throw new Error(SAFE_FAILURE);
+    if (!bunPath) throw new GjcConfigurationError(WORKER_START_FAILED);
     const coreExecutable = this.runtime.platform === 'win32'
       ? 'gajae-core.exe'
       : 'gajae-core';
@@ -1413,7 +1437,7 @@ export class GjcWorkerSupervisor {
     onWritten?: () => void,
   ): Promise<GjcWorkerResponsePayload> {
     const child = this.child;
-    if (!child) return Promise.reject(new Error(SAFE_FAILURE));
+    if (!child) return Promise.reject(new Error(this.generationFailure ?? SAFE_FAILURE));
     const request: GjcWorkerRequestFrame = {
       protocolVersion: GJC_WORKER_PROTOCOL_VERSION,
       kind: 'request',
@@ -1485,7 +1509,12 @@ export class GjcWorkerSupervisor {
         else if (frame.kind === 'event') this.handleEvent(frame);
         else throw new GjcWorkerProtocolError('unexpected_request', 'Worker emitted a request frame.');
       }
-    } catch { this.workerFailed(child); }
+    } catch {
+      // The worker spoke something the protocol does not allow. Its own log has
+      // the detail; the run deserves the fact that this is what happened.
+      this.generationFailure ??= PROTOCOL_FAILURE;
+      this.workerFailed(child);
+    }
   }
 
   private handleResponse(response: GjcWorkerResponseFrame): void {
@@ -1953,7 +1982,7 @@ export class GjcWorkerSupervisor {
       }
     }).catch(() => {});
 
-    this.tracker.failAll(new Error(SAFE_FAILURE));
+    this.tracker.failAll(new Error(this.generationFailure ?? SAFE_FAILURE));
     this.expiredRequests.clear();
     this.activityChanged();
     return outcome;
