@@ -17,7 +17,7 @@ import { useChatRealtimeHandlers } from '../hooks/useChatRealtimeHandlers';
 import { useChatSessionState } from '../hooks/useChatSessionState';
 import { useEscapeToAbort } from '../hooks/useEscapeToAbort';
 import { useOAuthLogin } from '../hooks/useOAuthLogin';
-import type { ChatInterfaceProps } from '../types/types';
+import type { ChatInterfaceProps, ChatMessage } from '../types/types';
 import { hasOpenDialog, shouldFocusComposer } from '../utils/composerAutoFocus';
 import { deriveLiveActivity } from '../utils/toolActivity';
 import { getIntrinsicMessageKey } from '../utils/messageKeys';
@@ -35,6 +35,18 @@ import { isReasoningEffort, readReasoningEffort, rememberReasoningEffort, type R
 
 function ComposerSurface(props: ComponentProps<typeof ChatComposer>) {
   return <ChatComposer {...props} />;
+}
+
+/** The failure rows that end the transcript, newest first. */
+function trailingFailureIds(messages: readonly ChatMessage[]): string[] {
+  const ids: string[] = [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message || message.isSystemNotice) continue;
+    if (message.type !== 'error' || typeof message.id !== 'string') break;
+    ids.push(message.id);
+  }
+  return ids;
 }
 
 function ProjectSelectionNotice({ text }: { text: string }) {
@@ -89,6 +101,14 @@ function ChatInterface({
   const [btwKey, setBtwKey] = useState(0);
   // `null` is closed; a string is the filter `/tree <text>` opened with.
   const [sessionTreeQuery, setSessionTreeQuery] = useState<string | null>(null);
+  // A retry is one click. Its frame starts a run on the server, and a second
+  // click lands while that run is still registering, which the runtime answers
+  // with "already has a run in progress".
+  const [retryPending, setRetryPending] = useState(false);
+  const retryPendingRef = useRef(false);
+  // Failures this page has already answered with a retry, so a fresh one can be
+  // told apart from the row the retry just cleared.
+  const dismissedFailures = useRef(new Set<string>());
 
   useEffect(() => {
     if (oauthLogin.attempt?.phase === 'completed') void hardRefreshProviderModels();
@@ -126,12 +146,14 @@ function ChatInterface({
   // does not send the old user text again, so retrying cannot duplicate the
   // prompt or discard completed tool calls.
   const appendSessionMessage = session.addMessage;
+  const { chatMessages: transcriptMessages, dismissMessages } = session;
   const retryFailedTurn = useCallback(() => {
     const sessionId = session.currentSessionId ?? selectedSession?.id ?? null;
     const notice = (content: string) => appendSessionMessage({
       type: 'system', isSystemNotice: true, noticeLevel: 'info', content, timestamp: new Date(),
     });
     if (!sessionId) return;
+    if (retryPendingRef.current) return;
     // Retrying sends a frame with no visible body of its own, so every path
     // says something in the transcript: silence read as the command doing
     // nothing at all.
@@ -142,13 +164,23 @@ function ChatInterface({
     // A disconnected socket used to make this a silent no-op: the frame was
     // dropped and nothing appeared anywhere, so the click looked broken rather
     // than the connection. Say what actually happened.
+    retryPendingRef.current = true;
+    setRetryPending(true);
     const accepted = sendMessage({ type: 'chat.send', sessionId, content: '', options: { retryLastTurn: true } });
     if (accepted === false) {
+      retryPendingRef.current = false;
+      setRetryPending(false);
       appendSessionMessage({ type: 'error', content: 'Not sent: the chat socket is not connected. Reconnect, then retry.', timestamp: new Date() });
       return;
     }
+    // The failure that prompted this click has been answered: drop it so the
+    // transcript stops showing an error and a Retry for a turn that was sent
+    // again. It was a local row, so nothing else ever cleared it.
+    const answered = trailingFailureIds(transcriptMessages);
+    for (const id of answered) dismissedFailures.current.add(id);
+    if (answered.length) dismissMessages(answered);
     notice('Retrying the last turn.');
-  }, [appendSessionMessage, selectedSession?.id, sendMessage, session.currentSessionId, session.isProcessing]);
+  }, [appendSessionMessage, dismissMessages, selectedSession?.id, sendMessage, session.currentSessionId, session.isProcessing, transcriptMessages]);
 
   const openSideChat = useCallback((question: string) => {
     const trimmed = question.trim();
@@ -413,6 +445,28 @@ function ChatInterface({
   }
   const endsInFailure = lastOutcome?.type === 'error';
 
+  // A retry stops taking clicks once one is in flight. It resumes when the run
+  // it started reports in, or when the runtime answers with a fresh failure
+  // that deserves its own Retry; the timer covers a frame that never settles.
+  useEffect(() => {
+    if (!retryPending) return;
+    const failedAgain = lastOutcome?.type === 'error'
+      && Boolean(lastOutcome.id)
+      && !dismissedFailures.current.has(String(lastOutcome.id));
+    if (!session.isProcessing && !failedAgain) return;
+    retryPendingRef.current = false;
+    setRetryPending(false);
+  }, [lastOutcome, retryPending, session.isProcessing]);
+
+  useEffect(() => {
+    if (!retryPending) return;
+    const timer = window.setTimeout(() => {
+      retryPendingRef.current = false;
+      setRetryPending(false);
+    }, 20_000);
+    return () => window.clearTimeout(timer);
+  }, [retryPending]);
+
   // A stopped turn has no failure row, but /retry still applies to it: the
   // tail offers the same control a failed turn shows, and both run
   // `retryFailedTurn`, so the command and the button cannot drift apart.
@@ -555,6 +609,7 @@ function ChatInterface({
               loadAllJustFinished={session.loadAllJustFinished}
               showLoadAllOverlay={session.showLoadAllOverlay}
               retryFailedTurn={endsInFailure ? retryFailedTurn : undefined}
+              retryPending={retryPending}
               stoppedTurnRetry={retryStoppedTurn}
               createDiff={session.createDiff}
               onFileOpen={onFileOpen}

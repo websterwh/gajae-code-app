@@ -51,7 +51,7 @@ export function shouldRefreshCachedImageWindow(
   return hasCachedSession && nextEnabled && !previousEnabled && previousSessionKey === nextSessionKey;
 }
 
-function normalizeLocalMessage(message: ChatMessage, sessionId: string): NormalizedMessage {
+export function normalizeLocalMessage(message: ChatMessage, sessionId: string): NormalizedMessage {
   const id = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const timestamp = message.timestamp instanceof Date
     ? message.timestamp.toISOString()
@@ -70,6 +70,12 @@ function normalizeLocalMessage(message: ChatMessage, sessionId: string): Normali
     return { ...common, kind: 'task_notification', status: task.taskStatus || 'completed', summary: message.content || '' };
   }
   if (message.type === 'error') return { ...common, kind: 'error', content: message.content || '' };
+  // A local notice is a run-level record, not prose. Mapping it to `text` gave
+  // it the assistant row and the markdown renderer, so "Retrying the last
+  // turn." appeared as an answer the agent had written.
+  if (message.type === 'system' || message.isSystemNotice) {
+    return { ...common, kind: 'system_notice', level: message.noticeLevel ?? 'info', content: message.content || '' };
+  }
   return {
     ...common,
     kind: 'text',
@@ -342,6 +348,9 @@ export function useChatSessionState({
   }, [sessionStore]);
   const clearMessages = useCallback(() => {
     if (activeSessionRef.current) sessionStore.clearRealtime(activeSessionRef.current);
+  }, [sessionStore]);
+  const dismissMessages = useCallback((messageIds: readonly string[]) => {
+    if (activeSessionRef.current) sessionStore.removeRealtime(activeSessionRef.current, messageIds);
   }, [sessionStore]);
   const rewindMessages = useCallback((count: number) => setViewHiddenCount(count), []);
   const followScrollEnabled = !isLoadingMoreMessages && !isLoadingAllMessages && !searchInProgressRef.current;
@@ -772,6 +781,7 @@ export function useChatSessionState({
   return {
     chatMessages,
     addMessage,
+    dismissMessages,
     clearMessages,
     rewindMessages,
     sessionActivity,

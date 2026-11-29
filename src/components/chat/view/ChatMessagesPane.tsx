@@ -64,6 +64,8 @@ interface ChatMessagesPaneProps {
   showLoadAllOverlay: boolean;
   /** Resends the failed turn; only worth passing when the transcript ends in one. */
   retryFailedTurn?: () => void;
+  /** A retry is in flight, so the control is not offered again. */
+  retryPending?: boolean;
   /** Re-runs a turn the user stopped; the tail's control runs the same action as /retry. */
   stoppedTurnRetry?: () => void;
   createDiff: any;
@@ -100,6 +102,7 @@ function ChatMessagesPane({
   loadAllJustFinished,
   showLoadAllOverlay,
   retryFailedTurn,
+  retryPending = false,
   stoppedTurnRetry,
   createDiff,
   onFileOpen,
@@ -120,6 +123,17 @@ function ChatMessagesPane({
     () => buildPaneList(visibleMessages, density, { running: isProcessing }),
     [visibleMessages, density, isProcessing],
   );
+  // Only the failure that ends the transcript owns the Retry control. Every
+  // error row used to carry one, so a run that failed a few times offered the
+  // same button several times over.
+  const outcomeIndex = useMemo(() => {
+    for (let index = paneItems.length - 1; index >= 0; index -= 1) {
+      const last = lastMessageOf(paneItems[index]);
+      if (!last || last.isSystemNotice) continue;
+      return last.type === 'error' ? index : -1;
+    }
+    return -1;
+  }, [paneItems]);
   const densityRules = toolOutputDensityRules(density);
   const showInlineRunningRow = isProcessing && !densityRules.workBlock;
   // Layout stays intact (so the landing can still measure and pin the pane);
@@ -191,7 +205,7 @@ function ChatMessagesPane({
                     showImagePreviews,
                     selectedProject,
                     provider: displayProvider,
-                    onRetryFailedTurn: retryFailedTurn,
+                    onRetryFailedTurn: index === outcomeIndex && !retryPending ? retryFailedTurn : undefined,
                   };
                   return (
                     <div key={stablePaneKey} data-scroll-anchor={stablePaneKey} className="flow-root">
@@ -218,7 +232,7 @@ function ChatMessagesPane({
                   </div>
                 )}
 
-                {stoppedTurnRetry && (
+                {stoppedTurnRetry && !retryPending && (
                   // Stop leaves the partial answer in place with nothing that
                   // says the turn can be run again; this is the tail's own
                   // Retry, the same action as typing /retry.

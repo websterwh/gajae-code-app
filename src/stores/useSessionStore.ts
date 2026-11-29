@@ -476,11 +476,27 @@ export function useSessionStore() {
     emitSession(id);
   }, [emitSession]);
   const clearRealtime = useCallback((id: string) => { const slot = slots.current.get(id); if (!slot) return; slot.realtimeMessages = []; refreshMerged(slot); emitSession(id); }, [emitSession]);
+  /**
+   * Drops live rows the user has answered. A failure the app rendered locally
+   * is not part of the server's transcript, so nothing else clears it: it sat
+   * under the retry control until the page was reloaded.
+   */
+  const removeRealtime = useCallback((id: string, messageIds: readonly string[]) => {
+    if (!messageIds.length) return;
+    const slot = slots.current.get(id);
+    if (!slot) return;
+    const drop = new Set(messageIds);
+    const next = slot.realtimeMessages.filter((message) => !drop.has(message.id));
+    if (next.length === slot.realtimeMessages.length) return;
+    slot.realtimeMessages = next;
+    refreshMerged(slot);
+    emitSession(id);
+  }, [emitSession]);
   const clear = useCallback(() => { const hadActive = activeSession.current !== null; slots.current.clear(); queryClient.removeQueries({ queryKey: ['messages'] }); activeSession.current = null; setObservedSession(null); if (hadActive) redraw((version) => version + 1); }, [queryClient]);
   const getMessages = useCallback((id: string) => { const slot = slots.current.get(id); if (!slot) return EMPTY; refreshMerged(slot); return slot.merged; }, []);
   const getSessionSlot = useCallback((id: string) => { const slot = slots.current.get(id); if (slot) refreshMerged(slot); return slot; }, []);
 
-  return useMemo(() => ({ getSlot, acceptRealtimeEvent, getReplayCursor, trackReplayFrame, has, fetchFromServer, fetchMore, appendRealtime, appendRealtimeBatch, refreshFromServer, setActiveSession, setStatus, isStale, updateStreaming, finalizeStreaming, updateThinking, clearThinking, clearRealtime, clear, getJobSlot, getJobCursor, setActiveJob, applyJobSubscribed, applyJobReplayChunk, applyJobLiveEvent, setJobError, clearJobs, getMessages, getSessionSlot, subscribeSession }), [getSlot, acceptRealtimeEvent, getReplayCursor, trackReplayFrame, has, fetchFromServer, fetchMore, appendRealtime, appendRealtimeBatch, refreshFromServer, setActiveSession, setStatus, isStale, updateStreaming, finalizeStreaming, updateThinking, clearThinking, clearRealtime, clear, getJobSlot, getJobCursor, setActiveJob, applyJobSubscribed, applyJobReplayChunk, applyJobLiveEvent, setJobError, clearJobs, getMessages, getSessionSlot, subscribeSession]);
+  return useMemo(() => ({ getSlot, acceptRealtimeEvent, getReplayCursor, trackReplayFrame, has, fetchFromServer, fetchMore, appendRealtime, appendRealtimeBatch, refreshFromServer, setActiveSession, setStatus, isStale, updateStreaming, finalizeStreaming, updateThinking, clearThinking, clearRealtime, removeRealtime, clear, getJobSlot, getJobCursor, setActiveJob, applyJobSubscribed, applyJobReplayChunk, applyJobLiveEvent, setJobError, clearJobs, getMessages, getSessionSlot, subscribeSession }), [getSlot, acceptRealtimeEvent, getReplayCursor, trackReplayFrame, has, fetchFromServer, fetchMore, appendRealtime, appendRealtimeBatch, refreshFromServer, setActiveSession, setStatus, isStale, updateStreaming, finalizeStreaming, updateThinking, clearThinking, clearRealtime, removeRealtime, clear, getJobSlot, getJobCursor, setActiveJob, applyJobSubscribed, applyJobReplayChunk, applyJobLiveEvent, setJobError, clearJobs, getMessages, getSessionSlot, subscribeSession]);
 }
 
 export type SessionStore = ReturnType<typeof useSessionStore>;

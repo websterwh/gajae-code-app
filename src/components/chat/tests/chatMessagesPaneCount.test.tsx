@@ -63,6 +63,27 @@ test('locally hidden rows leave the floating pill as the only explicit control',
   assert.match(pill, /Get all messages/);
 });
 
+test('only the failure that ends the transcript offers Retry', () => {
+  const records: NormalizedMessage[] = [
+    { kind: 'error', content: 'First failure.' },
+    { kind: 'error', content: 'Second failure.' },
+  ].map((message, index) => ({ id: `failure-${index}`, sessionId: 'session', provider: 'gjc', timestamp: '2026-09-07T00:00:00Z', ...message } as NormalizedMessage));
+  const messages = normalizedToChatMessages(records);
+  const html = renderCount(messages.length, records.length, {
+    chatMessages: messages, visibleMessages: messages,
+    allMessagesLoaded: true, showLoadAllOverlay: false, retryFailedTurn: () => {},
+  });
+  assert.match(html, /First failure\./);
+  assert.match(html, /Second failure\./);
+  assert.equal((html.match(/>Retry</g) ?? []).length, 1, 'one failure ends the transcript, so one control sends it again');
+
+  const pending = renderCount(messages.length, records.length, {
+    chatMessages: messages, visibleMessages: messages,
+    allMessagesLoaded: true, showLoadAllOverlay: false, retryFailedTurn: () => {}, retryPending: true,
+  });
+  assert.doesNotMatch(pending, />Retry</, 'a retry already in flight takes no second click');
+});
+
 test('all chat densities omit auto-approval rows while showing other notices and failures', () => {
   const records: NormalizedMessage[] = [
     { kind: 'system_notice', level: 'info', content: 'Auto-approved bash (bypass)' },
