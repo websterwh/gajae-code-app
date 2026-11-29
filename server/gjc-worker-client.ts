@@ -217,6 +217,9 @@ const RUN_FAILED = 'GJC run failed.';
 /** Codes the worker sends for a classified run failure; the text stays here. */
 const USAGE_LIMIT_CODE = 'usage_limit';
 const AUTH_FAILED_CODE = 'auth_failed';
+const SESSION_BUSY_CODE = 'session_busy';
+const TRANSCRIPT_OWNER_CODE = 'transcript_owner';
+const RETRY_UNAVAILABLE_CODE = 'retry_unavailable';
 /**
  * `worker.initialize` covers the whole SDK bootstrap (model registry build and
  * online model discovery), measured at 4-8 s on a loaded developer machine. The
@@ -245,6 +248,15 @@ function runFailureMessage(response: GjcWorkerResponsePayload): string {
   }
   if (!response.ok && response.error.code === AUTH_FAILED_CODE) {
     return 'The provider rejected the saved sign-in. Sign in again.';
+  }
+  if (!response.ok && response.error.code === SESSION_BUSY_CODE) {
+    return 'This session is already running in another job. Wait for it to finish, then send the message again.';
+  }
+  if (!response.ok && response.error.code === TRANSCRIPT_OWNER_CODE) {
+    return 'The session transcript belongs to another user on the app server. Fix its ownership or start a new session.';
+  }
+  if (!response.ok && response.error.code === RETRY_UNAVAILABLE_CODE) {
+    return 'This turn cannot be retried. Send a new message instead.';
   }
   // The code is a fixed protocol identifier, not worker text, and it is the one
   // thing that separates "the worker is down" from "this request was refused".

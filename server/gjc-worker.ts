@@ -32,6 +32,7 @@ import { GJC_CLEANUP_UNCONFIRMED_CODE, GJC_CLEANUP_UNCONFIRMED_MESSAGE, isGjcCle
 import {
   classifyGjcRunFailure,
   gjcRunFailure,
+  isGjcRunFailureKind,
   GJC_RUN_FAILED_CODE,
   GJC_RUN_FAILED_MESSAGE,
   type GjcRunFailureKind,
@@ -674,7 +675,7 @@ export class GjcWorkerHost {
       method = message.exitCode === 0 ? 'turn.completed' : 'turn.failed';
       if (message.exitCode !== 0) {
         const kind = message.failureKind;
-        run.terminalFailureKind = kind === 'usage_limit' || kind === 'auth' ? kind : null;
+        run.terminalFailureKind = isGjcRunFailureKind(kind) ? kind : null;
       }
     }
     this.#event(run, method, { message });
