@@ -3,10 +3,11 @@ import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 
 import { api } from '../../../utils/api';
 import { escapeRegExp } from '../utils/chatFormatting';
+import { rankFiles, type MentionableFile } from '../utils/fileMentionRanking';
+export type { MentionableFile } from '../utils/fileMentionRanking';
 import type { Project } from '../../../types/app';
 
 interface ProjectFileNode { name: string; type: 'file' | 'directory'; path?: string; children?: ProjectFileNode[]; }
-export interface MentionableFile { name: string; path: string; relativePath?: string; }
 interface UseFileMentionsOptions { selectedProject: Project | null; sessionId?: string | null; executionCwd?: string | null; input: string; setInput: Dispatch<SetStateAction<string>>; textareaRef: RefObject<HTMLTextAreaElement | null>; }
 
 const collectFiles = (nodes: ProjectFileNode[], parent = ''): MentionableFile[] => nodes.flatMap((node) => {
@@ -23,33 +24,34 @@ const findMention = (text: string, position: number) => {
   return query.includes(' ') ? null : { marker, query };
 };
 
-const rankFiles = (files: MentionableFile[], query: string) => {
-  const needle = query.toLowerCase();
-  return files.filter((file) => file.name.toLowerCase().includes(needle) || file.path.toLowerCase().includes(needle)).slice(0, 10);
-};
+const EMPTY_FILES: MentionableFile[] = [];
 
 export function useFileMentions({ selectedProject, sessionId, executionCwd, input, setInput, textareaRef }: UseFileMentionsOptions) {
-  const [files, setFiles] = useState<MentionableFile[]>([]);
+  const [listing, setListing] = useState<{ scope: string; files: MentionableFile[] } | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
-  const [filteredFiles, setFilteredFiles] = useState<MentionableFile[]>([]);
   const [showFileDropdown, setShowFileDropdown] = useState(false);
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
   const [cursorPosition, setCursorPosition] = useState(0);
   const [atSymbolPosition, setAtSymbolPosition] = useState(-1);
 
+  const projectId = selectedProject?.projectId;
+  const scope = JSON.stringify([projectId, sessionId, executionCwd]);
+  const mention = useMemo(() => findMention(input, cursorPosition), [input, cursorPosition]);
+  const wantsFiles = mention !== null;
+  const loaded = listing?.scope === scope;
+  const files = loaded && listing ? listing.files : EMPTY_FILES;
+  const filteredFiles = useMemo(() => mention ? rankFiles(files, mention.query) : EMPTY_FILES, [files, mention]);
+
   useEffect(() => {
+    if (!projectId || !wantsFiles || loaded) return;
     const request = new AbortController();
-    const projectId = selectedProject?.projectId;
-    setFiles([]);
-    setFilteredFiles([]);
-    if (!projectId) return () => request.abort();
 
     const load = async () => {
       try {
         const response = await api.filePaths(projectId, { signal: request.signal }, sessionId ?? undefined);
         if (response.ok) {
           const files = collectFiles((await response.json()) as ProjectFileNode[]);
-          if (!request.signal.aborted) setFiles(files);
+          if (!request.signal.aborted) setListing({ scope, files });
         }
       } catch (error) {
         if ((error as { name?: string })?.name !== 'AbortError') console.error('Error fetching files:', error);
@@ -58,10 +60,9 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
 
     void load();
     return () => request.abort();
-  }, [selectedProject?.projectId, sessionId, executionCwd]);
+  }, [projectId, sessionId, scope, wantsFiles, loaded]);
 
   useEffect(() => {
-    const mention = findMention(input, cursorPosition);
     if (!mention) {
       setShowFileDropdown(false);
       setAtSymbolPosition(-1);
@@ -71,8 +72,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
     setAtSymbolPosition(mention.marker);
     setShowFileDropdown(true);
     setSelectedFileIndex(-1);
-    setFilteredFiles(rankFiles(files, mention.query));
-  }, [files, input, cursorPosition]);
+  }, [mention]);
 
   const activePaths = useMemo(() => mentions.filter((path) => input.includes(path)), [mentions, input]);
   const mentionPaths = useMemo(() => Array.from(new Set(activePaths)).sort((a, b) => b.length - a.length), [activePaths]);

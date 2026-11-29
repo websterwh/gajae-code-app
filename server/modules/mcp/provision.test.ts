@@ -387,7 +387,7 @@ test('recent successful boot updates are skipped but expired checks still run', 
   calls.length = 0;
   recordInstalled(ledger, 'npm', 'demo', { spec: 'demo', version: '1.2.3' });
   await autoUpdatePackages({ manager: 'npm', ledger, runner, now: () => '2026-11-29T10:30:00.000Z', recentCheckMs: 3600000 });
-  assert.deepEqual(calls, []);
+  assert.equal(calls.length, 0);
   await autoUpdatePackages({ manager: 'npm', ledger, runner, now: () => '2026-11-29T11:01:00.000Z', recentCheckMs: 3600000 });
   assert.ok(calls.includes('npm install -g --no-fund --no-audit demo@latest'));
 });
