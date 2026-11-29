@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
+import { useResumeSignal } from '../../hooks/useResumeSignal';
 import { api } from '../../utils/api';
 import type { SessionActivitySnapshot, SyncProcessingSessions } from '../../hooks/useSessionProtection';
 
@@ -39,7 +40,7 @@ const RUNNING_SESSIONS_REFETCH_MS = 5000;
  *   reported.
  */
 export function useRunningSessionsSync(syncProcessingSessions: SyncProcessingSessions) {
-  const { data, dataUpdatedAt } = useQuery({
+  const { data, dataUpdatedAt, refetch } = useQuery({
     queryKey: RUNNING_SESSIONS_QUERY_KEY,
     queryFn: async (): Promise<SessionActivitySnapshot[]> => {
       const response = await api.runningSessions();
@@ -67,7 +68,16 @@ export function useRunningSessionsSync(syncProcessingSessions: SyncProcessingSes
         .filter((session): session is SessionActivitySnapshot => session !== null);
     },
     refetchInterval: RUNNING_SESSIONS_REFETCH_MS,
+    // The app-wide default is no refetch on focus; a run that finished while
+    // the machine slept is exactly the case that needs one.
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
+
+  // A laptop lid closing pauses the interval, and some wakes deliver no focus
+  // event at all. Asking again on resume is what turns a stale "running" row
+  // into the idle session the server has had for hours.
+  useResumeSignal(() => { void refetch(); });
 
   useEffect(() => {
     if (data) {

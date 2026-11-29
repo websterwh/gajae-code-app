@@ -29,7 +29,12 @@ const storeConfigValue = (configKey: string, configValue: string): void => {
   getConnection().prepare(statement).run(configKey, configValue);
 };
 
+const deleteConfigValue = (configKey: string): void => {
+  getConnection().prepare('DELETE FROM app_config WHERE key = ?').run(configKey);
+};
+
 export const appConfigDb = {
+  delete: deleteConfigValue,
   get: readConfigValue,
   set: storeConfigValue,
 };

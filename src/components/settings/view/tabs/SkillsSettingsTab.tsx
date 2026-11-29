@@ -1,0 +1,388 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Loader2, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+
+import { authenticatedFetch } from '../../../../utils/api';
+import SettingsCard from '../SettingsCard';
+import SettingsSection from '../SettingsSection';
+import SettingsToggle from '../SettingsToggle';
+
+import McpScopeMenu, { type McpScopeTarget } from './McpScopeMenu';
+
+type SkillScope = 'global' | 'project';
+type SkillPageScope = SkillScope | 'all';
+
+type Skill = {
+  name: string;
+  description: string;
+  scope: SkillScope;
+  command: string;
+  enabled: boolean;
+  path: string;
+  updatedAt: string | null;
+};
+
+type ProjectSummary = { projectId: string; path: string; displayName: string };
+type ApiEnvelope<T> = { success?: boolean; data?: T; error?: { message?: string } };
+
+const inputClass = 'w-full touch-manipulation rounded-lg border border-input bg-card p-2 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary';
+const buttonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50';
+const primaryButtonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await authenticatedFetch(path, init);
+  const body = await response.json().catch(() => ({})) as ApiEnvelope<T>;
+  if (!response.ok || body.success === false) throw new Error(body.error?.message ?? `Request failed (${response.status}).`);
+  return body.data as T;
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : 'Request failed.');
+
+const SKILL_TEMPLATE = `---
+name: my-skill
+description: What this skill does and when the agent should load it.
+---
+
+# My skill
+
+Steps the agent follows when this skill applies.
+`;
+
+export default function SkillsSettingsTab() {
+  const { t } = useTranslation('settings');
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [scope, setScope] = useState<SkillPageScope>('global');
+  const [projectPath, setProjectPath] = useState('');
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+
+  const [source, setSource] = useState<'text' | 'url'>('text');
+  const [content, setContent] = useState(SKILL_TEMPLATE);
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [trigger, setTrigger] = useState('');
+
+  const projectQuery = scope !== 'global' && projectPath ? `&projectPath=${encodeURIComponent(projectPath)}` : '';
+  const listPath = `/api/skills?scope=${scope}${projectQuery}`;
+  const projectReady = scope !== 'project' || Boolean(projectPath);
+  const installScope: SkillScope = scope === 'project' || (scope === 'all' && Boolean(projectPath)) ? 'project' : 'global';
+  const canInstall = projectReady && (source === 'text' ? Boolean(content.trim()) : Boolean(url.trim()));
+
+  const reload = useCallback(async (): Promise<Skill[]> => {
+    setLoading(true);
+    try {
+      const result = await request<{ skills: Skill[] }>(listPath);
+      setSkills(result.skills);
+      setError('');
+      return result.skills;
+    } catch (loadError) {
+      setError(messageOf(loadError));
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  }, [listPath]);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  useEffect(() => {
+    if (projects.length > 0) return;
+    setProjectsLoading(true);
+    void request<{ projects: ProjectSummary[] }>('/api/projects?summary=1')
+      .then((result) => setProjects(result.projects.filter((project) => Boolean(project.path?.trim()))))
+      .catch(() => setProjects([]))
+      .finally(() => setProjectsLoading(false));
+  }, [projects.length]);
+
+  const skillPath = (skill: Skill, suffix = ''): string => {
+    const params = new URLSearchParams({ scope: skill.scope });
+    if (skill.scope === 'project') params.set('projectPath', projectPath);
+    return `/api/skills/${encodeURIComponent(skill.name)}${suffix}?${params.toString()}`;
+  };
+
+  const toggle = async (skill: Skill) => {
+    const enabled = !skill.enabled;
+    setSkills((current) => current.map((entry) => entry.name === skill.name && entry.scope === skill.scope ? { ...entry, enabled } : entry));
+    try {
+      await request(skillPath(skill), {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled, scope: skill.scope, ...(skill.scope === 'project' ? { projectPath } : {}) }),
+      });
+    } catch (toggleError) {
+      setSkills((current) => current.map((entry) => entry.name === skill.name && entry.scope === skill.scope ? { ...entry, enabled: skill.enabled } : entry));
+      setError(`${t('mcp.toggleFailed')} ${messageOf(toggleError)}`);
+    }
+  };
+
+  const remove = async (skill: Skill) => {
+    setBusy(`remove:${skill.scope}:${skill.name}`);
+    setError('');
+    try {
+      await request(skillPath(skill), { method: 'DELETE' });
+      setConfirmRemove(null);
+      await reload();
+    } catch (removeError) {
+      setError(`${t('mcp.removeFailed')} ${messageOf(removeError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setSkillScopes = async (skill: Skill, targets: McpScopeTarget[]) => {
+    if (targets.length === 0) return;
+    setBusy(`scopes:${skill.name}`);
+    setError('');
+    try {
+      await request(`/api/skills/${encodeURIComponent(skill.name)}/scopes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          scope: skill.scope,
+          ...(skill.scope === 'project' ? { projectPath } : {}),
+          targets,
+        }),
+      });
+      await reload();
+    } catch (moveError) {
+      setError(`${t('mcp.moveFailed')} ${messageOf(moveError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const targetsFor = (skill: Skill): McpScopeTarget[] => skills
+    .filter((entry) => entry.name === skill.name)
+    .map((entry) => (entry.scope === 'project'
+      ? { scope: 'project' as const, projectPath }
+      : { scope: 'global' as const }));
+
+  const projectsFor = (skill: Skill): ProjectSummary[] => (
+    skill.scope === 'project' && projectPath && !projects.some((project) => project.path === projectPath)
+      ? [...projects, { projectId: `page:${projectPath}`, path: projectPath, displayName: projectPath.split('/').filter(Boolean).at(-1) ?? projectPath }]
+      : projects
+  );
+
+  const install = async () => {
+    if (!canInstall) return;
+    setBusy('install');
+    setError('');
+    try {
+      await request('/api/skills', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...(source === 'url' ? { url: url.trim() } : { text: content }),
+          ...(name.trim() ? { name: name.trim() } : {}),
+          ...(trigger.trim() ? { description: trigger.trim() } : {}),
+          scope: installScope,
+          ...(installScope === 'project' ? { projectPath } : {}),
+        }),
+      });
+      setName('');
+      setTrigger('');
+      setUrl('');
+      setContent(SKILL_TEMPLATE);
+      await reload();
+    } catch (installError) {
+      setError(`${t('mcp.installFailed')} ${messageOf(installError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const selectedProject = projects.find((project) => project.path === projectPath);
+  const summary = useMemo(() => skills.length, [skills.length]);
+
+  return (
+    <div className="space-y-6">
+      <SettingsSection title={t('skills.title')} description={t('skills.description')}>
+        <SettingsCard>
+          <div className="flex flex-wrap items-start gap-3 p-4">
+            <label className="min-w-40 flex-1 text-xs font-medium text-muted-foreground">
+              {t('mcp.scope')}
+              <select
+                aria-label={t('mcp.scope')}
+                value={scope}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setScope(next === 'project' || next === 'all' ? next : 'global');
+                  if (next === 'global') setProjectPath('');
+                }}
+                className={`mt-1 ${inputClass}`}
+              >
+                <option value="global">{t('mcp.scopeGlobal')}</option>
+                <option value="project">{t('mcp.scopeProject')}</option>
+                <option value="all">{t('mcp.scopeAll')}</option>
+              </select>
+            </label>
+            {scope !== 'global' && (
+              <label className="min-w-48 flex-1 text-xs font-medium text-muted-foreground">
+                {t('mcp.projectPath')}
+                <select
+                  aria-label={t('mcp.projectPath')}
+                  className={`mt-1 ${inputClass}`}
+                  value={projectPath}
+                  disabled={projectsLoading}
+                  onChange={(event) => setProjectPath(event.target.value)}
+                >
+                  <option value="">{t('mcp.selectProject')}</option>
+                  {projects.map((project) => (
+                    <option key={project.projectId} value={project.path}>{project.displayName}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          {scope !== 'global' && (selectedProject || (!projectsLoading && projects.length === 0)) && (
+            <p className="truncate px-4 pb-3 font-mono text-[11px] text-muted-foreground">
+              {selectedProject ? selectedProject.path : `${t('mcp.noProjects')} ${t('mcp.noProjectsHint')}`}
+            </p>
+          )}
+          {error && <p role="alert" className="border-t border-border px-4 py-3 text-xs text-destructive">{error}</p>}
+          <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">
+            <p className="text-xs text-muted-foreground" role="status">{t('skills.installed')}: {summary}</p>
+            <button type="button" className={buttonClass} onClick={() => void reload()} disabled={loading}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />{t('mcp.refresh')}
+            </button>
+          </div>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t('skills.installed')}>
+        <SettingsCard divided>
+          {!loading && skills.length === 0 && (
+            <p className="px-4 py-3 text-sm text-muted-foreground">{t('skills.installedEmpty')}</p>
+          )}
+          {skills.map((skill) => {
+            const removeKey = `row:${skill.scope}:${skill.name}`;
+            return (
+              <div key={`${skill.scope}:${skill.name}`} className="p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <SettingsToggle
+                    checked={skill.enabled}
+                    onChange={() => void toggle(skill)}
+                    ariaLabel={`${skill.enabled ? t('mcp.enabled') : t('mcp.disabled')}: ${skill.name}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+                      <Sparkles className="h-4 w-4" aria-hidden />
+                      <span className="truncate">{skill.name}</span>
+                      <span className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {skill.command}
+                      </span>
+                      <span className="rounded border border-border px-1.5 py-0.5 text-[10px] tracking-wide text-muted-foreground uppercase">
+                        {t(skill.scope === 'project' ? 'mcp.scopeProject' : 'mcp.scopeGlobal')}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">{skill.description || t('skills.noDescription')}</p>
+                    <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{skill.path}</p>
+                  </div>
+                  <div className="flex w-full flex-wrap items-center gap-2">
+                    <McpScopeMenu
+                      name={skill.name}
+                      ariaLabel={t('mcp.scope')}
+                      selected={targetsFor(skill)}
+                      projects={projectsFor(skill)}
+                      globalLabel={t('mcp.scopeGlobal')}
+                      projectLabel={t('mcp.scopeProject')}
+                      disabled={busy !== null}
+                      onChange={(targets) => void setSkillScopes(skill, targets)}
+                    />
+                    <div className="ml-auto flex items-center gap-2">
+                      {confirmRemove === removeKey ? (
+                        <button type="button" className={`${buttonClass} border-destructive text-destructive`}
+                          disabled={busy === `remove:${skill.scope}:${skill.name}`} onClick={() => void remove(skill)}>
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden />{t('mcp.confirmRemove')}
+                        </button>
+                      ) : (
+                        <button type="button" className={buttonClass} onClick={() => setConfirmRemove(removeKey)}>
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden />{t('mcp.remove')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t('skills.addTitle')} description={t('skills.addDescription')}>
+        <SettingsCard>
+          <div className="grid gap-3 p-4">
+            <div className="flex flex-wrap gap-2" role="group" aria-label={t('skills.source')}>
+              <button type="button" className={source === 'text' ? primaryButtonClass : buttonClass}
+                aria-pressed={source === 'text'} onClick={() => setSource('text')}>
+                {t('skills.sourceText')}
+              </button>
+              <button type="button" className={source === 'url' ? primaryButtonClass : buttonClass}
+                aria-pressed={source === 'url'} onClick={() => setSource('url')}>
+                {t('skills.sourceUrl')}
+              </button>
+            </div>
+
+            {source === 'text' ? (
+              <label className="text-xs font-medium text-muted-foreground">
+                {t('skills.content')}
+                <textarea
+                  className={`mt-1 ${inputClass} font-mono leading-relaxed`}
+                  rows={10}
+                  spellCheck={false}
+                  value={content}
+                  onChange={(event) => setContent(event.target.value)}
+                />
+              </label>
+            ) : (
+              <label className="text-xs font-medium text-muted-foreground">
+                {t('mcp.url')}
+                <input
+                  className={`mt-1 ${inputClass}`}
+                  value={url}
+                  placeholder={t('skills.urlPlaceholder')}
+                  onChange={(event) => setUrl(event.target.value)}
+                />
+              </label>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-medium text-muted-foreground">
+                {t('mcp.name')}
+                <input className={`mt-1 ${inputClass}`} value={name} placeholder="my-skill"
+                  onChange={(event) => setName(event.target.value)} />
+                <span className="mt-1 block font-normal">{t('skills.commandHint')}</span>
+              </label>
+              <label className="text-xs font-medium text-muted-foreground">
+                {t('skills.trigger')}
+                <input className={`mt-1 ${inputClass}`} value={trigger} placeholder={t('skills.triggerPlaceholder')}
+                  onChange={(event) => setTrigger(event.target.value)} />
+                <span className="mt-1 block font-normal">{t('skills.triggerHint')}</span>
+              </label>
+            </div>
+
+            {!projectReady && (
+              <p className="text-xs text-muted-foreground">{t('mcp.projectRequired')}</p>
+            )}
+            <div className="flex justify-end">
+              <button type="button" className={primaryButtonClass} disabled={!canInstall || busy === 'install'}
+                onClick={() => void install()}>
+                {busy === 'install'
+                  ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  : <Plus className="h-3.5 w-3.5" aria-hidden />}
+                {busy === 'install' ? t('mcp.installing') : t('mcp.install')}
+              </button>
+            </div>
+            <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />{t('skills.installedHint')}
+            </p>
+          </div>
+        </SettingsCard>
+      </SettingsSection>
+    </div>
+  );
+}

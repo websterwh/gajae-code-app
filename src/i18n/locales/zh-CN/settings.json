@@ -134,7 +134,8 @@
     "permissions": "权限",
     "authentication": "身份验证",
     "mcp": "MCP",
-    "packages": "软件包"
+    "packages": "软件包",
+    "skills": "技能"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "已登录为 {{name}}",
     "signedOut": "已退出登录",
     "signIn": "登录",
-    "signOut": "退出登录"
+    "signOut": "退出登录",
+    "localPasswordTitle": "本地密码",
+    "localPasswordHint": "当提供商无法访问时，可在登录页使用的用户名和密码。以哈希形式保存；留空则仅使用单点登录。",
+    "localPassword": "密码",
+    "localPasswordPlaceholder": "至少 8 个字符",
+    "localPasswordSet": "已为 {{username}} 设置",
+    "localPasswordUnset": "未设置 — 登录页仅显示单点登录",
+    "localPasswordEnv": "环境中已设置 GAJAE_LOCAL_PASSWORD",
+    "localPasswordClear": "移除密码",
+    "localPasswordFailed": "无法保存密码。"
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "这段内容读不出 MCP 条目。",
     "blockNeedsCommand": "stdio 条目需要 command，http 和 sse 需要 url。",
     "allInstalled": "此列表中的服务器都已安装。"
+  },
+  "skills": {
+    "title": "技能",
+    "description": "智能体从全局和项目范围发现的技能。每项还会获得 /skill:<name> 命令。",
+    "installed": "已安装",
+    "installedEmpty": "此范围中没有已安装的技能。",
+    "addTitle": "添加技能",
+    "addDescription": "从粘贴的 SKILL.md 或直接 URL 安装。名称会变成斜杠命令；描述告诉智能体何时加载它。",
+    "source": "来源",
+    "sourceText": "粘贴 SKILL.md",
+    "sourceUrl": "从 URL",
+    "content": "技能文件",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "触发描述",
+    "triggerPlaceholder": "当用户请求审查拉取请求时使用",
+    "triggerHint": "请求匹配时智能体会加载该技能。",
+    "commandHint": "会成为 /skill:<name> 和文件夹名。",
+    "noDescription": "无描述",
+    "installedHint": "会话会在下一轮使用新技能；无需重启。"
   },
   "packages": {
     "title": "软件包",

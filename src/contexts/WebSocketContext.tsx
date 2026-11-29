@@ -10,6 +10,7 @@ import {
   type JobSnapshot,
 } from '../../shared/gjc-job-projection-protocol';
 import { useAuth } from '../components/auth/context/AuthContext';
+import { useResumeSignal } from '../hooks/useResumeSignal';
 
 export type ServerEvent = { kind?: string; type?: string; sessionId?: string; seq?: number; replayGeneration?: string | null; [key: string]: unknown };
 type JobSubscription = {
@@ -248,6 +249,23 @@ const useWebSocketConnection = (): WebSocketContextType => {
       socket?.close();
     };
   }, [cancelReconnect, connect, user]);
+
+  // A suspended page can keep a socket object after the connection underneath
+  // it is gone, and no `close` event is guaranteed on wake. Without this, the
+  // UI stayed "connected" while nothing was arriving: a run that finished
+  // during the sleep never delivered its terminal event, and the row sat on a
+  // timer that had been counting wall-clock hours.
+  useResumeSignal(() => {
+    if (isUnmounted.current || draining.current || !user) return;
+    const socket = currentSocket.current;
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+    cancelReconnect();
+    if (socket) {
+      currentSocket.current = null;
+      try { socket.close(); } catch { /* already gone */ }
+    }
+    connect(generation.current, true);
+  });
 
   useEffect(() => () => {
     isUnmounted.current = true;

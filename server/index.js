@@ -90,7 +90,15 @@ import {
     shouldAutoOpenUrlFromOutput,
 } from './utils/url-detection.js';
 import gitRoutes from './routes/git.js';
+import skillsRoutes from './modules/skills/skills.routes.js';
 import authRoutes from './routes/auth.js';
+import {
+    createLocalAuthRouter,
+    localLoginEnabled,
+    localLoginUsername,
+    renderLoginPage,
+    safeReturnTo,
+} from './modules/auth/index.js';
 import {
     createOidcGate,
     createOidcRouter,
@@ -378,7 +386,26 @@ app.get('/health', (req, res) => {
 
 // Authentication routes (public)
 app.use('/api/auth/oidc', createOidcRouter());
+app.use('/api/auth/local', createLocalAuthRouter());
 app.use('/api/auth', authRoutes);
+
+// The signed-out landing page. It is registered ahead of the gate because it is
+// the one page a browser without a session must be able to load: a server-rendered
+// form with no bundle, no API call, and no dependency on the router.
+app.get('/login', (request, response) => {
+    const config = readOidcConfig();
+    if (!oidcEnforcing(config)) return response.redirect(302, '/');
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    response.setHeader('X-Frame-Options', 'DENY');
+    return response.type('html').send(renderLoginPage({
+        returnTo: safeReturnTo(request.query.returnTo),
+        sso: true,
+        local: localLoginEnabled(),
+        localUsername: localLoginUsername(),
+        error: typeof request.query.error === 'string' ? request.query.error.slice(0, 200) : null,
+    }));
+});
 
 // Sign-in gate. Inert until an issuer, client id and secret are all configured,
 // so an unconfigured server keeps the implicit-owner behaviour it always had.
@@ -438,6 +465,7 @@ app.use('/api/browser', authenticateAutomation, authenticateToken, createBrowser
 // reads and writes the agent's own mcp.json; it is deliberately not exempt.
 app.use('/api/memory', authenticateToken, memoryRoutes);
 app.use('/api/mcp', authenticateToken, mcpRoutes);
+app.use('/api/skills', authenticateToken, skillsRoutes);
 app.use('/api/packages', authenticateToken, packagesRoutes);
 
 // Update checks and in-place package/CLI upgrades. The boot's own AUTO_UPDATE

@@ -25,7 +25,6 @@ export default function SidebarAccountButton({ t }: SidebarAccountButtonProps) {
   const [session, setSession] = useState<OidcSession | null>(null);
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -65,31 +64,15 @@ export default function SidebarAccountButton({ t }: SidebarAccountButtonProps) {
     };
   }, [open]);
 
-  const signOut = async () => {
+  const signOut = () => {
     if (signingOut) return;
     setSigningOut(true);
-    setSignOutError('');
-    try {
-      const response = await authenticatedFetch('/api/auth/oidc/logout', { method: 'POST' });
-      if (!response.ok) throw new Error(`Sign-out refused: ${response.status}`);
-      const body = await response.json().catch(() => null) as {
-        data?: { logoutUrl?: string | null };
-      } | null;
-      const logoutUrl = body?.data?.logoutUrl;
-      if (logoutUrl) {
-        // Follow the provider's logout endpoint: its SSO session survives our
-        // cookie, and the next reload would otherwise sign us back in. It
-        // returns the browser here once that session is gone.
-        window.location.assign(logoutUrl);
-        return;
-      }
-      // A full reload drops every cached read made under the old session; there
-      // is no client-side auth store to clear instead.
-      window.location.reload();
-    } catch {
-      setSignOutError(t('account.signOutFailed', 'Could not sign out. Try again.'));
-      setSigningOut(false);
-    }
+    // A navigation, not a fetch: the GET route clears this app's cookie and
+    // continues to the provider's end-session endpoint, which is the only way
+    // out of its SSO session. Fetching first and following the returned URL
+    // second worked, but any deployment with no end-session endpoint fell back
+    // to a reload that signed the same account straight back in.
+    window.location.assign('/api/auth/oidc/logout');
   };
 
   if (!status) return null;
@@ -122,14 +105,11 @@ export default function SidebarAccountButton({ t }: SidebarAccountButtonProps) {
               ) : null}
             </div>
             <div className="mx-1 my-1 h-px bg-border" />
-            {signOutError && (
-              <p role="alert" className="px-2.5 pb-1 text-xs text-destructive">{signOutError}</p>
-            )}
             <button
               type="button"
               role="menuitem"
               disabled={signingOut}
-              onClick={() => { void signOut(); }}
+              onClick={signOut}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 focus:bg-destructive/10 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
             >
               <LogOut className="size-4" aria-hidden />
@@ -146,7 +126,7 @@ export default function SidebarAccountButton({ t }: SidebarAccountButtonProps) {
     return (
       <a
         className="flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-        href={status.loginUrl || '/api/auth/oidc/start'}
+        href="/login"
         aria-label={label}
         title={label}
       >

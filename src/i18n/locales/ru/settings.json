@@ -134,7 +134,8 @@
     "permissions": "Разрешения",
     "authentication": "Аутентификация",
     "mcp": "MCP",
-    "packages": "Пакеты"
+    "packages": "Пакеты",
+    "skills": "Навыки"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "Вход выполнен как {{name}}",
     "signedOut": "Вы вышли",
     "signIn": "Войти",
-    "signOut": "Выйти"
+    "signOut": "Выйти",
+    "localPasswordTitle": "Локальный пароль",
+    "localPasswordHint": "Имя пользователя и пароль для страницы входа на случай, когда провайдер недоступен. Хранится в виде хеша; оставьте пустым, чтобы использовать только SSO.",
+    "localPassword": "Пароль",
+    "localPasswordPlaceholder": "Не менее 8 символов",
+    "localPasswordSet": "Задан для {{username}}",
+    "localPasswordUnset": "Не задан — страница входа показывает только SSO",
+    "localPasswordEnv": "в окружении задан GAJAE_LOCAL_PASSWORD",
+    "localPasswordClear": "Удалить пароль",
+    "localPasswordFailed": "Не удалось сохранить пароль."
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "Этот блок не читается как запись MCP.",
     "blockNeedsCommand": "Записи stdio нужен command, а http и sse — url.",
     "allInstalled": "Все серверы из этого списка уже установлены."
+  },
+  "skills": {
+    "title": "Навыки",
+    "description": "Навыки, которые агент находит в глобальной области и области проекта. Каждый также получает команду /skill:<name>.",
+    "installed": "Установлено",
+    "installedEmpty": "В этой области навыков нет.",
+    "addTitle": "Добавить навык",
+    "addDescription": "Установите из вставленного SKILL.md или по прямой ссылке. Имя становится слэш-командой, а описание подсказывает агенту, когда загружать навык.",
+    "source": "Источник",
+    "sourceText": "Вставить SKILL.md",
+    "sourceUrl": "По ссылке",
+    "content": "Файл навыка",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "Описание триггера",
+    "triggerPlaceholder": "Использовать, когда пользователь просит проверить pull request",
+    "triggerHint": "Агент загружает навык, когда запрос совпадает.",
+    "commandHint": "Становится /skill:<name> и именем папки.",
+    "noDescription": "Без описания",
+    "installedHint": "Сессии подхватят новые навыки со следующего шага; перезапуск не нужен."
   },
   "packages": {
     "title": "Пакеты",

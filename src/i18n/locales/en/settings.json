@@ -134,7 +134,8 @@
     "permissions": "Permissions",
     "authentication": "Authentication",
     "mcp": "MCP",
-    "packages": "Packages"
+    "packages": "Packages",
+    "skills": "Skills"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "Signed in as {{name}}",
     "signedOut": "Logged out",
     "signIn": "Sign in",
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "localPasswordTitle": "Local password",
+    "localPasswordHint": "A username and password that work on the sign-in page when the provider is unreachable. Stored hashed; leave empty to use only single sign-on.",
+    "localPassword": "Password",
+    "localPasswordPlaceholder": "At least 8 characters",
+    "localPasswordSet": "Set for {{username}}",
+    "localPasswordUnset": "Not set — the sign-in page shows single sign-on only",
+    "localPasswordEnv": "GAJAE_LOCAL_PASSWORD is set in the environment",
+    "localPasswordClear": "Remove password",
+    "localPasswordFailed": "Could not save the password."
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "This block does not read as an MCP entry.",
     "blockNeedsCommand": "A stdio entry needs a command; http and sse need a url.",
     "allInstalled": "Every server in this list is already installed."
+  },
+  "skills": {
+    "title": "Skills",
+    "description": "Skills the agent discovers from the global and project scopes. Each one also gets a /skill:<name> command.",
+    "installed": "Installed",
+    "installedEmpty": "No skills are installed in this scope.",
+    "addTitle": "Add a skill",
+    "addDescription": "Install from a pasted SKILL.md or a direct URL. The name is the slash command; the description is what tells the agent when to load it.",
+    "source": "Source",
+    "sourceText": "Paste SKILL.md",
+    "sourceUrl": "From a URL",
+    "content": "Skill file",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "Trigger description",
+    "triggerPlaceholder": "Use when the user asks to review a pull request",
+    "triggerHint": "The agent loads the skill when a request matches this.",
+    "commandHint": "Becomes /skill:<name> and the folder name.",
+    "noDescription": "No description",
+    "installedHint": "Sessions pick up new skills on their next turn; no restart needed."
   },
   "packages": {
     "title": "Packages",

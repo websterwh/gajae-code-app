@@ -102,6 +102,8 @@ revision is required.
 | `SERVER_PORT` | `3001` | Port the internal WebUI server listens on. |
 | `NO_AUTH` | `false` | Set to `true` to disable sign-in entirely as a break-glass. Saved OIDC settings are kept and apply again once it is unset. |
 | `API_KEY` | *(empty)* | Shared key for non-desktop deployments. Required for a non-loopback bind unless OIDC sign-in is configured. Send it as `x-api-key`; per-user `ck_...` keys from Settings are also accepted. |
+| `GAJAE_LOCAL_PASSWORD` | *(empty)* | Password for the sign-in page's username-and-password form, for a deployment that signs in with OIDC but also wants a local way in. Can also be set from Settings -> Authentication (stored hashed). With neither set, `API_KEY` and per-user `ck_...` keys are accepted as that password. |
+| `GAJAE_LOCAL_USERNAME` | `owner` | Username that goes with `GAJAE_LOCAL_PASSWORD`. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Extra DNS names admitted by the host/origin check, comma separated. Literal IPs and localhost are always admitted; `*` disables the check. |
 | `TRUSTED_PROXIES` | *(empty)* | Peers whose `X-Forwarded-For` is believed, comma separated IPs or CIDRs. Loopback is always trusted; another container or a proxy on another machine has to be listed, or the app judges the proxy's address instead of the browser's. Never list a client subnet. The older name `GAJAE_TRUSTED_PROXIES` is still read. |
 | `DATABASE_PATH` | `/data/auth.db` | Path to persistent SQLite database. |

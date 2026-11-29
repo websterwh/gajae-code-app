@@ -87,6 +87,7 @@ test('a signed-out deployment offers sign-in instead of a menu', async () => {
   renderButton();
 
   const signIn = await waitFor(() => screen.getByRole('link', { name: 'Sign in' }));
-  assert.equal(signIn.getAttribute('href'), '/api/auth/oidc/start');
+  // The sign-in page offers the provider and, when configured, a password form.
+  assert.equal(signIn.getAttribute('href'), '/login');
   assert.equal(screen.queryByRole('menu'), null);
 });

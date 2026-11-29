@@ -4,6 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, ProtectedRoute } from './components/auth';
+import { useSessionKeepalive } from './components/auth/useSessionKeepalive';
 import { WebSocketProvider } from './contexts/WebSocketContext';
 import AppContent from './components/app/AppContent';
 import DesktopDeepLinkBridge from './components/app/DesktopDeepLinkBridge';
@@ -75,6 +76,12 @@ type ApplicationLayoutProps = {
   routerBasename: string;
 };
 
+/** Renews the sign-in cookie while the page is open, and after a sleep. */
+function SessionKeepalive() {
+  useSessionKeepalive();
+  return null;
+}
+
 function ApplicationRoutes({ routerBasename }: ApplicationLayoutProps) {
   return <Router basename={routerBasename}>
     <DesktopDeepLinkBridge />
@@ -98,6 +105,7 @@ function ApplicationLayout({ routerBasename }: ApplicationLayoutProps) {
         <Toaster />
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
+            <SessionKeepalive />
             <WebSocketProvider>
               <ProtectedRoute>
                 <ApplicationRoutes routerBasename={routerBasename} />

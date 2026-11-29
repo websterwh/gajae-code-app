@@ -134,7 +134,8 @@
     "permissions": "Permessi",
     "authentication": "Autenticazione",
     "mcp": "MCP",
-    "packages": "Pacchetti"
+    "packages": "Pacchetti",
+    "skills": "Skills"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "Accesso come {{name}}",
     "signedOut": "Disconnesso",
     "signIn": "Accedi",
-    "signOut": "Esci"
+    "signOut": "Esci",
+    "localPasswordTitle": "Password locale",
+    "localPasswordHint": "Un nome utente e una password utilizzabili nella pagina di accesso quando il provider non è raggiungibile. Salvata con hash; lascia vuoto per usare solo il SSO.",
+    "localPassword": "Password",
+    "localPasswordPlaceholder": "Almeno 8 caratteri",
+    "localPasswordSet": "Impostata per {{username}}",
+    "localPasswordUnset": "Non impostata — la pagina di accesso mostra solo il SSO",
+    "localPasswordEnv": "GAJAE_LOCAL_PASSWORD è impostata nell'ambiente",
+    "localPasswordClear": "Rimuovi password",
+    "localPasswordFailed": "Impossibile salvare la password."
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "Questo blocco non si legge come una voce MCP.",
     "blockNeedsCommand": "Una voce stdio richiede command; http e sse richiedono url.",
     "allInstalled": "Tutti i server di questo elenco sono già installati."
+  },
+  "skills": {
+    "title": "Skills",
+    "description": "Skill che l'agente rileva dagli ambiti globale e di progetto. Ognuno ottiene anche il comando /skill:<name>.",
+    "installed": "Installati",
+    "installedEmpty": "Nessuno skill installato in questo ambito.",
+    "addTitle": "Aggiungi uno skill",
+    "addDescription": "Installa da un SKILL.md incollato o da un URL diretto. Il nome diventa il comando slash; la descrizione dice all'agente quando caricarlo.",
+    "source": "Origine",
+    "sourceText": "Incolla SKILL.md",
+    "sourceUrl": "Da un URL",
+    "content": "File dello skill",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "Descrizione del trigger",
+    "triggerPlaceholder": "Usa quando l'utente chiede una revisione di una pull request",
+    "triggerHint": "L'agente carica lo skill quando una richiesta corrisponde.",
+    "commandHint": "Diventa /skill:<name> e il nome della cartella.",
+    "noDescription": "Nessuna descrizione",
+    "installedHint": "Le sessioni rilevano i nuovi skill al turno successivo; nessun riavvio necessario."
   },
   "packages": {
     "title": "Pacchetti",

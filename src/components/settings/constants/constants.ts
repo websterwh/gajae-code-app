@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { Bell, GitBranch, Info, KeyRound, Mic, Palette, ShieldCheck } from 'lucide-react';
+import { Bell, GitBranch, Info, KeyRound, Mic, Palette, ShieldCheck, Sparkles } from 'lucide-react';
 
 import type { SettingsMainTab } from '../types/types';
 
@@ -18,6 +18,7 @@ export const SETTINGS_MAIN_TABS = [
   makeTab('git', 'Git', 'git github commits', GitBranch),
   makeTab('voice', 'Voice', 'voice speech audio', Mic),
   makeTab('notifications', 'Notifications', 'notifications alerts push', Bell),
+  makeTab('skills', 'Skills', 'skills slash command triggers install', Sparkles),
   makeTab('authentication', 'Authentication', 'authentication oidc sso sign in login', KeyRound),
   makeTab('about', 'About', 'about version info', Info),
 ];

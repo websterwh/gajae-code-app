@@ -25,4 +25,12 @@ export {
   writeOidcConfig,
   type OidcConfig,
 } from './oidc.config.js';
-export { hasSessionCookie, readSession } from './oidc.sessions.js';
+export {
+  SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
+  cookieAttributes,
+  hasSessionCookie,
+  readSession,
+  seal,
+  serializeCookie,
+} from './oidc.sessions.js';

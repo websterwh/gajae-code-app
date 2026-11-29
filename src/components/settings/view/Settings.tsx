@@ -16,6 +16,7 @@ import GitSettingsTab from './tabs/git-settings/GitSettingsTab';
 import McpSettingsTab from './tabs/McpSettingsTab';
 import MemorySettingsTab from './tabs/MemorySettingsTab';
 import PackagesSettingsTab from './tabs/PackagesSettingsTab';
+import SkillsSettingsTab from './tabs/SkillsSettingsTab';
 import NotificationsSettingsTab from './tabs/NotificationsSettingsTab';
 import PermissionsSettingsTab from './tabs/PermissionsSettingsTab';
 import VoiceSettingsTab from './tabs/VoiceSettingsTab';
@@ -154,6 +155,7 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
               {activeTab === 'automation' && <AutomationSettingsTab />}
               {activeTab === 'memory' && <MemorySettingsTab />}
               {activeTab === 'mcp' && <McpSettingsTab />}
+              {activeTab === 'skills' && <SkillsSettingsTab />}
               {activeTab === 'packages' && <PackagesSettingsTab />}
               {activeTab === 'authentication' && <AuthenticationSettingsTab />}
               {activeTab === 'about' && <AboutTab />}

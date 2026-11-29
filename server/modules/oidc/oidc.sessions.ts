@@ -6,6 +6,12 @@ const SECRET_KEY = 'oidc.session.secret.v1';
 
 export const SESSION_COOKIE = 'gajae_oidc_session';
 export const TRANSACTION_COOKIE = 'gajae_oidc_tx';
+/**
+ * How long a session cookie lives. The client refreshes it while the tab is
+ * open (see `/api/auth/oidc/refresh`), so this is the length of a *closed*
+ * browser session, not of an active one.
+ */
+export const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
 export type OidcSession = {
   sub: string;

@@ -1,4 +1,4 @@
-import { Bell, Blocks, Brain, GitBranch, Info, KeyRound, Mic, MonitorCog, Package, Palette, ShieldCheck } from 'lucide-react';
+import { Bell, Blocks, Brain, GitBranch, Info, KeyRound, Mic, MonitorCog, Package, Palette, ShieldCheck, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '../../../utils/cn';
@@ -17,6 +17,7 @@ const NAV_ITEMS: NavItem[] = [
   ['automation', 'mainTabs.automation', MonitorCog],
   ['memory', 'mainTabs.memory', Brain],
   ['mcp', 'mainTabs.mcp', Blocks],
+  ['skills', 'mainTabs.skills', Sparkles],
   ['packages', 'mainTabs.packages', Package],
   ['authentication', 'mainTabs.authentication', KeyRound],
   ['about', 'mainTabs.about', Info],

@@ -134,7 +134,8 @@
     "permissions": "Berechtigungen",
     "authentication": "Anmeldung",
     "mcp": "MCP",
-    "packages": "Pakete"
+    "packages": "Pakete",
+    "skills": "Skills"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "Angemeldet als {{name}}",
     "signedOut": "Abgemeldet",
     "signIn": "Anmelden",
-    "signOut": "Abmelden"
+    "signOut": "Abmelden",
+    "localPasswordTitle": "Lokales Passwort",
+    "localPasswordHint": "Ein Benutzername und ein Passwort, die auf der Anmeldeseite funktionieren, wenn der Anbieter nicht erreichbar ist. Gehasht gespeichert; leer lassen, um nur Single Sign-on zu nutzen.",
+    "localPassword": "Passwort",
+    "localPasswordPlaceholder": "Mindestens 8 Zeichen",
+    "localPasswordSet": "Gesetzt für {{username}}",
+    "localPasswordUnset": "Nicht gesetzt — die Anmeldeseite zeigt nur Single Sign-on",
+    "localPasswordEnv": "GAJAE_LOCAL_PASSWORD ist in der Umgebung gesetzt",
+    "localPasswordClear": "Passwort entfernen",
+    "localPasswordFailed": "Das Passwort konnte nicht gespeichert werden."
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "Dieser Block lässt sich nicht als MCP-Eintrag lesen.",
     "blockNeedsCommand": "Ein stdio-Eintrag braucht einen command; http und sse brauchen eine url.",
     "allInstalled": "Alle Server in dieser Liste sind bereits installiert."
+  },
+  "skills": {
+    "title": "Skills",
+    "description": "Skills, die der Agent aus dem globalen und dem Projekt-Bereich findet. Jede erhält außerdem den Befehl /skill:<name>.",
+    "installed": "Installiert",
+    "installedEmpty": "In diesem Bereich sind keine Skills installiert.",
+    "addTitle": "Skill hinzufügen",
+    "addDescription": "Aus einer eingefügten SKILL.md oder einer direkten URL installieren. Der Name ist der Slash-Befehl; die Beschreibung sagt dem Agenten, wann er den Skill laden soll.",
+    "source": "Quelle",
+    "sourceText": "SKILL.md einfügen",
+    "sourceUrl": "Aus einer URL",
+    "content": "Skill-Datei",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "Auslöser-Beschreibung",
+    "triggerPlaceholder": "Verwenden, wenn der Benutzer einen Pull Request prüfen lässt",
+    "triggerHint": "Der Agent lädt den Skill, wenn eine Anfrage dazu passt.",
+    "commandHint": "Wird zu /skill:<name> und zum Ordnernamen.",
+    "noDescription": "Keine Beschreibung",
+    "installedHint": "Sitzungen übernehmen neue Skills beim nächsten Zug; kein Neustart nötig."
   },
   "packages": {
     "title": "Pakete",

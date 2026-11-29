@@ -261,6 +261,11 @@ export function createOidcGate(options: OidcGateOptions = {}) {
     const acceptsHtml = String(request.headers.accept ?? '').includes('text/html');
     if (acceptsHtml && request.method === 'GET') {
       const target = encodeURIComponent(request.originalUrl);
+      // The bare app URL is where someone lands to sign in, so it gets the
+      // sign-in page. A deep link (a session, the dashboard) names work the
+      // person already meant to open, so it starts the provider flow straight
+      // away and comes back to that page instead of asking twice.
+      if (request.path === '/') return response.redirect(302, `/login?returnTo=${target}`);
       return response.redirect(302, `/api/auth/oidc/start?returnTo=${target}`);
     }
     return response.status(401).json({ success: false, error: { code: 'SIGN_IN_REQUIRED', message: 'Sign in to continue.' } });

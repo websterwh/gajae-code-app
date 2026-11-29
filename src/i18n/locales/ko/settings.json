@@ -134,7 +134,8 @@
     "permissions": "권한",
     "authentication": "인증",
     "mcp": "MCP",
-    "packages": "패키지"
+    "packages": "패키지",
+    "skills": "스킬"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "{{name}}(으)로 로그인됨",
     "signedOut": "로그아웃됨",
     "signIn": "로그인",
-    "signOut": "로그아웃"
+    "signOut": "로그아웃",
+    "localPasswordTitle": "로컬 비밀번호",
+    "localPasswordHint": "공급자에 연결할 수 없을 때 로그인 페이지에서 사용할 사용자 이름과 비밀번호입니다. 해시로 저장됩니다. 비워 두면 SSO만 사용합니다.",
+    "localPassword": "비밀번호",
+    "localPasswordPlaceholder": "8자 이상",
+    "localPasswordSet": "{{username}}에 설정됨",
+    "localPasswordUnset": "설정되지 않음 — 로그인 페이지에는 SSO만 표시됩니다",
+    "localPasswordEnv": "환경 변수 GAJAE_LOCAL_PASSWORD가 설정되어 있습니다",
+    "localPasswordClear": "비밀번호 제거",
+    "localPasswordFailed": "비밀번호를 저장하지 못했습니다."
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "이 블록은 MCP 항목으로 읽을 수 없습니다.",
     "blockNeedsCommand": "stdio 항목에는 command가, http와 sse에는 url이 필요합니다.",
     "allInstalled": "이 목록의 서버는 모두 설치되어 있습니다."
+  },
+  "skills": {
+    "title": "스킬",
+    "description": "에이전트가 전역 및 프로젝트 범위에서 찾는 스킬입니다. 각 스킬에는 /skill:<name> 명령도 생깁니다.",
+    "installed": "설치됨",
+    "installedEmpty": "이 범위에는 설치된 스킬이 없습니다.",
+    "addTitle": "스킬 추가",
+    "addDescription": "붙여넣은 SKILL.md 또는 직접 URL에서 설치합니다. 이름이 슬래시 명령이 되고, 설명이 언제 불러올지를 알려줍니다.",
+    "source": "소스",
+    "sourceText": "SKILL.md 붙여넣기",
+    "sourceUrl": "URL에서",
+    "content": "스킬 파일",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "트리거 설명",
+    "triggerPlaceholder": "사용자가 풀 리퀘스트 리뷰를 요청할 때 사용",
+    "triggerHint": "요청이 일치하면 에이전트가 스킬을 불러옵니다.",
+    "commandHint": "/skill:<name> 및 폴더 이름이 됩니다.",
+    "noDescription": "설명 없음",
+    "installedHint": "새 스킬은 다음 턴부터 적용됩니다. 재시작은 필요 없습니다."
   },
   "packages": {
     "title": "패키지",

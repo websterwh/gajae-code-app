@@ -134,7 +134,8 @@
     "permissions": "権限",
     "authentication": "認証",
     "mcp": "MCP",
-    "packages": "パッケージ"
+    "packages": "パッケージ",
+    "skills": "スキル"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "{{name}} としてサインイン中",
     "signedOut": "ログアウトしました",
     "signIn": "サインイン",
-    "signOut": "サインアウト"
+    "signOut": "サインアウト",
+    "localPasswordTitle": "ローカルパスワード",
+    "localPasswordHint": "プロバイダーに接続できないときにサインインページで使えるユーザー名とパスワードです。ハッシュ化して保存されます。空のままにすると SSO のみになります。",
+    "localPassword": "パスワード",
+    "localPasswordPlaceholder": "8 文字以上",
+    "localPasswordSet": "{{username}} に設定済み",
+    "localPasswordUnset": "未設定 — サインインページは SSO のみを表示します",
+    "localPasswordEnv": "環境変数 GAJAE_LOCAL_PASSWORD が設定されています",
+    "localPasswordClear": "パスワードを削除",
+    "localPasswordFailed": "パスワードを保存できませんでした。"
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "このブロックは MCP の項目として読めません。",
     "blockNeedsCommand": "stdio の項目には command、http と sse には url が必要です。",
     "allInstalled": "この一覧のサーバーはすべてインストール済みです。"
+  },
+  "skills": {
+    "title": "スキル",
+    "description": "エージェントがグローバルとプロジェクトのスコープから検出するスキルです。各スキルには /skill:<name> コマンドも付きます。",
+    "installed": "インストール済み",
+    "installedEmpty": "このスコープにはスキルがありません。",
+    "addTitle": "スキルを追加",
+    "addDescription": "貼り付けた SKILL.md または直接の URL からインストールします。名前がスラッシュコマンドになり、説明が読み込みの条件になります。",
+    "source": "ソース",
+    "sourceText": "SKILL.md を貼り付け",
+    "sourceUrl": "URL から",
+    "content": "スキルファイル",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "トリガーの説明",
+    "triggerPlaceholder": "ユーザーがプルリクエストのレビューを求めたときに使う",
+    "triggerHint": "リクエストが一致するとエージェントがスキルを読み込みます。",
+    "commandHint": "/skill:<name> とフォルダ名になります。",
+    "noDescription": "説明なし",
+    "installedHint": "新しいスキルは次回のターンから使われます。再起動は不要です。"
   },
   "packages": {
     "title": "パッケージ",

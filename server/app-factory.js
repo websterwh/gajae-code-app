@@ -125,7 +125,13 @@ export function createGjcAppFactory({
       .then((snapshot) => { if (!response.destroyed) response.json(snapshot); })
       .catch((error) => { if (!response.destroyed) response.status(error.message === 'updater_unauthorized' ? 403 : 503).json({ error: /^[a-z_]{1,64}$/.test(error.message) ? error.message : 'updater_unavailable' }); });
   });
-  app.use('/api', validateApiKey);
+  // The sign-in form authenticates itself with the local password or the key
+  // it is asking for, so the deployment-key middleware cannot run before it:
+  // a password that is not the key would be refused before the form could
+  // check it. Every other /api route keeps the key check.
+  app.use('/api', (request, response, next) => (
+    request.path === '/auth/local/login' ? next() : validateApiKey(request, response, next)
+  ));
   // Authentication may create the implicit owner. Acquire before downstream
   // middleware as well as within each handler. The nested handler lease owns
   // its async lifetime; this outer lease alone is never completion evidence.

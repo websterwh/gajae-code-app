@@ -24,6 +24,7 @@ import {
 } from './oidc.provider.js';
 import {
   SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
   TRANSACTION_COOKIE,
   clearedCookie,
   cookieAttributes,
@@ -33,8 +34,6 @@ import {
   serializeCookie,
   type OidcSession,
 } from './oidc.sessions.js';
-
-const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
 /**
  * A deliberately high ceiling on sign-in traffic. Only the endpoints that make
@@ -182,6 +181,9 @@ export function createOidcRouter() {
       configured: oidcEnforcing(config),
       issuer: config.issuer,
       localAccess: config.allowLocal,
+      // The break-glass switch: a client that already reads this page must not
+      // be sent to a provider that sign-in is deliberately not enforcing.
+      noAuth: noAuthEnabled(),
       loginUrl: '/api/auth/oidc/start',
     });
   }));
@@ -318,7 +320,39 @@ export function createOidcRouter() {
     const session = readSession(request.headers.cookie);
     const logoutUrl = await providerLogoutUrl(request, session);
     response.setHeader('set-cookie', clearedSessionCookies(request));
-    return response.redirect(302, logoutUrl ?? '/');
+    // A provider without an end-session endpoint still signed out here; the
+    // sign-in page is where that leaves the browser, not the app shell it can
+    // no longer load.
+    return response.redirect(302, logoutUrl ?? '/login');
+  }));
+
+  /**
+   * Slide a live session's expiry, so an open tab does not silently lose its
+   * cookie after twelve hours. The client beats this while the page is visible
+   * and immediately after the machine wakes, which is exactly when a request
+   * used to come back 401 and leave the UI half signed in.
+   *
+   * The claims are re-sealed rather than reissued: nothing about who the caller
+   * is changes, and an expired session is refused here like anywhere else, so
+   * this can never revive a session the browser had already lost.
+   */
+  router.post('/refresh', asyncHandler((request, response) => {
+    const session = readSession(request.headers.cookie);
+    if (!session) return fail(response, 401, 'SIGN_IN_REQUIRED', 'No sign-in session.');
+    const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
+    const refreshed = seal({
+      sub: session.sub,
+      email: session.email,
+      ...(session.name ? { name: session.name } : {}),
+      ...(session.idToken ? { idToken: session.idToken } : {}),
+      exp: expiresAt,
+    });
+    response.setHeader('set-cookie', serializeCookie(
+      SESSION_COOKIE,
+      refreshed,
+      cookieAttributes(request.secure, SESSION_TTL_SECONDS),
+    ));
+    return ok(response, { expiresAt });
   }));
 
   /** Who the current cookie belongs to, for the settings tab and the shell. */

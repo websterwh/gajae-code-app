@@ -134,7 +134,8 @@
     "permissions": "İzinler",
     "authentication": "Kimlik doğrulama",
     "mcp": "MCP",
-    "packages": "Paketler"
+    "packages": "Paketler",
+    "skills": "Yetenekler"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "{{name}} olarak oturum açıldı",
     "signedOut": "Oturum kapatıldı",
     "signIn": "Oturum aç",
-    "signOut": "Oturumu kapat"
+    "signOut": "Oturumu kapat",
+    "localPasswordTitle": "Yerel parola",
+    "localPasswordHint": "Sağlayıcıya ulaşılamadığında giriş sayfasında kullanılacak kullanıcı adı ve parola. Karma olarak saklanır; yalnızca SSO kullanmak için boş bırakın.",
+    "localPassword": "Parola",
+    "localPasswordPlaceholder": "En az 8 karakter",
+    "localPasswordSet": "{{username}} için ayarlandı",
+    "localPasswordUnset": "Ayarlanmadı — giriş sayfası yalnızca SSO gösterir",
+    "localPasswordEnv": "GAJAE_LOCAL_PASSWORD ortamda ayarlı",
+    "localPasswordClear": "Parolayı kaldır",
+    "localPasswordFailed": "Parola kaydedilemedi."
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "Bu blok bir MCP girdisi olarak okunamıyor.",
     "blockNeedsCommand": "stdio girdisi command ister; http ve sse url ister.",
     "allInstalled": "Bu listedeki tüm sunucular zaten kurulu."
+  },
+  "skills": {
+    "title": "Yetenekler",
+    "description": "Aracın genel ve proje kapsamlarından bulduğu yetenekler. Her biri ayrıca /skill:<name> komutunu alır.",
+    "installed": "Kurulu",
+    "installedEmpty": "Bu kapsamda kurulu yetenek yok.",
+    "addTitle": "Yetenek ekle",
+    "addDescription": "Yapıştırılmış bir SKILL.md veya doğrudan URL ile kurun. Ad eğik çizgi komutu olur; açıklama araca ne zaman yükleyeceğini söyler.",
+    "source": "Kaynak",
+    "sourceText": "SKILL.md yapıştır",
+    "sourceUrl": "URL'den",
+    "content": "Yetenek dosyası",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "Tetikleyici açıklaması",
+    "triggerPlaceholder": "Kullanıcı pull request incelemesi istediğinde kullan",
+    "triggerHint": "İstek eşleştiğinde araç yeteneği yükler.",
+    "commandHint": "/skill:<name> ve klasör adı olur.",
+    "noDescription": "Açıklama yok",
+    "installedHint": "Oturumlar yeni yetenekleri sonraki turda alır; yeniden başlatma gerekmez."
   },
   "packages": {
     "title": "Paketler",

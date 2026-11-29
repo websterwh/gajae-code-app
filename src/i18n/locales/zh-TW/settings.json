@@ -134,7 +134,8 @@
     "permissions": "權限",
     "authentication": "身分驗證",
     "mcp": "MCP",
-    "packages": "套件"
+    "packages": "套件",
+    "skills": "技能"
   },
   "automation": {
     "computerUse": {
@@ -439,7 +440,16 @@
     "signedInAs": "已登入為 {{name}}",
     "signedOut": "已登出",
     "signIn": "登入",
-    "signOut": "登出"
+    "signOut": "登出",
+    "localPasswordTitle": "本機密碼",
+    "localPasswordHint": "當提供者無法連線時，可在登入頁使用的使用者名稱與密碼。以雜湊形式儲存；留空則僅使用單一登入。",
+    "localPassword": "密碼",
+    "localPasswordPlaceholder": "至少 8 個字元",
+    "localPasswordSet": "已為 {{username}} 設定",
+    "localPasswordUnset": "未設定 — 登入頁僅顯示單一登入",
+    "localPasswordEnv": "環境中已設定 GAJAE_LOCAL_PASSWORD",
+    "localPasswordClear": "移除密碼",
+    "localPasswordFailed": "無法儲存密碼。"
   },
   "memory": {
     "title": "Memory",
@@ -621,6 +631,25 @@
     "blockInvalid": "這段內容讀不出 MCP 項目。",
     "blockNeedsCommand": "stdio 項目需要 command，http 和 sse 需要 url。",
     "allInstalled": "此列表中的伺服器都已安裝。"
+  },
+  "skills": {
+    "title": "技能",
+    "description": "代理從全域與專案範圍發現的技能。每個技能也會取得 /skill:<name> 指令。",
+    "installed": "已安裝",
+    "installedEmpty": "此範圍沒有已安裝的技能。",
+    "addTitle": "新增技能",
+    "addDescription": "從貼上的 SKILL.md 或直接 URL 安裝。名稱會成為斜線指令；描述告訴代理何時載入。",
+    "source": "來源",
+    "sourceText": "貼上 SKILL.md",
+    "sourceUrl": "從 URL",
+    "content": "技能檔案",
+    "urlPlaceholder": "https://example.com/skills/my-skill/SKILL.md",
+    "trigger": "觸發描述",
+    "triggerPlaceholder": "當使用者要求審查拉取請求時使用",
+    "triggerHint": "請求符合時代理會載入技能。",
+    "commandHint": "會成為 /skill:<name> 與資料夾名稱。",
+    "noDescription": "沒有描述",
+    "installedHint": "工作階段會在下一輪使用新技能；不需重新啟動。"
   },
   "packages": {
     "title": "套件",

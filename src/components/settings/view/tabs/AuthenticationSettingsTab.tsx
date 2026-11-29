@@ -32,6 +32,8 @@ type Discovery = {
 
 type Session = { email: string; name: string; expiresAt: number };
 
+type LocalPasswordStatus = { hasPassword: boolean; username: string; envPassword: boolean };
+
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 const inputClass = 'w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary';
@@ -73,6 +75,10 @@ export default function AuthenticationSettingsTab() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [localStatus, setLocalStatus] = useState<LocalPasswordStatus | null>(null);
+  const [localPassword, setLocalPassword] = useState('');
+  const [localState, setLocalState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [localError, setLocalError] = useState('');
 
   const loadSession = useCallback(async () => {
     const response = await authenticatedFetch('/api/auth/oidc/session');
@@ -80,6 +86,47 @@ export default function AuthenticationSettingsTab() {
     const body = await response.json() as { data?: Session };
     setSession(body.data ?? null);
   }, []);
+
+  const loadLocalPassword = useCallback(async () => {
+    const response = await authenticatedFetch('/api/auth/local/status');
+    if (!response.ok) return;
+    const body = await response.json() as { data?: LocalPasswordStatus };
+    setLocalStatus(body.data ?? null);
+  }, []);
+
+  useEffect(() => { void loadLocalPassword(); }, [loadLocalPassword]);
+
+  const saveLocalPassword = async () => {
+    setLocalState('saving');
+    setLocalError('');
+    const response = await authenticatedFetch('/api/auth/local/password', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: localPassword }),
+    });
+    const body = await response.json().catch(() => ({})) as { success?: boolean; error?: { message?: string } };
+    if (!response.ok || body.success === false) {
+      setLocalState('error');
+      setLocalError(body.error?.message ?? t('authentication.localPasswordFailed'));
+      return;
+    }
+    setLocalPassword('');
+    setLocalState('saved');
+    await loadLocalPassword();
+  };
+
+  const clearLocalPassword = async () => {
+    setLocalState('saving');
+    setLocalError('');
+    const response = await authenticatedFetch('/api/auth/local/password', { method: 'DELETE' });
+    if (!response.ok) {
+      setLocalState('error');
+      setLocalError(t('authentication.localPasswordFailed'));
+      return;
+    }
+    setLocalState('saved');
+    await loadLocalPassword();
+  };
 
   useEffect(() => {
     void (async () => {
@@ -162,19 +209,11 @@ export default function AuthenticationSettingsTab() {
     }
   };
 
-  const signOut = async () => {
-    const response = await authenticatedFetch('/api/auth/oidc/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    const body = response.ok
-      ? await response.json().catch(() => null) as { data?: { logoutUrl?: string | null } } | null
-      : null;
-    const logoutUrl = body?.data?.logoutUrl;
-    if (logoutUrl) {
-      // The provider's own session outlives this app's cookie, so signing out
-      // only here would sign the same account back in on the next load.
-      window.location.assign(logoutUrl);
-      return;
-    }
-    await loadSession();
+  const signOut = () => {
+    // The sign-out is the OIDC logout callback: the server clears its cookie
+    // and redirects to the provider's end-session endpoint, so the provider's
+    // own SSO session ends too and the browser lands back on the sign-in page.
+    window.location.assign('/api/auth/oidc/logout');
   };
 
   if (loadFailed) {
@@ -183,7 +222,7 @@ export default function AuthenticationSettingsTab() {
         <SettingsCard>
           <p className="px-4 py-3 text-sm text-muted-foreground">{t('authentication.loadFailed')}</p>
           <div className="border-t border-border px-4 py-3">
-            <a href="/api/auth/oidc/start" className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
+            <a href="/login" className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
               <KeyRound className="h-4 w-4" aria-hidden />{t('authentication.signIn')}
             </a>
           </div>
@@ -293,6 +332,53 @@ export default function AuthenticationSettingsTab() {
         </SettingsSection>
       )}
 
+      <SettingsSection title={t('authentication.localPasswordTitle')} description={t('authentication.localPasswordHint')}>
+        <SettingsCard>
+          <SettingsRow
+            label={t('authentication.localPassword')}
+            description={localStatus?.hasPassword
+              ? t('authentication.localPasswordSet', { username: localStatus.username })
+              : localStatus?.envPassword
+                ? t('authentication.localPasswordEnv')
+                : t('authentication.localPasswordUnset')}
+            className="flex-col items-stretch gap-2"
+          >
+            <input
+              type="password"
+              autoComplete="new-password"
+              className={inputClass}
+              value={localPassword}
+              placeholder={t('authentication.localPasswordPlaceholder')}
+              onChange={(event) => { setLocalPassword(event.target.value); setLocalState('idle'); }}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void saveLocalPassword()}
+                disabled={localPassword.length < 8 || localState === 'saving'}
+                className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                {localState === 'saving' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <KeyRound className="h-4 w-4" aria-hidden />}
+                {t('authentication.save')}
+              </button>
+              {localStatus?.hasPassword && (
+                <button type="button" onClick={() => void clearLocalPassword()} disabled={localState === 'saving'}
+                  className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium text-foreground disabled:opacity-50">
+                  {t('authentication.localPasswordClear')}
+                </button>
+              )}
+              {localState === 'saved' && (
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />{t('authentication.saved')}
+                </span>
+              )}
+              {localError && (
+                <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden />{localError}
+                </span>
+              )}
+            </div>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title={t('authentication.session')}>
         <SettingsCard>
           <SettingsRow
@@ -306,7 +392,7 @@ export default function AuthenticationSettingsTab() {
                 className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
                 <LogOut className="h-4 w-4" aria-hidden />{t('authentication.signOut')}
               </button>
-              : <a href="/api/auth/oidc/start" className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
+              : <a href="/login" className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
                 <KeyRound className="h-4 w-4" aria-hidden />{t('authentication.signIn')}
               </a>}
           </SettingsRow>
