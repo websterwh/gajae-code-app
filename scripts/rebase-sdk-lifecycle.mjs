@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { applySdkLifecyclePatch } from './apply-sdk-lifecycle-patch.mjs';
 
 const sha = (source) => createHash('sha256').update(source).digest('hex');
