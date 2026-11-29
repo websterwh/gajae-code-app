@@ -13,6 +13,13 @@ import { useAppShellStore } from '../../../stores/useAppShellStore';
 const requiresDecision = (request: { toolName?: unknown } | null | undefined) => request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
 const hasDecision = (requests: Array<{ toolName?: unknown }> | null | undefined) => Array.isArray(requests) && requests.some(requiresDecision);
 
+/** Whether the browser window the user is looking at is the focused one. */
+const windowIsFocused = (): boolean => {
+  if (typeof document === 'undefined') return false;
+  if (document.visibilityState !== 'visible') return false;
+  return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+};
+
 interface UseChatRealtimeHandlersArgs {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   provider: LLMProvider;
@@ -45,6 +52,9 @@ export function useChatRealtimeHandlers({
   const displayedSession = useRef<string | null>(selectedSession?.id || currentSessionId || null);
   displayedSession.current = selectedSession?.id || currentSessionId || null;
   const pendingRequests = useRef(pendingPermissionRequests);
+  // Approvals already announced by a tone. A resubscription repeats the same
+  // request ids, and each repeat used to chime again.
+  const announcedApprovals = useRef(new Set<string>());
 
   useEffect(() => { pendingRequests.current = pendingPermissionRequests; }, [pendingPermissionRequests]);
 
@@ -71,6 +81,17 @@ export function useChatRealtimeHandlers({
     const commitPermissions = (next: PendingPermissionRequest[]) => {
       pendingRequests.current = next;
       setPendingPermissionRequests(next);
+    };
+    // The high-water mark each subscription advertised. A frame at or below it
+    // in the same replay generation was replayed from the run's buffer, so it
+    // reports something that already happened rather than something new.
+    const replayWatermarks = new Map<string, { generation: string | null; lastSeq: number }>();
+    const isReplayed = (sessionId: string | null, event: ServerEvent): boolean => {
+      if (!sessionId || typeof event.seq !== 'number') return false;
+      const mark = replayWatermarks.get(sessionId);
+      if (!mark) return false;
+      const generation = typeof event.replayGeneration === 'string' && event.replayGeneration ? event.replayGeneration : null;
+      return generation === mark.generation && event.seq <= mark.lastSeq;
     };
     // Live reasoning, one accumulator per session, painted at most once a frame.
     const thinking = new Map<string, { content: string; timestamp: unknown }>();
@@ -131,6 +152,10 @@ export function useChatRealtimeHandlers({
       }
       if (event.kind === 'chat_subscribed') {
         if (!sessionId) return;
+        replayWatermarks.set(sessionId, {
+          generation: typeof event.replayGeneration === 'string' && event.replayGeneration ? event.replayGeneration : null,
+          lastSeq: typeof event.lastSeq === 'number' && Number.isSafeInteger(event.lastSeq) ? event.lastSeq : 0,
+        });
         if (event.isProcessing) {
           onSessionProcessing?.(sessionId);
         } else {
@@ -243,14 +268,30 @@ export function useChatRealtimeHandlers({
         if (event.aborted) return;
         if (event.success !== false) {
           showCompletionTitleIndicator();
-          void playChatCompletionSound();
+          // Only a run the user is not already watching is worth a tone: a
+          // replayed completion is history, and a completion on screen in the
+          // focused window is the answer arriving where they are looking.
+          const onScreen = sessionId !== null && sessionId === displayedSession.current && windowIsFocused();
+          if (!onScreen && !isReplayed(sessionId, event)) void playChatCompletionSound();
         }
         if (sessionId && sessionId === visible) void sessionStore.refreshFromServer(sessionId);
         return;
       }
       if (event.kind === 'permission_request') {
         if (!event.requestId) return;
-        if (requiresDecision({ toolName: event.toolName })) void playNotificationSound();
+        const requestId = String(event.requestId);
+        if (!announcedApprovals.current.has(requestId)) {
+          announcedApprovals.current.add(requestId);
+          if (announcedApprovals.current.size > 200) {
+            const oldest = announcedApprovals.current.values().next().value;
+            if (oldest) announcedApprovals.current.delete(oldest);
+          }
+          // An approval for the conversation on screen is already a card in
+          // front of the user; one for another conversation still deserves a
+          // tone, and a replayed one never does.
+          const onScreen = sessionId !== null && sessionId === displayedSession.current && windowIsFocused();
+          if (requiresDecision({ toolName: event.toolName }) && !onScreen && !isReplayed(sessionId, event)) void playNotificationSound();
+        }
         if (sessionId === visible) {
           const previous = pendingRequests.current;
           if (!previous.some((request) => request.requestId === event.requestId)) {
