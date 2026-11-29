@@ -1,4 +1,3 @@
-import { withPackageLock } from '../mcp/package-lock.js';
 import {
   desiredPackagesPath,
   envSeeds,
@@ -20,6 +19,7 @@ import {
   upsertDesired,
   writeDesired,
   writeLedger,
+  withPackageLock,
   type CommandRunner,
   type InstallManager,
   type Ledger,

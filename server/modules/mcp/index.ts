@@ -64,3 +64,5 @@ export {
   type DesiredState,
   type EnvSeed,
 } from './desired.js';
+
+export { withPackageLock } from './package-lock.js';

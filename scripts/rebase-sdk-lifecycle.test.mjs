@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 import { replayFile } from './rebase-sdk-lifecycle.mjs';
 
 test('replay preserves unrelated changes and applies dependent edits in order', () => {

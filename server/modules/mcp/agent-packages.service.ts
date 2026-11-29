@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { withPackageLock } from './package-lock.js';
 
 import { desiredPackagesPath, readDesired, upsertDesired, writeDesired } from './desired.js';
 import { ledgerFilePath, readLedger, recordInstalled, writeLedger } from './ledger.js';
+import { withPackageLock } from './package-lock.js';
 import { parsePackageSpec } from './pins.js';
 import { parseInstalledVersion, spawnCommandRunner, verifyCommand, type CommandRunner } from './provision.js';
 

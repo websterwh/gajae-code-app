@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { withPackageLock } from '../mcp/package-lock.js';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -11,6 +10,7 @@ import {
   parsePackageSpec,
   readLedger,
   spawnCommandRunner,
+  withPackageLock,
   type CommandRunner,
   type InstallManager,
 } from '../mcp/index.js';

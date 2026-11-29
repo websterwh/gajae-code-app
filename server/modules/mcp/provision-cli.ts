@@ -8,6 +8,7 @@
  * small progress file so `GET /api/mcp/status` can report in-flight work.
  */
 import { availableParallelism } from 'node:os';
+
 import { adoptSeeds, desiredPackagesPath, envSeeds, readDesired, writeDesired } from './desired.js';
 import { ledgerFilePath, readLedger, writeLedger, type InstallManager } from './ledger.js';
 import { packageNameFromEntry, readMcpConfig } from './mcp.config.js';
