@@ -401,3 +401,38 @@ test('new packages do not immediately run a redundant automatic upgrade', async 
   assert.deepEqual(calls, []);
   assert.ok(ledger.packages.npm.demo.autoCheckedAt);
 });
+
+
+test('automatic npm updates batch registry packages and verify each result', async () => {
+  const ledger = emptyLedger();
+  const calls: string[] = [];
+  for (const name of ['alpha', 'beta']) recordInstalled(ledger, 'npm', name, { spec: name, version: '1.0.0' });
+  recordInstalled(ledger, 'npm', 'pinned', { spec: 'pinned', version: '1.0.0', pin: '1.0.0' });
+  const runner = scripted({
+    'npm install -g --no-fund --no-audit alpha@latest beta@latest': { code: 0 },
+    'npm ls -g --json --depth=0 alpha': { code: 0, stdout: '{"dependencies":{"alpha":{"version":"2.0.0"}}}' },
+    'npm ls -g --json --depth=0 beta': { code: 0, stdout: '{"dependencies":{"beta":{"version":"2.0.0"}}}' },
+  }, calls);
+  const outcomes = await autoUpdatePackages({ manager: 'npm', ledger, runner });
+  assert.equal(outcomes.length, 2);
+  assert.ok(outcomes.every((item) => item.status === 'installed' && item.version === '2.0.0'));
+  assert.equal(calls.filter((line) => line.startsWith('npm install')).length, 1);
+  assert.equal(ledger.packages.npm.pinned.version, '1.0.0');
+});
+
+test('failed pip batch falls back to individual updates', async () => {
+  const ledger = emptyLedger();
+  const calls: string[] = [];
+  for (const name of ['alpha', 'beta']) recordInstalled(ledger, 'pip', name, { spec: name, version: '1.0.0' });
+  const runner = scripted({
+    'uv pip install -q --system --break-system-packages --upgrade alpha beta': { code: 1 },
+    'uv pip install -q --system --break-system-packages --upgrade alpha': { code: 0 },
+    'uv pip install -q --system --break-system-packages --upgrade beta': { code: 0 },
+    'uv pip show --system alpha': { code: 0, stdout: 'Version: 2.0.0\n' },
+    'uv pip show --system beta': { code: 0, stdout: 'Version: 2.0.0\n' },
+  }, calls);
+  const outcomes = await autoUpdatePackages({ manager: 'pip', ledger, runner });
+  assert.equal(outcomes.length, 2);
+  assert.ok(outcomes.every((item) => item.status === 'installed' && item.version === '2.0.0'));
+  assert.equal(calls.filter((line) => line.startsWith('uv pip install')).length, 3);
+});

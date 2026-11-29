@@ -581,6 +581,8 @@ export async function upgradePackage(options: {
   runner: CommandRunner;
   log?: (line: string) => void;
   now?: () => string;
+  /** A successful shared upgrade command; each package is still verified. */
+  batchResult?: Awaited<ReturnType<CommandRunner>>;
 }): Promise<ProvisionOutcome> {
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? (() => new Date().toISOString());
@@ -590,7 +592,7 @@ export async function upgradePackage(options: {
   // under a different distribution name is not mistaken for a missing tool.
   const registered = manager === 'uv' ? await registeredUvTool(runner, name) : null;
   const upgrade = upgradeCommand(manager, { ...parsed, name: registered ?? parsed.name });
-  const result = await runner(upgrade.command, upgrade.args);
+  const result = options.batchResult ?? await runner(upgrade.command, upgrade.args);
   if (result.code !== 0) {
     const detail = tailLines(result.stderr || result.stdout);
     // `uv tool upgrade` refuses a tool that is missing from the inventory and
@@ -662,6 +664,7 @@ export async function autoUpdatePackages(options: {
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? (() => new Date().toISOString());
   const outcomes: ProvisionOutcome[] = [];
+  const pending: Array<{ name: string; entry: LedgerEntry }> = [];
 
   for (const [name, entry] of Object.entries(options.ledger.packages[options.manager])) {
     if (entry.status !== 'installed') continue;
@@ -676,21 +679,42 @@ export async function autoUpdatePackages(options: {
     }
     const age = Date.parse(now()) - Date.parse(entry.autoCheckedAt ?? '');
     if (options.recentCheckMs && age >= 0 && age < options.recentCheckMs) continue;
-    const outcome = await upgradePackage({
-      manager: options.manager,
-      name,
-      entry,
-      ledger: options.ledger,
-      runner: options.runner,
-      log,
-      now,
-    });
+    pending.push({ name, entry });
+  }
+
+  const runOne = async (item: { name: string; entry: LedgerEntry }, batchResult?: Awaited<ReturnType<CommandRunner>>) => {
+    const { name, entry } = item;
+    const args = { manager: options.manager, name, entry, ledger: options.ledger, runner: options.runner, log, now };
+    let outcome = await upgradePackage({ ...args, batchResult });
+    if (batchResult && outcome.status === 'failed') outcome = await upgradePackage(args);
     if (outcome.status === 'installed' && outcome.action === 'installed') {
       ledgerEntryChecked(options.ledger, options.manager, name, now());
     }
     outcomes.push(outcome);
-  }
+  };
 
+  // One resolver invocation for each small batch of ordinary registry names.
+  // Keep git/URL/path specs and other managers on their existing path. A
+  // failed batch is never taken as proof of an install; retry every member.
+  const manager = options.manager;
+  const eligible = (item: { name: string; entry: LedgerEntry }) => {
+    const parsed = parsePackageSpec(item.entry.spec);
+    const simple = manager === 'npm' ? /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/iu : /^[a-z0-9][a-z0-9._-]*$/iu;
+    return (manager === 'npm' || manager === 'pip') && parsed.name === item.name && simple.test(item.name)
+      && (item.entry.spec === item.name || item.entry.spec === item.name + '@latest');
+  };
+  const batchable = pending.filter(eligible);
+  for (const item of pending.filter((item) => !eligible(item))) await runOne(item);
+  for (let offset = 0; offset < batchable.length; offset += 8) {
+    const batch = batchable.slice(offset, offset + 8);
+    if (batch.length === 1) { await runOne(batch[0]); continue; }
+    const first = upgradeCommand(manager, parsePackageSpec(batch[0].entry.spec));
+    const args = [...first.args.slice(0, -1), ...batch.map(({ name }) => manager === 'npm' ? name + '@latest' : name)];
+    log(`[${manager}] updating ${batch.length} packages together.`);
+    const result = await options.runner(first.command, args);
+    if (result.code !== 0) log(`[${manager}] batch failed; retrying packages individually.`);
+    for (const item of batch) await runOne(item, result.code === 0 ? result : undefined);
+  }
   return outcomes;
 }
 

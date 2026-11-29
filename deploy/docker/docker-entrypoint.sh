@@ -287,6 +287,57 @@ apt_provider() {
     [ "$(printf '%s\n' "$providers" | grep -c .)" -eq 1 ] && printf '%s\n' "$providers"
 }
 
+# Reuse authenticated repository lists and downloaded debs across recreations.
+# The key includes distribution, architecture and repository/trust configuration.
+# Never persist dpkg's installed-package database.
+setup_apt_cache() {
+    local key root
+    key="$(
+        { cat /etc/os-release; dpkg --print-architecture; dpkg --print-foreign-architectures
+          find /etc/apt -type f \\( -name '*.list' -o -name '*.sources' -o -name '*.gpg' -o -name '*.asc' \\) -print0 |
+              sort -z | xargs -0 -r sha256sum
+        } | sha256sum | cut -d' ' -f1
+    )" || return 0
+    [ -n "$key" ] || return 0
+    root="/data/apt-cache/$key"
+    if ! mkdir -p "$root/lists/partial" "$root/archives/partial"; then
+        echo "==> [APT] Persistent cache unavailable; using local cache." >&2
+        return 0
+    fi
+    chmod 0755 /data/apt-cache "$root" "$root/lists" "$root/archives" || return 0
+    # The image's docker-clean hook removes debs after every install.
+    # Disable only that image-supplied hook, not normal apt authentication.
+    rm -f /etc/apt/apt.conf.d/docker-clean
+    cat > /etc/apt/apt.conf.d/99gajae-cache <<EOF
+Dir::State::lists "$root/lists";
+Dir::Cache::archives "$root/archives";
+APT::Keep-Downloaded-Packages "true";
+Binary::apt::APT::Keep-Downloaded-Packages "true";
+Acquire::Retries "1";
+Acquire::http::Timeout "15";
+Acquire::https::Timeout "15";
+EOF
+    APT_CACHE_LISTS="$root/lists"
+    APT_CACHE_STAMP="$root/last-successful-update"
+    # Old downloads are disposable; retain recent debs without unbounded growth.
+    find "$root/archives" -maxdepth 1 -type f -name '*.deb' -mtime +14 -delete || true
+    echo "==> [APT] Persistent cache ready."
+}
+
+refresh_apt_index() {
+    local lists="${APT_CACHE_LISTS:-/var/lib/apt/lists}"
+    local stamp="${APT_CACHE_STAMP:-/tmp/gajae-apt-refresh}"
+    if ls "$lists"/*Packages* >/dev/null 2>&1 &&
+        [ -f "$stamp" ] && [ -n "$(find "$stamp" -mmin -60 -print)" ]; then
+        return 0
+    fi
+    if apt-get -o APT::Update::Error-Mode=any update -qq; then
+        touch "$stamp"
+    else
+        echo "==> [APT] Index refresh failed; retaining available lists." >&2
+    fi
+}
+
 provision_apt() {
     if [ -z "${APT_PACKAGES}" ]; then
         return 0
@@ -316,7 +367,7 @@ provision_apt() {
             # A container may have been stopped during a previous install.
             # Complete any unpacked packages before invoking apt again.
             DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
-            DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq || true
+            refresh_apt_index
             local failed="false"
             local provider=""
             for pkg in "${pkg_list[@]}"; do
@@ -350,7 +401,7 @@ provision_apt() {
         fi
     elif [ "${AUTO_UPDATE}" = "true" ] || [ "${AUTO_UPDATE}" = "1" ]; then
         echo "==> [APT] Checking for updates on installed packages..."
-        apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq || true
+        refresh_apt_index
         local upgradable
         upgradable="$(apt-get --just-print upgrade 2>/dev/null | grep -E '^Inst ' || true)"
         if [ -n "$upgradable" ]; then
@@ -363,15 +414,6 @@ provision_apt() {
     fi
 }
 
-# The image deletes /var/lib/apt/lists to keep its layers small, which leaves
-# `apt-cache search` - the package search in Settings - answering every query
-# with nothing. Rebuild the index once here so the first search is instant; the
-# suggestion service repeats this if the archive was unreachable at boot.
-refresh_apt_index() {
-    if ! ls /var/lib/apt/lists/*Packages* >/dev/null 2>&1; then
-        apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq || true
-    fi
-}
 
 # ==============================================================================
 # Provisioning: Python, Node and GitHub packages
@@ -593,6 +635,7 @@ if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
         # is released automatically when the provisioning process exits.
         exec 9>"${GJC_PACKAGE_LOCK_FILE}"
         flock -x 9
+        setup_apt_cache
         provision_apt
         refresh_apt_index
         provision_packages
@@ -605,6 +648,7 @@ else
     (
         exec 9>"${GJC_PACKAGE_LOCK_FILE}"
         flock -x 9
+        setup_apt_cache
         provision_apt
         refresh_apt_index
         provision_packages
