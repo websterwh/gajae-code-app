@@ -22,10 +22,30 @@ export function replayFile(source, edits) {
   return next;
 }
 
-export async function rebaseManifest(root, manifest, version) {
+export function reviewedPortEdits(manifest, version, port) {
+  const edits = new Map();
+  if (!port) return edits;
+  const oldVersion = manifest.packages['@gajae-code/coding-agent'];
+  if (port.schemaVersion !== 1 || port.from !== oldVersion || port.to !== version || !Array.isArray(port.files)) {
+    throw new Error('Reviewed SDK port does not match the current and candidate versions.');
+  }
+  for (const file of port.files) {
+    const key = file.package + '/' + file.path;
+    const old = manifest.files.find((item) => item.package === file.package && item.path === file.path);
+    if (!old || edits.has(key) || file.sourceBeforeSha256 !== old.beforeSha256 || file.sourceAfterSha256 !== old.afterSha256
+      || !Array.isArray(file.replacements) || !file.replacements.length) {
+      throw new Error('Reviewed SDK port is stale or invalid: ' + key);
+    }
+    edits.set(key, file.replacements);
+  }
+  return edits;
+}
+
+export async function rebaseManifest(root, manifest, version, port) {
   if (!/^\d+\.\d+\.\d+$/u.test(version)) throw new Error('Expected an exact stable SDK version.');
   const packages = {};
   const errors = [];
+  const reviewed = reviewedPortEdits(manifest, version, port);
   for (const name of Object.keys(manifest.packages)) {
     const pkg = JSON.parse(await fs.readFile(path.join(root, 'node_modules', name, 'package.json'), 'utf8'));
     if (pkg.name !== name || pkg.version !== version) throw new Error(name + ': expected ' + version + ', got ' + pkg.version);
@@ -39,9 +59,11 @@ export async function rebaseManifest(root, manifest, version) {
       // Replaying already patched code can conceal a bad input; use npm ci
       // --ignore-scripts to obtain the published, unmodified source.
       if (sha(source) === file.afterSha256) throw new Error('input is already patched');
-      const next = replayFile(source, file.replacements);
-      files.push({ ...file, beforeSha256: sha(source), afterSha256: sha(next) });
-      console.log('PASS ' + file.package + '/' + file.path + ' (' + file.replacements.length + ' edits)');
+      const key = file.package + '/' + file.path;
+      const replacements = reviewed.get(key) ?? file.replacements;
+      const next = replayFile(source, replacements);
+      files.push({ ...file, replacements, beforeSha256: sha(source), afterSha256: sha(next) });
+      console.log('PASS ' + key + ' (' + replacements.length + ' edits' + (reviewed.has(key) ? ', reviewed port' : '') + ')');
     } catch (error) {
       const problem = file.package + '/' + file.path + ': ' + error.message;
       errors.push(problem);
@@ -57,7 +79,15 @@ if (invoked) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const file = path.join(root, 'patches', 'gjc-sdk-lifecycle', 'manifest.json');
   const old = JSON.parse(await fs.readFile(file, 'utf8'));
-  const next = await rebaseManifest(root, old, process.argv[2] ?? '');
+  const version = process.argv[2] ?? '';
+  const from = old.packages['@gajae-code/coding-agent'];
+  if (!/^\d+\.\d+\.\d+$/u.test(from) || !/^\d+\.\d+\.\d+$/u.test(version)) throw new Error('Expected exact stable SDK versions.');
+  const portFile = path.join(path.dirname(file), 'ports', from + '-' + version + '.json');
+  const port = await fs.readFile(portFile, 'utf8').then(JSON.parse).catch((error) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  const next = await rebaseManifest(root, old, version, port);
   await applySdkLifecyclePatch(root, next);
   await fs.writeFile(file, JSON.stringify(next, null, 2) + '\n');
   console.log('Replayed all ' + next.files.length + ' files; full pre/post hashes verified.');

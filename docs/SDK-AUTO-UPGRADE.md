@@ -24,6 +24,14 @@ build after a verified commit leaves the previous image published. Branch
 protection or repository Actions permissions may require configuration before
 automated commits or dispatches can work.
 
+Reviewed migration files under `patches/gjc-sdk-lifecycle/ports/` bind the
+replacement edits to both exact SDK versions and the previous patch hashes.
+For 0.20.0 to 0.22.3, the seven conflicting files were re-anchored against the
+upstream tag. The port preserves the new asynchronous transcript publication,
+stream consumer-close and credential attribution paths, secure-local frame
+admission, gate-drain semantics, and snapshot unlink tracking. The candidate
+must still pass the pristine npm replay and full compatibility checks.
+
 Manual porting remains necessary for genuinely changed lifecycle behavior.
 Run the rebase script on a pristine npm ci --ignore-scripts candidate, examine
 the reported conflicts, then use the existing exact-hash patch tests and the
