@@ -6,6 +6,11 @@ set -e
 # new files owner-only without changing how they are read or edited.
 umask 077
 
+# An omitted command means the image default, not synchronous provisioning.
+if [ "$#" -eq 0 ]; then
+    set -- start
+fi
+
 # ==============================================================================
 # Environment Defaults
 # ==============================================================================
@@ -311,7 +316,7 @@ provision_apt() {
             # A container may have been stopped during a previous install.
             # Complete any unpacked packages before invoking apt again.
             DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
-            DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+            DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq || true
             local failed="false"
             local provider=""
             for pkg in "${pkg_list[@]}"; do
@@ -345,7 +350,7 @@ provision_apt() {
         fi
     elif [ "${AUTO_UPDATE}" = "true" ] || [ "${AUTO_UPDATE}" = "1" ]; then
         echo "==> [APT] Checking for updates on installed packages..."
-        apt-get update -qq || true
+        apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq || true
         local upgradable
         upgradable="$(apt-get --just-print upgrade 2>/dev/null | grep -E '^Inst ' || true)"
         if [ -n "$upgradable" ]; then
@@ -362,9 +367,11 @@ provision_apt() {
 # `apt-cache search` - the package search in Settings - answering every query
 # with nothing. Rebuild the index once here so the first search is instant; the
 # suggestion service repeats this if the archive was unreachable at boot.
-if ! ls /var/lib/apt/lists/*Packages* >/dev/null 2>&1; then
-    apt-get update -qq || true
-fi
+refresh_apt_index() {
+    if ! ls /var/lib/apt/lists/*Packages* >/dev/null 2>&1; then
+        apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq || true
+    fi
+}
 
 # ==============================================================================
 # Provisioning: Python, Node and GitHub packages
@@ -392,7 +399,10 @@ provision_gjc_cli() {
         auto_update=false
     fi
     local latest_release
-    latest_release="$(curl -fsSL -H "User-Agent: GJC-Installer" "https://api.github.com/repos/Yeachan-Heo/gajae-code/releases/latest" 2>/dev/null || true)"
+    latest_release=""
+    if [ "$auto_update" = "true" ] || [ ! -x "$standalone_bin" ]; then
+        latest_release="$(curl -fsSL --connect-timeout 5 --max-time 20 -H "User-Agent: GJC-Installer" "https://api.github.com/repos/Yeachan-Heo/gajae-code/releases/latest" 2>/dev/null || true)"
+    fi
     local download_url
     download_url="$(echo "$latest_release" | jq -r '.assets[] | select(.name == "gjc-linux-x64") | .browser_download_url' 2>/dev/null || true)"
     local tag
@@ -405,14 +415,14 @@ provision_gjc_cli() {
     # The binary lives on the mounted /data volume, so it survives a recreate.
     # Checking only whether the file exists froze every existing install on its
     # first download; the release tag has to be compared on every boot.
-    if [ -n "$tag" ] && [ -n "$download_url" ] && [ "$download_url" != "null" ]; then
+    if [ "$auto_update" != "true" ] && [ -x "$standalone_bin" ]; then
+        echo "==> [GJC CLI] AUTO_UPDATE is disabled; keeping ${current_ver:-the existing binary}."
+    elif [ -n "$tag" ] && [ -n "$download_url" ] && [ "$download_url" != "null" ]; then
         if [ "$current_ver" = "$tag" ] && [ -f "$standalone_bin" ]; then
             echo "==> [GJC CLI] Standalone gjc ${current_ver} is current."
-        elif [ "$auto_update" != "true" ] && [ -f "$standalone_bin" ]; then
-            echo "==> [GJC CLI] AUTO_UPDATE is disabled; keeping ${current_ver:-the existing binary}."
         else
             echo "==> [GJC CLI] Updating standalone gjc ${current_ver:-missing} -> ${tag}..."
-            if curl -fsSL --retry 2 -o "${standalone_bin}.tmp" "$download_url"; then
+            if curl -fsSL --connect-timeout 5 --max-time 120 --retry 2 --retry-max-time 180 -o "${standalone_bin}.tmp" "$download_url"; then
                 mv "${standalone_bin}.tmp" "$standalone_bin" && \
                     chmod 0755 "$standalone_bin" && \
                     echo "$tag" > /data/bin/.gjc_version
@@ -446,7 +456,7 @@ EOF
 run_post_commands() {
     if [ -n "${POST_COMMANDS}" ]; then
         echo "==> [Post Commands] Executing custom post commands..."
-        eval "${POST_COMMANDS}" || true
+        ( eval "${POST_COMMANDS}" ) || true
     fi
 }
 
@@ -535,7 +545,7 @@ EOF
         # Check if SSH_PUBLIC_KEYS is a URL
         if [[ "${SSH_PUBLIC_KEYS}" =~ ^https?:// ]]; then
             echo "==> [SSH] Fetching public keys from URL ${SSH_PUBLIC_KEYS}..."
-            curl -fsSL "${SSH_PUBLIC_KEYS}" >> /root/.ssh/authorized_keys || true
+            curl -fsSL --connect-timeout 5 --max-time 20 "${SSH_PUBLIC_KEYS}" >> /root/.ssh/authorized_keys || true
         else
             while IFS= read -r key; do
                 if [ -n "$key" ]; then
@@ -579,12 +589,16 @@ if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
         renice -n 19 -p "${BASHPID}" >/dev/null 2>&1 || true
         ionice -c 3 -p "${BASHPID}" >/dev/null 2>&1 || true
         provision_apt
+        refresh_apt_index
         provision_packages
         provision_gjc_cli
-        run_post_commands
     ) &
+    # Custom commands must not wait for optional package upgrades.
+    # Commands needing newly installed tools should wait for them explicitly.
+    run_post_commands &
 else
     provision_apt
+    refresh_apt_index
     provision_packages
     provision_gjc_cli
     run_post_commands
@@ -706,17 +720,21 @@ echo "=========================================================="
 # in-place file change. See provision_gjc_cli for the one component that can
 # still self-update.)
 # ==============================================================================
-if { [ "${AUTO_UPDATE}" = "true" ] || [ "${AUTO_UPDATE}" = "1" ]; } && [ -f /opt/gajae-app/.image_repository ] && [ -f /opt/gajae-app/.image_ref ]; then
-    IMAGE_REPO="$(cat /opt/gajae-app/.image_repository)"
-    IMAGE_REF="$(cat /opt/gajae-app/.image_ref)"
-    IMAGE_COMMIT="$(cat /opt/gajae-app/.image_revision 2>/dev/null || true)"
-    IMAGE_OWNER_REPO="$(echo "$IMAGE_REPO" | sed -E 's#^https://github.com/##')"
-    LATEST_COMMIT="$(curl -fsSL -H "User-Agent: GJC-Installer" "https://api.github.com/repos/${IMAGE_OWNER_REPO}/commits/${IMAGE_REF}" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null || true)"
-    if [ -n "$LATEST_COMMIT" ] && [ -n "$IMAGE_COMMIT" ] && [ "$LATEST_COMMIT" != "$IMAGE_COMMIT" ]; then
-        echo "==> [Image Update] A newer ${IMAGE_REF} commit is available upstream (this image: ${IMAGE_COMMIT:0:12}, latest: ${LATEST_COMMIT:0:12})."
-        echo "==> [Image Update] Rebuild/pull the Docker image to update; app source is baked in and cannot update in place."
-        echo "=========================================================="
-    fi
+if [ "$1" = "start" ]; then
+    (
+        if { [ "${AUTO_UPDATE}" = "true" ] || [ "${AUTO_UPDATE}" = "1" ]; } && [ -f /opt/gajae-app/.image_repository ] && [ -f /opt/gajae-app/.image_ref ]; then
+            IMAGE_REPO="$(cat /opt/gajae-app/.image_repository)"
+            IMAGE_REF="$(cat /opt/gajae-app/.image_ref)"
+            IMAGE_COMMIT="$(cat /opt/gajae-app/.image_revision 2>/dev/null || true)"
+            IMAGE_OWNER_REPO="$(echo "$IMAGE_REPO" | sed -E 's#^https://github.com/##')"
+            LATEST_COMMIT="$(curl -fsSL --connect-timeout 5 --max-time 20 -H "User-Agent: GJC-Installer" "https://api.github.com/repos/${IMAGE_OWNER_REPO}/commits/${IMAGE_REF}" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null || true)"
+            if [ -n "$LATEST_COMMIT" ] && [ -n "$IMAGE_COMMIT" ] && [ "$LATEST_COMMIT" != "$IMAGE_COMMIT" ]; then
+                echo "==> [Image Update] A newer ${IMAGE_REF} commit is available upstream (this image: ${IMAGE_COMMIT:0:12}, latest: ${LATEST_COMMIT:0:12})."
+                echo "==> [Image Update] Rebuild/pull the Docker image to update; app source is baked in and cannot update in place."
+                echo "=========================================================="
+            fi
+        fi
+    ) &
 fi
 
 # If running a non-server command (e.g. bash, status, info)
