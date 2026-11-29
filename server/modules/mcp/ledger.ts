@@ -27,6 +27,8 @@ export type LedgerEntry = {
   version: string | null;
   status: LedgerStatus;
   installedAt?: string;
+  /** Last successful automatic upgrade attempt for this exact installed spec. */
+  autoCheckedAt?: string;
   pin?: string | null;
   lastAttempt?: LedgerAttempt;
   error?: string;
@@ -89,7 +91,11 @@ export function recordInstalled(
   name: string,
   entry: { spec: string; version: string | null; pin?: string | null; at?: string },
 ): LedgerEntry {
+  const previous = ledger.packages[manager][name];
+  const checked = previous?.spec === entry.spec && previous.version === entry.version
+    && (previous.pin ?? null) === (entry.pin ?? null) ? previous.autoCheckedAt : undefined;
   const next: LedgerEntry = {
+    ...(checked ? { autoCheckedAt: checked } : {}),
     spec: entry.spec,
     version: entry.version,
     status: 'installed',

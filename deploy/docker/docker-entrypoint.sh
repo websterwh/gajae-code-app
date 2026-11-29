@@ -578,6 +578,7 @@ EOF
 # The web application must be available promptly. Optional packages and tools
 # can finish installing after the server begins accepting connections; required
 # audio transcoding is baked into the image instead.
+export GJC_PACKAGE_LOCK_FILE=/data/share/package-mutations.lock
 if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
     echo "==> [Provisioning] Optional packages continue in the background."
     (
@@ -588,6 +589,10 @@ if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
         # priority the interactive session wins instead.
         renice -n 19 -p "${BASHPID}" >/dev/null 2>&1 || true
         ionice -c 3 -p "${BASHPID}" >/dev/null 2>&1 || true
+        # Hold the same kernel lock as Settings and the update UI. The lock
+        # is released automatically when the provisioning process exits.
+        exec 9>"${GJC_PACKAGE_LOCK_FILE}"
+        flock -x 9
         provision_apt
         refresh_apt_index
         provision_packages
@@ -597,10 +602,14 @@ if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
     # Commands needing newly installed tools should wait for them explicitly.
     run_post_commands &
 else
-    provision_apt
-    refresh_apt_index
-    provision_packages
-    provision_gjc_cli
+    (
+        exec 9>"${GJC_PACKAGE_LOCK_FILE}"
+        flock -x 9
+        provision_apt
+        refresh_apt_index
+        provision_packages
+        provision_gjc_cli
+    )
     run_post_commands
 fi
 # ==============================================================================

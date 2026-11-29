@@ -38,6 +38,7 @@ import {
 import { isDowngrade, normalizePin, parsePackageSpec } from './pins.js';
 import { tailLines } from './provision.js';
 import { provisionStateIsLive, provisionStatePath, readProvisionState } from './provision-state.js';
+import { withPackageLock } from './package-lock.js';
 import { createRegistryClient, type RegistryClient } from './registry-client.js';
 
 export type McpCliRunner = (
@@ -741,6 +742,7 @@ export class McpService {
   }
 
   private async recordPin(name: string, entry: McpServerEntry): Promise<void> {
+    await withPackageLock(async () => {
     const ledger = await readLedger(this.ledgerFile());
     const index = indexLedger(ledger);
     const pkg = this.packageFor(name, entry, index);
@@ -750,6 +752,7 @@ export class McpService {
     if (entry.pin) current.pin = entry.pin;
     else delete current.pin;
     await writeLedger(this.ledgerFile(), ledger);
+    });
   }
 
   async catalog(query: { q?: string; source?: string; cursor?: string; limit?: number; sort?: CatalogSort } = {}): Promise<{

@@ -7,6 +7,7 @@
  * path, keeps the boot non-blocking (the caller backgrounds it), and writes a
  * small progress file so `GET /api/mcp/status` can report in-flight work.
  */
+import { availableParallelism } from 'node:os';
 import { adoptSeeds, desiredPackagesPath, envSeeds, readDesired, writeDesired } from './desired.js';
 import { ledgerFilePath, readLedger, writeLedger, type InstallManager } from './ledger.js';
 import { packageNameFromEntry, readMcpConfig } from './mcp.config.js';
@@ -95,7 +96,17 @@ async function main(): Promise<void> {
   };
   await writeProvisionState(stateFile, state);
 
-  for (const group of groups) {
+  // Serialize progress and ledger snapshots even when independent managers run.
+  let writes: Promise<void> = Promise.resolve();
+  const persist = () => {
+    const next = writes.then(async () => {
+      await writeLedger(ledgerFile, ledger);
+      await writeProvisionState(stateFile, state);
+    });
+    writes = next.catch(() => {});
+    return next;
+  };
+  const runGroup = async (group: (typeof groups)[number]) => {
     state.managers = { ...(state.managers ?? {}), [group.manager]: { startedAt: new Date().toISOString() } };
     try {
       const outcomes = await provisionPackages({
@@ -106,14 +117,16 @@ async function main(): Promise<void> {
         pins,
         onProgress: async (progress) => {
           state.current = { manager: group.manager, package: progress.package };
-          await writeProvisionState(stateFile, state);
+          await persist();
         },
       });
       state.completed += outcomes.filter((outcome) => outcome.status === 'installed').length;
       state.failed += outcomes.filter((outcome) => outcome.status === 'failed').length;
 
       if (autoUpdate) {
-        const updated = await autoUpdatePackages({ manager: group.manager, ledger, runner });
+        const freshlyInstalled = new Set(outcomes.filter((outcome) => outcome.status === 'installed' && outcome.action === 'installed').map((outcome) => outcome.name));
+        const updated = await autoUpdatePackages({ manager: group.manager, ledger, runner,
+          recentCheckMs: 60 * 60_000, freshlyInstalled });
         state.completed += updated.filter((outcome) => outcome.status === 'installed').length;
         state.failed += updated.filter((outcome) => outcome.status === 'failed').length;
       }
@@ -122,10 +135,30 @@ async function main(): Promise<void> {
       state.failed += 1;
       console.error(`[provision] ${group.manager} failed: ${error instanceof Error ? error.message : error}`);
     }
-    await writeLedger(ledgerFile, ledger);
     state.managers = { ...(state.managers ?? {}), [group.manager]: { ...(state.managers?.[group.manager] ?? {}), finishedAt: new Date().toISOString() } };
-    await writeProvisionState(stateFile, state);
+    await persist();
+  };
+
+  // System tools and Android can share apt or Java dependencies; finish those
+  // first. Python shares uv caches, so keep uv and pip in one lane. npm and
+  // aqua have independent install roots. Respect CPU affinity and cap at 3.
+  for (const manager of ['apt', 'android'] as const) {
+    const group = groups.find((candidate) => candidate.manager === manager);
+    if (group) await runGroup(group);
   }
+  const lanes = [['uv', 'pip'], ['npm'], ['aqua']] as const;
+  const concurrency = Math.max(1, Math.min(lanes.length, Math.floor(availableParallelism() / 2)));
+  let nextLane = 0;
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (nextLane < lanes.length) {
+      const lane = lanes[nextLane++];
+      for (const manager of lane) {
+        const group = groups.find((candidate) => candidate.manager === manager);
+        if (group) await runGroup(group);
+      }
+    }
+  }));
+  await writes;
 
   delete state.current;
   state.running = false;

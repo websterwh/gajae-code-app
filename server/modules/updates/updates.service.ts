@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { withPackageLock } from '../mcp/package-lock.js';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -343,7 +344,8 @@ export class UpdatesService {
   /** Starts the run and answers at once; the dialog polls `jobView()` for progress. */
   async apply(): Promise<UpdateJob> {
     if (this.job.status === 'running') throw new Error('An update is already running.');
-    const check = await this.check(true);
+    const check = await withPackageLock(() => this.check(true));
+    if (this.job.status === 'running') throw new Error('An update is already running.');
     if (check.candidates.length === 0) throw new Error('There is nothing to update.');
     const job: UpdateJob = {
       id: randomUUID(),
@@ -370,7 +372,7 @@ export class UpdatesService {
       item.status = 'running';
       try {
         if (item.kind === 'gjc') {
-          item.updatedVersion = await this.updateGjcCli();
+          item.updatedVersion = await withPackageLock(() => this.updateGjcCli());
         } else if (item.manager) {
           const row = await this.upgrader().upgrade(item.manager, item.name);
           item.updatedVersion = row.version;

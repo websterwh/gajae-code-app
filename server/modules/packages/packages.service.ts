@@ -1,3 +1,4 @@
+import { withPackageLock } from '../mcp/package-lock.js';
 import {
   desiredPackagesPath,
   envSeeds,
@@ -111,7 +112,8 @@ export class PackagesService {
 
   /** Installs take minutes; two at once would fight over the same tool dirs. */
   private serialize<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.chain.then(task, task);
+    const guarded = () => withPackageLock(task);
+    const run = this.chain.then(guarded, guarded);
     this.chain = run.then(() => undefined, () => undefined);
     return run;
   }
@@ -241,9 +243,11 @@ export class PackagesService {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[packages] ${manager}:${parsed.name} install failed:`, message);
       try {
-        const ledger = await readLedger(this.ledgerFile());
-        recordFailure(ledger, manager, parsed.name, spec, message, this.now());
-        await writeLedger(this.ledgerFile(), ledger);
+        await this.serialize(async () => {
+          const ledger = await readLedger(this.ledgerFile());
+          recordFailure(ledger, manager, parsed.name, spec, message, this.now());
+          await writeLedger(this.ledgerFile(), ledger);
+        });
       } catch (recordError) {
         console.error(
           `[packages] could not record the ${manager}:${parsed.name} failure:`,
@@ -357,7 +361,9 @@ export class PackagesService {
   }
 
   private async install(manager: InstallManager, spec: string, name: string, pin: string | null): Promise<PackageRow> {
-    await this.waitForBootProvisioning(manager, name);
+    // Docker holds the cross-process lock before reading or writing state.
+    // Preserve the legacy progress-based wait for standalone deployments.
+    if (!process.env.GJC_PACKAGE_LOCK_FILE) await this.waitForBootProvisioning(manager, name);
 
     const ledger: Ledger = await readLedger(this.ledgerFile());
     const outcomes = await provisionPackages({

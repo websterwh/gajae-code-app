@@ -486,6 +486,7 @@ export async function provisionPackages(options: {
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? (() => new Date().toISOString());
   const outcomes: ProvisionOutcome[] = [];
+  let aptIndexRefreshed = false;
 
   for (const raw of options.packages) {
     const parsed = parsePackageSpec(raw);
@@ -518,7 +519,9 @@ export async function provisionPackages(options: {
     // apt resolves names against a local index the image built at build time.
     // It ages out, so refresh it once per install; a network failure here only
     // means apt-get install reports the stale index, which is accurate.
-    if (options.manager === 'apt') await options.runner('apt-get', ['update', '-qq']);
+    if (options.manager === 'apt' && !aptIndexRefreshed) {
+      aptIndexRefreshed = (await options.runner('apt-get', ['update', '-qq'])).code === 0;
+    }
 
     const install = installCommand(options.manager, parsed, pin);
     const printable = [install.command, ...install.args].join(' ');
@@ -640,6 +643,11 @@ export async function upgradePackage(options: {
   return { manager, name, spec: entry.spec, status: 'installed', version, action: 'installed' };
 }
 
+function ledgerEntryChecked(ledger: Ledger, manager: InstallManager, name: string, at: string): void {
+  const entry = ledger.packages[manager][name];
+  if (entry) entry.autoCheckedAt = at;
+}
+
 /** Upgrade only unpinned packages; a pin is a deliberate version, not a stale one. */
 export async function autoUpdatePackages(options: {
   manager: InstallManager;
@@ -647,6 +655,9 @@ export async function autoUpdatePackages(options: {
   runner: CommandRunner;
   log?: (line: string) => void;
   now?: () => string;
+  /** Boot only: avoid repeating a successful check across rapid restarts. */
+  recentCheckMs?: number;
+  freshlyInstalled?: ReadonlySet<string>;
 }): Promise<ProvisionOutcome[]> {
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? (() => new Date().toISOString());
@@ -659,7 +670,10 @@ export async function autoUpdatePackages(options: {
       log(`[${options.manager}] ${name} is pinned to ${pin}; auto-update skips it.`);
       continue;
     }
-    outcomes.push(await upgradePackage({
+    if (options.freshlyInstalled?.has(name) && !pin) continue;
+    const age = Date.parse(now()) - Date.parse(entry.autoCheckedAt ?? '');
+    if (options.recentCheckMs && age >= 0 && age < options.recentCheckMs) continue;
+    const outcome = await upgradePackage({
       manager: options.manager,
       name,
       entry,
@@ -667,7 +681,11 @@ export async function autoUpdatePackages(options: {
       runner: options.runner,
       log,
       now,
-    }));
+    });
+    if (outcome.status === 'installed' && outcome.action === 'installed') {
+      ledgerEntryChecked(options.ledger, options.manager, name, now());
+    }
+    outcomes.push(outcome);
   }
 
   return outcomes;

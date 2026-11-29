@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { withPackageLock } from './package-lock.js';
 
 import { desiredPackagesPath, readDesired, upsertDesired, writeDesired } from './desired.js';
 import { ledgerFilePath, readLedger, recordInstalled, writeLedger } from './ledger.js';
@@ -216,6 +217,7 @@ export async function adoptAgentPackageInstalls(
   const ledgerFile = options.ledgerFile ?? ledgerFilePath();
   const runner = options.runner ?? spawnCommandRunner();
   const now = options.now ?? (() => new Date().toISOString());
+  return withPackageLock(async () => {
   const desired = await readDesired(desiredFile);
   const ledger = await readLedger(ledgerFile);
   const adopted: AgentPackageInstall[] = [];
@@ -246,6 +248,7 @@ export async function adoptAgentPackageInstalls(
     await writeLedger(ledgerFile, ledger);
   }
   return adopted;
+  });
 }
 
 /** The post-turn entry point: read one transcript and adopt what it installed. */
