@@ -68,8 +68,7 @@ const GROUP_B: readonly Row[] = [
   ['B06', '/agents e2e-arg', 'notice'],
   ['B07', '/monitors', 'notice'],
   ['B08', '/monitors e2e-arg', 'notice'],
-  ['B09', '/tree', 'notice'],
-  ['B10', '/tree e2e-arg', 'notice'],
+
   ['B11', '/background', 'notice'],
   ['B12', '/background e2e-arg', 'notice'],
   ['B13', '/debug', 'notice'],
@@ -123,6 +122,11 @@ const GROUP_C: readonly Row[] = [
   // is still owned locally so they cannot become a new prompt.
   ['C23', '/retry', 'app-action'],
   ['C24', '/retry e2e-arg', 'app-action'],
+  // `/tree` moved here from the TUI-only group: the app lists the conversation's
+  // prompts and scrolls to the chosen one, and an argument becomes the filter
+  // rather than a new prompt.
+  ['C25', '/tree', 'app-action'],
+  ['C26', '/tree e2e-arg', 'app-action'],
 ];
 
 const GROUP_D: readonly Row[] = [
@@ -326,8 +330,8 @@ test('runtime forms, skills and forms the app has never seen all reach the runti
 
 test('the matrix has not silently shrunk', () => {
   assert.equal(GROUP_A.length, 17);
-  assert.equal(GROUP_B.length, 24);
-  assert.equal(GROUP_C.length, 24);
+  assert.equal(GROUP_B.length, 22);
+  assert.equal(GROUP_C.length, 26);
   assert.equal(GROUP_D.length, 87);
   assert.equal(GROUP_E.length, 24);
   assert.equal(GROUP_F.length, 4);

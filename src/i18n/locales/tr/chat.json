@@ -299,5 +299,15 @@
     "newWorktree": "Yeni çalışma ağacı",
     "worktree": "Çalışma ağacı",
     "preparing": "Çalışma ağacı hazırlanıyor"
+  },
+  "tree": {
+    "title": "Konuşma ağacı",
+    "description": "Bu konuşmadaki bir isteme gidin.",
+    "search": "İstemleri filtrele",
+    "placeholder": "Filtrelemek için yazın…",
+    "empty": "Bu konuşmada henüz istem yok.",
+    "noMatches": "Bu filtreye uyan istem yok.",
+    "prompts": "{{count}} istem",
+    "jumpHint": "İsteme gitmek için Enter"
   }
 }

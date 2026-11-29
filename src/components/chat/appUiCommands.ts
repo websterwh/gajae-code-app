@@ -31,6 +31,7 @@ type AppUiCommandActionId =
   | 'open-side-chat'
   | 'rename-session'
   | 'move-session'
+  | 'open-session-tree'
   | 'run-shell-command';
 
 export type AppUiCommand = {
@@ -69,6 +70,8 @@ export type AppUiCommandActions = {
   renameSession: (title: string) => void;
   /** Repoints the conversation at another folder, as the CLI's `/move` does. */
   moveSession: (folder: string) => void;
+  /** Opens the conversation's prompts, filtered by the typed query. */
+  openSessionTree: (query: string) => void;
   /** Runs one shell command in the session's project and reports the result. */
   runShellCommand: (command: string) => void;
   /** Runs a MemPalace command in the session's project. */
@@ -179,6 +182,13 @@ export const APP_UI_COMMANDS: readonly AppUiCommand[] = [
     requiresArguments: true,
   },
   {
+    name: '/tree',
+    description: 'Browse the prompts in this conversation',
+    namespace: 'app',
+    type: 'app',
+    actionId: 'open-session-tree',
+  },
+  {
     name: '/run',
     description: 'Run a shell command here and show its output',
     namespace: 'app',
@@ -239,6 +249,11 @@ export function runAppUiCommand(command: AppUiCommand, actions: AppUiCommandActi
     case 'move-session':
       actions.moveSession(args.trim());
       break;
+    case 'open-session-tree':
+      // `/tree fix auth` opens the browser already filtered, which is the one
+      // thing the bare command could not do in the terminal either.
+      actions.openSessionTree(args.trim());
+      break;
     case 'run-shell-command':
       actions.runShellCommand(args);
       break;
@@ -276,7 +291,6 @@ export const TUI_ONLY_COMMAND_HINTS: Readonly<Record<string, string>> = {
   '/goal': 'Use New goal above the chat to enter an objective. The goal badge shows tokens and Pause, Resume, and Cancel controls; Stop also pauses the goal.',
   '/agents': '',
   '/monitors': '',
-  '/tree': '',
   '/background': 'App sessions already keep running when you navigate away.',
   '/debug': '',
   '/copy': 'Each message has a copy button, offering plain text or markdown.',

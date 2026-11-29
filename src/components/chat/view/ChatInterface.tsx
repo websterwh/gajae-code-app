@@ -20,6 +20,7 @@ import { useOAuthLogin } from '../hooks/useOAuthLogin';
 import type { ChatInterfaceProps } from '../types/types';
 import { hasOpenDialog, shouldFocusComposer } from '../utils/composerAutoFocus';
 import { deriveLiveActivity } from '../utils/toolActivity';
+import { getIntrinsicMessageKey } from '../utils/messageKeys';
 import OAuthLoginDialog from '../OAuthLoginDialog';
 import { useGoalControls } from '../hooks/useGoalControls';
 
@@ -29,6 +30,7 @@ import ChatComposer from './ChatComposer';
 import ChatMessagesPane from './ChatMessagesPane';
 import CommandResultModal from './CommandResultModal';
 import BtwPanel, { type BtwExchange } from './BtwPanel';
+import SessionTreeDialog, { sessionTreePrompts } from './SessionTreeDialog';
 import { isReasoningEffort, readReasoningEffort, rememberReasoningEffort, type ReasoningEffort } from './reasoningEffort';
 
 function ComposerSurface(props: ComponentProps<typeof ChatComposer>) {
@@ -85,6 +87,8 @@ function ChatInterface({
   // Remounting the panel is what starts a different side chat; its question and
   // exchanges deliberately live only for as long as the drawer is open.
   const [btwKey, setBtwKey] = useState(0);
+  // `null` is closed; a string is the filter `/tree <text>` opened with.
+  const [sessionTreeQuery, setSessionTreeQuery] = useState<string | null>(null);
 
   useEffect(() => {
     if (oauthLogin.attempt?.phase === 'completed') void hardRefreshProviderModels();
@@ -219,7 +223,45 @@ function ChatInterface({
     setPendingPermissionRequests,
     onRetryLastTurn: retryFailedTurn,
     onOpenSideChat: openSideChat,
+    onOpenSessionTree: (query) => setSessionTreeQuery(query),
   });
+
+  const { allMessagesLoaded, loadAllMessages } = session;
+
+  // The prompts the `/tree` browser lists. Anchors are the same attribute the
+  // transcript already renders on every message, so a choice has one obvious
+  // destination.
+  const treePrompts = useMemo(
+    () => sessionTreePrompts(session.chatMessages, getIntrinsicMessageKey),
+    [session.chatMessages],
+  );
+
+  /**
+   * Scroll a chosen prompt into view, loading the rest of a long transcript
+   * first. The pane renders a window of the conversation, so a prompt older
+   * than that window has no element to scroll to until the full history is
+   * requested; the retry loop waits for it to render.
+   */
+  const jumpToPrompt = useCallback((anchor: string) => {
+    const selector = `[data-message-anchor="${anchor.replace(/["\\]/gu, '\\$&')}"]`;
+    if (!allMessagesLoaded) loadAllMessages();
+    let remaining = 25;
+    const scroll = () => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (element) {
+        element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element.classList.add('search-highlight-flash');
+        window.setTimeout(() => element.classList.remove('search-highlight-flash'), 4000);
+        return;
+      }
+      if (remaining <= 0) return;
+      remaining -= 1;
+      window.setTimeout(scroll, 120);
+    };
+    // One frame for the dialog's overlay to leave, so the scroll is what the
+    // user sees rather than something that happens behind it.
+    window.setTimeout(scroll, 40);
+  }, [allMessagesLoaded, loadAllMessages]);
 
   // Stop is offered by the composer's button and by Escape; both are routed
   // through here so the transcript can offer the retry control for the turn
@@ -547,6 +589,13 @@ function ChatInterface({
           </>
         )}
       </div>
+      <SessionTreeDialog
+        open={sessionTreeQuery !== null}
+        initialQuery={sessionTreeQuery ?? ''}
+        prompts={treePrompts}
+        onClose={() => setSessionTreeQuery(null)}
+        onSelect={(prompt) => jumpToPrompt(prompt.anchor)}
+      />
       <CommandResultModal
         payload={composer.commandModalPayload}
         onClose={composer.closeCommandModal}

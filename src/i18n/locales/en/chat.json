@@ -299,5 +299,15 @@
     "newWorktree": "New worktree",
     "worktree": "Worktree",
     "preparing": "Preparing worktree"
+  },
+  "tree": {
+    "title": "Conversation tree",
+    "description": "Jump to a prompt in this conversation.",
+    "search": "Filter prompts",
+    "placeholder": "Type to filter…",
+    "empty": "This conversation has no prompts yet.",
+    "noMatches": "No prompts match that filter.",
+    "prompts": "{{count}} prompts",
+    "jumpHint": "Enter to jump to the prompt"
   }
 }

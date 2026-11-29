@@ -299,5 +299,15 @@
     "newWorktree": "新しいワークツリー",
     "worktree": "ワークツリー",
     "preparing": "ワークツリーを準備中"
+  },
+  "tree": {
+    "title": "会話ツリー",
+    "description": "この会話のプロンプトに移動します。",
+    "search": "プロンプトを絞り込む",
+    "placeholder": "入力して絞り込み…",
+    "empty": "この会話にはまだプロンプトがありません。",
+    "noMatches": "この条件に一致するプロンプトはありません。",
+    "prompts": "{{count}} 件のプロンプト",
+    "jumpHint": "Enter でプロンプトへ移動"
   }
 }

@@ -299,5 +299,15 @@
     "newWorktree": "Neuer Worktree",
     "worktree": "Worktree",
     "preparing": "Worktree wird vorbereitet"
+  },
+  "tree": {
+    "title": "Gesprächsbaum",
+    "description": "Zu einer Eingabe in diesem Gespräch springen.",
+    "search": "Eingaben filtern",
+    "placeholder": "Zum Filtern tippen…",
+    "empty": "Dieses Gespräch hat noch keine Eingaben.",
+    "noMatches": "Keine Eingabe passt zu diesem Filter.",
+    "prompts": "{{count}} Eingaben",
+    "jumpHint": "Enter springt zur Eingabe"
   }
 }

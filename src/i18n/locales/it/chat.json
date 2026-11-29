@@ -299,5 +299,15 @@
     "newWorktree": "Nuovo worktree",
     "worktree": "Worktree",
     "preparing": "Preparazione del worktree"
+  },
+  "tree": {
+    "title": "Albero della conversazione",
+    "description": "Vai a un prompt di questa conversazione.",
+    "search": "Filtra i prompt",
+    "placeholder": "Scrivi per filtrare…",
+    "empty": "Questa conversazione non ha ancora prompt.",
+    "noMatches": "Nessun prompt corrisponde al filtro.",
+    "prompts": "{{count}} prompt",
+    "jumpHint": "Invio per andare al prompt"
   }
 }

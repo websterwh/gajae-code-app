@@ -299,5 +299,15 @@
     "newWorktree": "새 워크트리",
     "worktree": "워크트리",
     "preparing": "워크트리 준비 중"
+  },
+  "tree": {
+    "title": "대화 트리",
+    "description": "이 대화의 프롬프트로 이동합니다.",
+    "search": "프롬프트 필터",
+    "placeholder": "입력하여 필터링…",
+    "empty": "이 대화에는 아직 프롬프트가 없습니다.",
+    "noMatches": "이 필터와 일치하는 프롬프트가 없습니다.",
+    "prompts": "프롬프트 {{count}}개",
+    "jumpHint": "Enter로 프롬프트로 이동"
   }
 }

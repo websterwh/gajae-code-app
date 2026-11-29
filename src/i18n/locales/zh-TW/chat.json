@@ -299,5 +299,15 @@
     "newWorktree": "新增工作樹",
     "worktree": "工作樹",
     "preparing": "正在準備工作樹"
+  },
+  "tree": {
+    "title": "對話樹",
+    "description": "跳到此對話中的某個提示。",
+    "search": "篩選提示",
+    "placeholder": "輸入以篩選…",
+    "empty": "此對話尚無提示。",
+    "noMatches": "沒有提示符合此篩選。",
+    "prompts": "{{count}} 個提示",
+    "jumpHint": "按 Enter 跳到提示"
   }
 }

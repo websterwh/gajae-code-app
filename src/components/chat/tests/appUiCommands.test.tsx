@@ -76,6 +76,7 @@ test('runAppUiCommand dispatches each action id to its action', () => {
     openSideChat: () => { calls.push('open-side-chat'); },
     renameSession: () => { calls.push('rename-session'); },
     moveSession: () => { calls.push('move-session'); },
+    openSessionTree: () => { calls.push('open-session-tree'); },
     runShellCommand: () => { calls.push('run-shell-command'); },
   };
 
@@ -87,14 +88,15 @@ test('runAppUiCommand dispatches each action id to its action', () => {
 });
 
 test('getTuiOnlyCommandNotice covers a TUI-only key and skips app/unknown commands', () => {
-  assert.match(getTuiOnlyCommandNotice('/tree') ?? '', /not available in the app/);
-  // /retry is an app command now, so it must not get the TUI notice either.
+  assert.match(getTuiOnlyCommandNotice('/agents') ?? '', /not available in the app/);
+  // /tree and /retry are app commands now, so they must not get the TUI notice.
+  assert.equal(getTuiOnlyCommandNotice('/tree'), null);
   assert.equal(getTuiOnlyCommandNotice('/retry'), null);
   assert.equal(getTuiOnlyCommandNotice('/resume'), null);
   assert.equal(getTuiOnlyCommandNotice('/definitely-not-a-command'), null);
 });
 
-function captureComposer(sentMessages: unknown[], addedMessages: unknown[], onRetryLastTurn?: () => void, onOpenSideChat?: (question: string) => void) {
+function captureComposer(sentMessages: unknown[], addedMessages: unknown[], onRetryLastTurn?: () => void, onOpenSideChat?: (question: string) => void, onOpenSessionTree?: (query: string) => void) {
   // Each command case starts with its own empty draft; pending confirmations
   // now deliberately survive instead of clearing the previous case's text.
   storage.clear();
@@ -116,6 +118,7 @@ function captureComposer(sentMessages: unknown[], addedMessages: unknown[], onRe
       setPendingPermissionRequests: () => undefined,
       ...(onRetryLastTurn ? { onRetryLastTurn } : {}),
       ...(onOpenSideChat ? { onOpenSideChat } : {}),
+      ...(onOpenSessionTree ? { onOpenSessionTree } : {}),
     });
     return null;
   }
@@ -250,15 +253,31 @@ test('typed TUI-only command gets a local notice instead of a model prompt', asy
   const addedMessages: unknown[] = [];
   const composer = captureComposer(sentMessages, addedMessages);
 
-  composer.handleVoiceTranscript('/tree');
+  composer.handleVoiceTranscript('/agents');
   await composer.handleSubmit(submitEvent);
 
   assert.deepEqual(sentMessages, []);
   assert.equal(addedMessages.length, 1);
   const notice = addedMessages[0] as { type: string; content: string };
   assert.equal(notice.type, 'assistant');
-  assert.match(notice.content, /`\/tree`/);
+  assert.match(notice.content, /`\/agents`/);
   assert.match(notice.content, /not available in the app/);
+});
+
+test('typed /tree opens the prompt browser, with any argument as its filter', async () => {
+  const sentMessages: unknown[] = [];
+  const addedMessages: unknown[] = [];
+  const queries: string[] = [];
+  const composer = captureComposer(sentMessages, addedMessages, undefined, undefined, (query) => { queries.push(query); });
+
+  composer.handleVoiceTranscript('/tree');
+  await composer.handleSubmit(submitEvent);
+  composer.handleVoiceTranscript('/tree adb pairing');
+  await composer.handleSubmit(submitEvent);
+
+  assert.deepEqual(queries, ['', 'adb pairing']);
+  assert.deepEqual(sentMessages, [], 'a /tree command must not reach the model');
+  assert.deepEqual(addedMessages, []);
 });
 
 test('an unknown slash command reaches the runtime, which answers it as the CLI would', async () => {
