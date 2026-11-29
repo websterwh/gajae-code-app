@@ -21,7 +21,7 @@ import {
  */
 const publishedVersion = '2.0.0-beta.20';
 const publishedTag = `v${publishedVersion}`;
-const publishedLabel = '2026-09-25';
+const publishedLabel = '2026-11-12';
 
 test('pins the published release and its GitHub URLs independently of local candidates', () => {
   assert.equal(RELEASE.version, publishedVersion);

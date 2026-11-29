@@ -1,12 +1,16 @@
 /* global __GAJAE_WEBSITE_RELEASE_PUBLISHED_LABEL__, __GAJAE_WEBSITE_RELEASE_TAG__ */
 
 export const PRODUCT_NAME = 'Gajae Code App';
-export const REPOSITORY_URL = 'https://github.com/devswha/gajae-code-app';
+export const REPOSITORY_URL = 'https://github.com/websterwh/gajae-code-app';
 export const RELEASES_URL = `${REPOSITORY_URL}/releases`;
 export const ISSUES_URL = `${REPOSITORY_URL}/issues`;
 export const LICENSE_URL = `${REPOSITORY_URL}/blob/main/LICENSE`;
 export const DOCS_INSTALL_URL = `${REPOSITORY_URL}/blob/main/docs/INSTALL.md`;
 export const DOCS_SELF_HOST_URL = `${REPOSITORY_URL}/blob/main/docs/SELF-HOST.md`;
+export const DOCKER_IMAGE_URL = 'https://github.com/websterwh/gajae-code-app/pkgs/container/gajae-app-docker';
+export const DOCKER_DOCS_URL = `${REPOSITORY_URL}/blob/main/deploy/docker/README.md`;
+export const COMPANION_DOCS_URL = `${REPOSITORY_URL}/blob/main/docs/REMOTE-CUA-COMPANION.md`;
+export const COMPANION_RELEASE_URL = `${RELEASES_URL}/tag/agent-desktop-companion-v0.1.1`;
 export const GAJAE_CODE_URL = 'https://github.com/devswha/gajae-code';
 export const APPLE_GATEKEEPER_HELP_URL = 'https://support.apple.com/102445';
 
@@ -14,7 +18,7 @@ const CHECKED_IN_RELEASE = {
   version: '2.0.0-beta.20',
   tag: 'v2.0.0-beta.20',
   channel: 'beta',
-  publishedLabel: '2026-09-25',
+  publishedLabel: '2026-11-12',
 };
 
 function isPublishedLabel(value) {

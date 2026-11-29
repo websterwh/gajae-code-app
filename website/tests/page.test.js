@@ -68,18 +68,17 @@ test('landing page exposes the pinned GitHub download buttons', () => {
     assert.ok(html.includes(`href="${DOWNLOADS[key].href}"`), `${key} download is linked`);
     assert.ok(html.includes(`href="${DOWNLOADS[key].checksumHref}"`), `${key} checksum is linked`);
   }
-  assert.match(html, /Download for macOS/);
+  assert.match(html, /Deploy with Docker/);
   assert.equal(html.includes('Download for Linux'), false);
   const releaseHrefs = [...html.matchAll(/href="([^"]*\/releases\/download\/[^"]+)"/g)].map(
     (match) => match[1],
   );
   assert.deepEqual(releaseHrefs.sort(), [
     DOWNLOADS.macosArm64.href,
-    DOWNLOADS.macosArm64.href,
     DOWNLOADS.macosArm64.checksumHref,
     DOWNLOADS.linuxServer.href,
     DOWNLOADS.linuxServer.checksumHref,
-  ].sort(), 'only the pinned macOS DMG (hero + download), its checksum and the server archive + checksum are linked');
+  ].sort(), 'only the pinned macOS DMG, its checksum and the server archive + checksum are linked');
   assert.equal(html.includes('linux-download'), false);
   assert.equal(html.includes('Windows용 내려받기'), false);
   assert.equal(html.includes('Download for Windows'), false);
@@ -99,23 +98,23 @@ test('the header download button scrolls to the download section instead of link
 test('leads with the app’s own tagline and positions it as the desktop app for Gajae Code', () => {
   const hero = section(renderLandingPage(), 'top');
   assert.match(hero, /<h1 id="hero-title">Run the agent\.<br \/><span class="h1-second">Watch the work\.<\/span><\/h1>/);
-  assert.match(hero, /class="lede">\s*The desktop app for Gajae Code\./);
+  assert.match(hero, /class="lede">\s*A self-hosted coding workspace powered by Gajae Code\./);
   assert.ok(hero.includes(`href="${GAJAE_CODE_URL}">About Gajae Code</a>`));
   assert.match(hero, new RegExp(`Public beta · v${escapeRegExp(RELEASE.version)}`));
 });
 
-test('makes the macOS download primary and source and server setup secondary', () => {
+test('makes Docker primary and retains source and companion links', () => {
   const hero = section(renderLandingPage(), 'top');
   const primary = hero.slice(hero.indexOf('class="cta-row"'), hero.indexOf('class="platform-note"'));
   assert.ok(primary.length > 0, 'the CTA row comes before the platform note');
-  assert.ok(primary.includes(`href="${DOWNLOADS.macosArm64.href}"`));
-  assert.match(primary, /Download for macOS/);
+  assert.ok(primary.includes('href="#self-host"'));
+  assert.match(primary, /Deploy with Docker/);
   assert.equal(primary.includes('Download for Linux'), false);
   assert.equal(primary.includes('#linux-download'), false);
   assert.equal(primary.includes(DOWNLOADS.linuxServer.href), false);
   assert.equal(primary.includes(REPOSITORY_URL + '"'), false);
   assert.equal(hero.includes('button-icon'), false);
-  assert.match(hero, /href="#self-host">Server setup/);
+  assert.match(hero, /href="#companion">Remote companion/);
   assert.ok(hero.includes(`href="${REPOSITORY_URL}">Source code</a>`));
 });
 
@@ -133,7 +132,7 @@ test('keeps the desktop download section macOS-only and the server archive under
   }
   assert.equal(desktop.includes('DESKTOP-LINUX.md'), false);
   assert.equal(desktop.includes(DOWNLOADS.linuxServer.href), false);
-  assert.match(desktop, /Intel Mac and Windows builds are not available\./);
+  assert.match(desktop, /Intel Mac and Windows companion builds are separate/);
   // Windows is not planned (issue #175 closed as not planned), so nothing may promise it.
   assert.doesNotMatch(html, /not available yet|coming soon/i);
   assert.equal(html.includes('Linux desktop builds are not available yet'), false);
@@ -174,16 +173,16 @@ test('every in-page link, label and accessibility reference has a unique target'
 
 test('keeps page and social metadata aligned with the desktop app positioning', () => {
   const html = INDEX_HTML;
-  assert.match(html, /<title>Gajae Code App — The desktop app for Gajae Code<\/title>/);
-  assert.match(html, /property="og:title" content="Gajae Code App — The desktop app for Gajae Code"/);
-  assert.match(html, /name="twitter:title" content="Gajae Code App — The desktop app for Gajae Code"/);
-  assert.match(html, /Available for macOS, with a self-hosted Linux server archive\./);
+  assert.match(html, /<title>Gajae Code App — Self-hosted coding workspace for Gajae Code<\/title>/);
+  assert.match(html, /property="og:title" content="Gajae Code App — Self-hosted coding workspace for Gajae Code"/);
+  assert.match(html, /name="twitter:title" content="Gajae Code App — Self-hosted coding workspace for Gajae Code"/);
+  assert.match(html, /Run Gajae Code on your own server with Docker/);
   assert.equal(html.includes('with a desktop'), false);
-  assert.match(html, /property="og:image" content="https:\/\/devswha\.github\.io\/gajae-code-app\/media\/og\/og-image\.jpg"/);
+  assert.match(html, /property="og:image" content="https:\/\/websterwh\.github\.io\/gajae-code-app\/media\/og\/og-image\.jpg"/);
   assert.match(html, /property="og:image:width" content="1200"/);
   assert.match(html, /property="og:image:height" content="630"/);
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
-  assert.match(html, /name="twitter:image" content="https:\/\/devswha\.github\.io\/gajae-code-app\/media\/og\/og-image\.jpg"/);
+  assert.match(html, /name="twitter:image" content="https:\/\/websterwh\.github\.io\/gajae-code-app\/media\/og\/og-image\.jpg"/);
   assert.match(html, /name="theme-color" content="#0D0B09"/);
   assert.ok(existsSync(new URL('media/og/og-image.jpg', PUBLIC_DIR)), 'the og:image file ships with the site');
   assert.equal(html.includes('screenshots/'), false);
@@ -216,22 +215,28 @@ test('build-time prerender injects the page and honors the release override', ()
   assert.throws(() => injectLandingPage('<html></html>'), /marker/);
 });
 
-test('states that the macOS beta is notarized and keeps the legacy Gatekeeper path for older builds', () => {
+test('does not promise upstream notarization for fork builds', () => {
   const html = renderLandingPage();
   assert.match(html, /Public beta/);
-  assert.match(visibleText(html), /Apple Silicon · macOS 13\+ · Notarized by Apple/);
-  // Each segment is unbreakable, so a narrow screen wraps only at a separator.
-  assert.match(html, /<span>Apple Silicon<\/span> · <span>macOS 13\+<\/span> · <span>Notarized by Apple<\/span>/);
-  assert.match(STYLES, /\.platform-note span \{\s*white-space: nowrap;/);
-  assert.equal(html.includes('Not notarized'), false);
-  assert.equal(html.includes('has not been notarized'), false);
+  assert.match(html, /Docker-first/);
+  assert.doesNotMatch(html, /Notarized by Apple|Signed with a Developer ID/);
   assert.match(html, /System Settings → Privacy &amp; Security/);
   assert.match(html, /Open Anyway/);
-  assert.match(html, /Only a build older than beta\.7/);
   assert.match(html, new RegExp(escapeRegExp(APPLE_GATEKEEPER_HELP_URL)));
-  assert.match(html, /aria-describedby="macos-beta-notice"/);
-  assert.match(html, /id="macos-install"/);
   assert.ok(section(html, 'macos-install').includes(DOWNLOADS.macosArm64.verifyCommand));
+});
+
+test('describes the fork with actual Docker and companion destinations', () => {
+  const html = renderLandingPage();
+  assert.match(html, /ghcr\.io\/websterwh\/gajae-app-docker:latest/);
+  assert.match(html, /docker compose up -d --no-build/);
+  assert.match(html, /Set API_KEY in \.env/);
+  assert.match(html, /agent-desktop-companion-v0\.1\.1/);
+  assert.match(html, /OIDC/);
+  assert.match(html, /MemPalace/);
+  assert.match(html, /web push/);
+  assert.match(html, /may lag behind main/);
+  assert.doesNotMatch(html, /github\.com\/devswha\/gajae-code-app/);
 });
 
 test('every media file the page references exists in website/public', () => {
@@ -289,14 +294,11 @@ test('videos are muted inline loops with posters that never autoplay from markup
   assert.match(html, new RegExp(`href="\\./${escapeRegExp(MEDIA.film.mp4)}" data-film-open`));
 });
 
-test('describes the shipping app only: no retired review features, no unreleased push', () => {
+test('keeps the illustrated review workflow accurate and explains remote access', () => {
   const html = renderLandingPage();
   const text = visibleText(html);
   for (const retired of [/line comment/i, /Send \d+ comments?/i, /Send N comments/i, /Changes tab/i, /Last-turn/i]) {
     assert.doesNotMatch(html, retired, `no ${retired}`);
-  }
-  for (const unreleased of [/web push/i, /push notification/i, /notifications? (?:to|on) your phone/i]) {
-    assert.doesNotMatch(text, unreleased, `no ${unreleased}`);
   }
   assert.equal(html.includes('screenshots/'), false, 'retired beta.7 screenshots are gone');
   assert.equal(html.includes('demos/'), false);

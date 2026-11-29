@@ -1,6 +1,10 @@
 import {
   APPLE_GATEKEEPER_HELP_URL,
   DOCS_INSTALL_URL,
+  DOCKER_IMAGE_URL,
+  DOCKER_DOCS_URL,
+  COMPANION_DOCS_URL,
+  COMPANION_RELEASE_URL,
   DOCS_SELF_HOST_URL,
   GAJAE_CODE_URL,
   ISSUES_URL,
@@ -27,8 +31,8 @@ export const RECORDED_VERSION = '2.0.0-beta.20';
  */
 export const DMG_FACTS = {
   '2.0.0-beta.20': {
-    bytes: 226987465,
-    sha256: 'fd6584299843c81d0f5d436e3b6e5cdfba6daa9fe007e133bf4f806707cb7596',
+    bytes: 282571587,
+    sha256: '341c7e9ecc36f685e6527377a5efd76110af8646423230781be409298077ced6',
   },
 };
 
@@ -366,7 +370,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
           <a href="${REPOSITORY_URL}">GitHub</a>
         </nav>
         <div class="header-actions">
-          <a class="button button-small" href="#download">Download</a>
+          <a class="button button-small" href="#self-host">Get started</a>
           <details class="nav-menu" data-nav-menu>
             <summary aria-label="Menu">${icons.menu}</summary>
             <nav class="nav-menu-panel" aria-label="Menu">
@@ -394,27 +398,26 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
           <div class="hero-row">
             <div class="hero-copy">
               <p class="lede">
-                The desktop app for Gajae Code. Follow the work as it lands, approve the commands
-                that matter, and read each diff before you reply, all on your own machine.
+                A self-hosted coding workspace powered by Gajae Code. Run it on your server with Docker, follow live agent sessions from any browser, manage your tools, and connect your own devices.
               </p>
               <div class="hero-links">
                 <a class="quiet-link" href="${GAJAE_CODE_URL}">About Gajae Code</a>
                 <a class="quiet-link" href="${REPOSITORY_URL}">Source code</a>
-                <a class="quiet-link" href="#self-host">Server setup</a>
+                <a class="quiet-link" href="#companion">Remote companion</a>
               </div>
             </div>
             <div class="hero-actions">
               <div class="cta-row">
-                <a class="button button-primary" href="${downloads.macosArm64.href}" aria-describedby="macos-beta-notice">
-                  ${icons.apple}
-                  <span>Download for macOS</span>
+                <a class="button button-primary" href="#self-host">
+                  ${icons.cube}
+                  <span>Deploy with Docker</span>
                 </a>
                 <a class="button button-ghost" href="${asset(MEDIA.film.mp4)}" data-film-open aria-haspopup="dialog">
                   ${icons.play}
                   <span>Watch the film</span>
                 </a>
               </div>
-              <p class="platform-note" id="macos-beta-notice"><span>Apple Silicon</span> · <span>macOS 13+</span> · <span>Notarized by Apple</span></p>
+              <p class="platform-note"><span>Docker-first</span> · <span>Browser access</span> · <span>Optional desktop app</span></p>
             </div>
           </div>
         </div>
@@ -455,10 +458,10 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
 
       <div class="proof">
         <ul class="container proof-list" aria-label="At a glance">
-          <li>${icons.shield}<div><strong>Notarized by Apple</strong><span>Signed with a Developer ID</span></div></li>
+          <li>${icons.shield}<div><strong>Authenticated access</strong><span>API key, local sign-in or OIDC</span></div></li>
           <li>${icons.scale}<div><strong>MIT License</strong><span>Open source on GitHub</span></div></li>
-          <li>${icons.laptop}<div><strong>Runs on your machine</strong><span>Loopback by default, fails closed</span></div></li>
-          <li>${icons.cube}<div><strong>Gajae Code SDK ${BUNDLED_SDK_VERSION}</strong><span>Bundled, in an isolated worker</span></div></li>
+          <li>${icons.laptop}<div><strong>Remote companion</strong><span>macOS, Linux and Windows</span></div></li>
+          <li>${icons.cube}<div><strong>Gajae Code SDK</strong><span>Live turns in an isolated worker</span></div></li>
         </ul>
       </div>
 
@@ -468,7 +471,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <p class="eyebrow">One real session</p>
             <h2 id="product-title">Every step of the turn, in plain view.</h2>
             <p class="section-lede">
-              Every clip comes from the shipping app, following one real session in a small Python
+              The original beta.20 clips illustrate the core workflow, following one real session in a small Python
               project: a <code>--json</code> flag, a test run, a review and a follow-up.
             </p>
           </header>
@@ -491,7 +494,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <p class="fine-print">
               Not out of the box: the server listens on loopback and fails closed. A phone reaches
               it only over a network path you set up to a server you run, such as a tailnet, a VPN
-              or an SSH tunnel. Web mode has one owner and no sign-in, so that network is the boundary.
+              or an SSH tunnel. For remote deployments, configure an API key or OIDC, and use HTTPS. The app also supports a local sign-in form.
               <a class="quiet-link" href="${DOCS_SELF_HOST_URL}">Self-host guide</a>
             </p>
           </div>
@@ -547,7 +550,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
               <div class="tile-head">
                 <p class="eyebrow">Permission modes</p>
                 <h3 id="modes-title">Decide what waits for you, per project.</h3>
-                <p>Every project keeps its own mode, set from the composer or Settings → Permissions. <strong>Always allow</strong> on a card adds that tool to the project’s list.</p>
+                <p>Every project keeps its own mode, set from the composer or Settings → Permissions. Bypass is the default; choose Ask if you want approval cards. <strong>Always allow</strong> on a card adds that tool to the project’s list.</p>
               </div>
               ${permissionModes()}
             </article>
@@ -595,9 +598,9 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
               <p class="eyebrow">Slash commands</p>
               <h3 id="slash-title">The runtime’s own commands.</h3>
               <ul class="chips" aria-label="Examples">
-                <li><code>/fast</code></li><li><code>/effort</code></li><li><code>/context</code></li><li><code>/compact</code></li>
+                <li><code>/fast</code></li><li><code>/effort</code></li><li><code>/context</code></li><li><code>/compact</code></li><li><code>/tree</code></li><li><code>/btw</code></li><li><code>/run</code></li><li><code>/retry</code></li>
               </ul>
-              <p>They come from Gajae Code’s own command list, so the runtime handles them, not the app.</p>
+              <p>Use runtime commands alongside app commands for prompt history, side chats, shell output and retrying a failed turn.</p>
             </article>
 
             <article class="tile tile-notify" aria-labelledby="notify-title" data-reveal>
@@ -608,7 +611,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
                 <li><strong>Run ended</strong><span>the turn finished</span></li>
                 <li><strong>Run unsuccessful</strong><span>the turn failed</span></li>
               </ol>
-              <p>macOS notifications from the desktop app, with an optional sound.</p>
+              <p>Desktop notifications, optional sounds and configurable web push over HTTPS.</p>
             </article>
 
             <article class="tile tile-langs" aria-labelledby="langs-title" data-reveal>
@@ -626,10 +629,48 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
               </div>
               <dl class="local-facts">
                 <div><dt>Server</dt><dd>Listens on loopback and rejects cross-origin callers.</dd></div>
-                <div><dt>App data</dt><dd>Kept on your disk, under <code>~/.gajae-app</code>.</dd></div>
+                <div><dt>App data</dt><dd>Persistent Docker volumes for <code>/data</code>, <code>/workspace</code> and <code>/root/.gjc</code>.</dd></div>
                 <div><dt>Transcripts</dt><dd>Stay in Gajae Code’s own session files.</dd></div>
                 <div><dt>Prompts</dt><dd>Go to the model provider you choose.</dd></div>
               </dl>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="capabilities" id="fork-features" aria-labelledby="fork-features-title">
+        <div class="container">
+          <header class="section-head" data-reveal>
+            <p class="eyebrow">The current fork · main</p>
+            <h2 id="fork-features-title">A complete self-hosted workbench.</h2>
+            <p class="section-lede">These features describe the current Docker/source build. The versioned desktop and server downloads below may lag behind main.</p>
+          </header>
+          <div class="get-grid">
+            <article class="tile" data-reveal>
+              <p class="eyebrow">Tooling</p>
+              <h3>Manage your own toolchain.</h3>
+              <p>Install and update APT, Python, Node, GitHub-release and Android SDK tools. Manage MCP servers across user and project scopes, pin versions, and persist configuration across container recreates.</p>
+              <p>Optional SSH provides a terminal in the same workspace, with direct access to the Gajae CLI.</p>
+              <a class="quiet-link" href="${DOCKER_DOCS_URL}">Packages and Docker configuration</a>
+            </article>
+            <article class="tile" id="companion" data-reveal>
+              <p class="eyebrow">Remote computer use</p>
+              <h3>Let the agent work on a paired device.</h3>
+              <p>The separate companion connects to your server over an authenticated outbound WebSocket. Enable computer use, trust a device in Settings → Automation, and grant the necessary OS permissions. Shell and file access are separately opt-in.</p>
+              <p>Published companion archives: macOS (Apple Silicon and Intel), Linux (x64 and ARM64), and Windows (x64). Production connections require TLS.</p>
+              <p><a class="button button-secondary" href="${COMPANION_RELEASE_URL}">Companion downloads</a> <a class="quiet-link" href="${COMPANION_DOCS_URL}">Pairing guide</a></p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">Chat and memory</p>
+              <h3>More than a terminal transcript.</h3>
+              <p>Quick chat, side chats with handoff, voice transcription, session search and export, prompt history, usage dashboards, and optional MemPalace memory integration.</p>
+              <p>Switch between projects, share session transcripts with the CLI, and archive idle sessions while keeping each project's latest conversation.</p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">Access and automation</p>
+              <h3>Control what the agent can reach.</h3>
+              <p>Use API-key authentication, local sign-in or OIDC. Configure permissions, MCP tools and optional host control with scoped SSH access and per-call approvals. Host control is disabled by default; Docker socket access is not required for normal operation.</p>
+              <a class="quiet-link" href="${REPOSITORY_URL}/blob/main/docs/HOST-AGENT.md">Host control documentation</a>
             </article>
           </div>
         </div>
@@ -640,7 +681,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
           <header class="section-head section-head-center" data-reveal>
             <p class="eyebrow eyebrow-plain">${version} · ${release.publishedLabel}</p>
             <h2>Get Gajae Code App.</h2>
-            <p class="section-lede">Versioned files from GitHub Releases, each with its own SHA-256 checksum.</p>
+            <p class="section-lede">Deploy the current fork with Docker, or download versioned desktop and server builds from this repository.</p>
           </header>
           <div class="get-grid">
             <section class="download-card" id="download" aria-labelledby="download-title" data-reveal>
@@ -660,14 +701,29 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
                 <div><dt>File</dt><dd>DMG · ${Math.round(dmgFacts.bytes / 1e6)} MB</dd></div>
                 <div><dt>SHA-256</dt><dd><code>${dmgFacts.sha256}</code></dd></div>
               </dl>` : ''}
-              <p class="download-foot">Signed with a Developer ID and notarized by Apple. <a class="quiet-link" href="#macos-install">First-launch instructions</a></p>
-              <p class="availability">Intel Mac and Windows builds are not available.</p>
+              <p class="download-foot">Fork builds may be ad-hoc signed rather than notarized. <a class="quiet-link" href="#macos-install">First-launch instructions</a></p>
+              <p class="availability">The standalone app download is for Apple Silicon; Intel Mac and Windows companion builds are separate.</p>
             </section>
 
             <section class="self-host-card" id="self-host" aria-labelledby="self-host-title" data-reveal>
-              <p class="eyebrow">Web interface</p>
-              <h3 id="self-host-title">Prefer the web interface?</h3>
-              <p>Run the same app in your browser from a server you control, or from source. These are alternatives to the desktop app.</p>
+              <p class="eyebrow">Recommended · Docker</p>
+              <h3 id="self-host-title">Self-host the web interface.</h3>
+              <p>Run the current fork on a Linux container host. The image includes the server and agent runtime; your projects, state and configuration stay on persistent volumes.</p>
+              <div class="host-row">
+                <div><h4>Published container image</h4><p><code>ghcr.io/websterwh/gajae-app-docker:latest</code></p></div>
+                <div class="host-actions"><a class="button button-primary" href="${DOCKER_IMAGE_URL}">${icons.cube}<span>Container image</span></a></div>
+              </div>
+              <div class="code-block">
+                <div class="code-head"><span>Docker Compose quick start</span><button class="copy-button" type="button" data-copy hidden>${icons.copy}<span>Copy</span></button></div>
+                <pre tabindex="0" aria-label="Docker Compose commands"><code>git clone https://github.com/websterwh/gajae-code-app.git
+cd gajae-code-app/deploy/docker
+cp .env.example .env
+# Set API_KEY in .env (generate with openssl rand -hex 32)
+docker compose pull
+docker compose up -d --no-build</code></pre>
+              </div>
+              <p>Open <code>http://localhost:3001</code> on the host. Configure authentication and trusted network access before exposing the service.</p>
+              <p><a class="quiet-link" href="${DOCKER_DOCS_URL}">Full Docker setup and environment variables</a></p>
               <div class="host-row">
                 <div>
                   <h4>Linux server</h4>
@@ -703,16 +759,14 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <p class="eyebrow">First launch</p>
             <h2 id="install-title">Opening the app for the first time.</h2>
             <p>
-              Since v2.0.0-beta.7 the DMG is signed with a Developer ID and notarized by Apple, so
-              macOS opens it like any other app. Verify the download anyway; the checksum is
-              published beside it.
+              The fork's desktop release may not be notarized by Apple. Verify the download using the checksum published beside it before opening the app.
             </p>
           </header>
           <ol class="steps" data-reveal>
             <li><span class="step-num" aria-hidden="true">1</span><p>Download the DMG and its SHA-256 file.</p></li>
             <li><span class="step-num" aria-hidden="true">2</span><p>Open the DMG and drag ${PRODUCT_NAME} to Applications.</p></li>
-            <li><span class="step-num" aria-hidden="true">3</span><p>Open the app. Gatekeeper checks the notarization ticket and lets it run.</p></li>
-            <li><span class="step-num" aria-hidden="true">4</span><p>Only a build older than beta.7 needs <strong>System Settings → Privacy &amp; Security</strong> → <strong>Open Anyway</strong>.</p></li>
+            <li><span class="step-num" aria-hidden="true">3</span><p>Open the app. macOS may warn that the developer cannot be verified.</p></li>
+            <li><span class="step-num" aria-hidden="true">4</span><p>If you trust the verified download, see <strong>System Settings → Privacy &amp; Security</strong> → <strong>Open Anyway</strong> and Apple’s guidance below.</p></li>
           </ol>
           <div class="code-block verify-block" data-reveal>
             <div class="code-head"><span>Verify in Terminal</span><button class="copy-button" type="button" data-copy hidden>${icons.copy}<span>Copy</span></button></div>
@@ -736,7 +790,7 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
             )}
             ${faqItem(
               'Where does it run?',
-              'On your machine: the desktop app on a Mac, or the web UI on a Linux server you control. Project files and execution state stay on the host. Prompts and context go to the model provider you pick.',
+              'On your own host: Docker is recommended, with a Linux server archive and an optional Apple Silicon desktop app. Project files and execution state stay on the host. Prompts and context go to the model provider you pick.',
             )}
             ${faqItem(
               'What does it support?',
@@ -744,7 +798,7 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
             )}
             ${faqItem(
               'Do I need the desktop app?',
-              `No. You can run the web UI from source or use the Linux server archive. See <a href="${DOCS_INSTALL_URL}">the install guide</a>.`,
+              `No. Use the Docker image, run the web UI from source or use the Linux server archive. See <a href="${DOCS_INSTALL_URL}">the install guide</a>.`,
             )}
             ${faqItem(
               'Can I use it from my phone?',
@@ -752,11 +806,11 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
             )}
             ${faqItem(
               'Is it multi-user?',
-              'No. Web mode has one owner and no sign-in: whoever reaches the server is the owner, so the network is the boundary.',
+              'It is designed as a personal workbench, not a multi-tenant isolation platform. Remote access supports API keys and sign-in, including OIDC. Restrict access to trusted users.',
             )}
             ${faqItem(
               'Is there a Windows or Intel Mac build?',
-              'No. The desktop app is built for Apple Silicon Macs only, and Windows is not planned. On Linux, use the server archive and the web UI.',
+              'The published standalone desktop app is for Apple Silicon. The separate remote computer-use companion has macOS, Linux and Windows builds; it connects to a server rather than replacing it.',
             )}
           </div>
         </div>
@@ -769,11 +823,11 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
             <source type="image/webp" srcset="./brand/mascot-600.webp 512w, ./brand/mascot.webp 1023w" sizes="(min-width: 768px) 240px, 180px" />
             <img src="./brand/mascot-600.webp" alt="The Gajae Code mascot: a pixel-art lobster in a straw hat with a green-eyed visor." width="512" height="600" loading="lazy" decoding="async" />
           </picture>
-          <h2 id="outro-title">Signed. Notarized. Yours.</h2>
-          <p>Run the agent. Watch the work. Keep everything on your machine.</p>
+          <h2 id="outro-title">Your server. Your workspace.</h2>
+          <p>Run the agent on your own host. Watch the work from any connected device.</p>
           <div class="outro-actions">
-            <a class="button button-primary" href="#download">${icons.apple}<span>Get the macOS app</span></a>
-            <a class="button button-ghost" href="#self-host"><span>Self-host the web UI</span>${icons.arrow}</a>
+            <a class="button button-primary" href="#self-host">${icons.cube}<span>Deploy with Docker</span></a>
+            <a class="button button-ghost" href="#download"><span>Other downloads</span>${icons.arrow}</a>
           </div>
         </div>
       </section>

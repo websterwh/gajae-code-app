@@ -19,7 +19,7 @@
 <p align="center">
   <a href="https://github.com/websterwh/gajae-code-app/pkgs/container/gajae-app-docker"><b>Pull the image</b></a> ·
   <a href="deploy/docker/README.md"><b>Deployment guide</b></a> ·
-  <a href="https://devswha.github.io/gajae-code-app/"><b>Website</b></a>
+  <a href="https://websterwh.github.io/gajae-code-app/"><b>Website</b></a>
 </p>
 
 <p align="center">

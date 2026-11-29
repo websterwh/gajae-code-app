@@ -14,14 +14,9 @@ export function repositoryFromUrl(repositoryUrl = REPOSITORY_URL) {
 }
 
 export function requiredReleaseAssets(version) {
-  const appArchive = `gajae-app-desktop-${version}-macos-arm64.app.tar.gz`;
   const dmg = `gajae-app-desktop-${version}-macos-arm64.dmg`;
   const server = `gajae-app-server-${version}-linux-x64-node22.tar.gz`;
   return [
-    'desktop-update.json',
-    appArchive,
-    `${appArchive}.sha256`,
-    `${appArchive}.sig`,
     dmg,
     `${dmg}.sha256`,
     server,
@@ -58,6 +53,7 @@ async function fetchJson(url, { fetchImpl, token }) {
 }
 
 async function findNewestNonDraftRelease({ fetchImpl, repository, token }) {
+  let reason = 'No non-draft app release was found.';
   for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
     const releases = await fetchJson(
       `https://api.github.com/repos/${repository}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`,
@@ -66,15 +62,30 @@ async function findNewestNonDraftRelease({ fetchImpl, repository, token }) {
     if (!Array.isArray(releases)) {
       throw new Error('GitHub API did not return a release list.');
     }
-    const release = releases.find((candidate) => !candidate.draft);
-    if (release) {
-      return release;
+    for (const candidate of releases) {
+      if (candidate.draft) continue;
+      const metadata = releaseFromTag(candidate.tag_name);
+      if (!metadata) {
+        reason = `Release tag is not supported by the website: ${candidate.tag_name}`;
+        continue;
+      }
+      if (!publishedLabelFromTimestamp(candidate.published_at)) {
+        reason = `Release ${candidate.tag_name} has no valid published_at timestamp.`;
+        continue;
+      }
+      const assets = new Set((candidate.assets ?? []).map((asset) => asset.name));
+      const missing = requiredReleaseAssets(metadata.version).filter((name) => !assets.has(name));
+      if (missing.length) {
+        reason = `${candidate.tag_name} is missing assets: ${missing.join(', ')}`;
+        continue;
+      }
+      return candidate;
     }
     if (releases.length < RELEASES_PER_PAGE) {
       break;
     }
   }
-  throw new Error('No non-draft GitHub release was found.');
+  throw new Error(reason);
 }
 
 export async function resolveWebsiteReleaseTag({

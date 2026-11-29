@@ -28,7 +28,7 @@ function jsonResponse(body, status = 200) {
 }
 
 test('parses the website release repository from the public GitHub URL', () => {
-  assert.equal(repositoryFromUrl(REPOSITORY_URL), 'devswha/gajae-code-app');
+  assert.equal(repositoryFromUrl(REPOSITORY_URL), 'websterwh/gajae-code-app');
 });
 
 test('resolves the first non-draft release when all expected assets exist', async () => {
@@ -38,6 +38,8 @@ test('resolves the first non-draft release when all expected assets exist', asyn
     calls.push({ url, options });
     return jsonResponse([
       { draft: true, tag_name: 'v9.9.9-draft', assets: [] },
+      { draft: false, tag_name: 'agent-desktop-companion-v0.2.0', assets: [] },
+      { draft: false, tag_name: 'v2.0.0-beta.100', published_at: '2031-01-03T00:00:00Z', assets: [] },
       {
         draft: false,
         tag_name: 'v2.0.0-beta.99',
@@ -51,7 +53,7 @@ test('resolves the first non-draft release when all expected assets exist', asyn
     fallbackTag: RELEASE.tag,
     fetchImpl,
     log: (message) => logs.push(message),
-    repository: 'devswha/gajae-code-app',
+    repository: 'websterwh/gajae-code-app',
     token: 'workflow-token',
   });
 
@@ -63,7 +65,7 @@ test('resolves the first non-draft release when all expected assets exist', asyn
   assert.equal(calls.length, 1);
   assert.equal(
     calls[0].url,
-    'https://api.github.com/repos/devswha/gajae-code-app/releases?per_page=100&page=1',
+    'https://api.github.com/repos/websterwh/gajae-code-app/releases?per_page=100&page=1',
   );
   assert.equal(calls[0].options.headers.authorization, 'Bearer workflow-token');
   assert.ok(logs.some((message) => message.includes('Using latest non-draft release v2.0.0-beta.99')));
@@ -84,7 +86,7 @@ test('falls back to the checked-in pin when release asset verification fails', a
       },
     ]),
     log: (message) => logs.push(message),
-    repository: 'devswha/gajae-code-app',
+    repository: 'websterwh/gajae-code-app',
   });
 
   assert.equal(result.releaseTag, RELEASE.tag);
@@ -133,7 +135,7 @@ test('falls back when the release tag is not supported by the website bundle', a
       },
     ]),
     log: (message) => logs.push(message),
-    repository: 'devswha/gajae-code-app',
+    repository: 'websterwh/gajae-code-app',
   });
 
   assert.equal(result.releaseTag, RELEASE.tag);
@@ -147,7 +149,7 @@ test('falls back to the checked-in pin when the GitHub API request fails', async
     fallbackTag: RELEASE.tag,
     fetchImpl: async () => jsonResponse({ message: 'server error' }, 500),
     log: () => {},
-    repository: 'devswha/gajae-code-app',
+    repository: 'websterwh/gajae-code-app',
   });
 
   assert.equal(result.releaseTag, RELEASE.tag);
