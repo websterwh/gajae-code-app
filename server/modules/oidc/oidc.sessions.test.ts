@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import express from 'express';
+
 import { closeConnection } from '@/modules/database/index.js';
 
-import { createSession, readSession, refreshSession, revokeAllSessions, revokeSession, SESSION_COOKIE } from './oidc.sessions.js';
+import { mergeOidcConfig, writeOidcConfig } from './oidc.config.js';
+import { createOidcRouter } from './oidc.routes.js';
+import { createSession, readSession, refreshSession, revokeAllSessions, revokeSession, SESSION_COOKIE, TRANSACTION_COOKIE } from './oidc.sessions.js';
 
 test('opaque sessions expire, refresh within their absolute lifetime, and can be revoked', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'gajae-auth-sessions-'));
@@ -42,6 +47,54 @@ test('opaque sessions expire, refresh within their absolute lifetime, and can be
     else process.env.DATABASE_PATH = previousDb;
     if (previousMax === undefined) delete process.env.GAJAE_SESSION_MAX_HOURS;
     else process.env.GAJAE_SESSION_MAX_HOURS = previousMax;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('GET and POST logout revoke only the current session and never call the provider', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'gajae-app-logout-'));
+  const previousDb = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = join(directory, 'auth.sqlite');
+  const app = express();
+  let providerRequests = 0;
+  app.get('/provider/*path', (_request, response) => {
+    providerRequests++;
+    response.sendStatus(503);
+  });
+  app.use('/api/auth/oidc', createOidcRouter());
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const origin = 'http://127.0.0.1:' + address.port;
+    writeOidcConfig(mergeOidcConfig({ enabled: true, issuer: origin + '/provider', clientId: 'test', clientSecret: 'test' }));
+    const identity = { sub: 'owner', email: 'owner@example.test' };
+    const otherCookie = SESSION_COOKIE + '=' + createSession(identity).token;
+    for (const method of ['GET', 'POST']) {
+      const cookie = SESSION_COOKIE + '=' + createSession(identity).token;
+      const response = await fetch(origin + '/api/auth/oidc/logout', { method, headers: { cookie }, redirect: 'manual' });
+      if (method === 'GET') {
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get('location'), '/login');
+      } else {
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { success: true, data: { signedOut: true, logoutUrl: '/login' } });
+      }
+      const cleared = response.headers.getSetCookie();
+      assert.ok(cleared.some(value => value.startsWith(SESSION_COOKIE + '=') && /Max-Age=0/u.test(value)));
+      assert.ok(cleared.some(value => value.startsWith(TRANSACTION_COOKIE + '=') && /Max-Age=0/u.test(value)));
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(readSession(cookie), null);
+      assert.ok(readSession(otherCookie));
+    }
+    assert.equal(providerRequests, 0);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
     await rm(directory, { recursive: true, force: true });
   }
 });

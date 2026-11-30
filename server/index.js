@@ -398,7 +398,7 @@ app.get('/login', asyncHandler((request, response) => {
     const config = readOidcConfig();
     if (!oidcEnforcing(config)) return response.redirect(302, '/');
     response.setHeader('Cache-Control', 'no-store');
-    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    response.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     response.setHeader('X-Frame-Options', 'DENY');
     return response.type('html').send(renderLoginPage({
         returnTo: safeReturnTo(request.query.returnTo),
