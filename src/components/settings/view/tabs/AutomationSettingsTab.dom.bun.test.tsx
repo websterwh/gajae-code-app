@@ -10,7 +10,8 @@ import english from '../../../../i18n/locales/en/settings.json';
 import { resetAppShellStore, useAppShellStore } from '../../../../stores/useAppShellStore';
 import type { Project } from '../../../../types/app';
 
-import AutomationSettingsTab, { buildCompanionPairCommand, detectCompanionPlatform } from './AutomationSettingsTab';
+import AutomationSettingsTab from './AutomationSettingsTab';
+import { buildCompanionPairCommand, detectCompanionPlatform } from './companionPairing';
 
 type Call = { path: string; method: string; body?: unknown };
 type ApiOptions = {
@@ -563,5 +564,5 @@ test('pairing commands use the selected release binary and preserve the server e
   assert.equal(detectCompanionPlatform('Mozilla/5.0 (X11; Linux aarch64)'), 'linux-arm64');
   assert.equal(detectCompanionPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows-x64.exe');
   assert.equal(buildCompanionPairCommand('darwin-x64', 'wss://gjc.example:8443/remote', 'token'), './gajae-agent-desktop-companion-darwin-x64 --server=wss://gjc.example:8443/remote --pair=token');
-  assert.equal(buildCompanionPairCommand('windows-x64.exe', 'wss://gjc.example/remote', 'token'), '.\\\\gajae-agent-desktop-companion-windows-x64.exe --server=wss://gjc.example/remote --pair=token');
+  assert.equal(buildCompanionPairCommand('windows-x64.exe', 'wss://gjc.example/remote', 'token'), '.\\gajae-agent-desktop-companion-windows-x64.exe --server=wss://gjc.example/remote --pair=token');
 });
