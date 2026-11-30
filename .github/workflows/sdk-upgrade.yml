@@ -13,6 +13,7 @@ on:
       - 'patches/gjc-sdk-lifecycle/ports/**'
       - 'server/gjc-bun-sdk-adapter.ts'
       - 'server/gjc-sdk-contract.bun.test.ts'
+      - 'server/modules/providers/tests/gjc-models.provider.test.ts'
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:

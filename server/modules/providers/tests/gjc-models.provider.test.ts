@@ -9,6 +9,7 @@ import {
   parseModelProfileConfig,
   rewriteSelectorForProxy,
 } from '@/modules/providers/list/gjc/gjc-models.provider.js';
+import { GJC_BUILTIN_MODEL_PROFILES } from '@/modules/providers/list/gjc/gjc-builtin-model-profiles.js';
 
 test('GJC model catalog merges built-in and custom profiles with custom overrides', async (t) => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'gajae-model-profiles-'));
@@ -444,7 +445,23 @@ test('rewriteSelectorForProxy matches exact and flat proxy models while preservi
   );
 });
 
+// The separate SDK contract verifies that this generated catalog matches the
+// installed runtime. These integration tests verify routing, not a particular
+// generation of the model used by a preset.
+function codexMediumProxyFixture() {
+  const roles = GJC_BUILTIN_MODEL_PROFILES.find((profile) => profile.name === 'codex-medium')?.roles;
+  assert.ok(roles, 'the codex-medium preset exists');
+  const selectors = { default: roles.default, planner: roles.planner, executor: roles.executor };
+  const proxy = (selector: string | undefined) => {
+    assert.ok(typeof selector === 'string' && selector.startsWith('openai-codex/'), 'the preset uses a Codex selector');
+    return 'test-proxy/' + selector.slice('openai-codex/'.length);
+  };
+  const modelIds = [...new Set(Object.values(selectors).map((selector) => proxy(selector).slice('test-proxy/'.length).split(':')[0]))];
+  return { selectors, proxy, modelIds };
+}
+
 test('proxyProvider and proxyMode: always rewrites built-in preset role selectors to proxy models', async (t) => {
+  const { selectors, proxy, modelIds } = codexMediumProxyFixture();
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'gajae-model-proxy-always-'));
   t.after(() => rm(homeDir, { recursive: true, force: true }));
   const agentDir = path.join(homeDir, '.gjc', 'agent');
@@ -462,8 +479,7 @@ test('proxyProvider and proxyMode: always rewrites built-in preset role selector
     models:
       - id: gpt-6-luna
         name: Luna
-      - id: gpt-6.1-sol
-        name: Sol
+${modelIds.map((id) => `      - id: ${id}\n        name: Sol`).join('\n')}
       - id: gpt-6-astra
         name: Astra
 `, 'utf8');
@@ -473,7 +489,7 @@ test('proxyProvider and proxyMode: always rewrites built-in preset role selector
     result: {
       models: [
         { value: 'test-proxy/gpt-6-luna', label: 'Luna' },
-        { value: 'test-proxy/gpt-6.1-sol', label: 'Sol' },
+        ...modelIds.map((id) => ({ value: `test-proxy/${id}`, label: 'Sol' })),
         { value: 'test-proxy/gpt-6-astra', label: 'Astra' },
       ],
     },
@@ -481,9 +497,9 @@ test('proxyProvider and proxyMode: always rewrites built-in preset role selector
 
   const codexMedium = catalog.OPTIONS.find((option) => option.value === 'profile:codex-medium');
   assert.ok(codexMedium, 'codex-medium preset should exist');
-  assert.equal(codexMedium.roles?.default, 'test-proxy/gpt-6.1-sol:low');
-  assert.equal(codexMedium.roles?.planner, 'test-proxy/gpt-6.1-sol:high');
-  assert.equal(codexMedium.roles?.executor, 'test-proxy/gpt-6.1-sol:low');
+  assert.equal(codexMedium.roles?.default, proxy(selectors.default));
+  assert.equal(codexMedium.roles?.planner, proxy(selectors.planner));
+  assert.equal(codexMedium.roles?.executor, proxy(selectors.executor));
 
   const lunamaxxing = catalog.OPTIONS.find((option) => option.value === 'profile:lunamaxxing');
   assert.ok(lunamaxxing, 'lunamaxxing preset should exist');
@@ -493,7 +509,7 @@ test('proxyProvider and proxyMode: always rewrites built-in preset role selector
   // Proxy models should be retained in MODELS
   const modelValues = catalog.MODELS?.map((m) => m.value) ?? [];
   assert.ok(modelValues.includes('test-proxy/gpt-6-luna'));
-  assert.ok(modelValues.includes('test-proxy/gpt-6.1-sol'));
+  for (const id of modelIds) assert.ok(modelValues.includes(`test-proxy/${id}`));
   assert.ok(modelValues.includes('test-proxy/gpt-6-astra'));
 });
 
@@ -537,6 +553,7 @@ test('Copilot Auto is not offered when no Copilot model is available', async (t)
 });
 
 test('proxyProvider with proxyMode: fallback preserves directly authenticated provider selectors', async (t) => {
+  const { selectors, modelIds } = codexMediumProxyFixture();
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'gajae-model-proxy-fallback-'));
   t.after(() => rm(homeDir, { recursive: true, force: true }));
   const agentDir = path.join(homeDir, '.gjc', 'agent');
@@ -554,8 +571,7 @@ test('proxyProvider with proxyMode: fallback preserves directly authenticated pr
     models:
       - id: gpt-6-luna
         name: Luna
-      - id: gpt-6.1-sol
-        name: Sol
+${modelIds.map((id) => `      - id: ${id}\n        name: Sol`).join('\n')}
       - id: gpt-6-astra
         name: Astra
 `, 'utf8');
@@ -574,5 +590,5 @@ test('proxyProvider with proxyMode: fallback preserves directly authenticated pr
   const codexMedium = catalog.OPTIONS.find((option) => option.value === 'profile:codex-medium');
   assert.ok(codexMedium);
   // In fallback mode with openai-codex directly authenticated, openai-codex selectors should be preserved
-  assert.equal(codexMedium.roles?.default, 'openai-codex/gpt-6.1-sol:low');
+  assert.equal(codexMedium.roles?.default, selectors.default);
 });
