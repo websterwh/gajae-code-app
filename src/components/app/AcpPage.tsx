@@ -5,7 +5,8 @@ import { authenticatedFetch } from '../../utils/api';
 
 type Agent = { id: string; name: string };
 type Permission = { id: string; request: { toolCall?: { title?: string }; options: { optionId: string; name: string }[] } };
-type Session = { id: string; agentId: string; cwd: string; busy: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string }[] }; permissions: Permission[] };
+type ConfigOption = { id: string; name: string; type: string; currentValue: string; options?: { value?: string; name: string; options?: { value: string; name: string }[] }[] };
+type Session = { id: string; agentId: string; cwd: string; busy: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string }[] }; permissions: Permission[]; configuration?: { configOptions?: ConfigOption[] } };
 type Event = { seq: number; kind: string; payload: { text?: string; message?: string; stopReason?: string; update?: { sessionUpdate?: string; title?: string; status?: string; content?: { type?: string; text?: string } } } };
 type SessionView = Session & { events: Event[]; firstSeq: number };
 
@@ -23,6 +24,7 @@ export default function AcpPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selected, setSelected] = useState('');
   const [view, setView] = useState<SessionView | null>(null);
+  const [resumeId, setResumeId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -91,6 +93,7 @@ export default function AcpPage() {
     <main className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-4 text-sm">
       <header className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">ACP agents (experimental)</h1>
+        <a href="https://agentclientprotocol.com/registry" target="_blank" rel="noreferrer" className="underline">Agent registry</a>
         <Link to="/" className="underline">Native Gajae chat</Link>
       </header>
       <p className="text-muted-foreground">Agents run on your server in the selected workspace. This preview keeps live sessions in memory until closed or the server restarts.</p>
@@ -99,7 +102,7 @@ export default function AcpPage() {
       <form className="flex flex-wrap gap-2" onSubmit={(event) => {
         event.preventDefault();
         void action(async () => {
-          const result = await request<Session>('/sessions', 'POST', { agentId: agent, cwd });
+          const result = await request<Session>('/sessions', 'POST', { agentId: agent, cwd, ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) });
           setView(null);
           setSelected(result.id);
         });
@@ -108,6 +111,7 @@ export default function AcpPage() {
           {agents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
         <input aria-label="Workspace directory" className="min-w-0 flex-1 rounded border bg-background p-2" value={cwd} onChange={(event) => setCwd(event.target.value)} />
+        <input aria-label="Existing agent session ID" placeholder="Resume ID (optional)" className="rounded border bg-background p-2" value={resumeId} onChange={(event) => setResumeId(event.target.value)} />
         <button type="submit" className="rounded border px-3 py-2" disabled={!agent || sending}>New ACP session</button>
       </form>
       <div className="flex flex-wrap gap-2">
@@ -120,9 +124,21 @@ export default function AcpPage() {
           <button type="button" className="rounded border px-2 py-1" disabled={!current.busy || sending} onClick={() => { void action(() => request(route + '/cancel', 'POST')); }}>Stop</button>
           <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(async () => { await request(route, 'DELETE'); setSelected(''); setView(null); }); }}>Close session</button>
           {!current.remoteId && !current.busy && <>
-            <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', {})); }}>Use existing login</button>
-            {current.info?.authMethods?.map((method) => <button key={method.id} type="button" title={method.description} className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { methodId: method.id })); }}>{method.name}</button>)}
+            <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>Use existing login</button>
+            {current.info?.authMethods?.map((method) => <button key={method.id} type="button" title={method.description} className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { methodId: method.id, ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>{method.name}</button>)}
           </>}
+        </div>
+        {current.remoteId && <p className="text-muted-foreground">Agent session ID: {current.remoteId}</p>}
+        <div className="flex flex-wrap gap-2">
+          {current.configuration?.configOptions?.filter((option) => option.type === 'select').map((option) => <label key={option.id}>
+            {option.name}{' '}
+            <select className="rounded border bg-background p-1" disabled={sending || current.busy} value={option.currentValue} onChange={(event) => {
+              const value = event.target.value;
+              void action(async () => { await request(route + '/config', 'POST', { configId: option.id, value }); });
+            }}>
+              {option.options?.flatMap((entry) => entry.options ?? (entry.value !== undefined ? [{ value: entry.value, name: entry.name }] : [])).map((entry) => <option key={entry.value} value={entry.value}>{entry.name}</option>)}
+            </select>
+          </label>)}
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto rounded border p-3" role="log" aria-label="Agent conversation">
           {current.firstSeq > 1 && <p>Older events were trimmed from this preview.</p>}
