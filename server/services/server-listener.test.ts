@@ -85,6 +85,7 @@ test('the actual index startup failure joins cleanup and removes only its owned 
     drainWebSocketClients: async () => {}, shutdownGjcWorker: async () => {},
     // Reached by shutdown before any awaited cleanup; without them the error
     // path rejects before it can report its exit code.
+    chatSchedules: { start() {}, stop() {} }, isDesktopMode: () => false,
     telegramInbound: { stop() {} }, unsubscribeTelegramTurnStream: () => {},
     acp: { shutdown: () => { acpShutdowns++; } },
     setInterval: () => { throw new Error('unexpected incomplete cleanup'); },

@@ -31,7 +31,7 @@ export default function ScheduleSendControl({ sessionId, model, effort, prompt, 
     <button type="button" title="Schedule send" aria-label="Schedule send" disabled={disabled} onClick={() => { setOpen(!open); setMessage(''); }} className="flex size-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-primary disabled:opacity-40"><CalendarClock className="size-4" /></button>
     {open && <div role="dialog" aria-label="Schedule send" className="absolute right-0 bottom-full z-50 mb-2 w-72 space-y-3 rounded-lg border border-border bg-popover p-3 text-sm shadow-lg">
       <div className="flex items-center justify-between font-medium">Schedule send<button type="button" onClick={() => setOpen(false)} aria-label="Close schedule">×</button></div>
-      <p className="break-all text-xs text-muted-foreground">{model} · {effort}</p>
+      <p style={{ overflowWrap: 'anywhere' }} className="text-xs text-muted-foreground">{model} · {effort}</p>
       <label className="block">When<select className="mt-1 w-full rounded border border-border bg-background p-2" value={mode} onChange={event => setMode(event.target.value as typeof mode)}><option value="time">Date and time</option><option value="quota">When provider quota resets</option><option value="idle">When session is idle</option></select></label>
       {mode === 'time' && <>
         <input aria-label="Send date and time" type="datetime-local" className="w-full rounded border border-border bg-background p-2" value={when} onChange={event => setWhen(event.target.value)} />

@@ -42,8 +42,8 @@ export default function ScheduledTasksControl() {
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {!items.length && !error && <p>No scheduled tasks.</p>}
       {items.map(task => <div key={task.id} className="space-y-1 rounded border border-border p-2">
-        <p className="line-clamp-2 break-words font-medium">{task.prompt}</p>
-        <p className="break-all text-muted-foreground">{task.model}</p>
+        <p style={{ overflowWrap: 'anywhere' }} className="line-clamp-2 font-medium">{task.prompt}</p>
+        <p style={{ overflowWrap: 'anywhere' }} className="text-muted-foreground">{task.model}</p>
         <p>{task.state} · {new Date(task.dueAt).toLocaleString()}</p>
         {task.intervalMs && <p>Repeats every {task.intervalMs / 3_600_000} hours</p>}
         {task.lastOutcome && <p>Last: {task.lastOutcome}</p>}

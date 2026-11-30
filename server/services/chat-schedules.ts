@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import express from 'express';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionsDb, userDb } from '@/modules/database/index.js';
 import { isQuickChatWorkspace } from '@/modules/providers/services/quick-chat-workspace.service.js';
 import { providerQuotaService } from '@/modules/providers/services/provider-quota.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
@@ -101,10 +101,10 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     polling = true;
     try {
       const task = await requestProductionSchedule('due', { now: Date.now() }) as Schedule | null;
-      if (!task || stopping) return;
+      if (!task?.id || stopping) return;
       const defer = (ms: number) => requestProductionSchedule('defer', { id: task.id, attempt: task.attempt, checkAt: Date.now() + ms });
       if (chatRunRegistry.isProcessing(task.sessionId) || running.has(task.sessionId)) { await defer(15_000); return; }
-      if (task.mode === 'quota' && !(await quotaAvailable(task))) { await defer(60_000); return; }
+      if (availableSession(task.sessionId) && userDb.getUserById(Number(task.owner)) && task.mode === 'quota' && !(await quotaAvailable(task))) { await defer(60_000); return; }
       if (stopping) return;
       const claimed = await requestProductionSchedule('claim', { id: task.id, attempt: task.attempt, now: Date.now() });
       if (claimed !== true) return;
@@ -112,7 +112,7 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
       void (async () => {
         let outcome: Outcome = 'uncertain';
         try {
-          outcome = stopping ? 'busy' : !availableSession(task.sessionId) ? 'failed'
+          outcome = stopping ? 'busy' : (!availableSession(task.sessionId) || !userDb.getUserById(Number(task.owner))) ? 'failed'
             : await dispatch(task.sessionId, task.prompt, Number(task.owner), task.model, task.effort);
         } catch { /* unknown admission is never automatically retried */ }
         try {
