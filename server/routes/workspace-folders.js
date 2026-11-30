@@ -2,6 +2,7 @@ import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 
 import { WORKSPACES_ROOT, asyncHandler, validateWorkspacePath } from '@/shared/utils.js';
+
 import { authenticateToken } from '../middleware/auth.js';
 import { fileTreeRequest, getFileTree } from '../services/project-file-tree.js';
 
