@@ -10,6 +10,7 @@ export {
   clientAddressAllowed,
   createOidcGate,
   isExemptPath,
+  isTrustedProxy,
   localAccessAdmits,
   noAuthEnabled,
   type OidcGateOptions,

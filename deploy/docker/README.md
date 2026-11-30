@@ -105,7 +105,7 @@ revision is required.
 | `GAJAE_LOCAL_PASSWORD` | *(empty)* | Password for the sign-in page's username-and-password form, for a deployment that signs in with OIDC but also wants a local way in. Can also be set from Settings -> Authentication (stored hashed). With neither set, `API_KEY` and per-user `ck_...` keys are accepted as that password. |
 | `GAJAE_LOCAL_USERNAME` | `owner` | Username that goes with `GAJAE_LOCAL_PASSWORD`. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Extra DNS names admitted by the host/origin check, comma separated. Literal IPs and localhost are always admitted; `*` disables the check. |
-| `TRUSTED_PROXIES` | *(empty)* | Peers whose `X-Forwarded-For` is believed, comma separated IPs or CIDRs. Loopback is always trusted; another container or a proxy on another machine has to be listed, or the app judges the proxy's address instead of the browser's. Never list a client subnet. The older name `GAJAE_TRUSTED_PROXIES` is still read. |
+| `TRUSTED_PROXIES` | *(empty)* | Peers whose `X-Forwarded-For` is believed, comma separated IPs or CIDRs. Loopback is always trusted; another container or a proxy on another machine has to be listed, or the app judges the proxy's address instead of the browser's. Never list a client subnet. The older name `GAJAE_TRUSTED_PROXIES` is still read. Required for non-loopback TLS-terminating proxies used by the remote desktop companion as well. |
 | `DATABASE_PATH` | `/data/auth.db` | Path to persistent SQLite database. |
 | `WORKSPACES_ROOT` | `/workspace` | Default directory root for GJC agent projects. |
 | `GJC_WORKER_AGENT_DIR` | `/root/.gjc/agent` | Storage directory for agent sessions and custom skills. |

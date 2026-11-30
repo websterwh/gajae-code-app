@@ -4,10 +4,11 @@ import { WebSocketServer, type VerifyClientCallbackSync, type WebSocket } from '
 
 import { handleDesktopNotificationsConnection } from '@/modules/notifications/index.js';
 import { automationService } from '@/modules/automation/index.js';
+import { isTrustedProxy } from '@/modules/oidc/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
-import { isLoopbackAddress, isPrivateAddress, stripMappedV4 } from '@/shared/peer-address.js';
+import { isLoopbackAddress, stripMappedV4 } from '@/shared/peer-address.js';
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
 
 type UpgradeVerifier = Parameters<typeof verifyWebSocketClient>[1];
@@ -63,11 +64,9 @@ export function isRemoteComputerPath(path: string | null): boolean {
  * `x-forwarded-proto` is attacker-controllable on any request that reaches
  * this process directly (this is a raw Node upgrade handler, not an Express
  * `req`; `trust proxy` does not gate it), so it counts only when the peer that
- * sent it is loopback or on a private network - which is what a proxy on this
- * host or its container network is, and what an internet client is not. That is
- * the same rule the sign-in gate uses to decide who a request is, so there is
- * no separate switch to set, and no opt-in that stays forgotten on a
- * deployment that needs it.
+ * sent it is loopback or explicitly configured in TRUSTED_PROXIES. A private
+ * LAN address alone does not prove the peer is a trusted TLS terminator.
+ * Reuse the sign-in gate's proxy policy instead of maintaining a second one.
  *
  * Plaintext is a development affordance only, and only for a client on this
  * machine: the peer socket decides it. The `Host` header cannot, because it is
@@ -81,10 +80,13 @@ export function isEncryptedRemoteCuaUpgrade(
       socket: { encrypted?: boolean; remoteAddress?: string };
     };
   },
-  env: { nodeEnv?: string } = { nodeEnv: process.env.NODE_ENV },
+  env: { nodeEnv?: string; trustedProxies?: string } = {
+    nodeEnv: process.env.NODE_ENV,
+    trustedProxies: process.env.TRUSTED_PROXIES ?? process.env.GAJAE_TRUSTED_PROXIES,
+  },
 ): boolean {
   const peer = stripMappedV4(String(info.req.socket.remoteAddress ?? '').trim());
-  const forwardedHttps = isPrivateAddress(peer)
+  const forwardedHttps = isTrustedProxy(peer, { TRUSTED_PROXIES: env.trustedProxies })
     && String(info.req.headers['x-forwarded-proto'] ?? '').split(',', 1)[0].trim() === 'https';
   const plaintextDevelopment = isLoopbackAddress(peer) && env.nodeEnv !== 'production';
   return Boolean(info.req.socket.encrypted) || forwardedHttps || plaintextDevelopment;

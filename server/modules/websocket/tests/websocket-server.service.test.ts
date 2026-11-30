@@ -9,7 +9,7 @@ import { isEncryptedRemoteCuaUpgrade, isRemoteComputerPath } from '@/modules/web
  * TLS and forwarding plain HTTP is a normal, secure deployment shape and must
  * still be accepted - but x-forwarded-proto is attacker-controllable on any
  * request that reaches this process directly, so it counts only when the peer
- * that sent it is local.
+ * that sent it is loopback or explicitly trusted.
  */
 
 const PROXY = '172.18.0.2';
@@ -46,11 +46,13 @@ test('a Host header cannot make a remote plaintext upgrade look local', () => {
   assert.equal(isEncryptedRemoteCuaUpgrade(upgrade({ host: 'localhost' }, false, '203.0.113.9'), {}), false);
 });
 
-test('a TLS-terminating proxy on this network may vouch for https', () => {
+test('only loopback and explicitly trusted TLS-terminating proxies may vouch for https', () => {
   const headers = { host: 'gjc.example', 'x-forwarded-proto': 'https' };
-  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers), { nodeEnv: 'production' }), true);
+  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers), { nodeEnv: 'production' }), false);
+  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers), { nodeEnv: 'production', trustedProxies: PROXY }), true);
   assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers, false, '127.0.0.1'), {}), true);
-  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers, false, '::ffff:192.168.1.2'), {}), true);
+  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers, false, '::ffff:192.168.1.2'), {}), false);
+  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers, false, '::ffff:192.168.1.2'), { trustedProxies: '192.168.1.2' }), true);
 });
 
 test('the same header from a remote peer is just something the client wrote', () => {
@@ -65,5 +67,5 @@ test('a forwarded proto other than https is not encryption', () => {
 
 test('a multi-hop forwarded-proto list is read from its first, closest-to-proxy entry', () => {
   const headers = { host: 'gjc.example', 'x-forwarded-proto': 'https, http' };
-  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers), {}), true);
+  assert.equal(isEncryptedRemoteCuaUpgrade(upgrade(headers), { trustedProxies: PROXY }), true);
 });

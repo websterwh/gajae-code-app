@@ -96,7 +96,14 @@ function cookieValue(cookieHeader: string | undefined, name: string): string | n
   for (const part of cookieHeader.split(';')) {
     const separator = part.indexOf('=');
     if (separator < 0) continue;
-    if (part.slice(0, separator).trim() === name) return decodeURIComponent(part.slice(separator + 1).trim());
+    if (part.slice(0, separator).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      // A malformed client cookie is not a credential; never throw from the
+      // synchronous WebSocket admission callback or HTTP authentication gate.
+      return null;
+    }
   }
   return null;
 }
