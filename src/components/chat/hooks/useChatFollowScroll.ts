@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 
 const BOTTOM_THRESHOLD = 50;
@@ -9,13 +9,15 @@ type UseChatFollowScrollArgs = {
   // read at first-effect time binds listeners to nothing and never retries.
   container: HTMLDivElement | null;
   enabled: boolean;
+  /** Changes when React commits transcript content or a run changes state. */
+  contentRevision?: unknown;
 };
 
 function isNearBottom(node: HTMLDivElement) {
   return node.scrollHeight - node.scrollTop - node.clientHeight < BOTTOM_THRESHOLD;
 }
 
-export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollArgs) {
+export function useChatFollowScroll({ container, enabled, contentRevision }: UseChatFollowScrollArgs) {
   const [isFollowing, setIsFollowing] = useState(true);
   const isFollowingRef = useRef(true);
   const enabledRef = useRef(enabled);
@@ -32,8 +34,16 @@ export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollA
     setFollowing(true);
   }, [container, setFollowing]);
   const handleScroll = useCallback(() => {
-    if (container && isNearBottom(container)) follow();
+    if (container && enabledRef.current && document.visibilityState !== 'hidden' && isNearBottom(container)) follow();
   }, [container, follow]);
+
+  // Reconciliation may replace a running work block with its final result,
+  // including a same-height replacement that never notifies ResizeObserver.
+  // Pin the visible commit before it paints, not after a frame of stale offset.
+  useLayoutEffect(() => {
+    if (contentRevision === undefined || !container || !enabled || !isFollowingRef.current || document.visibilityState === 'hidden') return;
+    container.scrollTop = container.scrollHeight;
+  }, [container, contentRevision, enabled, isFollowing]);
 
   useEffect(() => {
     const node = container;
@@ -89,21 +99,28 @@ export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollA
     if (!node) return;
     let frame = 0;
     let settle = 0;
+    const pin = () => {
+      if (document.visibilityState === 'visible' && isFollowingRef.current && enabledRef.current) node.scrollTop = node.scrollHeight;
+    };
     const onVisibility = () => {
-      if (document.visibilityState !== 'visible') return;
       cancelAnimationFrame(frame);
       cancelAnimationFrame(settle);
-      // One frame restores layout; the second lets React commit anything the
-      // tab deferred, then the pane measures its final height.
+      if (document.visibilityState !== 'visible') return;
+      // Correct the old offset immediately and again before each of the next
+      // two paints: background layout and reconnect commits can arrive later.
+      pin();
       frame = requestAnimationFrame(() => {
-        settle = requestAnimationFrame(() => {
-          if (isFollowingRef.current && enabledRef.current) node.scrollTop = node.scrollHeight;
-        });
+        pin();
+        settle = requestAnimationFrame(pin);
       });
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onVisibility);
+    window.addEventListener('pageshow', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onVisibility);
+      window.removeEventListener('pageshow', onVisibility);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(settle);
     };
@@ -114,7 +131,7 @@ export function useChatFollowScroll({ container, enabled }: UseChatFollowScrollA
     if (!node || typeof ResizeObserver === 'undefined') return;
     let content = node.firstElementChild;
     const observer = new ResizeObserver(() => {
-      if (isFollowingRef.current && enabledRef.current) node.scrollTop = node.scrollHeight;
+      if (isFollowingRef.current && enabledRef.current && document.visibilityState !== 'hidden') node.scrollTop = node.scrollHeight;
     });
     if (content) observer.observe(content);
     const frame = requestAnimationFrame(() => {

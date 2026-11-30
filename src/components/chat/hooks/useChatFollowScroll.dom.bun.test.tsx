@@ -40,12 +40,12 @@ function notifyResize(target: Element) {
   }
 }
 
-function Harness({ mounted = true }: { mounted?: boolean }) {
+function Harness({ mounted = true, commitSync = false }: { mounted?: boolean; commitSync?: boolean }) {
   const [height, setHeight] = useState(200);
   const heightRef = useRef(height);
   heightRef.current = height;
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const follow = useChatFollowScroll({ container, enabled: true });
+  const follow = useChatFollowScroll({ container, enabled: true, contentRevision: commitSync ? height : undefined });
   // Matches the production wiring: a stable callback ref, so React attaches and
   // detaches it with the pane instead of on every render.
   const attach = useCallback((node: HTMLDivElement | null) => {
@@ -72,7 +72,7 @@ function Harness({ mounted = true }: { mounted?: boolean }) {
   );
 }
 
-function setup(props: { mounted?: boolean } = {}) {
+function setup(props: { mounted?: boolean; commitSync?: boolean } = {}) {
   const view = render(<Harness {...props} />);
   const grow = () => {
     act(() => {
@@ -173,6 +173,29 @@ test('a pane that mounts after the first render still follows growth', () => {
   const { container, grow, rerender } = setup({ mounted: false });
   act(() => rerender(<Harness mounted />));
   grow();
+  assertAtBottom(container());
+});
+
+test('a foreground transcript commit pins before any resize notification', () => {
+  const { container, getByText } = setup({ commitSync: true });
+  container().scrollTop = 0;
+  act(() => fireEvent.click(getByText('grow')));
+  assertAtBottom(container());
+});
+
+test('a foreground transcript commit respects intentional reading position', () => {
+  const { container, getByText } = setup({ commitSync: true });
+  container().scrollTop = 30;
+  fireEvent.wheel(container(), { deltaY: -100 });
+  act(() => fireEvent.click(getByText('grow')));
+  assert.equal(container().scrollTop, 30);
+});
+
+test('returning focus corrects the offset immediately rather than waiting two paints', () => {
+  const { container, getByText } = setup();
+  act(() => fireEvent.click(getByText('grow')));
+  assert.equal(container().scrollTop, 0);
+  act(() => { window.dispatchEvent(new Event('focus')); });
   assertAtBottom(container());
 });
 
