@@ -67,7 +67,8 @@ export function SessionTabsProvider({ children, projects, project, session, acti
         if (current.tabs.some((tab) => tab.id === activeId)) return current;
         return openTab(current, { id: activeId, title: 'New session', project: draftProjectName || '', pinned: false, draftProjectId });
       }
-      return openTab(current, { id: activeId, title: selectedTitle || activeId, project: selectedProject || '', pinned: false });
+      const previous = current.tabs.find((tab) => tab.id === activeId);
+      return openTab(current, { id: activeId, title: selectedTitle || previous?.title || activeId, project: selectedProject || previous?.project || '', pinned: false });
     });
     // Metadata is refreshed from the live projects when rendering below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
