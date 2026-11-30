@@ -113,8 +113,10 @@ export default function SidebarProjectItem({
   const attentionLabel = t('status.projectAttentionCount', { count: attentionCount });
 
   const selectProject = () => {
-    if (!isSelected) onProjectSelect(project);
+    // Browsing the workspace tree must not leave the current conversation
+    // or open a draft. Only the explicit new-session action does that.
     if (showSessions) onToggleProject(project.projectId);
+    else if (!isSelected) onProjectSelect(project);
   };
 
   const saveProjectName = () => onSaveProjectName(project.projectId);

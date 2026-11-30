@@ -850,6 +850,9 @@ test('GJC pages count visible rows, preserve results and reach history beyond th
       assert.equal(oldest.hasMore, false);
       assert.equal(oldest.messages[0]?.content, 'oldest prompt');
       await assert.rejects(provider.fetchHistory(sessionId), { code: 'HISTORY_PAGE_TOO_LARGE' });
+      const prompts = await provider.fetchUserPrompts(sessionId);
+      assert.deepEqual(prompts.map(({ id, content }) => ({ id, content })), [{ id: 'msg-1:0:text', content: 'oldest prompt' }]);
+      assert.deepEqual(await sessionsService.fetchUserPrompts(sessionId), prompts);
 
       // A live writer appending mid-read is absorbed by re-reading; only a
       // transcript that keeps changing on every attempt surfaces as 409.

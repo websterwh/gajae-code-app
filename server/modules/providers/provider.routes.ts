@@ -338,6 +338,10 @@ router.get('/sessions/:sessionId/export', asyncHandler(async (req: Request, res:
   res.send(transcript.body);
 }));
 
+router.get('/sessions/:sessionId/prompts', asyncHandler(async (req: Request, res: Response) => {
+  res.json(createApiSuccessResponse(await sessionsService.fetchUserPrompts(sessionFrom(req.params.sessionId))));
+}));
+
 router.get('/sessions/:sessionId/messages', asyncHandler(async (req: Request, res: Response) => {
   const limit = nonNegativeQueryNumber(req.query.limit, null);
   const offset = nonNegativeQueryNumber(req.query.offset, 0) as number;

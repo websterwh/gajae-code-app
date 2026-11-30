@@ -11,7 +11,7 @@ import { ACP_BUILTIN_SLASH_COMMANDS } from '@gajae-code/coding-agent/slash-comma
 import { createAgentSession, discoverAuthStorage, type AutomationTools } from '@gajae-code/coding-agent/sdk/session';
 import { ModelRegistry } from '@gajae-code/coding-agent/config/model-registry';
 import { Settings } from '@gajae-code/coding-agent/config/settings';
-import { SessionManager } from '@gajae-code/coding-agent/session/session-manager';
+import { parseSessionEntries, SessionManager } from '@gajae-code/coding-agent/session/session-manager';
 import { SessionDisposalIncompleteError } from '@gajae-code/coding-agent/session/agent-session';
 import { AsyncJobManager } from '@gajae-code/coding-agent/async/job-manager';
 import { reset as resetCapabilityCache } from '@gajae-code/coding-agent/capability';
@@ -4530,4 +4530,30 @@ test('starting a session turns adaptive compaction on', async () => {
   } finally {
     await f.close();
   }
+});
+
+
+test('move opens the exact managed transcript and preserves its conversation id', async () => {
+  const f = await fixture();
+  try {
+    const cwd = await realpath(f.root);
+    const original = join(cwd, 'original');
+    const destination = join(cwd, 'destination');
+    await mkdir(original);
+    await mkdir(destination);
+    const manager = SessionManager.create(original, SessionManager.managedDestination(original, join(cwd, 'agent')));
+    manager.appendMessage({ role: 'user', content: 'Preserve this prompt across move', timestamp: Date.now() });
+    manager.appendMessage(identityAnswer('Preserve this reply across move'));
+    await manager.flush();
+    const file = manager.getSessionFile()!;
+    const id = manager.getSessionId();
+    const root = manager.getSessionDir();
+    assert.equal((await manager.closeStrict()).kind, 'closed');
+    const moved = await f.adapter.moveGjcSession(id, root, destination, file);
+    assert.equal(moved.cwd, destination);
+    const entries = parseSessionEntries(await readFile(moved.transcriptPath, 'utf8'));
+    assert.equal(entries[0]?.type, 'session');
+    assert.equal(entries[0]?.id, id);
+    assert.match(await readFile(moved.transcriptPath, 'utf8'), /Preserve this prompt across move/);
+  } finally { await f.close(); }
 });

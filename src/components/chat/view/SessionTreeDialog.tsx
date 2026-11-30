@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -46,6 +46,7 @@ type SessionTreeDialogProps = {
 export default function SessionTreeDialog({ open, initialQuery = '', prompts, loading = false, incomplete = false, onRetry, onClose, onSelect }: SessionTreeDialogProps) {
   const { t } = useTranslation('chat');
   const [query, setQuery] = useState(initialQuery);
+  const deferredQuery = useDeferredValue(query);
   const [activeIndex, setActiveIndex] = useState(0);
   const [limit, setLimit] = useState(100);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -60,16 +61,17 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
   }, [open, initialQuery]);
 
   // Newest first: the prompt someone wants is usually the one they just sent.
-  const visible = useMemo(() => {
+  const ordered = useMemo(() => {
     if (!open) return [];
-    const needle = query.trim().toLowerCase();
-    const ordered = [...prompts].sort((left, right) => {
+    return [...prompts].sort((left, right) => {
       const difference = new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime();
       return (Number.isFinite(difference) ? difference : 0) || right.position - left.position;
     });
-    if (!needle) return ordered;
-    return ordered.filter((prompt) => prompt.content.toLowerCase().includes(needle));
-  }, [open, prompts, query]);
+  }, [open, prompts]);
+  const visible = useMemo(() => {
+    const needle = deferredQuery.trim().toLowerCase();
+    return needle ? ordered.filter(prompt => prompt.content.toLowerCase().includes(needle)) : ordered;
+  }, [ordered, deferredQuery]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -125,7 +127,7 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
                   setActiveIndex((current) => Math.max(0, current - 1));
                 } else if (event.key === 'Enter') {
                   event.preventDefault();
-                  choose(visible[activeIndex]);
+                  if (query === deferredQuery) choose(visible[activeIndex]);
                 }
               }}
               aria-label={t('tree.search')}

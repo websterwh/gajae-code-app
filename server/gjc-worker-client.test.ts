@@ -25,6 +25,7 @@ import {
   killWorkerTree,
   resolveGjcResumeSessionRoot,
 } from './gjc-worker-client.js';
+import { resolveGjcResumeSessionLocation } from './gjc-worker-transcripts.js';
 import { GJC_MODEL_UNRESOLVED_CODE, GJC_MODEL_UNRESOLVED_MESSAGE } from './gjc-model-resolution.js';
 import { SERVER_ONLY_ENVIRONMENT_NAMES } from './shared/child-environment.js';
 import {
@@ -235,6 +236,11 @@ test('resume root resolution selects either allowlisted store from indexed sessi
     // expectations too.
     assert.equal(await resolveGjcResumeSessionRoot('live', liveRoot, lookup), await realpath(liveRoot));
     assert.equal(await resolveGjcResumeSessionRoot('saved', liveRoot, lookup), await realpath(savedDirectory));
+    const savedFile = await lookup('saved');
+    assert.ok(savedFile);
+    assert.deepEqual(await resolveGjcResumeSessionLocation('saved', liveRoot, lookup), {
+      sessionRoot: await realpath(savedDirectory), transcriptPath: await realpath(savedFile),
+    });
   } finally {
     await Promise.all([
       rm(tempDirectory, { recursive: true, force: true }),

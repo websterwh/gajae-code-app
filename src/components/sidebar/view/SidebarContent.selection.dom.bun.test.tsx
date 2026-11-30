@@ -194,3 +194,30 @@ test('mobile sidebar keeps its drawer width and has no desktop resize handle', a
   assert.equal(screen.queryByRole('separator', { name: 'Resize sidebar' }), null);
   assert.equal(screen.getByTestId('sidebar-resizable-frame').style.width, '');
 });
+
+
+test('expanding a different workspace does not navigate or start a new conversation', async () => {
+  const t = await makeSidebarT();
+  const base = sidebarContentPropsFixture(t);
+  const session = { ...sidebarProjectsFixture[0].sessions![0], __provider: 'gjc' as const };
+  const toggled: string[] = [];
+  const selected: string[] = [];
+  const created: string[] = [];
+  render(<MemoryRouter><SidebarContent {...base} projectListProps={{
+    ...base.projectListProps,
+    selectedProject: sidebarProjectsFixture[0], selectedSession: session,
+    onToggleProject: id => { toggled.push(id); },
+    onProjectSelect: project => { selected.push(project.projectId); },
+    onNewSession: project => { created.push(project.projectId); },
+  }} /></MemoryRouter>);
+  const row = screen.getByRole('button', { name: /Beta Workspace/ });
+  fireEvent.click(row);
+  fireEvent.click(row);
+  assert.deepEqual(toggled, ['project-beta', 'project-beta']);
+  assert.deepEqual(selected, []);
+  assert.deepEqual(created, []);
+  assert.deepEqual(highlighted(), ['tree']);
+  const toolbar = row.parentElement!;
+  fireEvent.click(within(toolbar).getByRole('button', { name: 'Create new session' }));
+  assert.deepEqual(created, ['project-beta']);
+});

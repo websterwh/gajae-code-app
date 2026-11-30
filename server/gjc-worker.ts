@@ -76,7 +76,7 @@ export type GjcWorkerRuntime = {
   /** Native /tree branch step: a new session file rooted at `entryId`. */
   branchGjcSession?(providerSessionId: string, entryId: string, sessionRoot: string): Promise<GjcBranchedSession>;
   /** Repoints the session's cwd and relocates its transcript, as the CLI's `/move` does. */
-  moveGjcSession?(providerSessionId: string, sessionRoot: string, cwd: string): Promise<GjcMovedSession>;
+  moveGjcSession?(providerSessionId: string, sessionRoot: string, cwd: string, transcriptPath?: string): Promise<GjcMovedSession>;
   /**
    * Delivers a message into a turn that is already running. Optional: a runtime
    * that drives a CLI process has no way to reach a live turn, and the caller
@@ -317,17 +317,18 @@ export class GjcWorkerHost {
    */
   async #move(request: GjcWorkerRequestFrame): Promise<void> {
     if (request.method !== 'session.move') return;
-    const input = payload(request, ['providerSessionId', 'sessionRoot', 'cwd']);
+    const input = payload(request, ['providerSessionId', 'sessionRoot', 'cwd', 'transcriptPath']);
     if (!input || typeof input.providerSessionId !== 'string' || !input.providerSessionId
       || typeof input.sessionRoot !== 'string' || !input.sessionRoot
-      || typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd)) {
+      || typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd)
+      || (input.transcriptPath !== undefined && (typeof input.transcriptPath !== 'string' || !path.isAbsolute(input.transcriptPath)))) {
       return this.#response(request, failure('invalid_payload', 'Request payload is invalid.'));
     }
     if (!this.#runtime?.moveGjcSession) {
       return this.#response(request, failure('session_move_unavailable', 'This runtime cannot move sessions.'));
     }
     try {
-      const moved = await this.#runtime.moveGjcSession(input.providerSessionId, input.sessionRoot, input.cwd);
+      const moved = await this.#runtime.moveGjcSession(input.providerSessionId, input.sessionRoot, input.cwd, typeof input.transcriptPath === 'string' ? input.transcriptPath : undefined);
       this.#response(request, success({ cwd: moved.cwd, transcriptPath: moved.transcriptPath }));
     } catch (error) {
       this.#diagnose('session move failed', error);

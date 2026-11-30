@@ -7,6 +7,7 @@ import { getGjcWorkerSupervisor, isGjcSessionActive } from '@/gjc-worker-client.
 import { relocateLiveGjcTranscript } from '@/gjc-transcript-store.js';
 import { projectsDb, sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { GjcSessionsProvider } from '@/modules/providers/list/gjc/gjc-sessions.provider.js';
 import { resolveSessionProjectPath } from '@/modules/providers/services/session-project-path.service.js';
 import { releaseWorktreeSession, sessionTranscriptWorkspace } from '@/modules/providers/services/session-worktrees.service.js';
 import { createQuickChatWorkspace, removeQuickChatWorkspace } from '@/modules/providers/services/quick-chat-workspace.service.js';
@@ -259,6 +260,12 @@ export const sessionsService = {
     projectsDb.ensureProjectPathForSession(projectPath);
     sessionsDb.updateSessionProjectPath(sessionId, projectPath, transcriptPath);
     return { sessionId, projectPath, moved: true };
+  },
+
+  async fetchUserPrompts(sessionId: string): Promise<NormalizedMessage[]> {
+    const row = requiredSession(sessionId);
+    if (row.provider !== 'gjc' || !row.provider_session_id) return [];
+    return new GjcSessionsProvider().fetchUserPrompts(sessionId);
   },
 
   async fetchHistory(sessionId: string, options: Pick<FetchHistoryOptions, 'limit' | 'offset' | 'includeImages'> = {}): Promise<FetchHistoryResult> {

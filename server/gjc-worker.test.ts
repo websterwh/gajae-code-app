@@ -461,9 +461,9 @@ test('a rejection nobody awaited is recorded without taking the shared worker do
 
 test('session.move hands an absolute target to the runtime and reports the relocated transcript', async () => {
   const fake = fakeRuntime();
-  const moves: Array<[string, string, string]> = [];
-  fake.runtime.moveGjcSession = async (providerSessionId, sessionRoot, cwd) => {
-    moves.push([providerSessionId, sessionRoot, cwd]);
+  const moves: Array<[string, string, string, string | undefined]> = [];
+  fake.runtime.moveGjcSession = async (providerSessionId, sessionRoot, cwd, transcriptPath) => {
+    moves.push([providerSessionId, sessionRoot, cwd, transcriptPath]);
     return { cwd, transcriptPath: `${sessionRoot}/moved.jsonl` };
   };
   const { frames, host } = await initialized(fake);
@@ -477,7 +477,10 @@ test('session.move hands an absolute target to the runtime and reports the reloc
     ok: true,
     result: { cwd: '/workspace/target', transcriptPath: '/sessions/moved.jsonl' },
   });
-  assert.deepEqual(moves, [['p-1', '/sessions', '/workspace/target']]);
+  assert.deepEqual(moves, [['p-1', '/sessions', '/workspace/target', undefined]]);
+  assert.equal((await call('move-direct', { providerSessionId: 'p-1', sessionRoot: '/sessions', cwd: '/workspace/target', transcriptPath: '/sessions/p-1.jsonl' })).ok, true);
+  assert.deepEqual(moves[1], ['p-1', '/sessions', '/workspace/target', '/sessions/p-1.jsonl']);
+  assert.equal((await call('move-relative-file', { providerSessionId: 'p-1', sessionRoot: '/sessions', cwd: '/workspace/target', transcriptPath: 'p-1.jsonl' })).error?.code, 'invalid_payload');
   assert.equal((await call('move-relative', { providerSessionId: 'p-1', sessionRoot: '/sessions', cwd: 'sibling' })).error?.code, 'invalid_payload');
-  assert.equal(moves.length, 1, 'a relative target never reaches the runtime');
+  assert.equal(moves.length, 2, 'relative paths never reach the runtime');
 });
