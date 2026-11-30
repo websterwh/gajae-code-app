@@ -356,9 +356,9 @@ async function setup(options: { pane?: boolean; density?: 'compact' | 'balanced'
       rows = next;
       await act(async () => { pageResolve!({ failed: false, addedCount, hasMore: false, total: next.length }); });
     },
-    async all(next: NormalizedMessage[] | null, hasMore = false) {
+    async all(next: NormalizedMessage[] | null, hasMore = false, reveal = true) {
       let request: Promise<void>;
-      act(() => { request = state!.loadAllMessages(); });
+      act(() => { request = state!.loadAllMessages(reveal); });
       assert.ok(allResolve);
       await act(async () => {
         if (next) rows = next;
@@ -859,3 +859,17 @@ for (const density of ['compact', 'balanced'] as const) {
     } finally { harness.close(); }
   });
 }
+
+
+test('tree history can load without rendering all cached messages', async () => {
+  const harness = await setup();
+  try {
+    const rows = Array.from({ length: 150 }, (_, index) => message(`row-${index}`, index));
+    await harness.all(rows, false, false);
+    assert.equal(harness.state().allMessagesLoaded, true);
+    assert.equal(harness.state().visibleMessages.length, 100);
+    assert.equal(harness.state().showLoadAllOverlay, true);
+    await act(async () => { await harness.state().loadAllMessages(); });
+    assert.equal(harness.state().visibleMessages.length, 150);
+  } finally { harness.close(); }
+});
