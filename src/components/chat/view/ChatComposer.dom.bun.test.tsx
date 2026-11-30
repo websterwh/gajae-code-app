@@ -251,3 +251,31 @@ for (const sendByCtrlEnter of [false, true]) {
     }
   });
 }
+
+test('long drafts can expand and collapse the same scrolling textarea without submitting', async () => {
+  await i18n.changeLanguage('en');
+  let sends = 0;
+  const draft = '1. First item\n2. Second item\n3. Third item';
+  const props = composerProps({ input: draft, isTextareaExpanded: true, onSubmit: () => { sends += 1; } });
+  const view = render(composer(props));
+  const form = slot(view.container, '');
+  const textarea = slot(form, 'textarea') as HTMLTextAreaElement;
+  assert.ok(form.classList.contains('max-h-[50dvh]'));
+  assert.ok(textarea.classList.contains('overflow-y-auto'));
+  assert.ok(textarea.classList.contains('overscroll-contain'));
+  fireEvent.click(view.getByRole('button', { name: 'Expand editor' }));
+  assert.ok(form.classList.contains('h-[80dvh]'));
+  assert.equal(slot(form, 'textarea'), textarea);
+  assert.equal(textarea.value, draft);
+  assert.equal(view.getByRole('button', { name: 'Collapse editor' }).getAttribute('aria-expanded'), 'true');
+  fireEvent.click(view.getByRole('button', { name: 'Collapse editor' }));
+  assert.ok(form.classList.contains('max-h-[50dvh]'));
+  assert.equal(slot(form, 'textarea'), textarea);
+  assert.equal(textarea.value, draft);
+  assert.equal(sends, 0);
+  fireEvent.click(view.getByRole('button', { name: 'Expand editor' }));
+  view.rerender(composer({ ...props, input: '', isTextareaExpanded: false }));
+  assert.ok(form.classList.contains('max-h-[50dvh]'));
+  assert.equal(view.queryByRole('button', { name: 'Expand editor' }), null);
+  assert.equal(view.queryByRole('button', { name: 'Collapse editor' }), null);
+});

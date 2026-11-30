@@ -31,13 +31,13 @@ export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebar
     return { Icon, id, label: t(labelKey), selected };
   });
 
-  return <><aside className="hidden w-56 shrink-0 border-r border-border bg-muted/30 md:flex md:flex-col">
-    <nav className="flex flex-col gap-1 p-3">
+  return <><aside className="hidden min-h-0 w-56 shrink-0 border-r border-border bg-muted/30 md:flex md:flex-col">
+    <nav aria-label={t('title')} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain p-3">
       {navigation.map(({ Icon, id, label, selected }) => <button
         key={id}
         onClick={() => onChange(id)}
         className={cn(
-          'flex items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors duration-150',
+          'flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors duration-150',
           selected ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground active:bg-accent/50',
         )}
       ><Icon className="h-4 w-4 shrink-0" />{label}</button>)}
