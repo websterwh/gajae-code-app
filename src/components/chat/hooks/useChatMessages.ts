@@ -202,7 +202,7 @@ function convertRow(message: NormalizedMessage, attachedResult: AttachedResult):
       isError: Boolean(attachedResult.isError),
       isFinal: attachedResult.isFinal,
       toolUseResult: (attachedResult as any).toolUseResult,
-      images: attachedResult.images,
+      ...(attachedResult.images === undefined ? {} : { images: attachedResult.images }),
       // When the result landed, so a finished turn can say how long it worked.
       timestamp: (attachedResult as { timestamp?: string }).timestamp,
     } : null;
