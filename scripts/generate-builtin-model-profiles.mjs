@@ -15,7 +15,7 @@ if (args.some((arg) => arg !== '--update')) throw new Error('Usage: generate-bui
 const source = `
   import { BUILTIN_MODEL_PROFILES } from '@gajae-code/coding-agent/config/model-profiles';
   import { GJC_BUILTIN_MODEL_PROFILES } from './server/modules/providers/list/gjc/gjc-builtin-model-profiles.ts';
-  console.log(JSON.stringify({ sdk: BUILTIN_MODEL_PROFILES, existing: GJC_BUILTIN_MODEL_PROFILES }));
+  console.log(JSON.stringify({ sdk: BUILTIN_MODEL_PROFILES.map(({ name, modelMapping }) => ({ name, modelMapping })), existing: GJC_BUILTIN_MODEL_PROFILES }));
 `;
 const { stdout } = await promisify(execFileCallback)(bun, ['--eval', source], { cwd: root, maxBuffer: 4 * 1024 * 1024 });
 const { sdk, existing } = JSON.parse(stdout.trim().split('\n').at(-1));
@@ -46,7 +46,9 @@ if (!args.includes('--update')) {
 } else {
   const version = JSON.parse(await fs.readFile(path.join(root, 'node_modules/@gajae-code/coding-agent/package.json'), 'utf8')).version;
   const current = await fs.readFile(output, 'utf8');
-  const start = current.indexOf('/**');
+  const originalHeader = current.indexOf('/**');
+  const generatedHeader = current.indexOf('// Generated from the installed SDK (');
+  const start = originalHeader >= 0 ? originalHeader : generatedHeader;
   const marker = 'export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = ';
   if (start < 0 || !current.includes(marker)) throw new Error('Missing profile catalog structure.');
   const rendered = current.slice(0, start)

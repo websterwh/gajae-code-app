@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 
@@ -689,7 +689,15 @@ test('a pane attached after the landing view still binds the transcript scroll l
     // own scrolling starts after that.
     await act(async () => { await new Promise(resolve => { setTimeout(resolve, 120); }); });
     assert.equal(harness.state().isLandingAtTail, false);
-    await act(async () => { node.dispatchEvent(new Event('scroll')); });
+    // The user actually leaves the tail; a bare layout scroll is deliberately
+    // ignored while following. Use a writable offset and the real wheel listener.
+    let offset = node.scrollHeight - node.clientHeight;
+    Object.defineProperty(node, 'scrollTop', { configurable: true, get: () => offset, set: (value: number) => { offset = value; } });
+    await act(async () => {
+      fireEvent.wheel(node, { deltaY: -500 });
+      offset = 0;
+      node.dispatchEvent(new Event('scroll'));
+    });
     assert.equal(harness.pageRequests(), 1);
   } finally { harness.close(); }
 });
