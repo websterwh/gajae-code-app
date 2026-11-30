@@ -41,7 +41,11 @@ async function download(url) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-const releaseResponse = await fetch(RELEASES_API, { headers: { 'User-Agent': 'gajae-agent-desktop-companion-release' } });
+// Authenticate only the fixed GitHub metadata endpoint, never asset URLs.
+const releaseHeaders = { 'User-Agent': 'gajae-agent-desktop-companion-release' };
+const githubToken = process.env.GITHUB_TOKEN?.trim();
+if (githubToken) releaseHeaders.Authorization = `Bearer ${githubToken}`;
+const releaseResponse = await fetch(RELEASES_API, { headers: releaseHeaders, redirect: 'error' });
 if (!releaseResponse.ok) throw new Error(`GitHub releases API returned HTTP ${releaseResponse.status}`);
 const release = await releaseResponse.json();
 const version = release.tag_name;

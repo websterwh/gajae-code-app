@@ -121,6 +121,7 @@ jobs:
       - name: Stage checksum-verified agent-desktop driver
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           AGENT_DESKTOP_RELEASE_TAG: ${{ needs.resolve.outputs.driver_tag }}
           TARGETS: ${{ matrix.targets }}
         run: node scripts/stage-agent-desktop-bundle.mjs $TARGETS
