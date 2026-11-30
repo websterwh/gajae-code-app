@@ -302,3 +302,11 @@ test('joined parts keep one bubble with stable identity across passes', () => {
   assert.notEqual(extended[0], first[0]);
   assert.equal(extended.length, 2);
 });
+
+test('live and persisted tool images attach to the same chat tool result', () => {
+  const images = [{ path: 'tool-preview.png', name: 'Screenshot' }];
+  const call = row({ kind: 'tool_use', toolId: 'shot', toolName: 'desktop_screenshot' });
+  const live = row({ kind: 'tool_result', toolId: 'shot', content: '[image]', images });
+  assert.deepEqual(normalizedToChatMessages([call, live])[0].toolResult?.images, images);
+  assert.deepEqual(normalizedToChatMessages([{ ...call, toolResult: { content: '[image]', isError: false, images } }])[0].toolResult?.images, images);
+});
