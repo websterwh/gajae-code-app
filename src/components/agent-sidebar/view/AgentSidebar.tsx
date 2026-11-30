@@ -69,7 +69,7 @@ export default function AgentSidebar({
   const sections: Record<AgentSidebarBlock, ReactNode> = {
     environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} gitSummary={git} />,
     git: git.state.kind === 'ready' ? <AgentSidebarGit key={JSON.stringify([projectId, sessionId])} projectId={projectId} sessionId={sessionId} summary={git.state.summary} /> : null,
-    stats: <AgentSidebarStats projectId={projectId} projectPath={projectPath} />,
+    stats: <AgentSidebarStats projectId={projectId} projectPath={projectPath} sessionId={sessionId} />,
     work: <AgentSidebarWork sessionId={sessionId} sessionStore={sessionStore} />,
     actionRequired: <AgentSidebarActionRequired sessionId={sessionId} onRequestShown={isMobile ? onClose : undefined} />,
     exports: <AgentSidebarExports projectId={projectId} sessionId={sessionId} />,

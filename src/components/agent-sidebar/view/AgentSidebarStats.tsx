@@ -7,9 +7,11 @@ import { useTranslation } from 'react-i18next';
 import { useSessionStatus } from '../../../contexts/SessionStatusContext';
 import { formatTokens } from '../../../contexts/sessionStatusSnapshot';
 import { useProjectUsage } from '../hooks/useProjectUsage';
+import { useSessionUsage } from '../hooks/useSessionUsage';
 
 export type AgentSidebarStatsProps = {
   projectId?: string;
+  sessionId?: string;
   /** The project, or a session's worktree inside it. */
   projectPath?: string;
 };
@@ -36,10 +38,11 @@ const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'U
  * Nothing is invented for an unknown: a session with no reported window gets no
  * gauge, and a fresh chat with no history and no report renders nothing at all.
  */
-export default function AgentSidebarStats({ projectId, projectPath }: AgentSidebarStatsProps) {
+export default function AgentSidebarStats({ projectId, projectPath, sessionId }: AgentSidebarStatsProps) {
   const { t } = useTranslation();
   const status = useSessionStatus();
   const usage = useProjectUsage(projectId, projectPath);
+  const sessionUsage = useSessionUsage(sessionId, status.sessionId === sessionId && status.activity.running);
 
   const contextWindow = status.contextWindow;
   const contextPercent = status.contextPercent;
@@ -50,7 +53,7 @@ export default function AgentSidebarStats({ projectId, projectPath }: AgentSideb
     tokens.input !== undefined || tokens.output !== undefined || tokens.cache !== undefined
   ));
 
-  if (!hasContext && !hasBreakdown && !usage) return null;
+  if (!hasContext && !hasBreakdown && !usage && !sessionUsage) return null;
 
   // The runtime clamps its own percentage; clamp again so a bad report cannot
   // draw a bar past its track.
@@ -93,18 +96,23 @@ export default function AgentSidebarStats({ projectId, projectPath }: AgentSideb
         </div>
       )}
 
-      {hasBreakdown && tokens && (
+      {(hasBreakdown || sessionUsage) && (
         <>
           <Subheading>{t('agentSidebar.stats.thisChat')}</Subheading>
-          {tokens.input !== undefined && (
+          {tokens?.input !== undefined && (
             <Row icon={ArrowDownToLine} label={t('agentSidebar.stats.input')} value={formatTokens(tokens.input)} title={integer.format(tokens.input)} />
           )}
-          {tokens.output !== undefined && (
+          {tokens?.output !== undefined && (
             <Row icon={ArrowUpFromLine} label={t('agentSidebar.stats.output')} value={formatTokens(tokens.output)} title={integer.format(tokens.output)} />
           )}
-          {tokens.cache !== undefined && (
+          {tokens?.cache !== undefined && (
             <Row icon={Database} label={t('agentSidebar.stats.cache')} value={formatTokens(tokens.cache)} title={integer.format(tokens.cache)} />
           )}
+          {sessionUsage && <>
+            <Row icon={BarChart3} label={t('agentSidebar.stats.sessionTokens', { defaultValue: 'Session tokens' })} value={formatTokens(sessionUsage.tokens)} title={integer.format(sessionUsage.tokens)} />
+            <Row icon={MessageSquareText} label={t('agentSidebar.stats.sessionTurns', { defaultValue: 'Model responses' })} value={integer.format(sessionUsage.turns)} />
+            <Row icon={Coins} label={t('agentSidebar.stats.sessionCost', { defaultValue: 'Session cost' })} value={sessionUsage.cost === null ? '—' : sessionUsage.cost > 0 && sessionUsage.cost < 0.01 ? '< $0.01' : money.format(sessionUsage.cost)} title={sessionUsage.cost === null ? undefined : `Reported model cost: ${sessionUsage.cost.toFixed(4)} (not necessarily billed cost)`} />
+          </>}
         </>
       )}
 
