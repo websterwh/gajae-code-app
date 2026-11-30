@@ -8,6 +8,11 @@ export function openTab(state: TabState, tab: SessionTab): TabState {
   if (old && old.title === tab.title && old.project === tab.project && closed.length === state.closed.length) return state;
   return { tabs: old ? state.tabs.map((entry) => entry.id === tab.id ? { ...tab, pinned: old.pinned } : entry) : [...state.tabs, tab], closed };
 }
+/** Update the cached label without reopening a tab the user has closed. */
+export function renameTab(state: TabState, id: string, title: string): TabState {
+  if (!state.tabs.some((tab) => tab.id === id && tab.title !== title)) return state;
+  return { ...state, tabs: state.tabs.map((tab) => tab.id === id ? { ...tab, title } : tab) };
+}
 export function closeTabs(state: TabState, ids: readonly string[]): TabState {
   return { tabs: state.tabs.filter((tab) => !ids.includes(tab.id)), closed: [...new Set([...state.closed, ...ids])].slice(-300) };
 }

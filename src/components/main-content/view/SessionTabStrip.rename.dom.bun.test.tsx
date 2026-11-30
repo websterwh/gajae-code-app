@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+
+import { useSessionTabsPreferences } from '../../../stores/useSessionTabsPreferences';
+import type { Project } from '../../../types/app';
+import { SessionTabsProvider } from '../SessionTabsContext';
+
+import SessionTabStrip from './SessionTabStrip';
+
+const originalFetch = globalThis.fetch;
+const project: Project = { projectId: 'p', displayName: 'Test project', fullPath: '/test' };
+afterEach(() => {
+  cleanup();
+  globalThis.fetch = originalFetch;
+  useSessionTabsPreferences.setState({ enabled: false, style: 'compact' });
+  sessionStorage.clear();
+});
+
+async function mount(style: 'compact' | 'browser') {
+  useSessionTabsPreferences.setState({ enabled: true, style });
+  sessionStorage.setItem('session-tabs-v1', JSON.stringify({
+    tabs: [{ id: 'a', title: 'First chat', project: 'Test project', pinned: true }, { id: 'b', title: 'Second chat', project: 'Test project', pinned: false }],
+    closed: [],
+  }));
+  const calls: { path: string; method: string; body: unknown }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+    calls.push({ path, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
+    return new Response('{}');
+  }) as typeof fetch;
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { sidebar: {} } }, defaultNS: 'sidebar' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const navigations: string[] = [];
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <SessionTabsProvider projects={[]} project={project} session={null} activeId="a" processing={new Map()} available
+          navigate={(id) => navigations.push(id)} newSession={() => undefined}>
+          <SessionTabStrip />
+        </SessionTabsProvider>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  return { view, calls, client, navigations };
+}
+
+test('double-click renames a pinned tab and keeps its new label after reload', async () => {
+  const { view, calls, client } = await mount('compact');
+  // The active entry has no loaded project row; the persisted fallback
+  // label must still be updated after a successful rename.
+  const tab = view.getAllByRole('tab')[0];
+  fireEvent.doubleClick(tab);
+  const input = view.getByRole('textbox', { name: 'Rename session' });
+  fireEvent.change(input, { target: { value: '  Renamed chat  ' } });
+  fireEvent.submit(input.closest('form')!);
+  await waitFor(() => assert.ok(view.getByRole('tab', { name: 'Renamed chat' })));
+  assert.deepEqual(calls, [{ path: '/api/providers/sessions/a', method: 'PUT', body: { summary: 'Renamed chat' } }]);
+  const stored = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
+  assert.equal(stored.tabs[0].title, 'Renamed chat');
+  assert.equal(stored.tabs[0].pinned, true);
+  client.clear();
+});
+
+test('right-click renames an inactive tab without navigating; Escape cancels', async () => {
+  const { view, calls, client, navigations } = await mount('browser');
+  fireEvent.contextMenu(view.getByRole('tab', { name: 'Second chat' }));
+  fireEvent.click(view.getByRole('button', { name: 'Rename session' }));
+  const input = view.getByRole('textbox', { name: 'Rename session' });
+  fireEvent.change(input, { target: { value: 'Discard me' } });
+  fireEvent.keyDown(input, { key: 'Escape' });
+  assert.ok(view.getByRole('tab', { name: 'Second chat' }));
+  assert.deepEqual(calls, []);
+  fireEvent.contextMenu(view.getByRole('tab', { name: 'Second chat' }));
+  fireEvent.click(view.getByRole('button', { name: 'Rename session' }));
+  const next = view.getByRole('textbox', { name: 'Rename session' });
+  fireEvent.change(next, { target: { value: 'Inactive renamed' } });
+  fireEvent.click(view.getByRole('button', { name: 'Save' }));
+  await waitFor(() => assert.ok(view.getByRole('tab', { name: 'Inactive renamed' })));
+  assert.deepEqual(calls, [{ path: '/api/providers/sessions/b', method: 'PUT', body: { summary: 'Inactive renamed' } }]);
+  assert.deepEqual(navigations, []);
+  client.clear();
+});

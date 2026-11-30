@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { closeTabs, emptyTabs, moveTab, openTab, restoreTabs, togglePin } from './sessionTabsModel';
+import { closeTabs, emptyTabs, moveTab, openTab, renameTab, restoreTabs, togglePin } from './sessionTabsModel';
 const tab = (id: string) => ({ id, title: id, project: 'test', pinned: false });
 
 test('reopening a session focuses the same entry without duplicates', () => {
@@ -22,4 +22,13 @@ test('reorder and restore pin state', () => {
   assert.deepEqual(restoreTabs(JSON.stringify(state)), state);
   assert.deepEqual(state.tabs.map((entry) => entry.id), ['b', 'a']);
   assert.deepEqual(restoreTabs('broken'), emptyTabs);
+});
+
+test('renaming a pinned or inactive tab preserves navigation and never reopens a closed tab', () => {
+  const state = togglePin(openTab(openTab(emptyTabs, tab('a')), tab('b')), 'a');
+  const renamed = renameTab(state, 'a', 'New title');
+  assert.deepEqual(renamed.tabs, [{ ...tab('a'), title: 'New title', pinned: true }, tab('b')]);
+  const closed = closeTabs(renamed, ['a']);
+  assert.equal(renameTab(closed, 'a', 'Later title'), closed);
+  assert.equal(restoreTabs(JSON.stringify(renamed)).tabs[0].title, 'New title');
 });
