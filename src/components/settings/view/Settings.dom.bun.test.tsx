@@ -105,3 +105,20 @@ test('Tab and Shift+Tab stay inside Settings at both ends of the Appearance cont
   await waitForFocus(last, 'Shift+Tab wraps focus to the last Settings control');
   assert.equal(view.closeCount(), 0);
 });
+
+
+test('desktop settings navigation can scroll independently of the settings content', async () => {
+  const view = mount();
+  view.open();
+  const dialog = screen.getByRole('dialog', { name: 'Settings' });
+  const nav = within(dialog).getByRole('navigation', { name: 'Settings' });
+  assert.ok(nav.classList.contains('min-h-0'), 'navigation can shrink in a short modal');
+  assert.ok(nav.classList.contains('overflow-y-auto'), 'navigation scrolls vertically');
+  assert.ok(nav.parentElement?.classList.contains('min-h-0'));
+  for (const button of within(nav).getAllByRole('button')) assert.ok(button.classList.contains('shrink-0'), 'rows keep their height rather than compressing');
+  const main = within(dialog).getByRole('main');
+  assert.ok(main.classList.contains('overflow-y-auto'), 'the content has its own scrollbar');
+  const about = within(nav).getByRole('button', { name: english.mainTabs.about });
+  fireEvent.click(about);
+  assert.ok(about.classList.contains('bg-accent'));
+});
