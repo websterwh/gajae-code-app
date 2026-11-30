@@ -11,7 +11,7 @@ export type LLMProvider = 'gjc';
 type ProviderRole = 'default' | 'planner' | 'executor' | 'architect' | 'critic';
 interface ModelEffortOption { value: string; description?: string; }
 interface ModelEffort { values: ModelEffortOption[]; default?: string; }
-interface ProviderModelOption { label: string; value: string; group?: string; description?: string; roles?: Partial<Record<ProviderRole, string>>; effort?: ModelEffort; }
+interface ProviderModelOption { label: string; value: string; group?: string; description?: string; roles?: Partial<Record<ProviderRole, string>>; effort?: ModelEffort; contextWindow?: number; }
 export interface ProviderModelsDefinition { DEFAULT: string; OPTIONS: ProviderModelOption[]; MODELS?: ProviderModelOption[]; }
 export interface ProviderModelsCacheInfo { source: 'memory' | 'disk' | 'fresh'; expiresAt: string; updatedAt: string; }
 export interface ProviderModelsResult { cache: ProviderModelsCacheInfo; models: ProviderModelsDefinition; }
