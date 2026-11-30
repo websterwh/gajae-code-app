@@ -26,8 +26,10 @@ export function parseAcpAgents(raw) {
       || !Array.isArray(entry.args) || entry.args.some((arg) => typeof arg !== 'string')) {
       throw new Error('Invalid ACP agent configuration');
     }
+    const mcpServers = entry.mcpServers ?? [];
+    if (!Array.isArray(mcpServers) || mcpServers.length > 32 || mcpServers.some((server) => !server || typeof server.name !== 'string' || typeof server.command !== 'string' || !Array.isArray(server.args) || server.args.some((arg) => typeof arg !== 'string') || !Array.isArray(server.env) || server.env.some((item) => !item || typeof item.name !== 'string' || typeof item.value !== 'string'))) throw new Error('Invalid ACP MCP configuration');
     seen.add(entry.id);
-    return { id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id, command: entry.command, args: entry.args, protocolVersion: entry.protocolVersion === 2 ? 2 : 1 };
+    return { id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id, command: entry.command, args: entry.args, protocolVersion: entry.protocolVersion === 2 ? 2 : 1, mcpServers };
   });
 }
 
@@ -185,7 +187,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     sessions.set(session.id, session);
     try {
       session.client = createClient({
-        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion,
+        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
         onUpdate: (update) => {
           if (update?.update?.sessionUpdate === 'config_option_update' && Array.isArray(update.update.configOptions)) {
             session.configuration = { ...session.configuration, configOptions: update.update.configOptions };
@@ -330,6 +332,14 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       }
       cancelPermissions(session);
     }
+    return res.json({ ok: true });
+  });
+
+  router.post('/sessions/:id/archive', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (!history || !session.remoteId || session.busy) return res.status(409).json({ error: 'Only idle saved sessions can be archived' });
+    dispose(session);
     return res.json({ ok: true });
   });
 
