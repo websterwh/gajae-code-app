@@ -13,7 +13,7 @@ import { binaryChoice, installBinary } from './acp-binary.js';
 import { createTerminalLogin, terminalLaunch } from './acp-terminal-auth.js';
 import { expandAcpWorkflow, listAcpWorkflows } from './acp-workflows.js';
 
-test('history persists bounded events and registry selections across store instances', async (t) => {
+test('history persists bounded events and registry selections across store instances', { timeout: 30_000 }, async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-history-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const store = createAcpHistory(directory);
@@ -40,18 +40,18 @@ test('registry accepts pinned distributions only and rejects unsafe binary paths
   assert.equal(binaryChoice({ 'linux-x86_64': { ...target, sha256: '' } }, 'linux', 'x64'), null);
 });
 
-test('binary installer rejects checksum mismatch before extraction', async (t) => {
+test('binary installer rejects checksum mismatch before extraction', { timeout: 30_000 }, async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-binary-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await assert.rejects(installBinary({ id: 'test', name: 'Test', version: '1.0.0' }, { package: 'https://example.com/test.zip', sha256: 'a'.repeat(64), archiveType: 'zip', cmd: './agent', args: [] }, directory, async () => new Response('not an archive')), /checksum mismatch/);
 });
 
-test('verified ZIP installs executable and rejects traversal members', async (t) => {
+test('verified ZIP installs executable and rejects traversal members', { timeout: 30_000 }, async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-zip-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const zip = path.join(directory, 'fixture.zip');
   const makeZip = (member) => {
-    const result = spawnSync('python3', ['-I', '-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr(sys.argv[2],"hello"); z.close()', zip, member]);
+    const result = spawnSync('python3', ['-I', '-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr(sys.argv[2],"hello"); z.close()', zip, member], { timeout: 5000 });
     assert.equal(result.status, 0);
   };
   const install = async () => {
@@ -84,7 +84,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `;
 
-test('v2 prompt acknowledgment does not complete the turn before idle notification', async (t) => {
+test('v2 prompt acknowledgment does not complete the turn before idle notification', { timeout: 30_000 }, async (t) => {
   const states = [];
   const client = new AcpClient({ command: process.execPath, args: ['-e', mockV2], protocolVersion: 2, timeoutMs: 3000, onUpdate: (event) => states.push(event.update.state) });
   t.after(() => client.close());
@@ -97,7 +97,7 @@ test('v2 prompt acknowledgment does not complete the turn before idle notificati
 });
 
 
-test('terminal authentication appends advertised arguments and rejects dangerous environment or shell targets', async () => {
+test('terminal authentication appends advertised arguments and rejects dangerous environment or shell targets', { timeout: 15_000 }, async () => {
   const agent = { command: 'trusted-agent', args: ['acp'] };
   const method = { type: 'terminal', args: ['--login'], env: [{ name: 'ACP_INTERACTIVE_LOGIN', value: '1' }] };
   assert.deepEqual(terminalLaunch(agent, method).args, ['acp', '--login']);
@@ -126,7 +126,7 @@ test('terminal authentication appends advertised arguments and rejects dangerous
   assert.throws(() => login.write('more'), /closed/);
 });
 
-test('workflow bridge prefers advertised commands and adapts unavailable workflows without native tool claims', async () => {
+test('workflow bridge prefers advertised commands and adapts unavailable workflows without native tool claims', { timeout: 15_000 }, async () => {
   assert.deepEqual(listAcpWorkflows().map(({ id }) => id), ['deep-interview', 'ralplan', 'ultragoal', 'autoresearch']);
   assert.equal(await expandAcpWorkflow('deep-interview', 'clarify this', undefined, [{ name: '/skill:deep-interview' }]), '/skill:deep-interview clarify this');
   const portable = await expandAcpWorkflow('ralplan', 'build it');
