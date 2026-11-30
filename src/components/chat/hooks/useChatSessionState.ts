@@ -92,7 +92,8 @@ function hasNewTailContent(previous: ChatMessage[], next: ChatMessage[]): boolea
   const beforeKey = getIntrinsicMessageKey(before);
   const afterKey = getIntrinsicMessageKey(after);
   if (before === after || (beforeKey !== null && beforeKey === afterKey)) {
-    return (after.content?.length ?? 0) > (before.content?.length ?? 0);
+    return (after.content?.length ?? 0) > (before.content?.length ?? 0)
+      || (after.toolResult?.images?.length ?? 0) > (before.toolResult?.images?.length ?? 0);
   }
   // Rewind/removal exposes a message we already had, not a new arrival.
   if (afterKey !== null && previous.some(message => getIntrinsicMessageKey(message) === afterKey)) return false;
@@ -112,10 +113,14 @@ function hasNewTailContent(previous: ChatMessage[], next: ChatMessage[]): boolea
  * message and compact and balanced hide those rows, so an arrival that is only
  * thoughts is nothing on screen - the pill must not claim a new message for it.
  */
-function renderedTail(messages: ChatMessage[], showReasoning: boolean): ChatMessage[] {
-  if (showReasoning) return messages;
+function renderedTail(messages: ChatMessage[], showReasoning: boolean, foldedTools: boolean, showImages: boolean): ChatMessage[] {
+  if (showReasoning && !foldedTools) return messages;
   let end = messages.length;
-  while (end > 0 && messages[end - 1].isThinking) end -= 1;
+  while (end > 0) {
+    const row = messages[end - 1];
+    if ((!showReasoning && row.isThinking) || (foldedTools && row.isToolUse && !(showImages && row.toolResult?.images?.length))) end -= 1;
+    else break;
+  }
   return end === messages.length ? messages : messages.slice(0, end);
 }
 
@@ -752,14 +757,19 @@ export function useChatSessionState({
       setHasNewMessagesBelow(false);
       return;
     }
-    if (isLoadingSessionMessages || searchInProgressRef.current || isFollowing) return;
+    if (isFollowing || (scrollContainer && scrollContainer.clientHeight > 0 && scrollContainer.scrollHeight - scrollContainer.clientHeight <= 2)) {
+      setHasNewMessagesBelow(false);
+      return;
+    }
+    if (isLoadingSessionMessages || searchInProgressRef.current) return;
     // Loading flags cannot identify insertion direction: pagination and realtime
     // updates may commit together, or a genuine arrival may happen mid-request.
     const showReasoning = toolOutputDensityRules(density).showReasoning;
-    if (hasNewTailContent(renderedTail(before.messages, showReasoning), renderedTail(chatMessages, showReasoning))) {
+    const foldedTools = density === 'compact';
+    if (hasNewTailContent(renderedTail(before.messages, showReasoning, foldedTools, showImagePreviews), renderedTail(chatMessages, showReasoning, foldedTools, showImagePreviews))) {
       setHasNewMessagesBelow(true);
     }
-  }, [activeSession, chatMessages, density, isFollowing, isLoadingSessionMessages]);
+  }, [activeSession, chatMessages, density, isFollowing, isLoadingSessionMessages, scrollContainer, showImagePreviews]);
   // Scroll events the layout raises on its own - a restored offset clamping
   // when a shorter window replaces the previous transcript, a row resizing
   // under the pointer - are not the reader leaving the tail. While an open is
