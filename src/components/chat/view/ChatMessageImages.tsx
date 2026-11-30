@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -8,6 +8,7 @@ import type { ChatImage } from '../types/types';
 type ChatMessageImagesProps = {
   images: ChatImage[];
   projectId?: string | null;
+  toolImages?: boolean;
 };
 
 /**
@@ -16,11 +17,12 @@ type ChatMessageImagesProps = {
  * global assets route (`~/.gajae-app/assets`), then from the project files route
  * as a fallback for sessions recorded before attachments moved to the global store.
  */
-function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: string | null; failed: boolean } {
+function useChatImageSrc(image: ChatImage, projectId?: string | null, enabled = true): { src: string | null; failed: boolean } {
   const [src, setSrc] = useState<string | null>(image.data || null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     if (image.data) {
       setSrc(image.data);
       setFailed(false);
@@ -75,7 +77,7 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [image.data, image.path, projectId]);
+  }, [image.data, image.path, projectId, enabled]);
 
   return { src, failed };
 }
@@ -123,8 +125,20 @@ function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClos
   );
 }
 
-function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: string | null }) {
-  const { src, failed } = useChatImageSrc(image, projectId);
+function ChatMessageImage({ image, projectId, toolImage = false }: { image: ChatImage; projectId?: string | null; toolImage?: boolean }) {
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(!toolImage);
+  useEffect(() => {
+    if (visible) return;
+    const node = placeholder.current;
+    if (!node || typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
+    }, { rootMargin: '200px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+  const { src, failed } = useChatImageSrc(image, toolImage ? undefined : projectId, visible);
   const [expanded, setExpanded] = useState(false);
   const alt = image.name || 'Attached image';
 
@@ -137,7 +151,7 @@ function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: 
   }
 
   if (!src) {
-    return <div className="h-28 w-28 animate-pulse rounded-xl border border-border/50 bg-muted" />;
+    return <div ref={placeholder} aria-label={alt} className="h-28 w-28 animate-pulse rounded-xl border border-border/50 bg-muted" />;
   }
 
   return (
@@ -151,7 +165,8 @@ function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: 
         <img
           src={src}
           alt={alt}
-          className="h-28 w-28 cursor-zoom-in object-cover transition-transform duration-200 hover:scale-105"
+          loading="lazy"
+          className={toolImage ? "h-28 w-28 cursor-zoom-in object-contain" : "h-28 w-28 cursor-zoom-in object-cover transition-transform duration-200 hover:scale-105"}
         />
       </button>
       {expanded && <ImageLightbox src={src} alt={alt} onClose={() => setExpanded(false)} />}
@@ -164,15 +179,15 @@ function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: 
  * rounded square cards shown above the message bubble. Each thumbnail
  * expands to a fullscreen lightbox on click.
  */
-export default function ChatMessageImages({ images, projectId }: ChatMessageImagesProps) {
+export default function ChatMessageImages({ images, projectId, toolImages = false }: ChatMessageImagesProps) {
   if (!images || images.length === 0) {
     return null;
   }
 
   return (
-    <div className="flex flex-wrap justify-end gap-2">
+    <div className={toolImages ? "flex flex-wrap gap-2" : "flex flex-wrap justify-end gap-2"}>
       {images.map((image, index) => (
-        <ChatMessageImage key={image.path || image.name || index} image={image} projectId={projectId} />
+        <ChatMessageImage key={`${image.path || image.name || "image"}-${index}`} image={image} projectId={projectId} toolImage={toolImages} />
       ))}
     </div>
   );
