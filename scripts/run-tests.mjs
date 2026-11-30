@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+
 import { splitBunTests } from './bun-test-shards.mjs';
 
 // Permission assertions in the build and release tests spell out 0644/0755

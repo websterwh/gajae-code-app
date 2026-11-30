@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 import { splitBunTests } from './bun-test-shards.mjs';
 
 test('profiled Bun shards are deterministic, disjoint and exhaustive including newly added files', () => {
