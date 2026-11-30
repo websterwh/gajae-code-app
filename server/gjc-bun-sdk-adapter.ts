@@ -29,6 +29,7 @@ import { probeAsideCli, type AsideCliProbe } from '@gajae-code/coding-agent/slas
 import { initTheme, theme } from '@gajae-code/coding-agent/modes/theme/theme';
 import { generateSessionTitle } from '@gajae-code/coding-agent/utils/title-generator';
 import { getSupportedEfforts } from '@gajae-code/ai/model-thinking';
+import { collapseUsageLimitsForDisplay, type UsageReport } from '@gajae-code/ai/usage';
 
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
 import type { ProviderQuotaSnapshot } from '../shared/providerQuota.js';
@@ -48,6 +49,7 @@ import { forwardPromptTerminal, forwardSdkEvent, normalizeBuiltinCommandStdout, 
 import { parseGjcRunPermissions, type GjcRunPermissions } from './gjc-permission-policy.js';
 import { GjcModelResolutionError } from './gjc-model-resolution.js';
 import { buildProviderQuotaSnapshot, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
+import { prepareQuotaDisplayReport } from './gjc-quota-display.js';
 import {
   isGjcBrowserBackend,
   probeEgoBrowserCli,
@@ -1002,6 +1004,12 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
   #providerQuotaInFlight: { promise: Promise<JsonObject>; refresh: boolean } | undefined;
 
   async #providerQuota(refresh: boolean): Promise<JsonObject> {
+    // The SDK's Bun source types are not fully resolved by the Node build.
+    // Both inventory and fetch reports carry the complete UsageLimit scope at runtime.
+    const displayReport = (report: ProviderUsageReportLike): ProviderUsageReportLike =>
+      report.provider === 'google-antigravity'
+        ? prepareQuotaDisplayReport(report as UsageReport, collapseUsageLimitsForDisplay)
+        : report;
     const inventory = () => buildAccountInventorySnapshot({
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
@@ -1030,18 +1038,19 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // holds no `undefined` member and is genuinely JSON; only its static type
     // carries the optionality the protocol's JsonObject cannot express.
     const quota: ProviderQuotaSnapshot = await buildProviderQuotaSnapshot({
-      rows: snapshot.rows as readonly ProviderQuotaInventoryRow[],
+      rows: (snapshot.rows as readonly ProviderQuotaInventoryRow[]).map(row => row.usage ? { ...row, usage: { ...row.usage, report: displayReport(row.usage.report) } } : row),
       fetchProviderUsage: async (provider) => {
         const result = checked.get(provider);
         if (result?.failed) throw new Error('Provider usage check failed.');
-        if (result && result.reports.length > 0) return result.reports;
-        return await this.authStorage.fetchUsageReports({
+        if (result && result.reports.length > 0) return result.reports.map(displayReport);
+        const reports = await this.authStorage.fetchUsageReports({
           provider,
           baseUrlResolver,
           // Provider and account labels must not reach the worker's log sink on
           // behalf of a passive status widget.
           logDetails: false,
         }) as readonly ProviderUsageReportLike[] | null;
+        return reports?.map(displayReport) ?? null;
       },
     });
     return quota as unknown as JsonObject;
