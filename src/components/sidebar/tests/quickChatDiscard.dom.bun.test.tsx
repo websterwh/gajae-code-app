@@ -71,3 +71,26 @@ test('the quick chat chip reopens the disposable project even though the tree hi
 
   assert.deepEqual(opened, [{ sessionId: 'quick-1', projectId: 'quick-project-1' }]);
 });
+
+test('Quick chat allocates its own workspace before opening the conversation', async () => {
+  const t = await makeSidebarT();
+  const base = sidebarContentPropsFixture(t);
+  const calls: Array<{ projectId: string; sessionId?: string }> = [];
+  const disposable = { projectId: 'quick-project-2', fullPath: '/workspace/gajae-quick-chat/quick-2', displayName: 'Quick chat', origin: 'auto' };
+  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    if (String(input) === '/api/providers/quick-chat-sessions' && init.method === 'POST') {
+      return Response.json({ success: true, data: { sessionId: 'quick-2', project: disposable } }, { status: 201 });
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+  render(createElement(MemoryRouter, null, createElement(SidebarContent, {
+    ...base, projectListProps: { ...base.projectListProps,
+      selectedProject: base.projectListProps.projects[0],
+      onProjectSelect: (project) => { calls.push({ projectId: project.projectId }); },
+      onSessionSelect: (session, projectId) => { calls.push({ projectId, sessionId: session.id }); },
+    },
+  })));
+  fireEvent.click(screen.getByRole('button', { name: 'Quick chat' }));
+  await waitFor(() => assert.deepEqual(calls, [{ projectId: 'quick-project-2' }, { projectId: 'quick-project-2', sessionId: 'quick-2' }]));
+  assert.equal(useQuickChatStore.getState().quickChat?.sessionProjectId, 'quick-project-2');
+});
