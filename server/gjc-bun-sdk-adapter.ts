@@ -1136,38 +1136,67 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
    * Only the normalized DTO leaves this method. Credentials, tokens, account
    * identities and raw provider responses stay inside the worker.
    */
-  async providerQuota(): Promise<JsonObject> {
+  async providerQuota(refresh = false): Promise<JsonObject> {
     this.#assertAdmission();
-    // Concurrent callers (several browser tabs, a focus refetch and a poll)
-    // must not fan out N probes at the provider's rate limiter.
+    // Coalesce explicit refreshes too, but never let a passive cache read
+    // consume a manual request. Serialize the live check behind any poll.
     const inFlight = this.#providerQuotaInFlight;
-    if (inFlight) return inFlight;
-    const request = this.#withOperation(() => this.#providerQuota()).finally(() => {
-      if (this.#providerQuotaInFlight === request) this.#providerQuotaInFlight = undefined;
+    if (inFlight) {
+      if (!refresh || inFlight.refresh) return inFlight.promise;
+      await inFlight.promise.catch(() => {});
+      return this.providerQuota(true);
+    }
+    const request = this.#withOperation(() => this.#providerQuota(refresh)).finally(() => {
+      if (this.#providerQuotaInFlight?.promise === request) this.#providerQuotaInFlight = undefined;
     });
-    this.#providerQuotaInFlight = request;
+    this.#providerQuotaInFlight = { promise: request, refresh };
     return request;
   }
 
-  #providerQuotaInFlight: Promise<JsonObject> | undefined;
+  #providerQuotaInFlight: { promise: Promise<JsonObject>; refresh: boolean } | undefined;
 
-  async #providerQuota(): Promise<JsonObject> {
-    const snapshot = buildAccountInventorySnapshot({
+  async #providerQuota(refresh: boolean): Promise<JsonObject> {
+    const inventory = () => buildAccountInventorySnapshot({
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
     });
+    let snapshot = inventory();
+    const baseUrlResolver = (provider: string) => this.modelRegistry.getProviderBaseUrl(provider);
+    const checked = new Map<string, { reports: readonly ProviderUsageReportLike[]; failed: boolean }>();
+    if (refresh) {
+      // checkCredentials performs a real usage probe and records the fresh
+      // report/health in the SDK cache; fetchUsageReports alone honors its TTL.
+      // Do not clear credentials, refresh tokens unconditionally or reset rate
+      // limit state. The SDK handles expired OAuth and per-request timeouts.
+      const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled).map((row) => row.provider))];
+      await Promise.all(providers.map(async (provider) => {
+        try {
+          const results: Array<{ ok: boolean | null; report?: ProviderUsageReportLike }> = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
+          const reports = results.flatMap((result) => result.ok === true && result.report ? [result.report] : []);
+          checked.set(provider, { reports, failed: reports.length === 0 && results.some((result) => result.ok === false) });
+        } catch {
+          checked.set(provider, { reports: [], failed: true });
+        }
+      }));
+      snapshot = inventory();
+    }
     // Every optional field is emitted by conditional spread, so the snapshot
     // holds no `undefined` member and is genuinely JSON; only its static type
     // carries the optionality the protocol's JsonObject cannot express.
     const quota: ProviderQuotaSnapshot = await buildProviderQuotaSnapshot({
       rows: snapshot.rows as readonly ProviderQuotaInventoryRow[],
-      fetchProviderUsage: async (provider) => await this.authStorage.fetchUsageReports({
-        provider,
-        baseUrlResolver: (candidate: string) => this.modelRegistry.getProviderBaseUrl(candidate),
-        // Provider and account labels must not reach the worker's log sink on
-        // behalf of a passive status widget.
-        logDetails: false,
-      }) as readonly ProviderUsageReportLike[] | null,
+      fetchProviderUsage: async (provider) => {
+        const result = checked.get(provider);
+        if (result?.failed) throw new Error('Provider usage check failed.');
+        if (result && result.reports.length > 0) return result.reports;
+        return await this.authStorage.fetchUsageReports({
+          provider,
+          baseUrlResolver,
+          // Provider and account labels must not reach the worker's log sink on
+          // behalf of a passive status widget.
+          logDetails: false,
+        }) as readonly ProviderUsageReportLike[] | null;
+      },
     });
     return quota as unknown as JsonObject;
   }
