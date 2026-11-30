@@ -106,3 +106,11 @@ test('large trees render a bounded initial list while filtering all loaded promp
   assert.equal(screen.getAllByRole('option').length, 1);
   assert.match(screen.getByRole('option').textContent ?? '', /unique oldest prompt/);
 });
+
+
+test('tree orders prompts by timestamp even when supplied newest first', () => {
+  render(createElement(SessionTreeDialog, { open: true, prompts: [...prompts].reverse(), onSelect: () => {}, onClose: () => {} }));
+  const options = screen.getAllByRole('option');
+  assert.match(options[0]!.textContent ?? '', /pair the device again/);
+  assert.match(options[2]!.textContent ?? '', /fix the adb pairing flow/);
+});
