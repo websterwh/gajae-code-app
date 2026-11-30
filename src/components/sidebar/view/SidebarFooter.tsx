@@ -33,7 +33,7 @@ export default function SidebarFooter({
   const quotaRefreshInFlight = useRef(false);
   const [isQuotaRefreshing, setIsQuotaRefreshing] = useState(false);
   const refreshing = isRefreshing || isQuotaRefreshing;
-  const refreshLabel = `${t('tooltips.refresh')} · ${t('providerQuota.title')}`;
+  const refreshLabel = queryClient ? `${t('tooltips.refresh')} · ${t('providerQuota.title')}` : t('tooltips.refresh');
   const refresh = () => {
     if (isRefreshing || quotaRefreshInFlight.current) return;
     if (queryClient) {
