@@ -63,7 +63,7 @@ class FakeContext {
 }
 
 Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeContext });
-const { playNotificationSound, setNotificationSoundEnabled } = await import('./notificationSound');
+const { playNotificationSound, playPushNotificationSound, setNotificationSoundEnabled } = await import('./notificationSound');
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -103,4 +103,18 @@ test('the preference silences the tone entirely, and force bypasses it', async (
   const notesBefore = context.oscillators.length;
   await playNotificationSound({ force: true });
   assert.equal(context.oscillators.length - notesBefore, 2, 'force plays the notes anyway');
+});
+
+
+test('push uses the same two notes and coalesces a nearby automatic chat alert', async () => {
+  const context = FakeContext.instances.at(-1)!;
+  const before = context.oscillators.length;
+  assert.equal(await playPushNotificationSound(Date.now() + 700), true);
+  assert.equal(context.oscillators.length, before + 2);
+  await playNotificationSound();
+  assert.equal(context.oscillators.length, before + 2);
+  assert.equal(await playPushNotificationSound(Date.now() - 1), false, 'expired handoffs fall back without a late chime');
+  setNotificationSoundEnabled(false);
+  assert.equal(await playPushNotificationSound(Date.now() + 700), true, 'muting is handled without native fallback');
+  assert.equal(context.oscillators.length, before + 2);
 });

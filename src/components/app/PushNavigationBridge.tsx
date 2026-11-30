@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { playPushNotificationSound } from '../../utils/notificationSound';
+
 const SESSION_PATH = /^\/session\/[A-Za-z0-9._:-]{1,128}$/u;
 
 /**
@@ -19,6 +21,15 @@ export default function PushNavigationBridge() {
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
     const receive = (event: MessageEvent) => {
+      // The worker waits briefly for this acknowledgment before deciding
+      // whether to use the system sound. An expired request must not play.
+      if (event.data?.type === 'notification:sound' && event.ports[0]) {
+        const port = event.ports[0];
+        const deadline = event.data.deadline;
+        if (typeof deadline !== 'number' || !Number.isFinite(deadline)) { port.postMessage(false); return; }
+        void playPushNotificationSound(deadline).then(handled => port.postMessage(handled), () => port.postMessage(false));
+        return;
+      }
       const path = pushNavigationPath(event.data);
       if (path) navigate(path);
     };
