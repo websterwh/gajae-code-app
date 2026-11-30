@@ -427,11 +427,9 @@ test('every row opens with its switch instead of ending with it', async () => {
   for (const bar of bars) assert.equal(bar?.querySelector('[role="switch"]'), null, 'the buttons no longer hold the switch');
 });
 
-// A remote row has no pin controls, so a remove button flowing after Configure
-// sat in a different column than on a package row. It is anchored right, which
-// keeps every row's bar the same shape however many servers are listed and
-// whatever transport each one uses.
-test('every row keeps the same action bar, with remove anchored to the right edge', async () => {
+// Remove follows the available actions on both remote and package rows,
+// wrapping at the start of the next line instead of being stranded at the right.
+test('every row keeps a wrapping action bar with remove in the normal flow', async () => {
   fakeApi([
     installedServer(),
     installedServer({
@@ -461,10 +459,11 @@ test('every row keeps the same action bar, with remove anchored to the right edg
     );
     assert.equal(leading?.getAttribute('aria-haspopup'), 'menu', 'the scope control is the tick menu');
     const remove = bar?.lastElementChild as HTMLElement | null;
-    assert.ok(remove?.className.includes('ml-auto'), 'the remove control is pushed to the right edge');
+    assert.ok(bar?.className.includes('flex-wrap'), 'the actions can wrap on narrow screens');
+    assert.ok(remove?.className.includes('shrink-0'), 'the remove control stays readable');
+    assert.ok(!remove?.className.includes('ml-auto'), 'a wrapped remove control is not stranded at the right edge');
     assert.equal(remove?.textContent, english.mcp.remove);
   }
-  // Only a row with a package version to lock carries the pin controls; the
-  // anchored remove means that gap does not move anything else.
+  // Only a row with a package version to lock carries the pin controls.
   assert.equal(bars[1]?.querySelector(`[aria-label^="${english.mcp.pin}"]`), null);
 });

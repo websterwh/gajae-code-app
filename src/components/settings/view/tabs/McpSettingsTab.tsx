@@ -84,14 +84,14 @@ const inputClass = 'w-full touch-manipulation rounded-lg border border-input bg-
 const buttonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50';
 const primaryButtonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50';
 const chipClass = 'inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[11px] text-muted-foreground';
-// w-28 rather than w-full: the version chip and the input that replaces it have
+// w-20 rather than w-full: the version chip and the input that replaces it have
 // to occupy the same space, or the row's action bar jumps when the chip is clicked.
-const versionInputClass = 'w-28 touch-manipulation rounded-lg border border-input bg-card px-2 py-1 font-mono text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary';
+const versionInputClass = 'w-20 touch-manipulation rounded-lg border border-input bg-card px-2 py-1 font-mono text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary';
 // Controls whose label swaps (Verify/Verifying, Pin/Unpin) hold their width so
 // the rest of the bar does not shift while a request runs.
-const verifyButtonClass = `${buttonClass} min-w-28 justify-center whitespace-nowrap`;
-const pinnedButtonClass = `${buttonClass} min-w-20 justify-center whitespace-nowrap`;
-const versionChipClass = `${buttonClass} w-28 justify-center font-mono`;
+const verifyButtonClass = `${buttonClass} min-w-20 justify-center whitespace-nowrap`;
+const pinnedButtonClass = `${buttonClass} min-w-16 justify-center whitespace-nowrap`;
+const versionChipClass = `${buttonClass} w-20 justify-center font-mono`;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await authenticatedFetch(path, init);
@@ -797,11 +797,10 @@ export default function McpSettingsTab() {
                         </button>
                       </div>
                     )}
-                    {/* Remove is anchored to the right edge of the bar. Left in
-                        the flow it landed next to Configure on a remote row and
-                        past the pin controls on a package row, so the same
-                        button sat in a different column per server. */}
-                    <div className="ml-auto flex items-center gap-2">
+                    {/* Keep Remove in the same wrapping flow as the other actions.
+                        An automatic left margin stranded it at the far right
+                        whenever the controls needed a second line. */}
+                    <div className="flex shrink-0 items-center gap-2">
                       {confirmRemove === removeKey ? (
                         <button type="button" className={`${buttonClass} border-destructive text-destructive`}
                           disabled={busy === `remove:${server.name}`} onClick={() => void remove(server)}>
