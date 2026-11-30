@@ -25,6 +25,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
   const isFollowingRef = useRef(true);
   const enabledRef = useRef(enabled);
   const lastScrollTop = useRef(0);
+  const lastViewport = useRef<{ width: number; height: number } | null>(null);
   const onUserScrollAwayRef = useRef(onUserScrollAway);
   onUserScrollAwayRef.current = onUserScrollAway;
   enabledRef.current = enabled;
@@ -44,6 +45,11 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     const top = container.scrollTop;
     const movedDown = top > lastScrollTop.current;
     lastScrollTop.current = top;
+    const viewport = { width: container.clientWidth, height: container.clientHeight };
+    const previous = lastViewport.current;
+    lastViewport.current = viewport;
+    // A sidebar width change can clamp scrollTop without reader intent.
+    if (previous && (previous.width !== viewport.width || previous.height !== viewport.height)) return;
     // A wheel-up stops following before the browser applies its scroll delta.
     // Its first scroll event (or a late event from our previous bottom pin)
     // can still be near the tail. Neither is a deliberate return to it.
@@ -63,6 +69,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     if (!node) return;
 
     lastScrollTop.current = node.scrollTop;
+    lastViewport.current = { width: node.clientWidth, height: node.clientHeight };
     const stopFollowing = () => {
       lastScrollTop.current = node.scrollTop;
       setFollowing(false);
