@@ -24,9 +24,14 @@ export function listAcpWorkflows() {
   return Object.entries(WORKFLOWS).map(([id, workflow]) => ({ id, description: workflow.description }));
 }
 
-export async function expandAcpWorkflow(id, goal, skillRoot) {
+export async function expandAcpWorkflow(id, goal, skillRoot, commands = []) {
   if (!Object.hasOwn(WORKFLOWS, id)) throw new Error('Unknown Gajae workflow');
   if (typeof goal !== 'string' || !goal.trim() || goal.length > 100_000) throw new Error('A workflow goal is required');
+  // A native command is preferable to a portable prompt. Match only a
+  // command this very agent advertised, and never invoke another backend.
+  const names = commands.map((command) => typeof command.name === 'string' ? command.name.replace(/^\//, '') : '');
+  const native = ['skill:' + id, id].find((name) => names.includes(name));
+  if (native) return '/' + native + ' ' + goal.trim();
   const workflow = WORKFLOWS[id];
   let reference = '';
   if (skillRoot) {
