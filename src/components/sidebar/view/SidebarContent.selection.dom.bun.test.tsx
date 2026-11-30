@@ -16,7 +16,7 @@ import { makeSidebarT, sidebarContentPropsFixture, sidebarProjectsFixture } from
  * Exactly one row may look selected, and it is the one the user clicked.
  */
 
-afterEach(() => { cleanup(); localStorage.removeItem('sidebar-view-mode'); });
+afterEach(() => { cleanup(); localStorage.removeItem('sidebar-view-mode'); localStorage.removeItem('sidebar-width'); });
 
 function Harness({ t, initial }: { t: TFunction; initial: ProjectSession | null }) {
   const base = sidebarContentPropsFixture(t);
@@ -89,7 +89,10 @@ test('the sessions view lists each conversation once and can choose a new chat w
   assert.ok(document.querySelector('[data-slot="session-project"]'));
   fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
   const chooser = screen.getByRole('combobox', { name: 'Choose workspace for new chat' });
-  fireEvent.change(chooser, { target: { value: 'project-beta' } });
+  fireEvent.change(chooser, { target: { value: 'btw' } });
+  assert.equal(screen.getAllByRole('option').length, 1);
+  assert.match(screen.getByRole('option').textContent ?? '', /Beta Workspace/);
+  fireEvent.keyDown(chooser, { key: 'Enter' });
   assert.equal(screen.queryByRole('combobox', { name: 'Choose workspace for new chat' }), null);
   fireEvent.click(screen.getByRole('button', { name: 'Workspace view' }));
   assert.equal(screen.getAllByRole('link', { name: TITLE }).length, 2);
@@ -107,4 +110,42 @@ test('renaming a duplicated session opens only the editor in the clicked list', 
   fireEvent.change(editors[0], { target: { value: 'Renamed' } });
   fireEvent.keyDown(editors[0], { key: 'Enter' });
   assert.equal(document.querySelectorAll('[data-session-status] input').length, 0);
+});
+
+
+test('sidebar width is keyboard adjustable, bounded and restored after remount', async () => {
+  const t = await makeSidebarT();
+  const view = render(<Harness t={t} initial={null} />);
+  const handle = screen.getByRole('separator', { name: 'Resize sidebar' });
+  assert.equal(handle.getAttribute('aria-valuenow'), '288');
+  fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true });
+  assert.equal(handle.getAttribute('aria-valuenow'), '328');
+  assert.equal(screen.getByTestId('sidebar-resizable-frame').style.width, '328px');
+  assert.equal(localStorage.getItem('sidebar-width'), '328');
+  fireEvent.keyDown(handle, { key: 'Home' });
+  assert.equal(handle.getAttribute('aria-valuenow'), '220');
+  fireEvent.keyDown(handle, { key: 'End' });
+  assert.equal(handle.getAttribute('aria-valuenow'), handle.getAttribute('aria-valuemax'));
+  fireEvent.doubleClick(handle);
+  assert.equal(handle.getAttribute('aria-valuenow'), '288');
+  fireEvent.keyDown(handle, { key: 'ArrowRight' });
+  view.unmount();
+  render(<Harness t={t} initial={null} />);
+  assert.equal(screen.getByRole('separator', { name: 'Resize sidebar' }).getAttribute('aria-valuenow'), '298');
+});
+
+test('workspace picker supports path matching, empty results and Escape', async () => {
+  const t = await makeSidebarT();
+  render(<Harness t={t} initial={null} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+  const picker = screen.getByRole('combobox', { name: 'Choose workspace for new chat' });
+  fireEvent.change(picker, { target: { value: '/w/b' } });
+  assert.equal(screen.getAllByRole('option').length, 1);
+  assert.match(screen.getByRole('option').textContent ?? '', /Beta Workspace/);
+  fireEvent.change(picker, { target: { value: 'zzzzzzz' } });
+  assert.equal(screen.queryAllByRole('option').length, 0);
+  assert.ok(screen.getByText('No matching workspaces'));
+  fireEvent.keyDown(picker, { key: 'Escape' });
+  assert.equal(screen.queryByRole('combobox', { name: 'Choose workspace for new chat' }), null);
 });
