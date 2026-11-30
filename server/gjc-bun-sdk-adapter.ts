@@ -1171,7 +1171,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled).map((row) => row.provider))];
       await Promise.all(providers.map(async (provider) => {
         try {
-          const results = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
+          const results: Array<{ ok: boolean | null; report?: ProviderUsageReportLike }> = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
           const reports = results.flatMap((result) => result.ok === true && result.report ? [result.report] : []);
           checked.set(provider, { reports, failed: reports.length === 0 && results.some((result) => result.ok === false) });
         } catch {
