@@ -67,7 +67,6 @@ function SidebarLayer({ isMobile, isOpen, onClose, closeLabel, sidebarProps }: S
         <Sidebar {...sidebarProps} />
       </div>
     </div>
-    </SessionTabsProvider>
   );
 }
 
@@ -213,5 +212,6 @@ export default function AppContent() {
         onOpenSettings={() => openSettings()}
       />
     </div>
+    </SessionTabsProvider>
   );
 }
