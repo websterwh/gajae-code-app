@@ -1,19 +1,21 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
 import type { Project, ProjectSession } from '../../types/app';
+import { useRenameSession } from '../../hooks/useRenameSession';
 import type { SessionActivityMap } from '../../hooks/useSessionProtection';
 import { useSessionTabsPreferences, type SessionTabStyle } from '../../stores/useSessionTabsPreferences';
 import { useQuickChatStore } from '../../stores/useQuickChatStore';
 import { useSessionStatusResolver } from '../sidebar/hooks/useSessionStatusResolver';
 import type { SessionStatus } from '../../stores/sessionStatusModel';
 
-import { closeTabs, emptyTabs, moveTab, openTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
+import { closeTabs, emptyTabs, moveTab, openTab, renameTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
 
 type VisibleTab = SessionTab & { status: SessionStatus };
 type TabsContext = {
   visible: boolean; style: SessionTabStyle; activeId: string | null; tabs: VisibleTab[]; background: VisibleTab[];
   select: (id: string) => void; close: (ids: string[]) => void; pin: (id: string) => void;
   move: (from: string, to: string) => void; newSession: () => void;
+  rename: (id: string, title: string) => Promise<void>;
 };
 const Context = createContext<TabsContext | null>(null);
 export const useSessionTabs = () => useContext(Context);
@@ -31,6 +33,7 @@ type Props = {
 };
 export function SessionTabsProvider({ children, projects, project, session, activeId, processing, available, navigate, newSession }: Props) {
   const { enabled, style } = useSessionTabsPreferences();
+  const renameSession = useRenameSession();
   const quickChat = useQuickChatStore((state) => state.quickChat);
   const visible = enabled && available && Boolean(project) && !quickChat;
   const [state, setState] = useState(initial);
@@ -73,6 +76,12 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     setState((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
     navigate(id);
   };
+  const rename = async (id: string, title: string) => {
+    await renameSession(id, title);
+    // A restored tab may refer to a session outside the currently loaded
+    // project pages; update its fallback label as well as the shared cache.
+    setState((current) => renameTab(current, id, title.trim()));
+  };
   const close = (ids: string[]) => {
     const remaining = state.tabs.filter((tab) => !ids.includes(tab.id));
     setState((current) => closeTabs(current, ids));
@@ -85,7 +94,7 @@ export function SessionTabsProvider({ children, projects, project, session, acti
       else newSession();
     }
   };
-  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession,
+  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession, rename,
     pin: (id) => setState((current) => togglePin(current, id)),
     move: (from, to) => setState((current) => moveTab(current, from, to)),
   }}>{children}</Context.Provider>;
