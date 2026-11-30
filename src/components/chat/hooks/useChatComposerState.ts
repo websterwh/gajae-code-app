@@ -584,7 +584,11 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const pasted = items.map((item) => item.getAsFile?.()).filter((file): file is File => file instanceof File);
     const files = items.length ? pasted : Array.from(event.clipboardData.files);
     if (files.length) handleImageFiles(files);
-    const text = event.clipboardData.getData?.('text/plain') ?? '';
+    // Some clipboard providers expose files or restricted text entries but
+    // throw when synchronous text access is attempted. Keep normal browser
+    // paste and the attachment flow working when that happens.
+    let text = '';
+    try { text = event.clipboardData.getData?.('text/plain') ?? ''; } catch { return; }
     if (text.trim() && shouldCollapsePaste(text)) {
       event.preventDefault();
       updatePastedDraft((draft) => ({ ...draft, blocks: [...draft.blocks, { id: randomUUID(), text }] }));
