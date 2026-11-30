@@ -11,6 +11,7 @@ import { toolOutputDensityRules } from '../utils/toolOutputDensity';
 import type { ToolOutputDensity } from '../utils/toolOutputDensity';
 import { getToolConfig, rendersCommandRow, toolDisplayName } from '../tools';
 
+import ChatMessageImages from './ChatMessageImages';
 import MessageComponent from './MessageComponent';
 
 type DiffLine = {
@@ -138,6 +139,9 @@ export default function ToolGroupContainer({
         )}
       </button>
 
+      {!isExpanded && showImagePreviews && (
+        <ChatMessageImages images={group.messages.flatMap(message => message.toolResult?.images ?? [])} toolImages />
+      )}
       {isExpanded && (
         <div className="mt-2 space-y-3 sm:space-y-4">
           {group.messages.map((message, index) => (
