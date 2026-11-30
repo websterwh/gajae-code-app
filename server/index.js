@@ -469,15 +469,17 @@ try {
     console.warn('[ACP] Invalid agent configuration; ACP disabled');
 }
 let acpHistory = null;
-if (acpAgents.length) {
+let acpRegistryEnabled = process.env.GJC_DESKTOP !== '1' && process.env.GAJAE_ACP_REGISTRY === '1';
+if (acpAgents.length || acpRegistryEnabled) {
     try {
         acpHistory = createAcpHistory(process.env.GAJAE_ACP_HISTORY || path.join(path.dirname(process.env.DATABASE_PATH || path.join(os.homedir(), '.gajae-app', 'auth.db')), 'acp-history'));
     } catch {
         console.warn('[ACP] History directory unavailable; ACP disabled');
         acpAgents = [];
+        acpRegistryEnabled = false;
     }
 }
-const acp = createAcpRouter({ agents: acpAgents, history: acpHistory, root: process.env.GAJAE_ACP_WORKSPACE || '/workspace' });
+const acp = createAcpRouter({ agents: acpAgents, history: acpHistory, registryEnabled: acpRegistryEnabled, root: process.env.GAJAE_ACP_WORKSPACE || '/workspace' });
 app.use('/api/acp', authenticateToken, acp.router);
 
 // Chromium/CDP and remote-companion automation. Beyond the sign-in gate these
