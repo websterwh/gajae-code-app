@@ -18,19 +18,23 @@ export class AcpClient {
   #initialized = false;
   #initializing = false;
   #active = new Set();
+  #version = 1;
+  #requestedVersion;
+  #turns = new Map();
   #cancelling = new Set();
   #onUpdate;
   #onPermission;
   #timeout;
   #closeTimer;
 
-  constructor({ command, args = [], cwd, env = process.env, onUpdate = () => {}, onPermission, timeoutMs = 30_000 }) {
+  constructor({ command, args = [], cwd, env = process.env, onUpdate = () => {}, onPermission, timeoutMs = 30_000, protocolVersion = 1 }) {
     if (typeof command !== 'string' || !command || !Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
       throw new TypeError('ACP requires an executable and an array of arguments');
     }
     this.#onUpdate = onUpdate;
     this.#onPermission = onPermission;
     this.#timeout = timeoutMs;
+    this.#requestedVersion = protocolVersion === 2 ? 2 : 1;
     this.#child = spawn(command, args, { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.#child.stderr.resume(); // Never mix logs or possible credentials into protocol events.
     this.#child.stdout.on('data', (chunk) => this.#receive(chunk));
@@ -51,6 +55,8 @@ export class AcpClient {
       entry.reject(error);
     }
     this.#pending.clear();
+    for (const turn of this.#turns.values()) turn.reject(error);
+    this.#turns.clear();
     this.#child.stdin.destroy();
     this.#child.kill();
     this.#closeTimer = setTimeout(() => this.#child.kill('SIGKILL'), 2000);
@@ -113,6 +119,9 @@ export class AcpClient {
         void this.#handleAgentRequest(message);
       } else if (message.method === 'session/update') {
         this.#onUpdate(message.params);
+        if (this.#version === 2 && message.params?.update?.sessionUpdate === 'state_update' && message.params.update.state === 'idle') {
+          this.#turns.get(message.params.sessionId)?.resolve({ stopReason: message.params.update.stopReason ?? null, error: message.params.update.error });
+        }
       }
       return;
     }
@@ -163,10 +172,18 @@ export class AcpClient {
     if (this.#initializing || this.#initialized) throw new Error('ACP already initializing or initialized');
     this.#initializing = true;
     try {
-      const info = await this.#request('initialize', { protocolVersion: 1, clientCapabilities: {} });
-      if (info?.protocolVersion !== 1) throw new Error('Unsupported ACP protocol version');
+      const info = await this.#request('initialize', this.#requestedVersion === 2
+        ? { protocolVersion: 2, capabilities: {}, info: { name: 'gajae-app', version: '2.0.0' } }
+        : { protocolVersion: 1, clientCapabilities: {} });
+      if (![1, this.#requestedVersion].includes(info?.protocolVersion)) throw new Error('Unsupported ACP protocol version');
+      this.#version = info.protocolVersion;
+      if (this.#version === 2 && !info.capabilities?.session) throw new Error('Agent does not support ACP sessions');
       this.#initialized = true;
-      return info;
+      return this.#version === 2 ? {
+        ...info,
+        agentCapabilities: { loadSession: true },
+        authMethods: (info.authMethods ?? []).filter((method) => method.type === 'agent').map((method) => ({ ...method, id: method.methodId })),
+      } : info;
     } catch (error) {
       this.#fail(error);
       throw error;
@@ -181,12 +198,12 @@ export class AcpClient {
 
   authenticate(methodId) {
     this.#requireInitialized();
-    return this.#request('authenticate', { methodId }, 0);
+    return this.#request(this.#version === 2 ? 'auth/login' : 'authenticate', { methodId }, 0);
   }
 
   loadSession(sessionId, cwd) {
     this.#requireInitialized();
-    return this.#request('session/load', { sessionId, cwd, mcpServers: [] });
+    return this.#request(this.#version === 2 ? 'session/resume' : 'session/load', { sessionId, cwd, mcpServers: [], ...(this.#version === 2 ? { replayFrom: { type: 'start' } } : {}) });
   }
 
   setModel(sessionId, modelId) {
@@ -196,7 +213,7 @@ export class AcpClient {
 
   setConfigOption(sessionId, configId, value) {
     this.#requireInitialized();
-    return this.#request('session/set_config_option', { sessionId, configId, value });
+    return this.#request('session/set_config_option', { sessionId, configId, value, ...(this.#version === 2 ? { type: 'select' } : {}) });
   }
 
   async newSession(cwd) {
@@ -212,8 +229,15 @@ export class AcpClient {
     this.#active.add(sessionId);
     try {
       // Prompt turns can legitimately take longer than the handshake timeout.
-      return await this.#request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, 0);
+      const params = { sessionId, prompt: [{ type: 'text', text }] };
+      if (this.#version === 1) return await this.#request('session/prompt', params, 0);
+      const completion = new Promise((resolve, reject) => this.#turns.set(sessionId, { resolve, reject }));
+      // Attach a rejection handler immediately in case the process exits before acceptance.
+      const accepted = this.#request('session/prompt', params, 0);
+      const [, result] = await Promise.all([accepted, completion]);
+      return result;
     } finally {
+      this.#turns.delete(sessionId);
       this.#active.delete(sessionId);
       this.#cancelling.delete(sessionId);
     }
