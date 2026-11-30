@@ -12,7 +12,26 @@ export function createAcpHistory(directory) {
     if (!ID.test(id)) throw new Error('Invalid ACP history ID');
     return path.join(directory, id + '.json');
   };
+  function atomicWrite(destination, value) {
+    const temporary = destination + '.' + randomUUID() + '.tmp';
+    try {
+      writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+      renameSync(temporary, destination);
+    } finally {
+      try { unlinkSync(temporary); } catch { /* Already renamed. */ }
+    }
+  }
+  const agentsFile = path.join(directory, 'registry-agents.json');
   return {
+    listAgents() {
+      try {
+        const value = JSON.parse(readFileSync(agentsFile, 'utf8'));
+        return Array.isArray(value) ? value : [];
+      } catch { return []; }
+    },
+    saveAgents(agents) {
+      atomicWrite(agentsFile, agents);
+    },
     list() {
       const records = [];
       for (const name of readdirSync(directory)) {
@@ -28,14 +47,7 @@ export function createAcpHistory(directory) {
     },
     save(session) {
       const { id, owner, agentId, cwd, remoteId, events, eventBytes, seq, touched } = session;
-      const destination = file(id);
-      const temporary = destination + '.' + randomUUID() + '.tmp';
-      try {
-        writeFileSync(temporary, JSON.stringify({ id, owner, agentId, cwd, remoteId, events, eventBytes, seq, touched }), { mode: 0o600, flag: 'wx' });
-        renameSync(temporary, destination);
-      } finally {
-        try { unlinkSync(temporary); } catch { /* Already renamed. */ }
-      }
+      atomicWrite(file(id), { id, owner, agentId, cwd, remoteId, events, eventBytes, seq, touched });
     },
     delete(id) {
       try { unlinkSync(file(id)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
