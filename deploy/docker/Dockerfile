@@ -210,10 +210,13 @@ RUN chmod +x /usr/local/bin/install-github-app
 # Dependencies first, code second. Docker keeps each COPY as its own layer, so a
 # redeploy after a code change transfers the small code layer and reuses the
 # dependency layer, instead of pulling the whole ~700 MB tree every time.
-COPY --link --from=runtime-deps /bundle-deps/node_modules /opt/gajae-deps/node_modules
+# Put the dependency layer at its canonical runtime path. The SDK patch
+# verifier deliberately rejects symlinked ancestors. COPY --link still keeps
+# the production modules independent from the application code layer.
+COPY --link --from=runtime-deps /bundle-deps/node_modules /opt/gajae-app/node_modules
 COPY --link --from=app-build /opt/gajae-app /opt/gajae-app
-# Node resolves the tree through this link; the app directory itself stays code-only.
-RUN test ! -e /opt/gajae-app/node_modules && ln -s /opt/gajae-deps/node_modules /opt/gajae-app/node_modules
+# Preserve the old internal path for any custom scripts referring to it.
+RUN mkdir -p /opt/gajae-deps && ln -s /opt/gajae-app/node_modules /opt/gajae-deps/node_modules
 
 # Install global CLI wrapper for convenience.
 RUN printf '#!/bin/sh\nexec node /opt/gajae-app/dist-server/server/cli.js "$@"\n' > /usr/local/bin/gajae-app && \
