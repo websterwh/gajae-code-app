@@ -6,6 +6,7 @@ import type { LLMProvider } from '../types/app';
 import { authenticatedFetch } from '../utils/api';
 
 import { buildRefreshMessagesUrl, shareMessageWindow } from './sessionMessageFetch';
+import { chronological, createAssistantEchoMatcher, localUserIsPersisted } from './sessionEchoIndex';
 
 type MessageKind = 'text' | 'tool_use' | 'tool_result' | 'thinking' | 'thinking_delta' | 'stream_delta' | 'stream_end' | 'error' | 'complete' | 'status' | 'permission_request' | 'permission_cancelled' | 'session_created' | 'interactive_prompt' | 'task_notification' | 'system_notice' | 'delegation_updated';
 /**
@@ -53,16 +54,7 @@ const MAX_REALTIME_MESSAGES = 500;
 const MAX_RECEIVED_EVENT_IDS = 5000;
 const MAX_SESSION_SLOTS = 50;
 const STALE_THRESHOLD_MS = 30_000;
-const LOCAL_ACTIVITY_WINDOW = 5 * 60 * 1000;
-const CLOCK_TOLERANCE = 10_000;
-
 const messageKey = (message: NormalizedMessage) => message.id ? `id:${message.id}` : typeof message.sequence === 'number' && Number.isFinite(message.sequence) ? `sequence:${message.sessionId}:${message.sequence}` : null;
-const messageTime = (message: NormalizedMessage) => {
-  const parsed = Date.parse(message.timestamp);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-const chronological = (left: NormalizedMessage, right: NormalizedMessage) => (messageTime(left) ?? 0) - (messageTime(right) ?? 0);
-const userContent = (message: NormalizedMessage) => message.kind === 'text' && message.role === 'user' && message.content?.trim() ? message.content.trim() : null;
 
 type ToolResultUpdate = Pick<NormalizedMessage, 'content' | 'isError' | 'isFinal' | 'toolUseResult'>;
 
@@ -98,45 +90,6 @@ function withoutRepeatedIds(messages: NormalizedMessage[]) {
     retained.add(message.id);
     return true;
   });
-}
-
-function localUserIsPersisted(local: NormalizedMessage, server: NormalizedMessage[]) {
-  const text = userContent(local);
-  const sentAt = messageTime(local);
-  if (!text || sentAt === null) return false;
-  return server.some((candidate) => {
-    const recordedAt = messageTime(candidate);
-    return userContent(candidate) === text && recordedAt !== null && recordedAt >= sentAt - CLOCK_TOLERANCE && recordedAt - sentAt <= LOCAL_ACTIVITY_WINDOW;
-  });
-}
-
-function assistantEchoesPersisted(message: NormalizedMessage, server: NormalizedMessage[], realtime: NormalizedMessage[]) {
-  const content = message.content?.trim();
-  const targetAt = messageTime(message);
-  if (!content || targetAt === null) return false;
-  const diskIds = new Set(server.map(row => row.id).filter(Boolean));
-  const pendingUsers = realtime.filter(row => userContent(row)
-    && !diskIds.has(row.id)
-    && !(row.id?.startsWith('local_') && localUserIsPersisted(row, server)));
-  const users = [...server.filter(row => userContent(row)), ...pendingUsers].sort(chronological);
-  let anchor: NormalizedMessage | undefined;
-  for (const user of users) {
-    const at = messageTime(user);
-    if (at !== null && at <= targetAt) anchor = user;
-  }
-  // A new, unpersisted question is a distinct turn, even when its answer
-  // repeats older prose. Without an anchor, the loaded prefix is the tail of
-  // the turn whose question fell outside the bounded history window.
-  const anchorIndex = anchor ? server.indexOf(anchor) : -1;
-  if (anchor && anchorIndex < 0) return false;
-  const began = anchorIndex + 1;
-  let end = server.length;
-  for (let index = began; index < server.length; index += 1) {
-    if (server[index].kind === 'text' && server[index].role === 'user') { end = index; break; }
-  }
-  return server.slice(began, end).some((row) => (message.kind === 'thinking'
-    ? row.kind === 'thinking'
-    : row.kind === 'text' && row.role === 'assistant') && row.content?.trim() === content);
 }
 
 /**
@@ -213,10 +166,11 @@ function trimRealtime(messages: NormalizedMessage[]): NormalizedMessage[] {
 function retainUnpersisted(server: NormalizedMessage[], realtime: NormalizedMessage[]) {
   if (!realtime.length) return realtime;
   const diskIds = new Set(server.map((row) => row.id).filter(Boolean));
+  const assistantEchoesPersisted = createAssistantEchoMatcher(server, realtime, diskIds);
   return realtime.filter((row) => {
     if (row.id && diskIds.has(row.id)) return false;
     if (row.id?.startsWith('local_')) return !localUserIsPersisted(row, server);
-    if (row.kind === 'thinking' || (row.kind === 'stream_delta' || row.id === `__streaming_${row.sessionId}`) || (row.kind === 'text' && row.role === 'assistant' && row.id?.startsWith('text_'))) return !assistantEchoesPersisted(row, server, realtime);
+    if (row.kind === 'thinking' || (row.kind === 'stream_delta' || row.id === `__streaming_${row.sessionId}`) || (row.kind === 'text' && row.role === 'assistant' && row.id?.startsWith('text_'))) return !assistantEchoesPersisted(row);
     return !(row.kind === 'tool_use' && row.toolId && server.some((saved) => saved.kind === 'tool_use' && saved.toolId === row.toolId));
   });
 }
@@ -225,13 +179,14 @@ function mergeWindows(server: NormalizedMessage[], realtime: NormalizedMessage[]
   if (!realtime.length) return server;
   if (!server.length) return collapseStreamTransition(realtime);
   const savedIds = new Set(server.map((row) => row.id).filter(Boolean));
+  const assistantEchoesPersisted = createAssistantEchoMatcher(server, realtime, savedIds);
   const observed = new Set<string>();
   const additions = realtime.filter((row) => {
     if (row.id && observed.has(row.id)) return false;
     if (row.id) observed.add(row.id);
     if (row.id && savedIds.has(row.id)) return false;
     if (row.id?.startsWith('local_') && localUserIsPersisted(row, server)) return false;
-    return !((row.kind === 'thinking' || (row.kind === 'text' && row.role === 'assistant' && row.id?.startsWith('text_'))) && assistantEchoesPersisted(row, server, realtime));
+    return !((row.kind === 'thinking' || (row.kind === 'text' && row.role === 'assistant' && row.id?.startsWith('text_'))) && assistantEchoesPersisted(row));
   });
   return additions.length ? collapseStreamTransition([...server, ...additions].sort(chronological)) : server;
 }
