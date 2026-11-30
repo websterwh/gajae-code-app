@@ -74,6 +74,17 @@ export default function SidebarContent({
 }: SidebarContentProps) {
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [workOpen, setWorkOpen] = useState(true);
+  const [sessionsOnly, setSessionsOnly] = useState(() => {
+    try { return localStorage.getItem('sidebar-view-mode') === 'sessions'; } catch { return false; }
+  });
+  const [chooseWorkspace, setChooseWorkspace] = useState(false);
+  const [editOrigin, setEditOrigin] = useState<'tree' | 'work' | 'sessions'>('tree');
+  const changeView = (next: boolean) => {
+    listProps.onCancelEditingSession();
+    setChooseWorkspace(false);
+    setSessionsOnly(next);
+    try { localStorage.setItem('sidebar-view-mode', next ? 'sessions' : 'workspaces'); } catch { /* optional persistence */ }
+  };
   const selectedProject = projectListProps.selectedProject;
   const availableProjects = projectListProps.projects;
   const selectedProjectIsAvailable = selectedProject !== null
@@ -156,6 +167,8 @@ export default function SidebarContent({
   const treeProps: SidebarProjectListProps = {
     ...listProps,
     selectionShownInWork: workOwnsSelection,
+    editingSession: editOrigin === 'tree' ? listProps.editingSession : null,
+    onStartEditingSession: (id, name) => { setEditOrigin('tree'); listProps.onStartEditingSession(id, name); },
     onSessionSelect: (session, projectId) => {
       setSelectionOrigin('tree');
       listProps.onSessionSelect(session, projectId);
@@ -164,6 +177,8 @@ export default function SidebarContent({
   const workProps: SidebarProjectListProps = {
     ...listProps,
     selectedSession: workOwnsSelection ? listProps.selectedSession : null,
+    editingSession: editOrigin === 'work' ? listProps.editingSession : null,
+    onStartEditingSession: (id, name) => { setEditOrigin('work'); listProps.onStartEditingSession(id, name); },
     onSessionSelect: (session, projectId) => {
       setSelectionOrigin('work');
       listProps.onSessionSelect(session, projectId);
@@ -199,6 +214,7 @@ export default function SidebarContent({
   }, [discardQuickChat, projectListProps.selectedSession?.id]);
 
   const createSession = () => {
+    if (sessionsOnly) { setChooseWorkspace((open) => !open); return; }
     const project = selectedProjectIsAvailable ? selectedProject : availableProjects[0];
     if (!project) {
       return;
@@ -247,6 +263,27 @@ export default function SidebarContent({
               onCreateQuickChat={createQuickChat}
               t={t}
             />
+          )}
+          {hasProjects && (
+            <div className="mx-2 mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1 text-xs">
+              <button type="button" aria-pressed={!sessionsOnly} className={`rounded-md px-2 py-1.5 ${!sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(false)}>{t('projects.title')}</button>
+              <button type="button" aria-pressed={sessionsOnly} className={`rounded-md px-2 py-1.5 ${sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(true)}>{t('sessions.flatView', { defaultValue: 'Sessions' })}</button>
+            </div>
+          )}
+          {sessionsOnly && chooseWorkspace && (
+            <div className="mx-2 mb-2 space-y-2">
+              <select aria-label={t('sessions.chooseWorkspace', { defaultValue: 'Choose workspace for new chat' })} value="" className="w-full rounded-md border border-border bg-background p-2 text-xs" onChange={(event) => {
+                const project = availableProjects.find((entry) => entry.projectId === event.target.value);
+                if (!project) return;
+                setChooseWorkspace(false);
+                discardQuickChat();
+                projectListProps.onNewSession(project);
+              }}>
+                <option value="" disabled>{t('sessions.chooseWorkspace', { defaultValue: 'Choose workspace for new chat' })}</option>
+                {availableProjects.map((project) => <option key={project.projectId} value={project.projectId}>{project.displayName}</option>)}
+              </select>
+              <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={onCreateProject}>{t('tooltips.createProject')}</button>
+            </div>
           )}
           {quickChatRow ? (
             <div className="mx-2 mb-2 flex items-center gap-1 rounded-lg border border-border bg-card/60 pl-2.5">
@@ -299,6 +336,9 @@ export default function SidebarContent({
             )}
             {/* Active conversations lead: they are the rows that want an
                 answer, and they used to sit under every project. */}
+            {sessionsOnly ? (
+              <SidebarWorkList allSessions projectListProps={{ ...listProps, editingSession: editOrigin === 'sessions' ? listProps.editingSession : null, onStartEditingSession: (id, name) => { setEditOrigin('sessions'); listProps.onStartEditingSession(id, name); } }} />
+            ) : <>
             {showWork && (
               <SidebarSection
                 id="sidebar-work"
@@ -320,6 +360,7 @@ export default function SidebarContent({
             >
               <SidebarProjectList {...treeProps} onCreateProject={onCreateProject} showSessions />
             </SidebarSection>
+            </>}
           </div>
         )}
       </ScrollArea>

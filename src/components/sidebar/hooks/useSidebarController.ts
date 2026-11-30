@@ -6,6 +6,7 @@ import { useAppShellStore } from '../../../stores/useAppShellStore';
 import { usePaletteOps } from '../../../stores/usePaletteOpsStore';
 import { showErrorToast } from '../../../stores/useToastStore';
 import type { LLMProvider, Project, ProjectSession } from '../../../types/app';
+import { useRenameSession } from '../../../hooks/useRenameSession';
 import { api, authenticatedFetch } from '../../../utils/api';
 import { copyTextToClipboard } from '../../../utils/clipboard';
 import { downloadBlob, filenameFromContentDisposition } from '../../../utils/download';
@@ -304,16 +305,16 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
   const openArchive = useCallback(() => { setIsArchiveOpen(true); void fetchArchivedSessions(); }, [fetchArchivedSessions]);
   const closeArchive = useCallback(() => setIsArchiveOpen(false), []);
   const refreshProjects = useCallback(async () => { setIsRefreshing(true); try { await Promise.all([Promise.resolve(onRefresh()), fetchArchivedSessions()]); } finally { setIsRefreshing(false); } }, [fetchArchivedSessions, onRefresh]);
+  const renameSession = useRenameSession();
   const updateSessionSummary = useCallback(async (_projectId: string, sessionId: string, summary: string, _provider: LLMProvider) => {
     const nextSummary = summary.trim();
     if (!nextSummary) { setEditingSession(null); setEditingSessionName(''); return; }
     try {
-      const response = await api.renameSession(sessionId, nextSummary);
-      if (response.ok) await onRefresh();
-      else { console.error('[Sidebar] Failed to rename session:', response.status); showErrorToast(t('messages.renameSessionFailed')); }
+      await renameSession(sessionId, nextSummary);
+      setEditingSession(null);
+      setEditingSessionName('');
     } catch (error) { console.error('[Sidebar] Error renaming session:', error); showErrorToast(t('messages.renameSessionError')); }
-    finally { setEditingSession(null); setEditingSessionName(''); }
-  }, [onRefresh, t]);
+  }, [renameSession, t]);
   const regenerateSessionTitle = useCallback(async (sessionId: string) => {
     try {
       const response = await api.regenerateSessionTitle(sessionId);

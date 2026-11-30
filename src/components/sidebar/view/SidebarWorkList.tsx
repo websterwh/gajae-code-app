@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import { collectWorkRows } from '../utils/workList';
+import { collectSessionRows, collectWorkRows } from '../utils/workList';
 
 import SidebarProjectsState from './SidebarProjectsState';
 import SidebarSessionItem from './SidebarSessionItem';
@@ -8,9 +8,10 @@ import type { SidebarProjectListProps } from './SidebarProjectList';
 
 type SidebarWorkListProps = {
   readonly projectListProps: SidebarProjectListProps;
+  readonly allSessions?: boolean;
 };
 
-export default function SidebarWorkList({ projectListProps }: SidebarWorkListProps) {
+export default function SidebarWorkList({ projectListProps, allSessions = false }: SidebarWorkListProps) {
   const {
     projects,
     filteredProjects,
@@ -41,7 +42,7 @@ export default function SidebarWorkList({ projectListProps }: SidebarWorkListPro
     t,
   } = projectListProps;
 
-  const sessionRows = collectWorkRows({ filteredProjects, getProjectSessions, getSessionStatus });
+  const sessionRows = (allSessions ? collectSessionRows : collectWorkRows)({ filteredProjects, getProjectSessions, getSessionStatus });
   // Active is a status list, not a browse: a running conversation left behind
   // a "Show more" button is exactly what this section exists to surface, so it
   // pulls every remaining page of the projects it draws from on its own. The
@@ -52,6 +53,7 @@ export default function SidebarWorkList({ projectListProps }: SidebarWorkListPro
   const pendingKey = pendingPages.join(',');
   const requestedKey = useRef<string | null>(null);
   useEffect(() => {
+    if (allSessions) return;
     if (!pendingKey) {
       requestedKey.current = null;
       return;
@@ -59,7 +61,7 @@ export default function SidebarWorkList({ projectListProps }: SidebarWorkListPro
     if (requestedKey.current === pendingKey) return;
     requestedKey.current = pendingKey;
     for (const projectId of pendingKey.split(',')) onLoadMoreSessions(projectId);
-  }, [onLoadMoreSessions, pendingKey]);
+  }, [allSessions, onLoadMoreSessions, pendingKey]);
 
   if (isLoading || projects.length === 0) {
     return (
@@ -74,10 +76,11 @@ export default function SidebarWorkList({ projectListProps }: SidebarWorkListPro
   }
 
   // The host does not render the section without rows; nothing to say here.
-  if (sessionRows.length === 0) return null;
+  if (sessionRows.length === 0 && !allSessions) return null;
 
   return (
     <div className="space-y-0.5 pb-1">
+      {allSessions && sessionRows.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{t('sessions.noSessions')}</p>}
       {sessionRows.map(({ project, session, status }) => (
         <SidebarSessionItem
           key={`${project.projectId}:${session.id}`}
@@ -106,6 +109,7 @@ export default function SidebarWorkList({ projectListProps }: SidebarWorkListPro
           t={t}
         />
       ))}
+      {allSessions && pendingPages.length > 0 && <button type="button" className="w-full rounded-md p-2 text-xs text-muted-foreground hover:bg-accent" onClick={() => pendingPages.forEach(onLoadMoreSessions)}>{t('sessions.showMore')}</button>}
     </div>
   );
 }
