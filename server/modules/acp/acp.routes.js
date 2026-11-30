@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import express from 'express';
 
+import { installBinary } from './acp-binary.js';
 import { AcpClient } from './acp-client.js';
 import { createRegistry, registryAgent } from './acp-registry.js';
 
@@ -36,6 +37,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   const registryAgents = new Map(registryEnabled ? (history?.listAgents() ?? []).map((agent) => [agent.id, agent]) : []);
   const available = () => [...agents, ...registryAgents.values()];
   let closing = false;
+  const installing = new Set();
   const archived = new Map((history?.list() ?? []).map((record) => [record.id, { ...record, busy: false, client: null, permissions: new Map(), info: null, configuration: null }]));
   const dirty = new Set();
   function persist(session) {
@@ -131,18 +133,25 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     if (!registryEnabled || !history) return res.status(403).json({ error: 'Registry installation is disabled by the operator' });
     if (req.body?.confirmed !== true) return res.status(400).json({ error: 'Explicit installation confirmation required' });
     const { id, version, kind } = req.body;
+    if (installing.has(id)) return res.status(409).json({ error: 'Agent installation already running' });
     if (agents.some((agent) => agent.id === id) || [...sessions.values()].some((session) => session.agentId === id)) return res.status(409).json({ error: 'Agent is operator-configured or has an active session' });
+    installing.add(id);
     try {
       const entry = (await registry.list()).find((agent) => agent.id === id && agent.version === version);
       if ([...sessions.values()].some((session) => session.agentId === id)) return res.status(409).json({ error: 'Close active sessions first' });
       if (!entry) return res.status(409).json({ error: 'Registry version changed; refresh and review' });
-      const agent = { ...registryAgent(entry, kind), protocolVersion: req.body.protocolVersion === 2 ? 2 : 1 };
+      const choice = entry.choices.find((item) => item.kind === kind);
+      if (!choice) return res.status(400).json({ error: 'Unsupported registry distribution' });
+      const installed = kind === 'binary' ? await installBinary(entry, choice, history.binariesDirectory) : registryAgent(entry, kind);
+      if (closing) throw new Error('Server shutting down');
+      const agent = { ...installed, protocolVersion: req.body.protocolVersion === 2 ? 2 : 1 };
       const next = new Map(registryAgents);
       next.set(id, agent);
       history.saveAgents([...next.values()]);
       registryAgents.set(id, agent);
       return res.json({ id: agent.id, name: agent.name, version: agent.version, source: agent.source });
-    } catch { return res.status(400).json({ error: 'Unsupported distribution or registry unavailable' }); }
+    } catch { return res.status(400).json({ error: 'Agent installation failed or distribution unavailable' }); }
+    finally { installing.delete(id); }
   });
   router.delete('/registry/:id', (req, res) => {
     if (!registryEnabled || !history) return res.status(403).json({ error: 'Registry installation is disabled' });
@@ -156,6 +165,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map(snapshot) }));
 
   router.post('/sessions', async (req, res) => {
+    if (installing.has(req.body?.agentId)) return res.status(409).json({ error: 'Agent installation in progress' });
     const agent = available().find((entry) => entry.id === req.body?.agentId);
     if (!agent) return res.status(400).json({ error: 'Unknown or disabled ACP agent' });
     if (closing || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
@@ -170,7 +180,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     } catch {
       return res.status(400).json({ error: 'Choose an existing directory inside the ACP workspace' });
     }
-    if (closing || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
+    if (closing || installing.has(agent.id) || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
     const session = { id: randomUUID(), owner: String(req.user?.id), agentId: agent.id, cwd, busy: true, remoteId: null, info: null, configuration: null, events: [], eventBytes: 0, seq: 0, permissions: new Map(), touched: Date.now() };
     sessions.set(session.id, session);
     try {
