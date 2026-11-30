@@ -68,8 +68,12 @@ export async function estimateGjcContext(lines: AsyncIterable<string> | Iterable
     branch.push(entry);
   }
   branch.reverse();
-  const compactIndex = branch.findLastIndex(entry => entry.compacted);
-  const latestUsage = branch.findLastIndex(entry => entry.usage !== undefined);
+  let compactIndex = -1;
+  let latestUsage = -1;
+  for (let index = 0; index < branch.length; index += 1) {
+    if (branch[index].compacted) compactIndex = index;
+    if (branch[index].usage !== undefined) latestUsage = index;
+  }
   if (latestUsage > compactIndex) {
     return { tokens: branch[latestUsage].usage! + branch.slice(latestUsage + 1).reduce((sum, entry) => sum + entry.tokens, 0) };
   }
