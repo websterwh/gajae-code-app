@@ -16,6 +16,7 @@ mod local;
 mod protocol;
 mod state;
 mod tools;
+mod update;
 
 use driver::Driver;
 use futures_util::{SinkExt, StreamExt};
@@ -40,6 +41,9 @@ struct Args {
     grant_permissions: bool,
     install_agent_desktop: bool,
     local_shell: bool,
+    update: bool,
+    version: bool,
+    no_auto_update: bool,
 }
 
 const HELP_TEXT: &str = r#"gajae-agent-desktop-companion - outbound-only remote computer-use companion
@@ -50,6 +54,8 @@ USAGE:
   agent-desktop-companion --server=<host> --shell    (also allow shell/file access to this machine)
   agent-desktop-companion --install-agent-desktop           (download and install agent-desktop itself)
   agent-desktop-companion --grant-permissions               (macOS/Linux: check/request accessibility access)
+  agent-desktop-companion --update                       (update this companion executable)
+  agent-desktop-companion --version
   agent-desktop-companion --help
 
 OPTIONS:
@@ -98,7 +104,7 @@ OPTIONS:
                           Only use it with a server you would trust with this machine:
                           it gives the agent the reach your own terminal has, within
                           the documented command, write, output and timeout caps.
-  --help                 Show this message.
+  --update, -u           Download the latest stable companion release for this platform,\n                          verify SHA-256, and replace this executable. Keeps pairing and\n                          agent-desktop installation intact. Stop other instances first.\n  --no-auto-update       Skip the automatic startup update check.\n  --version, -V          Print the companion version.\n  --help                 Show this message.
 
 EXAMPLES:
   agent-desktop-companion --install-agent-desktop
@@ -121,9 +127,18 @@ fn parse_args() -> Args {
     let mut grant_permissions = false;
     let mut install_agent_desktop = false;
     let mut local_shell = false;
+    let mut update = false;
+    let mut version = false;
+    let mut no_auto_update = false;
     for arg in std::env::args().skip(1) {
         if arg == "--help" || arg == "-h" {
             help = true;
+        } else if arg == "--update" || arg == "-u" {
+            update = true;
+        } else if arg == "--no-auto-update" {
+            no_auto_update = true;
+        } else if arg == "--version" || arg == "-V" {
+            version = true;
         } else if arg == "--grant-permissions" {
             grant_permissions = true;
         } else if arg == "--install-agent-desktop" {
@@ -142,7 +157,7 @@ fn parse_args() -> Args {
             executable = value.to_string();
         }
     }
-    Args { server, pairing_token, device_name, state_path, executable, help, grant_permissions, install_agent_desktop, local_shell }
+    Args { server, pairing_token, device_name, state_path, executable, help, grant_permissions, install_agent_desktop, local_shell, update, version, no_auto_update }
 }
 
 /// Real device hostname, used as the default `--name`. Neither `HOSTNAME`
@@ -213,6 +228,17 @@ async fn main() {
         println!("{HELP_TEXT}");
         std::process::exit(0);
     }
+    if args.version {
+        println!("{}", update::version());
+        return;
+    }
+    if args.update {
+        if let Err(cause) = update::run().await {
+            eprintln!("[error] {cause}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.install_agent_desktop {
         match install::install().await {
             Ok(_) => std::process::exit(0),
@@ -231,6 +257,23 @@ async fn main() {
     if let Err(cause) = normalize_server_url(&args.server) {
         eprintln!("[error] {cause}");
         std::process::exit(1);
+    }
+    // Update before connecting so an active tool call is never interrupted.
+    // A slow or unavailable GitHub must not prevent this companion connecting.
+    if !args.no_auto_update {
+        // Resolve the path before replacing the running image. On Linux
+        // /proc/self/exe can point at the deleted inode after replacement.
+        let restart_path = std::env::current_exe();
+        match tokio::time::timeout(std::time::Duration::from_secs(20), update::run()).await {
+            Ok(Ok(true)) => {
+                if let Err(cause) = restart_path.map_err(|e| e.to_string()).and_then(|path| update::restart(&path)) {
+                    eprintln!("[warn] Updated, but could not restart: {cause}. Continuing with the current process; restart manually.");
+                }
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(cause)) => eprintln!("[warn] Automatic update skipped: {cause}"),
+            Err(_) => eprintln!("[warn] Automatic update check timed out; connecting normally."),
+        }
     }
     // No agent-desktop permission probe runs here: this would touch the
     // local machine (and can pop a native OS permission dialog) before the
@@ -267,7 +310,8 @@ async fn connect_once(
         .map_err(|cause| format!("invalid WebSocket request: {cause}"))?;
     request.headers_mut().insert(
         USER_AGENT,
-        HeaderValue::from_static(concat!("Gajae-Agent-Desktop-Companion/", env!("CARGO_PKG_VERSION"))),
+        HeaderValue::from_str(&format!("Gajae-Agent-Desktop-Companion/{}", update::version()))
+            .map_err(|cause| format!("invalid companion version: {cause}"))?,
     );
     let (socket, response) = tokio_tungstenite::connect_async(request)
         .await
@@ -620,4 +664,15 @@ where
 {
     let text = serde_json::to_string(message).expect("serializable");
     write.send(Message::Text(text)).await.map_err(|cause| cause.to_string())
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::normalize_server_url;
+
+    #[test]
+    fn bare_host_uses_current_remote_endpoint() {
+        assert_eq!(normalize_server_url("gjc.example.com").unwrap().as_str(), "wss://gjc.example.com/remote");
+        assert_eq!(normalize_server_url("wss://gjc.example.com:8443/custom").unwrap().as_str(), "wss://gjc.example.com:8443/custom");
+    }
 }
