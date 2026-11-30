@@ -346,3 +346,9 @@ test('local command stdout renders as escaped preformatted text instead of Markd
   assert.match(html, /中🙂 `code` &lt;tag&gt;/);
   assert.doesNotMatch(html, /class="katex|<em>|<strong>/);
 });
+
+test('tool images render independently of tool text and respect image preferences', () => {
+  const message: ChatMessage = { type: 'assistant', timestamp: '2026-08-13T00:00:00.000Z', isToolUse: true, toolId: 'screenshot', toolName: 'desktop_screenshot', toolResult: { images: [{ path: 'tool-preview.png', name: 'Agent screenshot' }] } };
+  assert.match(renderMessage(message), /Agent screenshot/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(MessageComponent, { message, prevMessage: null, createDiff: () => [], provider: 'gjc', showImagePreviews: false })), /Agent screenshot/);
+});
