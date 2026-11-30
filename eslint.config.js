@@ -120,6 +120,8 @@ const backendFiles = [
       'server/shared/request-origin.ts',
       'server/shared/peer-address.ts',
       'server/shared/child-environment.ts',
+      'server/shared/auth-attempt-limiter.ts',
+      'server/shared/safe-return-to.ts',
       'server/shared/project-file-response.ts',
       'server/shared/desktop-internal-activity.ts',
       'server/shared/desktop-native-init.ts',
