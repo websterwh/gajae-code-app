@@ -45,8 +45,12 @@ export default function ContextUsageRing({ sessionState, onClick }: ContextUsage
     : rounded >= 70
       ? 'stroke-primary'
       : 'stroke-foreground/70';
-  const label = t('workspace.statusTab.context');
+  const label = sessionState?.contextSource === 'preview'
+    ? t('workspace.statusTab.contextEstimate', { defaultValue: 'Estimated context' })
+    : t('workspace.statusTab.context');
   const tokens = t('workspace.statusTab.tokens').toLowerCase();
+  const displayPercent = sessionState?.contextSource === 'preview' && used !== undefined
+    ? Math.max(0, Math.round(used / contextWindow * 100)) : rounded;
 
   return (
     <button
@@ -56,9 +60,9 @@ export default function ContextUsageRing({ sessionState, onClick }: ContextUsage
       data-context-percent={rounded}
       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden"
       title={used !== undefined
-        ? `${label} ${rounded}% — ${used.toLocaleString()} / ${contextWindow.toLocaleString()} ${tokens}`
-        : `${label} ${rounded}% — ${contextWindow.toLocaleString()} ${tokens}`}
-      aria-label={`${label} ${rounded}%`}
+        ? `${label} ${displayPercent}% — ${used.toLocaleString()} / ${contextWindow.toLocaleString()} ${tokens}`
+        : `${label} ${displayPercent}% — ${contextWindow.toLocaleString()} ${tokens}`}
+      aria-label={`${label} ${displayPercent}%`}
     >
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} className="-rotate-90" aria-hidden>
         <circle cx={CENTER} cy={CENTER} r={TRACK_RADIUS} fill="none" strokeWidth={TRACK_STROKE} className="stroke-muted-foreground/50" />
