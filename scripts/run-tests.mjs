@@ -11,6 +11,12 @@ import { spawnSync } from 'node:child_process';
 // test ever sees it, so the suite runs with the conventional mode instead.
 process.umask(0o022);
 
+const args = process.argv.slice(2);
+const group = args.length === 0 ? 'all' : args[0]?.split('=')[1];
+if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client'].includes(group)) {
+  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client]');
+}
+
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.(?:js|mjs|ts|tsx)$/;
 // `.tsx` too: component tests that need a DOM run on Bun as well, under
 // `*.dom.bun.test.tsx`.
@@ -145,9 +151,13 @@ const serverTests = serverTestsAll.filter((file) => !BUN_TEST_FILE_PATTERN.test(
 const clientBunTests = clientTests.filter((file) => BUN_TEST_FILE_PATTERN.test(file));
 const clientNodeTests = clientTests.filter((file) => !BUN_TEST_FILE_PATTERN.test(file));
 
-runTests('server', serverTests, { tsconfig: 'server/tsconfig.json' });
-runBunTests('server-bun', serverBunTests);
-runTests('client', clientNodeTests, { tsconfig: 'tsconfig.json' });
-runBunTests('client-bun', clientBunTests);
-runTests('scripts', scriptTests);
-runTests('deploy', deployTests);
+if (group === 'all' || group === 'server') {
+  runTests('server', serverTests, { tsconfig: 'server/tsconfig.json' });
+  runBunTests('server-bun', serverBunTests);
+}
+if (group === 'all' || group === 'client') {
+  runTests('client', clientNodeTests, { tsconfig: 'tsconfig.json' });
+  runBunTests('client-bun', clientBunTests);
+  runTests('scripts', scriptTests);
+  runTests('deploy', deployTests);
+}

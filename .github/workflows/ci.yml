@@ -22,15 +22,18 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify Node ${{ matrix.node-version }}
+    name: Verify Node ${{ matrix.node-version }} / ${{ matrix.lane }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
     strategy:
       fail-fast: false
       matrix:
         node-version:
           - 22
           - 24
+        lane: [checks, server, client]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +45,18 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+
+      - name: Restore Rust core cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/gajae-core/target
+          key: core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-${{ matrix.lane == 'checks' && 'full' || 'tests' }}-${{ hashFiles('native/gajae-core/src/**') }}
+          restore-keys: |
+            core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-${{ matrix.lane == 'checks' && 'full' || 'tests' }}-
 
       - name: Seed verified ripgrep install cache
         run: node scripts/release/prime-ripgrep-cache.mjs
@@ -57,10 +72,11 @@ jobs:
       - name: Verify repository layout
         run: node scripts/verify-layout.mjs
 
-      - name: Verify
-        run: npm run verify
+      - name: Verify ${{ matrix.lane }}
+        run: node scripts/verify-ci.mjs ${{ matrix.lane }}
 
       - name: Verify standalone website
+        if: matrix.lane == 'client'
         run: |
           npm ci --prefix website
           npm test --prefix website
