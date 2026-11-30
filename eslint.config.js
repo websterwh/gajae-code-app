@@ -125,6 +125,7 @@ const backendFiles = [
       'server/shared/project-file-response.ts',
       'server/shared/desktop-internal-activity.ts',
       'server/shared/desktop-native-init.ts',
+      'server/shared/chat-workspace.ts',
       'server/middleware/desktop-auth.js',
       'server/middleware/auth.js',
     ],
