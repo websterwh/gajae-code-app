@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import { authenticatedFetch } from '../../utils/api';
 
 type Agent = { id: string; name: string; version?: string; source?: string };
-type RegistryAgent = Agent & { description: string; choices: { kind: string; package: string }[]; binary: boolean };
 type Permission = { id: string; request: { title?: string; description?: string; toolCall?: { title?: string }; options: { optionId: string; name: string }[] } };
 type ConfigOption = { id?: string; configId?: string; name: string; type: string; currentValue: string; options?: { value?: string; name: string; options?: { value: string; name: string }[] }[] };
 type Session = { id: string; agentId: string; cwd: string; busy: boolean; archived?: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string }[] }; permissions: Permission[]; usage?: { used?: number; size?: number; cost?: { amount?: number; currency?: string } }; configuration?: { configOptions?: ConfigOption[]; availableCommands?: { name: string; description?: string }[]; models?: { currentModelId: string; availableModels: { modelId: string; name: string }[] } } };
@@ -18,11 +17,7 @@ async function request<T>(suffix: string, method = 'GET', body?: unknown): Promi
   return data as T;
 }
 
-export default function AcpPage({ workspace, onMenuClick }: { workspace?: string; onMenuClick?: () => void }) {
-  const [registryEnabled, setRegistryEnabled] = useState(false);
-  const [catalog, setCatalog] = useState<RegistryAgent[]>([]);
-  const [showRegistry, setShowRegistry] = useState(false);
-  const [preferV2, setPreferV2] = useState(false);
+export default function AcpPage({ workspace, onMenuClick, onSettings }: { workspace?: string; onMenuClick?: () => void; onSettings?: () => void }) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agent, setAgent] = useState('');
   const [cwd, setCwd] = useState(workspace ?? '');
@@ -39,7 +34,6 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
     void request<{ agents: Agent[]; root: string; registryEnabled?: boolean }>('/agents').then((data) => {
       if (!alive) return;
       setAgents(data.agents);
-      setRegistryEnabled(data.registryEnabled === true);
       setAgent(data.agents[0]?.id || '');
       setCwd((previous) => previous || data.root);
     }).catch((err: Error) => { if (alive) setError(err.message); });
@@ -115,21 +109,8 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
       </header>
       <p className="text-muted-foreground">Agents run on your server in the selected workspace. Session history is saved when persistence is enabled. Archived sessions can be reopened using agent-owned history.</p>
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      {!agents.length && !registryEnabled && <p>No ACP agents configured. Set GAJAE_ACP_AGENTS on the server and restart it.</p>}
-      {registryEnabled && <button type="button" className="self-start rounded border px-3 py-2" disabled={sending} onClick={() => { void action(async () => { const data = await request<{ agents: RegistryAgent[] }>('/registry'); setCatalog(data.agents); setShowRegistry((previous) => !previous); }); }}>Browse agent registry</button>}
-      {showRegistry && <section className="max-h-80 overflow-auto rounded border p-3">
-        <label><input type="checkbox" checked={preferV2} onChange={(event) => setPreferV2(event.target.checked)} /> Try ACP v2 (preview)</label>
-        {catalog.map((entry) => <article key={entry.id} className="border-b py-2">
-          <p className="font-medium">{entry.name} · {entry.version}</p><p>{entry.description}</p>
-          <div className="flex flex-wrap gap-2">
-            {entry.choices.map((choice) => <button key={choice.kind} type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => {
-              if (!window.confirm('Trust and enable ' + choice.package + '? It executes with server privileges when launched.')) return;
-              void action(async () => { const installed = await request<Agent>('/registry/install', 'POST', { id: entry.id, version: entry.version, kind: choice.kind, confirmed: true, protocolVersion: preferV2 ? 2 : 1 }); setAgents((previous) => [...previous.filter((item) => item.id !== installed.id), installed]); setAgent(installed.id); });
-            }}>{agents.some((item) => item.id === entry.id) ? 'Update' : 'Enable'} {choice.kind}: {choice.package}</button>)}
-            {!entry.choices.length && entry.binary && <span>Binary installation requires server setup.</span>}
-          </div>
-        </article>)}
-      </section>}
+      {!agents.length && <p>No ACP agents installed. Open ACP settings to install one.</p>}
+      <button type="button" className="self-start rounded border px-3 py-2" onClick={onSettings}>Manage agents in Settings</button>
       {workspace && <button type="button" className="self-start rounded border px-2 py-1" onClick={() => setCwd(workspace)}>Use selected project</button>}
       <form className="flex flex-wrap gap-2" onSubmit={(event) => {
         event.preventDefault();
@@ -146,7 +127,6 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
         <input aria-label="Existing agent session ID" placeholder="Resume ID (optional)" className="rounded border bg-background p-2" value={resumeId} onChange={(event) => setResumeId(event.target.value)} />
         <button type="submit" className="rounded border px-3 py-2" disabled={!agent || sending}>New ACP session</button>
       </form>
-      {agents.filter((item) => item.source === 'registry').map((item) => <button key={item.id} type="button" className="self-start rounded border px-2 py-1" disabled={sending} onClick={() => { void action(async () => { await request('/registry/' + encodeURIComponent(item.id), 'DELETE'); setAgents((previous) => previous.filter((entry) => entry.id !== item.id)); if (agent === item.id) setAgent(''); }); }}>Remove {item.name}</button>)}
       <div className="flex flex-wrap gap-2">
         {sessions.map((item) => <button key={item.id} type="button" aria-pressed={selected === item.id} className="rounded border px-2 py-1" onClick={() => { setView(null); setSelected(item.id); }}>
           {item.agentId} · {item.cwd} · {item.archived ? 'Archived' : item.busy ? 'Running' : 'Idle'}
@@ -187,7 +167,7 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto rounded border p-3" role="log" aria-label="Agent conversation">
           {current.firstSeq > 1 && <p>Older events were trimmed from this preview.</p>}
           {lines.map((line) => <article key={line.key} className="rounded border p-2">
-            <div className="font-medium text-muted-foreground">{line.label.replaceAll('_', ' ')}</div>
+            <div className="font-medium text-muted-foreground">{line.label.replace(/_/g, ' ')}</div>
             <div className="whitespace-pre-wrap break-words">{line.text}</div>
           </article>)}
           {current.busy && <p>Agent running…</p>}
