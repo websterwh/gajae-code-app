@@ -4,7 +4,6 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useContext, useRef, useState } from 'react';
 
 import { refreshProviderQuota } from '../../../hooks/useProviderQuota';
-
 import { GITHUB_ISSUES_URL, GITHUB_REPOSITORY_URL } from '../../../constants/branding';
 
 import SidebarAccountButton from './SidebarAccountButton';
