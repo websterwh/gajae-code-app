@@ -24,7 +24,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{
+    client::IntoClientRequest,
+    http::{header::USER_AGENT, HeaderValue},
+    Message,
+};
 
 struct Args {
     server: String,
@@ -257,13 +261,30 @@ async fn connect_once(
     state: &Arc<Mutex<Option<state::DeviceState>>>,
 ) -> Result<(), String> {
     let url = normalize_server_url(&args.server)?;
-    let (socket, response) = tokio_tungstenite::connect_async(url.as_str())
+    // Identify the native client explicitly. Some reverse proxies reject
+    // requests without a User-Agent even though WebSocket does not require it.
+    let mut request = url.as_str().into_client_request()
+        .map_err(|cause| format!("invalid WebSocket request: {cause}"))?;
+    request.headers_mut().insert(
+        USER_AGENT,
+        HeaderValue::from_static(concat!("Gajae-Agent-Desktop-Companion/", env!("CARGO_PKG_VERSION"))),
+    );
+    let (socket, response) = tokio_tungstenite::connect_async(request)
         .await
         .map_err(|cause| match cause {
             tokio_tungstenite::tungstenite::Error::Http(response)
                 if matches!(response.status().as_u16(), 401 | 403) =>
             {
-                format!("rejected:WebSocket handshake returned HTTP {} before device authentication. Check that /remote bypasses browser SSO and that the server trusts its TLS-terminating proxy.", response.status())
+                // Only selected infrastructure headers, never the body, cookies,
+                // redirect URL or any credential-bearing request headers.
+                let diagnostic = ["server", "cf-ray", "cf-mitigated"]
+                    .iter()
+                    .filter_map(|name| response.headers().get(*name)
+                        .and_then(|value| value.to_str().ok())
+                        .map(|value| format!("{name}={value}")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("rejected:WebSocket handshake returned HTTP {} before device authentication. Response headers: [{}]. Check that /remote bypasses browser SSO and that the server trusts its TLS-terminating proxy.", response.status(), diagnostic)
             }
             cause => format!("connect failed: {cause}"),
         })?;
