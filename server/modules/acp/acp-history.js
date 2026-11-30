@@ -23,6 +23,7 @@ export function createAcpHistory(directory) {
   }
   const agentsFile = path.join(directory, 'registry-agents.json');
   return {
+    binariesDirectory: path.join(directory, 'binaries'),
     listAgents() {
       try {
         const value = JSON.parse(readFileSync(agentsFile, 'utf8'));
