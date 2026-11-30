@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 
 import { childEnvironment } from '../../shared/child-environment.js';
+import { asyncHandler } from '@/shared/utils.js';
 
 import { installBinary } from './acp-binary.js';
 import { AcpClient } from './acp-client.js';
@@ -133,16 +134,16 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
-  router.get('/settings', (_req, res) => res.json({ enabled, supported }));
-  router.put('/settings', (req, res) => {
+  router.get('/settings', asyncHandler((_req, res) => res.json({ enabled, supported })));
+  router.put('/settings', asyncHandler((req, res) => {
     if (!settingsManaged || !supported || !history) return res.status(403).json({ error: 'ACP settings unavailable' });
     if (typeof req.body?.enabled !== 'boolean' || (req.body.enabled && req.body.confirmed !== true)) return res.status(400).json({ error: 'Confirm enabling trusted agent execution' });
     if (closing || (!req.body.enabled && (sessions.size || installing.size))) return res.status(409).json({ error: 'Close active ACP sessions and finish installations first' });
     history.saveSettings({ enabled: req.body.enabled });
     enabled = req.body.enabled;
     return res.json({ enabled, supported });
-  });
-  router.post('/agents/custom', (req, res) => {
+  }));
+  router.post('/agents/custom', asyncHandler((req, res) => {
     if (!registryAvailable() || !history || req.body?.confirmed !== true) return res.status(403).json({ error: 'Enable ACP and confirm trusted agent execution first' });
     try {
       const [agent] = parseAcpAgents(JSON.stringify([req.body.agent]));
@@ -154,15 +155,15 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       registryAgents.set(entry.id, entry);
       return res.json({ id: entry.id, name: entry.name, source: entry.source });
     } catch { return res.status(400).json({ error: 'Invalid custom agent configuration' }); }
-  });
-  router.get('/workflows', (_req, res) => res.json({ workflows: enabled ? listAcpWorkflows() : [] }));
-  router.get('/agents', (_req, res) => res.json({ agents: available().map(({ id, name, version, source }) => ({ id, name, version, source })), root, registryEnabled: registryAvailable(), enabled, supported }));
-  router.get('/registry', async (_req, res) => {
+  }));
+  router.get('/workflows', asyncHandler((_req, res) => res.json({ workflows: enabled ? listAcpWorkflows() : [] })));
+  router.get('/agents', asyncHandler((_req, res) => res.json({ agents: available().map(({ id, name, version, source }) => ({ id, name, version, source })), root, registryEnabled: registryAvailable(), enabled, supported })));
+  router.get('/registry', asyncHandler(async (_req, res) => {
     if (!registryAvailable()) return res.status(403).json({ error: 'Registry installation is disabled by the operator' });
     try { return res.json({ agents: await registry.list() }); }
     catch { return res.status(502).json({ error: 'ACP registry unavailable' }); }
-  });
-  router.post('/registry/install', async (req, res) => {
+  }));
+  router.post('/registry/install', asyncHandler(async (req, res) => {
     if (!registryAvailable() || !history) return res.status(403).json({ error: 'Registry installation is disabled by the operator' });
     if (req.body?.confirmed !== true) return res.status(400).json({ error: 'Explicit installation confirmation required' });
     const { id, version, kind } = req.body;
@@ -185,8 +186,8 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       return res.json({ id: agent.id, name: agent.name, version: agent.version, source: agent.source });
     } catch { return res.status(400).json({ error: 'Agent installation failed or distribution unavailable' }); }
     finally { installing.delete(id); }
-  });
-  router.delete('/registry/:id', (req, res) => {
+  }));
+  router.delete('/registry/:id', asyncHandler((req, res) => {
     if (!registryAvailable() || !history) return res.status(403).json({ error: 'Registry installation is disabled' });
     if (installing.has(req.params.id) || [...sessions.values()].some((session) => session.agentId === req.params.id)) return res.status(409).json({ error: 'Close active sessions first' });
     const next = new Map(registryAgents);
@@ -194,10 +195,10 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     history.saveAgents([...next.values()]);
     registryAgents.delete(req.params.id);
     return res.json({ ok: true });
-  });
-  router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map((session) => snapshot(session)) }));
+  }));
+  router.get('/sessions', asyncHandler((req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map((session) => snapshot(session)) })));
 
-  router.post('/sessions', async (req, res) => {
+  router.post('/sessions', asyncHandler(async (req, res) => {
     if (installing.has(req.body?.agentId)) return res.status(409).json({ error: 'Agent installation in progress' });
     const agent = available().find((entry) => entry.id === req.body?.agentId);
     if (!agent) return res.status(400).json({ error: 'Unknown or disabled ACP agent' });
@@ -263,17 +264,17 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       dispose(session);
       return res.status(502).json({ error: String(error.message || 'ACP initialization failed') });
     }
-  });
+  }));
 
-  router.get('/sessions/:id', (req, res) => {
+  router.get('/sessions/:id', asyncHandler((req, res) => {
     const session = lookup(req, res, true);
     if (!session) return;
     const after = Number(req.query.after ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) return res.status(400).json({ error: 'Invalid event cursor' });
     return res.json({ ...snapshot(session, true), events: session.events.filter(({ item }) => item.seq > after).map(({ item }) => item), firstSeq: session.events[0]?.item.seq ?? session.seq + 1 });
-  });
+  }));
 
-  router.post('/sessions/:id/start', (req, res) => {
+  router.post('/sessions/:id/start', asyncHandler((req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (session.busy || session.remoteId) return res.status(409).json({ error: 'ACP session already started or busy' });
@@ -322,17 +323,17 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
         if (sessions.has(session.id) && session.remoteId) persist(session);
       }
     })();
-  });
+  }));
 
-  router.post('/sessions/:id/login/input', (req, res) => {
+  router.post('/sessions/:id/login/input', asyncHandler((req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (!session.login) return res.status(409).json({ error: 'No terminal login running' });
     try { session.login.write(req.body?.text); return res.json({ ok: true }); }
     catch { return res.status(400).json({ error: 'Invalid terminal input' }); }
-  });
+  }));
 
-  router.post('/sessions/:id/model', async (req, res) => {
+  router.post('/sessions/:id/model', asyncHandler(async (req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
@@ -346,9 +347,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     } catch (error) {
       return res.status(502).json({ error: String(error.message || 'ACP model selection failed') });
     } finally { session.busy = false; }
-  });
+  }));
 
-  router.post('/sessions/:id/config', async (req, res) => {
+  router.post('/sessions/:id/config', asyncHandler(async (req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
@@ -366,9 +367,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     } finally {
       session.busy = false;
     }
-  });
+  }));
 
-  router.post('/sessions/:id/prompt', async (req, res) => {
+  router.post('/sessions/:id/prompt', asyncHandler(async (req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
@@ -396,9 +397,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
         if (sessions.has(session.id) && session.remoteId) persist(session);
       }
     })();
-  });
+  }));
 
-  router.post('/sessions/:id/permission', (req, res) => {
+  router.post('/sessions/:id/permission', asyncHandler((req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     const pending = session.permissions.get(req.body?.id);
@@ -408,9 +409,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     session.permissions.delete(req.body.id);
     pending.resolve(option ?? undefined);
     return res.json({ ok: true });
-  });
+  }));
 
-  router.post('/sessions/:id/cancel', (req, res) => {
+  router.post('/sessions/:id/cancel', asyncHandler((req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (session.login) {
@@ -426,22 +427,22 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       cancelPermissions(session);
     }
     return res.json({ ok: true });
-  });
+  }));
 
-  router.post('/sessions/:id/archive', (req, res) => {
+  router.post('/sessions/:id/archive', asyncHandler((req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (!history || !session.remoteId || session.busy) return res.status(409).json({ error: 'Only idle saved sessions can be archived' });
     dispose(session);
     return res.json({ ok: true });
-  });
+  }));
 
-  router.delete('/sessions/:id', (req, res) => {
+  router.delete('/sessions/:id', asyncHandler((req, res) => {
     const session = lookup(req, res, true);
     if (!session) return;
     dispose(session, true);
     return res.json({ ok: true });
-  });
+  }));
 
   return { router, shutdown };
 }
