@@ -1,5 +1,4 @@
 import { readdir, readFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
 import matter from 'gray-matter';
@@ -7,6 +6,7 @@ import matter from 'gray-matter';
 import type { IProviderSkills } from '@/shared/interfaces.js';
 import type { ProviderSkill, ProviderSkillListOptions } from '@/shared/types.js';
 import { GJC_BUNDLED_SKILLS } from '@/gjc-engine.js';
+import { agentSkillsDir } from '@/modules/skills/index.js';
 
 // Names and descriptions come from each SKILL.md in the installed runtime,
 // generated rather than transcribed: `BUNDLED_SKILLS` is not exported upstream,
@@ -60,13 +60,13 @@ async function scanSkillDirectory(
 }
 
 export class GjcProviderSkills implements IProviderSkills {
-  constructor(private readonly homeDir: string = os.homedir()) {}
+  constructor(private readonly homeDir?: string) {}
 
   async listSkills(options: ProviderSkillListOptions = {}): Promise<ProviderSkill[]> {
     const projectSkills = options.workspacePath
       ? await scanSkillDirectory(path.join(options.workspacePath, '.gjc', 'skills'), 'project')
       : [];
-    const userSkills = await scanSkillDirectory(path.join(this.homeDir, '.gjc', 'agent', 'skills'), 'user');
+    const userSkills = await scanSkillDirectory(this.homeDir === undefined ? agentSkillsDir() : path.join(this.homeDir, '.gjc', 'agent', 'skills'), 'user');
     const bundledSkills = BUNDLED_SKILLS.map((skill) => ({
       ...skill,
       command: toCommand(skill.name),
