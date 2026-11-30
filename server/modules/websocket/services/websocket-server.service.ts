@@ -7,6 +7,7 @@ import { automationService } from '@/modules/automation/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
+import { startHeartbeat } from '@/modules/websocket/services/websocket-heartbeat.service.js';
 import { isLoopbackAddress, isPrivateAddress, stripMappedV4 } from '@/shared/peer-address.js';
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
 
@@ -18,17 +19,6 @@ type GatewayDependencies = {
   voice?: { handleStream: (socket: WebSocket, request: AuthenticatedWebSocketRequest) => void };
 };
 
-function startHeartbeat(socket: Parameters<typeof handleChatConnection>[0]): void {
-  const heartbeat = setInterval(() => {
-    if (socket.readyState !== socket.OPEN) return;
-    // Closing a socket can race with the periodic probe.
-    try { socket.ping(); } catch { /* raced with close */ }
-  }, 30_000);
-
-  const stopHeartbeat = () => clearInterval(heartbeat);
-  socket.on('close', stopHeartbeat);
-  socket.on('error', stopHeartbeat);
-}
 
 /**
  * The pathname of an upgrade target, or `null` when the target is not a URL.
