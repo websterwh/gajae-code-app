@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useAgentSidebarResize } from '../hooks/useAgentSidebarResize';
 import type { SessionStore } from '../../../stores/useSessionStore';
 import {
   DEFAULT_AGENT_SIDEBAR_LAYOUT,
@@ -32,8 +33,7 @@ export type AgentSidebarProps = AgentSidebarEnvironmentProps & {
 /**
  * The production right-hand surface: a context lane beside the conversation.
  *
- * On desktop it is a fixed-width column with no border, background, header or
- * resize handle of its own, holding one compact card: the Environment summary,
+ * On desktop it is an adjustable-width column holding one compact card: the Environment summary,
  * the chat's context and the project's recorded usage, the WORK block while the
  * session has a todo list or is running, Action required while a request awaits
  * an answer, and the persistent list of exports the project can hand back. The reader chooses which of those blocks
@@ -62,6 +62,7 @@ export default function AgentSidebar({
   onMoveBlock = () => undefined,
 }: AgentSidebarProps) {
   const { t } = useTranslation();
+  const resize = useAgentSidebarResize(isMobile);
 
   const sections: Record<AgentSidebarBlock, ReactNode> = {
     environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} />,
@@ -115,12 +116,22 @@ export default function AgentSidebar({
   return (
     <aside
       aria-label={t('agentSidebar.title')}
-      className="flex w-64 shrink-0 flex-col overflow-y-auto py-3 pr-4 pl-2 lg:w-80"
+      ref={resize.ref}
+      style={{ width: resize.width }}
+      className="relative flex shrink-0 flex-col overflow-y-auto py-3 pr-4 pl-2"
     >
       <div className="rounded-xl border border-border/60 bg-card/50">{content}</div>
       {/* `mt-auto` puts the one control at the lane's bottom-right corner, not
           floating under the last block. */}
       <footer className="mt-auto flex justify-end px-1 pt-2">{layout}</footer>
+      <div role="separator" aria-label={t('agentSidebar.resize', { defaultValue: 'Resize agent sidebar' })} aria-orientation="vertical" aria-valuemin={resize.min} aria-valuemax={resize.max} aria-valuenow={resize.width} tabIndex={0}
+        className={`absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:inset-y-0 after:left-0 after:w-0.5 hover:after:bg-primary/60 focus-visible:after:bg-primary ${resize.dragging ? 'after:bg-primary' : ''}`}
+        onPointerDown={(event) => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture?.(event.pointerId); resize.start(event.pointerId, event.clientX); }}
+        onPointerMove={(event) => resize.move(event.pointerId, event.clientX)}
+        onPointerUp={(event) => resize.finish(event.pointerId)} onPointerCancel={(event) => resize.finish(event.pointerId)} onLostPointerCapture={(event) => resize.finish(event.pointerId)}
+        onDoubleClick={resize.reset}
+        onKeyDown={(event) => { const step = event.shiftKey ? 40 : 10; const next = event.key === 'ArrowLeft' ? resize.width + step : event.key === 'ArrowRight' ? resize.width - step : event.key === 'Home' ? resize.min : event.key === 'End' ? resize.max : null; if (next !== null) { event.preventDefault(); resize.update(next); } }}
+      />
     </aside>
   );
 }

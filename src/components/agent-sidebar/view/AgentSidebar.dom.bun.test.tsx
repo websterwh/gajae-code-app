@@ -71,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.removeItem(AGENT_SIDEBAR_STORAGE_KEY);
+  localStorage.removeItem('agent-sidebar-width');
   useSessionAttentionStore.setState({ pendingInput: {}, outcomes: {}, lastViewedAt: {} });
   globalThis.fetch = originalFetch;
 });
@@ -127,7 +128,7 @@ test('the desktop lane holds the environment card with the existing git summary 
 
   // No header, no close, no separator: the refresh is the lane's only control.
   assert.equal(within(lane()).queryByRole('heading', { level: 2 }), null);
-  assert.equal(screen.queryByRole('separator'), null);
+  assert.ok(screen.getByRole('separator'));
   const buttons = within(lane()).getAllByRole('button');
   assert.equal(buttons.length, 2);
   assert.equal(buttons[0].getAttribute('aria-label'), 'agentSidebar.environment.refresh');
@@ -137,14 +138,18 @@ test('the desktop lane holds the environment card with the existing git summary 
   await waitFor(() => assert.equal(gitRequests().length, 2));
 });
 
-test('the desktop lane sets no inline width and carries no rail chrome', async () => {
+test('the desktop lane resizes by keyboard and remembers its width', async () => {
   seed({ open: true, width: 1_200 });
   render(createElement(Harness));
 
   const element = lane();
-  assert.equal(element.getAttribute('style'), null);
+  assert.match(element.getAttribute('style') ?? '', /width: 320px/);
+  const handle = screen.getByRole('separator');
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+  assert.match(element.getAttribute('style') ?? '', /width: 330px/);
+  assert.equal(localStorage.getItem('agent-sidebar-width'), '330');
   assert.doesNotMatch(element.className, /border-l|bg-sidebar|inset-y-0/);
-  assert.match(element.className, /\bw-64\b.*\blg:w-80\b/);
+  assert.match(element.className, /\bshrink-0\b/);
   await within(element).findByText('main');
 });
 
