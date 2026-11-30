@@ -21,7 +21,7 @@ type ProviderSpawnFn = (command: string, options: AnyRecord, writer: unknown) =>
 type ProviderSpawnResult = Promise<unknown> & { abortHandle?: string; };
 type OAuthEvent = { method: 'oauth.phase' | 'oauth.providers.updated' | 'provider.auth.updated'; payload: AnyRecord; };
 type OAuthSupervisor = {
-  oauthProviders(): Promise<unknown>; oauthStatus(): Promise<unknown>; oauthStart(providerId: string): Promise<unknown>; oauthSubmit(attemptId: string, value: string): Promise<unknown>; oauthCancel(attemptId: string): Promise<unknown>; subscribeOAuth(listener: (event: OAuthEvent) => void): () => void;
+  oauthProviders(): Promise<unknown>; oauthStatus(): Promise<unknown>; oauthStart(providerId: string): Promise<unknown>; oauthSubmit(attemptId: string, value: string): Promise<unknown>; oauthCancel(attemptId: string): Promise<unknown>; oauthLogout?(providerId: string): Promise<unknown>; subscribeOAuth(listener: (event: OAuthEvent) => void): () => void;
 };
 type ChatWebSocketDependencies = {
   desktopRestartAdmission?: DesktopWorkAdmission;
@@ -42,7 +42,7 @@ type ChatWebSocketDependencies = {
 };
 type OAuthAttemptOwner = { attemptId: string; userKey: string; };
 
-const oauthTypes = new Set(['oauth.providers', 'oauth.status', 'oauth.start', 'oauth.submit', 'oauth.cancel']);
+const oauthTypes = new Set(['oauth.providers', 'oauth.status', 'oauth.start', 'oauth.submit', 'oauth.cancel', 'oauth.logout']);
 let activeOAuthOwner: OAuthAttemptOwner | null = null;
 
 const asRecord = (value: unknown): AnyRecord | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as AnyRecord : null;
@@ -382,6 +382,7 @@ async function oauthRequest(ws: WebSocket, userId: string | number | null, type:
     'oauth.start': () => oauth.oauthStart(typeof data.providerId === 'string' ? data.providerId : ''),
     'oauth.submit': () => oauth.oauthSubmit(wantedAttemptId, typeof data.value === 'string' ? data.value : ''),
     'oauth.cancel': () => oauth.oauthCancel(wantedAttemptId),
+    'oauth.logout': () => oauth.oauthLogout?.(typeof data.providerId === 'string' ? data.providerId : '') ?? Promise.resolve({ ok: false, error: { code: 'oauth_unavailable', message: 'Provider sign-out is unavailable.' } }),
   };
   let response = await requestOperations[type]!();
   if (type === 'oauth.start') {

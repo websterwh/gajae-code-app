@@ -300,3 +300,25 @@ test('OAuth observer failures cannot strand a reserved login task', async () => 
   assert.equal(f.controller.status().attempt?.phase, 'completed');
   f.controller.close();
 });
+
+
+test('provider logout removes only the selected provider and refreshes its model inventory', async () => {
+  const removed: string[] = [];
+  const events: GjcOAuthEvent[] = [];
+  let credentials = [{ provider: 'openai-codex' }, { provider: 'github-copilot' }];
+  let refreshes = 0;
+  const storage = {
+    exportSnapshot: () => ({ credentials }),
+    logout: async (provider: string) => { removed.push(provider); credentials = credentials.filter((entry) => entry.provider !== provider); },
+  };
+  const controller = new GjcBunOAuthController(storage as unknown as AuthStorage, { refresh: async () => { refreshes += 1; } } as unknown as ModelRegistry);
+  controller.subscribe((event) => events.push(event));
+  const result = await controller.logout('openai-codex');
+  assert.deepEqual(removed, ['openai-codex']);
+  assert.equal(result.loggedOut, 'openai-codex');
+  assert.equal(result.providers.find((provider) => provider.id === 'openai-codex')?.authenticated, false);
+  assert.equal(result.providers.find((provider) => provider.id === 'github-copilot')?.authenticated, true);
+  assert.equal(refreshes, 1);
+  assert.ok(events.some((event) => event.method === 'provider.auth.updated'));
+  await assert.rejects(controller.logout('not-a-provider'));
+});

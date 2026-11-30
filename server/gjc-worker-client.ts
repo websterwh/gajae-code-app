@@ -837,6 +837,11 @@ export class GjcWorkerSupervisor {
     }
   }
 
+  oauthLogout(providerId: string): Promise<GjcWorkerResponsePayload> {
+    if (!oauthIdentifier(providerId)) return Promise.resolve(oauthFailure('invalid_payload'));
+    return this.oauthRequest('oauth.logout', { providerId });
+  }
+
   oauthCancel(attemptId: string): Promise<GjcWorkerResponsePayload> {
     if (!oauthIdentifier(attemptId)) return Promise.resolve(oauthFailure('invalid_payload'));
     return this.oauthRequest('oauth.cancel', { attemptId });

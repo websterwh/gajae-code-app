@@ -57,6 +57,7 @@ export type GjcWorkerOAuthRuntime = {
   start(providerId: string): JsonObject;
   submit(attemptId: string, value: string): JsonObject;
   cancel(attemptId: string): JsonObject;
+  logout?(providerId: string): Promise<JsonObject>;
   subscribe(listener: (event: GjcWorkerOAuthEvent) => void): () => void;
   close(): void;
 };
@@ -248,7 +249,7 @@ export class GjcWorkerHost {
     // their own snapshot or enter the host's operation counter.
     if (request.method === 'worker.activity') return this.#observe(request);
     if (request.method === 'worker.admission') return this.#admission(request);
-    if (this.#fenceId && ['worker.initialize', 'session.start', 'session.resume', 'turn.start', 'models.catalog', 'quota.providers', 'goal.inspect', 'oauth.start', 'oauth.providers', 'oauth.status'].includes(request.method)) {
+    if (this.#fenceId && ['worker.initialize', 'session.start', 'session.resume', 'turn.start', 'models.catalog', 'quota.providers', 'goal.inspect', 'oauth.start', 'oauth.logout', 'oauth.providers', 'oauth.status'].includes(request.method)) {
       return this.#response(request, failure('worker_admission_fenced', 'Worker admission is fenced.'));
     }
     this.#operations += 1;
@@ -275,6 +276,7 @@ export class GjcWorkerHost {
       case 'oauth.start': return this.#oauthStart(request);
       case 'oauth.submit': return this.#oauthSubmit(request);
       case 'oauth.cancel': return this.#oauthCancel(request);
+      case 'oauth.logout': return this.#oauthLogout(request);
       case 'worker.shutdown': return this.#shutdown(request);
     }
   }
@@ -504,6 +506,19 @@ export class GjcWorkerHost {
     if (!oauth) return this.#response(request, failure('oauth_unavailable', 'OAuth is not available in this worker.'));
     try {
       this.#response(request, success(await oauth.start(input.providerId)));
+    } catch (error) {
+      this.#response(request, oauthFailure(error));
+    }
+  }
+  async #oauthLogout(request: GjcWorkerRequestFrame): Promise<void> {
+    const input = payload(request, ['providerId']);
+    if (!input || typeof input.providerId !== 'string' || !input.providerId || input.providerId.length > 256) {
+      return this.#response(request, failure('invalid_payload', 'Request payload is invalid.'));
+    }
+    const oauth = this.#oauthRuntime();
+    if (!oauth?.logout) return this.#response(request, failure('oauth_unavailable', 'OAuth is not available in this worker.'));
+    try {
+      this.#response(request, success(await oauth.logout(input.providerId)));
     } catch (error) {
       this.#response(request, oauthFailure(error));
     }

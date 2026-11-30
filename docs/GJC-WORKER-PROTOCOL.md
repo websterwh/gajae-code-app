@@ -113,6 +113,7 @@ scope is fixed by this specification, and a frame that gets it wrong is rejected
 | `oauth.start` | global | Begin an interactive sign-in. |
 | `oauth.submit` | global | Supply a code or credential to an attempt in progress. |
 | `oauth.cancel` | global | Abandon an attempt in progress. |
+| `oauth.logout` | global | Remove stored credentials for the explicitly selected provider and refresh models. |
 | `session.start` | scoped | Create a conversation and run its first turn. |
 | `session.resume` | scoped | Attach to a conversation that already exists. |
 | `session.fork` | scoped | Copy a persisted conversation at its recorded leaf into a new session, without sharing its transcript, and return the successor session id. |

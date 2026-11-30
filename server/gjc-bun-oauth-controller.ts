@@ -112,6 +112,7 @@ export class GjcBunOAuthController {
   // to #lastAttempt or release them on abort/timeout/close notification.
   readonly #tasks = new Set<AttemptState>();
   #active: AttemptState | undefined;
+  #loggingOut = false;
   #lastAttempt: AttemptState | undefined;
 
   constructor(
@@ -159,7 +160,7 @@ export class GjcBunOAuthController {
     const provider = this.#providerDescriptors().find((candidate) => candidate.id === providerId);
     if (!provider) error('oauth_provider_not_found');
     if (!provider.available) error('oauth_provider_unavailable');
-    if (this.#active) error('oauth_attempt_active');
+    if (this.#active || this.#loggingOut) error('oauth_attempt_active');
 
     const attemptId = `oauth-${randomUUID()}`;
     const attempt: AttemptState = {
@@ -179,6 +180,27 @@ export class GjcBunOAuthController {
     this.#emitPhase(attempt);
     void Promise.resolve().then(() => this.#run(attempt));
     return this.#snapshot(attempt);
+  }
+
+  async logout(providerId: string): Promise<{ providers: GjcOAuthProviderDescriptor[]; loggedOut: string }> {
+    const provider = this.#providerDescriptors().find((candidate) => candidate.id === providerId);
+    if (!provider?.authenticated) error('oauth_provider_not_found');
+    // A cancelled login can still be saving credentials. Never race it.
+    if (this.#tasks.size || this.#loggingOut) error('oauth_attempt_active');
+    this.#loggingOut = true;
+    this.#revision += 1;
+    try {
+      await this.authStorage.logout(providerId);
+      const providers = this.#providerDescriptors();
+      const updated = providers.find((candidate) => candidate.id === providerId);
+      if (updated) this.#emit({ method: 'provider.auth.updated', payload: updated });
+      this.#emit({ method: 'oauth.providers.updated', payload: { providers } });
+      await this.modelRegistry.refresh();
+      return { providers, loggedOut: providerId };
+    } finally {
+      this.#loggingOut = false;
+      this.#revision += 1;
+    }
   }
 
   submit(attemptId: string, value: string): GjcOAuthAttempt {

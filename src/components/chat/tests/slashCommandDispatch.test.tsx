@@ -72,7 +72,6 @@ test('runtime slash commands dispatch at once, destructive or not', async () => 
     '/compact focus on the parser',
     '/session delete',
     '/memory clear',
-    '/logout',
     '/ssh rm e2e-host',
     '/contribute-pr',
     '/skill:ralplan',

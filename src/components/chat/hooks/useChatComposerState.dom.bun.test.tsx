@@ -598,3 +598,19 @@ test('busy runtime slash commands remain in the composer instead of the send que
   assert.equal(sent.length, 1);
   assert.equal((sent[0] as { content: string }).content, '/compact');
 });
+
+
+test('provider logout opens the provider dialog instead of sending a runtime turn, even while busy', async () => {
+  const sent: unknown[] = [];
+  const providers: Array<string | undefined> = [];
+  const view = composer({ selectedSession: session('a'), isLoading: true,
+    sendMessage: (message) => { sent.push(message); },
+    onLogout: (provider) => { providers.push(provider); } });
+  for (const text of ['/logout', '/logout openai-codex']) {
+    typeText(view, text);
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+  }
+  assert.deepEqual(providers, [undefined, 'openai-codex']);
+  assert.deepEqual(sent, []);
+  assert.equal(view.result.current.queuedDrafts.length, 0);
+});
