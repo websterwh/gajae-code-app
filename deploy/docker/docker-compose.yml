@@ -7,7 +7,7 @@ services:
       context: .
       args:
         APP_REPOSITORY: ${APP_REPOSITORY:-https://github.com/websterwh/gajae-code-app.git}
-        APP_REF: ${APP_REF:-feat/agent-desktop-companion}
+        APP_REF: ${APP_REF:-main}
     container_name: gajae-app
     restart: unless-stopped
     ports:

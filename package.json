@@ -4,7 +4,7 @@
   "version": "2.0.0-beta.20",
   "desktopVersion": "0.2.14",
   "productName": "Gajae Code App",
-  "description": "A self-hosted web and desktop interface for GJC",
+  "description": "A self-hosted Docker web interface for GJC",
   "type": "module",
   "main": "dist-server/server/index.js",
   "bin": {
@@ -21,13 +21,13 @@
     "patches/gjc-sdk-lifecycle/manifest.json",
     "patches/gjc-sdk-lifecycle/README.md"
   ],
-  "homepage": "https://github.com/devswha/gajae-code-app",
+  "homepage": "https://github.com/websterwh/gajae-code-app",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/devswha/gajae-code-app.git"
+    "url": "git+https://github.com/websterwh/gajae-code-app.git"
   },
   "bugs": {
-    "url": "https://github.com/devswha/gajae-code-app/issues"
+    "url": "https://github.com/websterwh/gajae-code-app/issues"
   },
   "scripts": {
     "dev": "concurrently --kill-others \"npm run server:dev\" \"npm run client\"",
