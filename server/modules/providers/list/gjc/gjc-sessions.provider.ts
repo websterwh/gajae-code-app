@@ -5,6 +5,7 @@ import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
 import { assignTranscriptTurns, type TranscriptTurnRecord } from '@/modules/providers/list/gjc/gjc-transcript-turns.js';
 import { type GjcDelegationReceiptUpdate, readGjcDelegationReceipt, readGjcTranscriptMessage } from '@/modules/providers/list/gjc/gjc-transcript-message.js';
+import { hasToolResultImages, storeToolResultImages } from '@/shared/image-attachments.js';
 import { AppError, createNormalizedMessage, generateMessageId, readObjectRecord } from '@/shared/utils.js';
 
 const PROVIDER = 'gjc';
@@ -19,7 +20,7 @@ const HISTORY_TAIL_RING_RECORDS = 512;
 const HISTORY_TAIL_RING_BYTES = 16 * 1024 * 1024;
 const HISTORY_READ_ATTEMPTS = 3;
 const HISTORY_INDEX_CACHE_CAPACITY = 16;
-type HistoryRow = { ordinal: number; time: number; kind: NormalizedMessage['kind']; toolId?: string };
+type HistoryRow = { ordinal: number; time: number; kind: NormalizedMessage['kind']; toolId?: string; hasImages?: boolean };
 type HistoryIndexCacheEntry = {
   size: number;
   mtimeMs: number;
@@ -223,6 +224,7 @@ async function streamGjcSessionMessages(
             timestamp,
             toolCallId: message.toolCallId ?? message.callId,
             output,
+            ...(hasToolResultImages(content) ? { imageParts: content } : {}),
             isError: Boolean(message.isError),
             ...(details && typeof details === 'object' && !Array.isArray(details)
               && Object.keys(details as AnyRecord).length > 0
@@ -492,7 +494,7 @@ export class GjcSessionsProvider implements IProviderSessions {
     sessionId: string,
     options: FetchHistoryOptions = {},
   ): Promise<FetchHistoryResult> {
-    const { limit = null, offset = 0 } = options;
+    const { limit = null, offset = 0, includeImages = true } = options;
     const normalizedOffset = Math.max(0, offset);
     const normalizedLimit = limit === null ? null : Math.max(0, limit);
     const sessionFilePath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
@@ -502,7 +504,7 @@ export class GjcSessionsProvider implements IProviderSessions {
     // that one changed revision is routine, not a client-visible failure.
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.readHistoryPage(sessionFilePath, sessionId, normalizedLimit, normalizedOffset);
+        return await this.readHistoryPage(sessionFilePath, sessionId, normalizedLimit, normalizedOffset, includeImages);
       } catch (error) {
         if (error instanceof AppError && error.code === 'HISTORY_CHANGED' && attempt < HISTORY_READ_ATTEMPTS) continue;
         if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return empty;
@@ -516,6 +518,7 @@ export class GjcSessionsProvider implements IProviderSessions {
     sessionId: string,
     normalizedLimit: number | null,
     normalizedOffset: number,
+    includeImages: boolean,
   ): Promise<FetchHistoryResult> {
     const revision = await fsSync.promises.stat(sessionFilePath);
     // Read once per page so both passes project the same delegation state, and
@@ -543,7 +546,7 @@ export class GjcSessionsProvider implements IProviderSessions {
         for (const message of this.normalizeHistoryEntry(raw, sessionId, sessionIsRunning)) {
           const position = index.length;
           const time = Date.parse(message.timestamp);
-          index.push({ ordinal: position, time: Number.isFinite(time) ? time : 0, kind: message.kind, toolId: message.toolId });
+          index.push({ ordinal: position, time: Number.isFinite(time) ? time : 0, kind: message.kind, toolId: message.toolId, hasImages: message.kind === 'tool_result' && hasToolResultImages(raw.imageParts) });
           // Lengths, not a serialization: the bound only has to stay in the
           // right order of magnitude, and stringifying every row would cost as
           // much as the pass it is meant to save.
@@ -580,7 +583,8 @@ export class GjcSessionsProvider implements IProviderSessions {
     // few rows - is already in hand from the index pass. Only a page that
     // reaches further back streams the transcript again, and that pass retains
     // just the page and its attached results.
-    const ringed = wanted.size > 0 && [...wanted].every(ordinal => tail.has(ordinal));
+    const needsImageRead = includeImages && chronological.some(row => wanted.has(row.ordinal) && row.hasImages);
+    const ringed = !needsImageRead && wanted.size > 0 && [...wanted].every(ordinal => tail.has(ordinal));
     if (ringed) {
       for (const ordinal of wanted) payloads.set(ordinal, tail.get(ordinal)!.message);
     } else if (wanted.size) {
@@ -590,6 +594,10 @@ export class GjcSessionsProvider implements IProviderSessions {
         for (const message of this.normalizeHistoryEntry(raw, sessionId, sessionIsRunning)) {
           const position = ordinal++;
           if (!wanted.has(position)) continue;
+          if (includeImages && message.kind === 'tool_result' && raw.imageParts) {
+            const images = storeToolResultImages(raw.imageParts);
+            if (images.length) message.images = images;
+          }
           bytes += Buffer.byteLength(JSON.stringify(message), 'utf8');
           if (bytes > MAX_BUFFERED_HISTORY_BYTES) {
             throw new AppError('History page exceeds the payload limit; request fewer messages.', { code: 'HISTORY_PAGE_TOO_LARGE', statusCode: 413 });
@@ -610,6 +618,7 @@ export class GjcSessionsProvider implements IProviderSessions {
         message.toolResult = {
           content: result.content,
           isError: result.isError,
+          ...(result.images === undefined ? {} : { images: result.images }),
           ...(result.toolUseResult === undefined ? {} : { toolUseResult: result.toolUseResult }),
         };
       }
