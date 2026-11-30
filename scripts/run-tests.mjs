@@ -59,15 +59,19 @@ async function collectTests(root) {
   return files.sort();
 }
 
-function runTests(label, files, { tsconfig } = {}) {
+function runTests(label, files, { tsconfig, timeout } = {}) {
   if (files.length === 0) {
     throw new Error(`[test] ${label}: no test files were discovered.`);
   }
 
   console.log(`\n[test] ${label}: ${files.length} files`);
+  // Node applies this to each isolated test file, including a file that has
+  // passed its assertions but retains a timer or child process. A timeout is
+  // reported as a failing file, not silently force-exited as a success.
+  const timeoutArgs = timeout ? [`--test-timeout=${timeout}`] : [];
   const args = tsconfig
-    ? ['--import', 'tsx', '--test', ...files]
-    : ['--test', ...files];
+    ? ['--import', 'tsx', '--test', ...timeoutArgs, ...files]
+    : ['--test', ...timeoutArgs, ...files];
   const result = spawnSync(process.execPath, args, {
     cwd: process.cwd(),
     env: tsconfig ? { ...process.env, TSX_TSCONFIG_PATH: tsconfig } : process.env,
@@ -154,7 +158,7 @@ const clientBunTests = clientTests.filter((file) => BUN_TEST_FILE_PATTERN.test(f
 const clientNodeTests = clientTests.filter((file) => !BUN_TEST_FILE_PATTERN.test(file));
 
 if (['all', 'server', 'server-node'].includes(group)) {
-  runTests('server', serverTests, { tsconfig: 'server/tsconfig.json' });
+  runTests('server', serverTests, { tsconfig: 'server/tsconfig.json', timeout: 120_000 });
 }
 if (['all', 'server', 'server-bun'].includes(group)) {
   runBunTests('server-bun', serverBunTests);
