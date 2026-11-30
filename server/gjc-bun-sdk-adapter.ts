@@ -1736,9 +1736,35 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         // The adapter is the only place holding the live session, so the
         // footer snapshot is read here and handed to the event mapper.
         let goals: GjcGoalSession | undefined;
+        // Compaction can rewrite history without resuming a manual retry.
+        // Observe real turn activity rather than treating a rewrite as an answer.
+        const retryRecovery = { compacted: false, activityAfterCompaction: false, completedAnswer: false, cancelled: false };
         const unsubscribe = result.session.subscribe((event: unknown) => {
           this.#revision += 1;
           goals?.onEvent(event);
+          if (config.retryLastTurn && event !== null && typeof event === 'object') {
+            const frame = event as Record<string, unknown>;
+            if (frame.type === 'auto_compaction_start') {
+              retryRecovery.compacted = false;
+              retryRecovery.activityAfterCompaction = false;
+            } else if (frame.type === 'auto_compaction_end') {
+              retryRecovery.compacted = frame.action !== 'handoff' && Boolean(frame.result)
+                && frame.aborted !== true && frame.skipped !== true
+                && !frame.errorMessage && frame.publicationError === undefined;
+              retryRecovery.activityAfterCompaction = false;
+            } else if (frame.type === 'auto_retry_end' && frame.success === false
+              && frame.finalError === 'Retry cancelled') {
+              retryRecovery.cancelled = true;
+            } else if (frame.type === 'agent_start' || frame.type === 'message_start'
+              || frame.type === 'message_update' || frame.type === 'message_end'
+              || frame.type === 'tool_execution_start') {
+              if (retryRecovery.compacted) retryRecovery.activityAfterCompaction = true;
+              if (frame.type === 'message_end' && frame.message !== null && typeof frame.message === 'object') {
+                const row = frame.message as Record<string, unknown>;
+                if (row.role === 'assistant' && row.stopReason === 'stop') retryRecovery.completedAnswer = true;
+              }
+            }
+          }
           // An ephemeral /btw turn is observed through its own delta callback;
           // its provider events must never be projected into the main transcript.
           if (!config.btw) {
@@ -1984,7 +2010,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
                 // become the run's answer - "the retry did not start" - while
                 // the compaction that caused it finished a moment later.
                 const compactionDeadline = Date.now() + RETRY_COMPACTION_WAIT_MS;
-                while (result.session.isCompacting && Date.now() < compactionDeadline) {
+                while (result.session.isCompacting && activeRun.abortState === 'idle' && Date.now() < compactionDeadline) {
                   await new Promise<void>((resolve) => { setTimeout(resolve, 20); });
                 }
                 // A retry that never started leaves the transcript exactly as it
@@ -1992,16 +2018,35 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
                 // retry starts rewrites the transcript into a much shorter
                 // summary, and a count comparison called that ran turn "not
                 // started".
+                if (activeRun.abortState !== 'idle') return;
+                if (result.session.isCompacting) failRetryNotStarted();
                 const beforeRetry = result.session.agent.state.messages.slice();
-                if (!(await result.session.retry())) failRetryNotStarted();
+                const accepted = await result.session.retry();
                 await result.session.waitForIdle();
+                if (activeRun.abortState !== 'idle') return;
                 const afterRetry = result.session.agent.state.messages;
                 const retryStarted = afterRetry.length !== beforeRetry.length
                   || afterRetry.some((row: unknown, index: number) => row !== beforeRetry[index]);
-                // An empty finished turn reads as "retried, then immediately
-                // done". Report it instead so the transcript says what happened
-                // and offers Retry again.
-                if (!retryStarted) failRetryNotStarted();
+                if (retryRecovery.compacted && retryRecovery.cancelled
+                  && !retryRecovery.completedAnswer && !retryRecovery.activityAfterCompaction
+                  && !result.session.isCompacting) {
+                  // The user explicitly requested continuation, but the SDK
+                  // cancelled its retry while recovering context. Resume once
+                  // from the saved summary with the current model. Never replay
+                  // the original prompt or automatically repeat completed tools.
+                  writer.send({ kind: 'system_notice', level: 'info',
+                    content: 'Retry was interrupted by context compaction; resuming from the compacted conversation.' });
+                  state.finalError = false;
+                  delete state.failureKind;
+                  await result.session.prompt('Continue the unfinished work from my most recent request using the compacted conversation context. Preserve completed work and tool results; do not repeat completed actions.');
+                  await result.session.waitForIdle();
+                  if (activeRun.abortState !== 'idle') return;
+                  if (!retryRecovery.completedAnswer && !retryRecovery.activityAfterCompaction) failRetryNotStarted();
+                } else if (!accepted || !retryStarted
+                  || (retryRecovery.compacted && !retryRecovery.completedAnswer && !retryRecovery.activityAfterCompaction)) {
+                  // A changed transcript alone does not prove a resumed turn.
+                  failRetryNotStarted();
+                }
               }
             }
           } else if (promptMessage !== null) {

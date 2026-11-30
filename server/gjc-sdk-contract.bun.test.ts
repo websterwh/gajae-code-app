@@ -193,6 +193,7 @@ class FakeAgentSession {
   retryStartsNothing = false;
   /** A retry that starts right as auto-compaction rewrites the transcript. */
   retryCompacts = false;
+  retryCompactionOutcome: 'cancelled' | 'resumed' | undefined;
   /**
    * Auto-compaction still running when the retry arrives; it hands the session
    * back after this many `isCompacting` reads, as a finishing compaction does.
@@ -262,6 +263,18 @@ class FakeAgentSession {
     if (this.retrySucceeds && !this.retryStartsNothing) {
       this.agent.state.messages.push({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'retried' }] });
     }
+    if (this.retryCompactionOutcome) {
+      this.emit({ type: 'auto_retry_end', success: false, finalError: 'Retry cancelled' });
+      this.emit({ type: 'auto_compaction_start', reason: 'overflow', action: 'context-full' });
+      this.agent.state.messages = [{ role: 'compactionSummary', content: 'unfinished request and completed tools' }];
+      this.emit({ type: 'auto_compaction_end', action: 'context-full', result: {}, aborted: false });
+      if (this.retryCompactionOutcome === 'resumed') {
+        this.emit({ type: 'agent_start' });
+        const answer = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'continued by SDK' }] };
+        this.agent.state.messages.push(answer);
+        this.emit({ type: 'message_end', message: answer });
+      }
+    }
     if (this.retryCompacts) {
       // The turn started and the context was compacted before it answered: a
       // summary plus the answer is all that is left of the transcript.
@@ -314,6 +327,7 @@ let pendingSessionMessages: Array<Record<string, unknown>> = [];
 let pendingSessionRetryStartsNothing = false;
 /** Fixture-created retries compact the transcript while they start. */
 let pendingSessionRetryCompacts = false;
+let pendingSessionRetryCompactionOutcome: 'cancelled' | 'resumed' | undefined;
 /** Auto-compaction reads the retry has to wait out before the session is free. */
 let pendingSessionCompactionReads = 0;
 
@@ -406,6 +420,7 @@ async function fixture(
     if (pendingSessionMessages.length > 0) session.agent.state.messages = pendingSessionMessages.slice();
     session.retryStartsNothing = pendingSessionRetryStartsNothing;
     session.retryCompacts = pendingSessionRetryCompacts;
+    session.retryCompactionOutcome = pendingSessionRetryCompactionOutcome;
     session.compactionHoldReads = pendingSessionCompactionReads;
     sessions.push(session);
     return { session, setToolUIContext: session.setToolUIContext.bind(session) };
@@ -753,6 +768,43 @@ test('a retry that compacts the transcript is not reported as never started', as
     await f.close();
   }
 });
+
+for (const outcome of ['cancelled', 'resumed'] as const) {
+  test(`manual retry after compaction: ${outcome}`, async () => {
+    pendingSessionMessages = [
+      { role: 'user', content: 'finish the task' },
+      { role: 'toolResult', content: [{ type: 'text', text: 'completed work' }] },
+      { role: 'assistant', stopReason: 'error', content: [], errorMessage: 'usage limit' },
+    ];
+    pendingSessionRetryCompactionOutcome = outcome;
+    const f = await fixture();
+    try {
+      const id = `retry-compaction-${outcome}`;
+      const run = f.host.handle(request('session.start', id, {
+        message: '', options: { ...f.options, retryLastTurn: true },
+      }));
+      const session = await firstSession(f.sessions);
+      if (outcome === 'cancelled') {
+        // Race against completion so a missing fallback fails, not hangs.
+        await Promise.race([session.promptStarted.promise, run]);
+        assert.equal(session.promptCalls, 1);
+        assert.match(session.promptTexts[0]!, /compacted conversation context/u);
+        const answer = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'finished' }] };
+        session.agent.state.messages.push(answer);
+        session.emit({ type: 'message_end', message: answer });
+        session.complete();
+      }
+      await run;
+      assert.equal(session.retryCalls, 1);
+      assert.equal(session.promptCalls, outcome === 'cancelled' ? 1 : 0);
+      assert.equal((response(f.frames, id).payload as { ok: boolean }).ok, true);
+    } finally {
+      pendingSessionMessages = [];
+      pendingSessionRetryCompactionOutcome = undefined;
+      await f.close();
+    }
+  });
+}
 
 test('streaming tool metadata and errors survive the app worker protocol', async () => {
   const f = await fixture('astra', undefined, { id: 'astra', provider: 'contract-provider' });

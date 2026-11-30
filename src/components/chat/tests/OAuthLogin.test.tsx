@@ -113,18 +113,15 @@ test('OAuth terminal failures expose safe retry messages without raw provider er
     assert.doesNotMatch(failure.message, /raw-provider-error/);
   }
 });
-test('the sign-in link leaves the app through the sidecar in the desktop shell, not through Tauri IPC', async () => {
-  const [packageJsonText, rustMainText, systemRoutesText] = await Promise.all([
+test('OAuth sign-in does not depend on the archived Tauri shell', async () => {
+  const [packageJsonText, systemRoutesText] = await Promise.all([
     readFile('package.json', 'utf8'),
-    readFile('src-tauri/src/main.rs', 'utf8'),
     readFile('server/routes/system.js', 'utf8'),
   ]);
   const packageJson = JSON.parse(packageJsonText) as { dependencies: Record<string, string> };
 
-  // The webview loads the server's loopback origin, where Tauri IPC is not
-  // injected (src-tauri/src/main.rs says so), so a client-side plugin could
-  // never open anything there; the sidecar's open-url route does.
+  // The standalone shell and its Rust source live on archive/standalone-builds.
+  // Keep checking the app-side contract without requiring archived source.
   assert.equal('@tauri-apps/plugin-shell' in packageJson.dependencies, false);
-  assert.match(rustMainText, /Tauri IPC event\s+\/\/ injection is not guaranteed/);
   assert.match(systemRoutesText, /router\.post\('\/open-url'/);
 });
