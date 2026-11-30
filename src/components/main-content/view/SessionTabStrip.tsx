@@ -3,6 +3,7 @@ import { Check, ChevronDown, Loader2, Pin, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useSessionTabs } from '../SessionTabsContext';
+import { tabDropTarget } from '../sessionTabsModel';
 import type { SessionStatus } from '../../../stores/sessionStatusModel';
 import { showErrorToast } from '../../../stores/useToastStore';
 
@@ -26,7 +27,67 @@ export default function SessionTabStrip() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [drag, setDrag] = useState<string | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{ source: string; startX: number; startY: number; dragging: boolean; target: string | null } | null>(null);
+  const suppressClick = useRef(false);
+  const [drag, setDrag] = useState<{ source: string; target: string | null } | null>(null);
+  const moveRef = useRef(context?.move);
+  moveRef.current = context?.move;
+  const visible = context?.visible === true;
+  useEffect(() => {
+    if (!visible) return;
+    const track = (event: MouseEvent) => {
+      const current = gesture.current;
+      const strip = stripRef.current;
+      if (!current || !strip) return;
+      if (!current.dragging && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < 5) return;
+      current.dragging = true;
+      suppressClick.current = true;
+      event.preventDefault();
+      const bounds = strip.getBoundingClientRect();
+      const inside = event.clientY >= bounds.top - 12 && event.clientY <= bounds.bottom + 12;
+      if (inside && strip.scrollWidth > strip.clientWidth) {
+        if (event.clientX < bounds.left + 24) strip.scrollLeft -= 16;
+        else if (event.clientX > bounds.right - 24) strip.scrollLeft += 16;
+      }
+      const rows = Array.from(strip.querySelectorAll<HTMLElement>('[data-session-tab-id]')).map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { id: node.dataset.sessionTabId!, midpoint: rect.left + rect.width / 2 };
+      });
+      current.target = inside ? tabDropTarget(rows, current.source, event.clientX) : null;
+      setDrag((previous) => previous?.source === current.source && previous.target === current.target ? previous : { source: current.source, target: current.target });
+    };
+    const finish = (event: MouseEvent) => {
+      const current = gesture.current;
+      if (!current) return;
+      if (current.dragging) {
+        track(event);
+        if (current.target) moveRef.current?.(current.source, current.target);
+      }
+      gesture.current = null;
+      setDrag(null);
+    };
+    const cancel = () => {
+      gesture.current = null;
+      setDrag(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && gesture.current) cancel();
+    };
+    window.addEventListener('mousemove', track);
+    window.addEventListener('mouseup', finish);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('mousemove', track);
+      window.removeEventListener('mouseup', finish);
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('keydown', key);
+      gesture.current = null;
+      suppressClick.current = false;
+      setDrag(null);
+    };
+  }, [visible]);
   const [showBackground, setShowBackground] = useState(false);
   useEffect(() => {
     if (!menu && !showBackground) return;
@@ -64,13 +125,24 @@ export default function SessionTabStrip() {
   const action = (fn: () => void) => { fn(); setMenu(null); };
   const menuClass = 'block w-full rounded px-3 py-2 text-left text-xs hover:bg-accent focus-visible:bg-accent';
   return <div className="relative flex min-w-0 flex-1 items-center gap-1">
-    <div role="tablist" aria-label="Session tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+    <div ref={stripRef} role="tablist" aria-label="Session tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
       {tabs.map((tab, index) => {
         const selected = tab.id === activeId;
         const currentEdit = editing?.id === tab.id ? editing : null;
-        return <div key={tab.id} draggable={!currentEdit} onDragStart={(event) => { setDrag(tab.id); event.dataTransfer.setData('text/plain', tab.id); event.dataTransfer.effectAllowed = 'move'; }}
-          onDragEnd={() => setDrag(null)} onDragOver={(event) => { if (drag) event.preventDefault(); }}
-          onDrop={(event) => { if (drag) { event.preventDefault(); move(drag, tab.id); setDrag(null); } }}
+        const dropSide = drag?.target === tab.id && drag.source !== tab.id
+          ? (tabs.findIndex((entry) => entry.id === drag.source) < index ? 'right' : 'left')
+          : null;
+        return <div key={tab.id} data-session-tab-id={tab.id}
+          onMouseDown={(event) => {
+            if (event.button !== 0) return;
+            suppressClick.current = false;
+            if (currentEdit || (event.target as Element).closest('button:not([role="tab"]), input, form')) return;
+            gesture.current = { source: tab.id, startX: event.clientX, startY: event.clientY, dragging: false, target: null };
+          }}
+          style={{
+            opacity: drag?.source === tab.id ? 0.5 : undefined,
+            boxShadow: dropSide ? `inset ${dropSide === 'left' ? '2px' : '-2px'} 0 0 var(--color-primary)` : undefined,
+          }}
           onAuxClick={(event) => { if (event.button === 1 && !currentEdit) { event.preventDefault(); closeTabs([tab.id]); } }}
           onContextMenu={(event) => { if (currentEdit) return; event.preventDefault(); setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
           className={`group flex h-8 max-w-48 shrink-0 items-center gap-1 border border-transparent px-1.5 ${style === 'browser' ? 'rounded-t-md' : 'rounded-md'} ${selected ? 'border-border bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'} ${selected && style === 'browser' ? 'border-t-primary' : ''}`}>
@@ -91,8 +163,11 @@ export default function SessionTabStrip() {
                 onClick={() => setEditing(null)} className="shrink-0 rounded p-1 hover:bg-accent"><X className="size-3" /></button>
             </form>
           ) : <>
-          <button type="button" role="tab" aria-selected={selected} title={`${tab.title} — ${tab.project}`} onClick={(event) => { if (!selected && event.detail < 2) select(tab.id); }}
-            onDoubleClick={() => startRename(tab.id, tab.title)}
+          <button type="button" role="tab" aria-selected={selected} title={`${tab.title} — ${tab.project}`} onClick={(event) => {
+              if (suppressClick.current && event.detail > 0) { event.preventDefault(); event.stopPropagation(); return; }
+              if (!selected && event.detail < 2) select(tab.id);
+            }}
+            onDoubleClick={() => { if (!suppressClick.current) startRename(tab.id, tab.title); }}
             onKeyDown={(event) => {
               if (event.key === 'F2') {
                 event.preventDefault();
@@ -103,7 +178,10 @@ export default function SessionTabStrip() {
               if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
                 event.preventDefault();
                 const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-                if (next) select(next.id);
+                if (next) {
+                  if (event.altKey) move(tab.id, next.id);
+                  else select(next.id);
+                }
               }
               if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
                 event.preventDefault();
@@ -111,6 +189,7 @@ export default function SessionTabStrip() {
                 setMenu({ id: tab.id, x: Math.min(rect.left, window.innerWidth - 185), y: Math.min(rect.bottom, window.innerHeight - 220) });
               }
             }}
+            style={{ cursor: drag?.source === tab.id ? 'grabbing' : 'grab', userSelect: 'none' }}
             className="flex min-w-0 items-center gap-1.5 rounded py-1 text-xs focus-visible:outline-2 focus-visible:outline-primary">
             <Status status={tab.status} />{tab.pinned && <Pin className="size-3 shrink-0" />}
             <span className="truncate">{tab.title}</span>

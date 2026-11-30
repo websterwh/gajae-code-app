@@ -16,6 +16,19 @@ export function renameTab(state: TabState, id: string, title: string): TabState 
 export function closeTabs(state: TabState, ids: readonly string[]): TabState {
   return { tabs: state.tabs.filter((tab) => !ids.includes(tab.id)), closed: [...new Set([...state.closed, ...ids])].slice(-300) };
 }
+/** Find the insertion target once the pointer crosses a neighboring tab's midpoint. */
+export function tabDropTarget(rows: readonly { id: string; midpoint: number }[], source: string, x: number): string | null {
+  const index = rows.findIndex((row) => row.id === source);
+  if (index < 0) return null;
+  let target: string | null = null;
+  for (let i = index + 1; i < rows.length; i += 1) {
+    if (x >= rows[i].midpoint) target = rows[i].id;
+  }
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (x <= rows[i].midpoint) target = rows[i].id;
+  }
+  return target;
+}
 export function moveTab(state: TabState, from: string, to: string): TabState {
   const a = state.tabs.findIndex((tab) => tab.id === from);
   const b = state.tabs.findIndex((tab) => tab.id === to);
