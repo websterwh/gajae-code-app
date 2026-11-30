@@ -50,6 +50,7 @@ import ContextUsageRing from './ContextUsageRing';
 import type { ReasoningEffort } from './reasoningEffort';
 import SkillPicker from './SkillPicker';
 import WorkspaceTargetChip from './WorkspaceTargetChip';
+import ScheduleSendControl from './ScheduleSendControl';
 
 interface MentionableFile {
   name: string;
@@ -69,6 +70,7 @@ interface SlashCommand {
 interface ChatComposerProps {
   /** Page freeze is reversible; typing revokes its receipt instead of losing input. */
   composerFrozen?: boolean;
+  scheduleSessionId?: string;
   chatMode?: boolean;
   voiceOwnerKey?: string;
   draftPersistence?: DraftPersistenceStatus;
@@ -164,6 +166,7 @@ interface ChatComposerProps {
 }
 
 export default function ChatComposer({
+  scheduleSessionId,
   composerFrozen = false,
   chatMode = false,
   voiceOwnerKey,
@@ -625,6 +628,7 @@ export default function ChatComposer({
 
           <div data-slot="prompt-input-actions" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             <ContextUsageRing sessionState={sessionState} onClick={onShowTokenUsage} />
+            {scheduleSessionId && <ScheduleSendControl sessionId={scheduleSessionId} model={sessionPinnedModel || modelPreset} effort={reasoningEffort} prompt={[input, ...pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n')} disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'} />}
             {canSteer && (
               <PromptInputButton
                 onClick={onSteer}

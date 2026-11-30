@@ -24,6 +24,7 @@ import { AutomationGrantStore, type AutomationGrant } from './automation-grants.
 import { browserBackendStore } from './browser-backend.js';
 import { computerUseStore } from './computer-use.js';
 import { egoActivityReader, egoActivityStore, type EgoActivityResponse } from './ego-activity.js';
+import { ChromiumBrowser } from './chromium-browser.js';
 import { TauriBrowserClient } from './tauri-browser-client.js';
 import { automationOrigin } from './automation-url.js';
 import {
@@ -180,6 +181,12 @@ export class AutomationService {
   // Native status is synchronized when the supervisor binding arrives and by
   // the ordinary status route. Restart readers consume only that cache.
   readonly browser = new TauriBrowserClient({ refreshOnBinding: true });
+  readonly chromium = new ChromiumBrowser();
+  browserState(sessionId: string, signal?: AbortSignal) { return this.chromium.available() ? this.chromium.state(sessionId) : this.browser.state(sessionId, signal); }
+  async browserStatusForSession(sessionId?: string) {
+    if (sessionId && this.chromium.isOpen(sessionId)) return { state: 'ready', ready: true, engine: 'chromium' };
+    return this.browser.status();
+  }
   readonly grants = new AutomationGrantStore();
   /**
    * `${sessionId}\u0000${snapshotId}` -> the application that produced the
@@ -340,7 +347,7 @@ export class AutomationService {
       const computerCapable = this.computerCapable();
       const computerUse = this.computerUseStatus();
       const [browser, companion] = await Promise.all([
-        this.browser.status().catch(() => ({ state: 'unavailable' as const, ready: false, engine: 'webview' as const })),
+        this.chromium.available() ? Promise.resolve({ state: 'ready' as const, ready: true, engine: 'chromium' as const }) : this.browser.status().catch(() => ({ state: 'unavailable' as const, ready: false, engine: 'webview' as const })),
         computerCapable
           ? Promise.resolve().then(() => this.transport().status()).catch(() => ({ installed: false, daemon: 'unknown' as const }))
           : Promise.resolve({ installed: false, daemon: 'unknown' as const }),
@@ -404,6 +411,7 @@ export class AutomationService {
   ): Promise<unknown> {
     const release = this.enter('browser.open');
     try {
+      if (this.chromium.available()) return await this.chromium.open(sessionId, payload, signal);
       await this.requireBrowserSupported();
       return await this.browser.open(sessionId, payload, signal);
     }
@@ -413,8 +421,9 @@ export class AutomationService {
   async commandBrowser(sessionId: string, command: BuiltinBrowserCommand, signal?: AbortSignal, expected?: unknown): Promise<unknown> {
     const release = this.enter('browser.command');
     try {
-      await this.requireBrowserSupported();
       if (!isBuiltinBrowserBinding(expected)) throw new Error('browser_observation_required');
+      if (this.chromium.available()) return await this.chromium.command(sessionId, command, expected, signal);
+      await this.requireBrowserSupported();
       return await this.browser.command(sessionId, command, expected, signal);
     }
     finally { release(); }
@@ -426,7 +435,7 @@ export class AutomationService {
       this.grants.clearSession(sessionId);
       const signal = AbortSignal.timeout(2_500);
       const [browser] = await Promise.allSettled([
-        this.browser.close(sessionId, signal),
+        this.chromium.available() ? this.chromium.close(sessionId) : this.browser.close(sessionId, signal),
       ]);
       return browser.status === 'fulfilled' ? browser.value : { closed: false };
     } finally { release(); }
@@ -448,8 +457,8 @@ export class AutomationService {
   ): Promise<{ granted: boolean; origin: string | null; binding: BuiltinBrowserBinding | null }> {
     const release = this.enter('browser.authorize');
     try {
-      await this.requireBrowserSupported();
-      const state = await this.browser.state(sessionId, signal);
+      if (!this.chromium.available()) await this.requireBrowserSupported();
+      const state = await this.browserState(sessionId, signal);
       const rawUrl = typeof payload.url === 'string' ? payload.url
         : state.tabs.find((tab) => tab.id === state.activeTabId)?.url;
       if (!rawUrl) throw new Error('Open a browser tab before requesting browser access.');
@@ -741,7 +750,7 @@ export class AutomationService {
   }
 
   async startBridge(): Promise<void> {
-    if (!this.capabilities.browser && !this.computerCapable()) return;
+    if (!this.capabilities.browser && !this.chromium.available() && !this.computerCapable()) return;
     if (this.bridgeStarting) return this.bridgeStarting;
     if (this.bridge) return;
     const release = this.enter('bridge.start');
@@ -782,6 +791,7 @@ export class AutomationService {
       if (this.bridgeStarting) await this.bridgeStarting.catch(() => {});
       await Promise.allSettled([
         this.browser.shutdown(),
+        this.chromium.shutdown(),
       ]);
       const bridge = this.bridge;
       for (const socket of this.bridgeConnections) socket.destroy();
