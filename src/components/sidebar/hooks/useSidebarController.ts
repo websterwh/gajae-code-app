@@ -54,6 +54,7 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
   const [isArchivedSessionsLoading, setIsArchivedSessionsLoading] = useState(false);
   const [starOverrides, setStarOverrides] = useState<Map<string, boolean>>(new Map());
   const [loadingMoreProjects, setLoadingMoreProjects] = useState<Set<string>>(new Set());
+  const loadingMoreRequests = useRef(new Set<string>());
   const starRequests = useRef(new Map<string, number>());
   const migrated = useRef(false);
   const refreshRef = useRef(onRefresh);
@@ -168,17 +169,15 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
   }, [resolveStar, t]);
 
   const loadMoreSessionsForProject = useCallback(async (projectId: string) => {
-    if (!onLoadMoreSessions) return;
-    let canStart = false;
-    setLoadingMoreProjects((previous) => {
-      if (previous.has(projectId)) return previous;
-      canStart = true;
-      return cloneWith(previous, projectId, true);
-    });
-    if (!canStart) return;
+    if (!onLoadMoreSessions || loadingMoreRequests.current.has(projectId)) return;
+    loadingMoreRequests.current.add(projectId);
+    setLoadingMoreProjects((previous) => cloneWith(previous, projectId, true));
     try { await onLoadMoreSessions(projectId); }
     catch (error) { console.error('[Sidebar] Failed to load more sessions:', error); showErrorToast(t('messages.refreshError')); }
-    finally { setLoadingMoreProjects((previous) => cloneWith(previous, projectId, false)); }
+    finally {
+      loadingMoreRequests.current.delete(projectId);
+      setLoadingMoreProjects((previous) => cloneWith(previous, projectId, false));
+    }
   }, [onLoadMoreSessions, t]);
 
   const filteredProjects = useMemo(() => {
