@@ -261,16 +261,15 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   // caller (ChatInterface's `establishSession`) registers into the sidebar.
   const descend = useCallback(async (target: WorkspaceCandidate): Promise<Project> => { const response = await authenticatedFetch(`/api/projects/${encodeURIComponent(selectedProject!.projectId)}/descend`, { method: 'POST', body: JSON.stringify({ path: target.path }) }); if (!response.ok) { const body = await response.json().catch(() => ({})) as { error?: string | { message?: string } }; const error = body.error; throw new Error(typeof error === 'string' ? error : error?.message ?? `Failed to switch to ${target.name} (${response.status})`); } return (await response.json())?.data as Project; }, [selectedProject]);
   const allocate = useCallback(async (summary: string | null, text: string, isCurrent: () => boolean): Promise<{ id: string; context?: SessionEstablishedContext } | null> => {
-    let id = selectedSession ? (selectedSession.__provider === 'gjc' ? selectedSession.id : null) : currentSessionId;
-    if (id) return { id };
-    // A quick chat starts in its own throwaway folder, never in the project
-    // the sidebar happens to show and never in a managed worktree of it. Its
-    // folder is allocated and deleted on the server, with the session.
+    // A pending quick chat takes precedence over the previous run's retained
+    // currentSessionId while the new-chat navigation settles.
     const activeQuickChat = useQuickChatStore.getState().quickChat;
     const startsQuickChat = Boolean(activeQuickChat
       && !activeQuickChat.sessionId
-      && !currentSessionId
+      && !selectedSession
       && activeQuickChat.projectId === selectedProject?.projectId);
+    let id = startsQuickChat ? null : selectedSession ? (selectedSession.__provider === 'gjc' ? selectedSession.id : null) : currentSessionId;
+    if (id) return { id };
     const target = startsQuickChat ? null : await resolveForSend(text);
     if (!isCurrent()) return null;
     const project = target ? await descend(target) : selectedProject;
@@ -297,7 +296,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     // A quick chat is filed under the disposable folder the server just made.
     // Filing it under `selectedProject` is what made it reappear in the last
     // workspace when the user reopened it.
-    const establishedProject = startsQuickChat && body.data?.project?.projectId ? body.data.project : project;
+    const establishedProject = startsQuickChat ? body.data?.project : project;
     if (!establishedProject) throw new Error('no project returned.');
     return {
       id,

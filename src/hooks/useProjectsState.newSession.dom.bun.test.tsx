@@ -156,3 +156,22 @@ test('a fresh chat survives the projects-cache writes a running session keeps pu
     restore();
   }
 });
+
+
+test('optimistically registering a quick chat selects its disposable workspace immediately', async () => {
+  const restore = serveProjects(workspace);
+  try {
+    const app = mountShell(`/session/${running.id}`);
+    await waitFor(() => assert.equal(app.getState().selectedSession?.id, running.id));
+    const disposable = project('quick-project', 'Quick chat');
+    await act(async () => {
+      app.getState().handleNewSession(workspace[0]);
+    });
+    await waitFor(() => assert.equal(app.getPathname(), '/'));
+    await act(async () => {
+      app.getState().registerOptimisticSession({ sessionId: 'quick-session', provider: 'gjc', project: disposable, quickChat: true });
+    });
+    assert.equal(app.getState().selectedProject?.projectId, 'quick-project');
+    assert.equal(app.getState().selectedSession?.id, 'quick-session');
+  } finally { restore(); }
+});

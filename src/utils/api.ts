@@ -162,7 +162,7 @@ export const api = {
       method: 'POST',
     }),
   renameSession: (sessionId: string, summary: string) =>
-    authenticatedFetch(`/api/providers/sessions/${sessionId}`, {
+    authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'PUT',
       body: JSON.stringify({ summary }),
     }),

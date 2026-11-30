@@ -40,10 +40,11 @@ const assertNoJobProps = <_T extends never>(): void => undefined;
 assertNoJobProps<Extract<keyof MainContentProps, `job${string}` | `onJob${string}`>>();
 
 test('Given a selected project when rendering the main header then the workspace toggle remains available without a background-job control', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   const html = renderToStaticMarkup(createElement(
-    MemoryRouter,
-    null,
-    createElement(MainContentHeader, headerProps),
+    QueryClientProvider,
+    { client },
+    createElement(MemoryRouter, null, createElement(MainContentHeader, headerProps)),
   ));
 
   assert.match(html, /lucide-panel-right/);
