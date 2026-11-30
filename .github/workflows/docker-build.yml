@@ -1,0 +1,129 @@
+name: Docker build stages
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        required: true
+      write_cache:
+        type: boolean
+        required: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: websterwh/gajae-app-docker
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate requested build mode
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          WRITE_CACHE: ${{ inputs.write_cache }}
+        run: |
+          set -euo pipefail
+          if [[ "$PUBLISH" == true || "$WRITE_CACHE" == true ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$GITHUB_EVENT_NAME" != pull_request
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image bundles the GJC runtime SDK (`@gajae-code/*`) from the
+      # lockfile, and the app owns a source patch pinned to those exact
+      # versions (`patches/gjc-sdk-lifecycle`). Report when npm publishes
+      # something newer so the pin is never silently stale. This does not move
+      # the pin: a bump only applies when that patch is re-ported against the
+      # new sources, which is a code change, not a version edit.
+      - name: Report newer bundled GJC packages
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          {
+            echo "### Bundled GJC runtime packages"
+            echo ""
+            echo "| Package | Bundled | npm latest |"
+            echo "| --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          stale=""
+          for name in @gajae-code/coding-agent @gajae-code/agent-core @gajae-code/ai; do
+            bundled="$(node -p "require('./server/gjc-runtime-manifest.json').sdkLifecycle.packages['$name'] ?? 'unknown'")"
+            latest="$(npm view "$name" version 2>/dev/null || echo unavailable)"
+            echo "| \`$name\` | $bundled | $latest |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$latest" != "unavailable" ] && [ "$latest" != "$bundled" ]; then
+              stale="$stale $name ($bundled -> $latest)"
+            fi
+          done
+          if [ -n "$stale" ]; then
+            echo "::warning title=Newer GJC runtime packages published::${stale}"
+            {
+              echo ""
+              echo "Newer than the bundled pin:${stale}."
+              echo "Moving the pin needs \`patches/gjc-sdk-lifecycle\` re-ported against the new"
+              echo "sources (its manifest is keyed to exact file digests), then a regenerated"
+              echo "\`server/gjc-runtime-manifest.json\` and refreshed third-party notices."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice title=Bundled GJC runtime packages::up to date with npm"
+          fi
+
+      - name: Prepare exact source context
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/gajae-source/src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/gajae-source/src"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
+
+      - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          # The builder container inherits the host network so its resolver is the
+          # runner's own. On the default bridge the build containers got a resolver
+          # that could not resolve anything, which broke the very first apt step
+          # while registry pulls kept working.
+          driver-opts: network=host
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build Docker image or prepare cache
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: deploy/docker
+          push: ${{ inputs.publish }}
+          outputs: ${{ inputs.publish && 'type=registry' || 'type=cacheonly' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-contexts: |
+            appsource=${{ runner.temp }}/gajae-source
+          build-args: |
+            APP_REPOSITORY=${{ github.server_url }}/${{ github.repository }}.git
+            APP_REF=${{ github.sha }}
+          # `npm ci` runs @vscode/ripgrep's postinstall, which downloads its
+          # release binary through the GitHub API. Unauthenticated calls are rate
+          # limited per build IP, so the token authenticates that request without
+          # being baked into the image.
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache
+          cache-to: ${{ inputs.write_cache && format('type=registry,ref={0}/{1}:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true', env.REGISTRY, env.IMAGE_NAME) || '' }}
