@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs';
 
-import { RELEASE, REPOSITORY_URL, releaseFromTag } from '../src/releases.js';
+import { COMPANION_PLATFORMS, RELEASE, REPOSITORY_URL, archiveName, releaseFromTag } from '../src/releases.js';
 
 const MAX_RELEASE_PAGES = 5;
 const RELEASES_PER_PAGE = 100;
@@ -13,15 +13,8 @@ export function repositoryFromUrl(repositoryUrl = REPOSITORY_URL) {
   return repository;
 }
 
-export function requiredReleaseAssets(version) {
-  const dmg = `gajae-app-desktop-${version}-macos-arm64.dmg`;
-  const server = `gajae-app-server-${version}-linux-x64-node22.tar.gz`;
-  return [
-    dmg,
-    `${dmg}.sha256`,
-    server,
-    `${server}.sha256`,
-  ];
+export function requiredReleaseAssets() {
+  return [...COMPANION_PLATFORMS.map(({ target }) => archiveName(target)), 'SHA256SUMS'];
 }
 
 function publishedLabelFromTimestamp(value) {
@@ -53,7 +46,7 @@ async function fetchJson(url, { fetchImpl, token }) {
 }
 
 async function findNewestNonDraftRelease({ fetchImpl, repository, token }) {
-  let reason = 'No non-draft app release was found.';
+  let reason = 'No non-draft companion release was found.';
   for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
     const releases = await fetchJson(
       `https://api.github.com/repos/${repository}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`,
@@ -63,7 +56,7 @@ async function findNewestNonDraftRelease({ fetchImpl, repository, token }) {
       throw new Error('GitHub API did not return a release list.');
     }
     for (const candidate of releases) {
-      if (candidate.draft) continue;
+      if (candidate.draft || candidate.prerelease) continue;
       const metadata = releaseFromTag(candidate.tag_name);
       if (!metadata) {
         reason = `Release tag is not supported by the website: ${candidate.tag_name}`;
@@ -74,7 +67,7 @@ async function findNewestNonDraftRelease({ fetchImpl, repository, token }) {
         continue;
       }
       const assets = new Set((candidate.assets ?? []).map((asset) => asset.name));
-      const missing = requiredReleaseAssets(metadata.version).filter((name) => !assets.has(name));
+      const missing = requiredReleaseAssets().filter((name) => !assets.has(name));
       if (missing.length) {
         reason = `${candidate.tag_name} is missing assets: ${missing.join(', ')}`;
         continue;
@@ -107,14 +100,14 @@ export async function resolveWebsiteReleaseTag({
       throw new Error(`Release ${release.tag_name} has no valid published_at timestamp.`);
     }
 
-    const required = requiredReleaseAssets(releaseMetadata.version);
+    const required = requiredReleaseAssets();
     const assets = new Set((release.assets ?? []).map((asset) => asset.name));
     const missing = required.filter((assetName) => !assets.has(assetName));
     if (missing.length > 0) {
       throw new Error(`${release.tag_name} is missing assets: ${missing.join(', ')}`);
     }
 
-    log(`Using latest non-draft release ${release.tag_name} for website downloads.`);
+    log(`Using latest non-draft companion release ${release.tag_name} for website downloads.`);
     log(`Verified release assets: ${required.join(', ')}`);
     return {
       releasePublishedLabel,

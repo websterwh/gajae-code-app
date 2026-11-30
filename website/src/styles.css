@@ -2257,8 +2257,7 @@ p {
   isolation: isolate;
 }
 
-/* The desktop card is a column whose last item, a real still of the app's start screen, takes
-   the height left over beside the taller web card. */
+/* Companion downloads share the same visual language as the server setup. */
 .download-card {
   --card-pad: clamp(24px, 3vw, 40px);
   display: flex;

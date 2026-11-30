@@ -1,11 +1,7 @@
 import {
-  APPLE_GATEKEEPER_HELP_URL,
-  DOCS_INSTALL_URL,
   DOCKER_IMAGE_URL,
   DOCKER_DOCS_URL,
   COMPANION_DOCS_URL,
-  COMPANION_RELEASE_URL,
-  DOCS_SELF_HOST_URL,
   GAJAE_CODE_URL,
   ISSUES_URL,
   LICENSE_URL,
@@ -16,25 +12,8 @@ import {
   buildDownloads,
 } from './releases.js';
 
-/**
- * The Gajae Code SDK version bundled with the checked-in release (v2.0.0-beta.20).
- * Update it by hand when CHECKED_IN_RELEASE moves to a build with a new SDK pin.
- */
-export const BUNDLED_SDK_VERSION = '0.20.0';
-
-/** The release the footage and stills under public/media were recorded in. */
+/** Version of the historical footage, not the current Docker build. */
 export const RECORDED_VERSION = '2.0.0-beta.20';
-
-/**
- * Size and SHA-256 of the macOS DMG, from the published GitHub release (FACTS §5). They are
- * keyed by version so a deploy-time release override never shows another build's numbers.
- */
-export const DMG_FACTS = {
-  '2.0.0-beta.20': {
-    bytes: 282571587,
-    sha256: '341c7e9ecc36f685e6527377a5efd76110af8646423230781be409298077ced6',
-  },
-};
 
 /** Media files, per the media contract. Paths are relative to website/public. */
 export const MEDIA = {
@@ -351,8 +330,7 @@ function filmChapterList(filmChapters) {
 
 export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {}) {
   const downloads = buildDownloads(release);
-  const version = `v${release.version}`;
-  const dmgFacts = DMG_FACTS[release.version] ?? null;
+
 
   return `
     <a class="skip-link" href="#main">Skip to content</a>
@@ -364,8 +342,8 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
         </a>
         <nav class="nav" aria-label="Primary">
           <a class="nav-wide" href="#product">Product</a>
-          <a class="nav-wide" href="#download">Download</a>
-          <a href="${DOCS_SELF_HOST_URL}">Docs</a>
+          <a class="nav-wide" href="#download">Companion</a>
+          <a href="${DOCKER_DOCS_URL}">Docs</a>
           <a href="${RELEASES_URL}">Changelog</a>
           <a href="${REPOSITORY_URL}">GitHub</a>
         </nav>
@@ -375,8 +353,8 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <summary aria-label="Menu">${icons.menu}</summary>
             <nav class="nav-menu-panel" aria-label="Menu">
               <a href="#product">Product</a>
-              <a href="#download">Download</a>
-              <a href="${DOCS_SELF_HOST_URL}">Docs</a>
+              <a href="#download">Companion</a>
+              <a href="${DOCKER_DOCS_URL}">Docs</a>
               <a href="${RELEASES_URL}">Changelog</a>
               <a href="${REPOSITORY_URL}">GitHub</a>
             </nav>
@@ -389,21 +367,20 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
       <section class="hero" id="top" aria-labelledby="hero-title">
         <div class="hero-glow" aria-hidden="true"></div>
         <div class="container hero-inner">
-          <a class="release-pill" href="${downloads.tagUrl}">
+          <a class="release-pill" href="${DOCKER_IMAGE_URL}">
             <span class="live-dot" aria-hidden="true"></span>
-            <span>Public beta · ${version}</span>
-            <span class="release-pill-date">${release.publishedLabel}</span>
+            <span>Self-hosted · Docker · main</span>
           </a>
           <h1 id="hero-title">Run the agent.<br /><span class="h1-second">Watch the work.</span></h1>
           <div class="hero-row">
             <div class="hero-copy">
               <p class="lede">
-                A self-hosted coding workspace powered by Gajae Code. Run it on your server with Docker, follow live agent sessions from any browser, manage your tools, and connect your own devices.
+                A self-hosted coding workspace powered by Gajae Code. Run coding agents on your Docker host, follow live sessions from any browser, manage models and tools, and optionally let the agent work on a paired computer.
               </p>
               <div class="hero-links">
                 <a class="quiet-link" href="${GAJAE_CODE_URL}">About Gajae Code</a>
                 <a class="quiet-link" href="${REPOSITORY_URL}">Source code</a>
-                <a class="quiet-link" href="#companion">Remote companion</a>
+                <a class="quiet-link" href="#download">Remote companion</a>
               </div>
             </div>
             <div class="hero-actions">
@@ -417,7 +394,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
                   <span>Watch the film</span>
                 </a>
               </div>
-              <p class="platform-note"><span>Docker-first</span> · <span>Browser access</span> · <span>Optional desktop app</span></p>
+              <p class="platform-note"><span>Docker</span> · <span>Responsive web UI</span> · <span>Remote companion</span></p>
             </div>
           </div>
         </div>
@@ -434,7 +411,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             ${mediaToggle('the hero clip')}
             <figcaption class="window-caption">
               <span class="caption-dot" aria-hidden="true"></span>
-              <span>A real session recorded in v${RECORDED_VERSION}, sped up where it waits. Only the pointer is redrawn.</span>
+              <span>Earlier UI demonstration recorded in v${RECORDED_VERSION}. The current web interface may differ.</span>
             </figcaption>
           </figure>
           <figure class="hero-phone">
@@ -448,7 +425,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <div class="hero-phone-foot">
               <figcaption>
                 <span class="caption-dot" aria-hidden="true"></span>
-                <span>The web UI at phone width, in a real session recorded in v${RECORDED_VERSION}.</span>
+                <span>Earlier web UI at phone width, recorded in v${RECORDED_VERSION}.</span>
               </figcaption>
               ${mediaToggle('the phone clip', 'media-toggle media-toggle-inline')}
             </div>
@@ -489,13 +466,13 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <h2 id="phone-title">Approve from your phone.</h2>
             <p>
               The web UI works down to phone width, on the same live run. Tap Allow on the phone
-              and the card closes in the desktop browser by itself; the turn carries on.
+              and the card closes in other browser tabs by itself; the turn carries on.
             </p>
             <p class="fine-print">
               Not out of the box: the server listens on loopback and fails closed. A phone reaches
               it only over a network path you set up to a server you run, such as a tailnet, a VPN
               or an SSH tunnel. For remote deployments, configure an API key or OIDC, and use HTTPS. The app also supports a local sign-in form.
-              <a class="quiet-link" href="${DOCS_SELF_HOST_URL}">Self-host guide</a>
+              <a class="quiet-link" href="${DOCKER_DOCS_URL}">Self-host guide</a>
             </p>
           </div>
           <div class="phones" data-reveal>
@@ -611,7 +588,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
                 <li><strong>Run ended</strong><span>the turn finished</span></li>
                 <li><strong>Run unsuccessful</strong><span>the turn failed</span></li>
               </ol>
-              <p>Desktop notifications, optional sounds and configurable web push over HTTPS.</p>
+              <p>Configurable web push over HTTPS, notification sounds and optional Telegram delivery using the runtime’s notification settings.</p>
             </article>
 
             <article class="tile tile-langs" aria-labelledby="langs-title" data-reveal>
@@ -643,7 +620,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
           <header class="section-head" data-reveal>
             <p class="eyebrow">The current fork · main</p>
             <h2 id="fork-features-title">A complete self-hosted workbench.</h2>
-            <p class="section-lede">These features describe the current Docker/source build. The versioned desktop and server downloads below may lag behind main.</p>
+            <p class="section-lede">Run the agent, manage your development environment, and connect tools and devices from one browser interface.</p>
           </header>
           <div class="get-grid">
             <article class="tile" data-reveal>
@@ -653,23 +630,23 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
               <p>Optional SSH provides a terminal in the same workspace, with direct access to the Gajae CLI.</p>
               <a class="quiet-link" href="${DOCKER_DOCS_URL}">Packages and Docker configuration</a>
             </article>
-            <article class="tile" id="companion" data-reveal>
+            <article class="tile" data-reveal>
               <p class="eyebrow">Remote computer use</p>
               <h3>Let the agent work on a paired device.</h3>
               <p>The separate companion connects to your server over an authenticated outbound WebSocket. Enable computer use, trust a device in Settings → Automation, and grant the necessary OS permissions. Shell and file access are separately opt-in.</p>
               <p>Published companion archives: macOS (Apple Silicon and Intel), Linux (x64 and ARM64), and Windows (x64). Production connections require TLS.</p>
-              <p><a class="button button-secondary" href="${COMPANION_RELEASE_URL}">Companion downloads</a> <a class="quiet-link" href="${COMPANION_DOCS_URL}">Pairing guide</a></p>
+              <p><a class="button button-secondary" href="#download">Companion downloads</a> <a class="quiet-link" href="${COMPANION_DOCS_URL}">Pairing guide</a></p>
             </article>
             <article class="tile" data-reveal>
               <p class="eyebrow">Chat and memory</p>
               <h3>More than a terminal transcript.</h3>
-              <p>Quick chat, side chats with handoff, voice transcription, session search and export, prompt history, usage dashboards, and optional MemPalace memory integration.</p>
-              <p>Switch between projects, share session transcripts with the CLI, and archive idle sessions while keeping each project's latest conversation.</p>
+              <p>Quick chat, side chats with handoff, streaming voice transcription, session search and export, prompt history, usage dashboards, and optional memory integration including MemPalace.</p>
+              <p>Switch between projects, share session transcripts with the CLI, archive idle sessions, and use scoped Git actions from the agent sidebar.</p>
             </article>
             <article class="tile" data-reveal>
               <p class="eyebrow">Access and automation</p>
               <h3>Control what the agent can reach.</h3>
-              <p>Use API-key authentication, local sign-in or OIDC. Configure permissions, MCP tools and optional host control with scoped SSH access and per-call approvals. Host control is disabled by default; Docker socket access is not required for normal operation.</p>
+              <p>Use API-key authentication, local sign-in or OIDC. Configure permissions, MCP tools and optional host control with scoped SSH access and per-call approvals. Host control is disabled by default; Docker socket access is not required for normal operation. Browser automation via supported optional Aside and Ego backends depends on their installation and configuration.</p>
               <a class="quiet-link" href="${REPOSITORY_URL}/blob/main/docs/HOST-AGENT.md">Host control documentation</a>
             </article>
           </div>
@@ -679,38 +656,17 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
       <div class="get" id="get">
         <div class="container">
           <header class="section-head section-head-center" data-reveal>
-            <p class="eyebrow eyebrow-plain">${version} · ${release.publishedLabel}</p>
-            <h2>Get Gajae Code App.</h2>
-            <p class="section-lede">Deploy the current fork with Docker, or download versioned desktop and server builds from this repository.</p>
+            <p class="eyebrow eyebrow-plain">Run it yourself</p>
+            <h2>Get started with Docker.</h2>
+            <p class="section-lede">The web app runs on your server. The optional companion runs on a computer you want the agent to use.</p>
           </header>
           <div class="get-grid">
-            <section class="download-card" id="download" aria-labelledby="download-title" data-reveal>
-              <div class="download-card-top">
-                <img class="download-icon" src="./brand/mark.svg" alt="" width="56" height="56" />
-                <div>
-                  <p class="eyebrow">Desktop app</p>
-                  <h3 id="download-title">Download the desktop app</h3>
-                  <p class="download-meta">macOS · Apple Silicon · macOS 13+</p>
-                </div>
-              </div>
-              <div class="download-actions">
-                <a class="button button-primary button-wide" href="${downloads.macosArm64.href}">${icons.down}<span>Download DMG</span></a>
-                <a class="checksum-link" href="${downloads.macosArm64.checksumHref}" aria-label="SHA-256 for macOS DMG">SHA-256</a>
-              </div>${dmgFacts ? `
-              <dl class="file-facts">
-                <div><dt>File</dt><dd>DMG · ${Math.round(dmgFacts.bytes / 1e6)} MB</dd></div>
-                <div><dt>SHA-256</dt><dd><code>${dmgFacts.sha256}</code></dd></div>
-              </dl>` : ''}
-              <p class="download-foot">Fork builds may be ad-hoc signed rather than notarized. <a class="quiet-link" href="#macos-install">First-launch instructions</a></p>
-              <p class="availability">The standalone app download is for Apple Silicon; Intel Mac and Windows companion builds are separate.</p>
-            </section>
-
             <section class="self-host-card" id="self-host" aria-labelledby="self-host-title" data-reveal>
-              <p class="eyebrow">Recommended · Docker</p>
-              <h3 id="self-host-title">Self-host the web interface.</h3>
-              <p>Run the current fork on a Linux container host. The image includes the server and agent runtime; your projects, state and configuration stay on persistent volumes.</p>
+              <p class="eyebrow">Required · Server</p>
+              <h3 id="self-host-title">Deploy the web app.</h3>
+              <p>Run the current fork on a Docker host. The image includes the server and agent runtime; project files, state and configuration stay on persistent volumes.</p>
               <div class="host-row">
-                <div><h4>Published container image</h4><p><code>ghcr.io/websterwh/gajae-app-docker:latest</code></p></div>
+                <div><h4>Container image</h4><p><code>ghcr.io/websterwh/gajae-app-docker:latest</code></p></div>
                 <div class="host-actions"><a class="button button-primary" href="${DOCKER_IMAGE_URL}">${icons.cube}<span>Container image</span></a></div>
               </div>
               <div class="code-block">
@@ -722,57 +678,58 @@ cp .env.example .env
 docker compose pull
 docker compose up -d --no-build</code></pre>
               </div>
-              <p>Open <code>http://localhost:3001</code> on the host. Configure authentication and trusted network access before exposing the service.</p>
-              <p><a class="quiet-link" href="${DOCKER_DOCS_URL}">Full Docker setup and environment variables</a></p>
+              <p>Open <code>http://localhost:3001</code> on the host. Configure authentication and HTTPS before exposing the service remotely.</p>
               <div class="host-row">
-                <div>
-                  <h4>Linux server</h4>
-                  <p>x86_64 · glibc 2.35+ · Requires Node.js 22.22.2+ (22.x)</p>
-                </div>
-                <div class="host-actions">
-                  <a class="button button-secondary" href="${downloads.linuxServer.href}">${icons.down}<span>Download archive</span></a>
-                  <a class="checksum-link" href="${downloads.linuxServer.checksumHref}" aria-label="SHA-256 for Linux server archive">SHA-256</a>
-                </div>
-              </div>
-              <div class="code-block">
-                <div class="code-head"><span>Reach it over an SSH tunnel</span><button class="copy-button" type="button" data-copy hidden>${icons.copy}<span>Copy</span></button></div>
-                <pre tabindex="0" aria-label="SSH tunnel command"><code>ssh -N -L 3001:127.0.0.1:3001 user@server</code></pre>
+                <div><h4>Persistent data</h4><p>/data · /workspace · /root/.gjc</p></div>
               </div>
               <div class="host-row">
+                <div><h4>Build from source</h4><p>Develop locally or build your own container.</p></div>
+                <div class="host-actions"><a class="button button-secondary" href="${REPOSITORY_URL}">${icons.github}<span>Source code</span></a></div>
+              </div>
+              <p class="host-foot"><a class="quiet-link" href="${DOCKER_DOCS_URL}">Full Docker setup and environment variables</a></p>
+            </section>
+            <section class="download-card" id="download" aria-labelledby="download-title" data-reveal>
+              <div class="download-card-top">
+                <img class="download-icon" src="./brand/mark.svg" alt="" width="56" height="56" />
                 <div>
-                  <h4>Source</h4>
-                  <p>Run the web interface locally from the repository.</p>
-                </div>
-                <div class="host-actions">
-                  <a class="button button-secondary" href="${REPOSITORY_URL}">${icons.github}<span>View on GitHub</span></a>
+                  <p class="eyebrow">Optional · Remote device</p>
+                  <h3 id="download-title">Agent-desktop companion</h3>
+                  <p class="download-meta">v${release.version} · ${release.publishedLabel}</p>
                 </div>
               </div>
-              <p class="host-foot"><a class="quiet-link" href="${DOCS_SELF_HOST_URL}">Server installation guide</a></p>
+              <p class="availability">Connect a computer to your existing Gajae server for approved native application automation. No companion is needed for ordinary browser-based coding sessions.</p>
+              ${downloads.archives.map(({ platform, architecture, href }) => `
+              <div class="host-row">
+                <div><h4>${platform}</h4><p>${architecture}</p></div>
+                <div class="host-actions"><a class="button button-secondary" href="${href}" aria-label="Download companion for ${platform} ${architecture}">${icons.down}<span>Archive</span></a></div>
+              </div>`).join('')}
+              <div class="download-actions">
+                <a class="button button-secondary" href="${downloads.tagUrl}">Release details</a>
+                <a class="checksum-link" href="${downloads.checksumHref}" aria-label="SHA-256 checksums for companion archives">SHA256SUMS</a>
+              </div>
+              <p class="download-foot"><a class="quiet-link" href="${COMPANION_DOCS_URL}">Installation, device pairing and permissions</a></p>
             </section>
           </div>
         </div>
       </div>
 
-      <section class="install" id="macos-install" aria-labelledby="install-title">
+      <section class="install" id="companion-setup" aria-labelledby="install-title">
         <div class="container install-inner">
           <header class="install-head" data-reveal>
-            <p class="eyebrow">First launch</p>
-            <h2 id="install-title">Opening the app for the first time.</h2>
-            <p>
-              The fork's desktop release may not be notarized by Apple. Verify the download using the checksum published beside it before opening the app.
-            </p>
+            <p class="eyebrow">Optional · Remote automation</p>
+            <h2 id="install-title">Pair a computer with your server.</h2>
+            <p>Use the companion on a machine you control. The server never needs an inbound listener on that device; the companion opens an authenticated outbound WebSocket.</p>
           </header>
           <ol class="steps" data-reveal>
-            <li><span class="step-num" aria-hidden="true">1</span><p>Download the DMG and its SHA-256 file.</p></li>
-            <li><span class="step-num" aria-hidden="true">2</span><p>Open the DMG and drag ${PRODUCT_NAME} to Applications.</p></li>
-            <li><span class="step-num" aria-hidden="true">3</span><p>Open the app. macOS may warn that the developer cannot be verified.</p></li>
-            <li><span class="step-num" aria-hidden="true">4</span><p>If you trust the verified download, see <strong>System Settings → Privacy &amp; Security</strong> → <strong>Open Anyway</strong> and Apple’s guidance below.</p></li>
+            <li><span class="step-num" aria-hidden="true">1</span><p>Download the matching companion archive and verify it against SHA256SUMS.</p></li>
+            <li><span class="step-num" aria-hidden="true">2</span><p>Extract the archive. In Settings → Automation → Remote devices, create a pairing code.</p></li>
+            <li><span class="step-num" aria-hidden="true">3</span><p>Run the generated pairing command on the target computer, using the server’s HTTPS address.</p></li>
+            <li><span class="step-num" aria-hidden="true">4</span><p>Approve the device if required, grant OS permissions and enable computer use when you need it.</p></li>
           </ol>
           <div class="code-block verify-block" data-reveal>
-            <div class="code-head"><span>Verify in Terminal</span><button class="copy-button" type="button" data-copy hidden>${icons.copy}<span>Copy</span></button></div>
-            <pre tabindex="0" aria-label="Verify command"><code>cd ~/Downloads
-${downloads.macosArm64.verifyCommand}</code></pre>
-            <a class="quiet-link code-foot" href="${APPLE_GATEKEEPER_HELP_URL}">Apple’s Gatekeeper instructions ${icons.external}</a>
+            <div class="code-head"><span>Example pairing command (Unix)</span><button class="copy-button" type="button" data-copy hidden>${icons.copy}<span>Copy</span></button></div>
+            <pre tabindex="0" aria-label="Example pairing command"><code>./gajae-agent-desktop-companion --server=gajae.example --pair=PAIRING_TOKEN</code></pre>
+            <a class="quiet-link code-foot" href="${COMPANION_DOCS_URL}">Full companion guide ${icons.external}</a>
           </div>
         </div>
       </section>
@@ -790,15 +747,15 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
             )}
             ${faqItem(
               'Where does it run?',
-              'On your own host: Docker is recommended, with a Linux server archive and an optional Apple Silicon desktop app. Project files and execution state stay on the host. Prompts and context go to the model provider you pick.',
+              'On your own Docker host. Open the web interface from a browser on a connected computer or phone. Project files and execution state stay on the host. Prompts and context go to the model provider you pick.',
             )}
             ${faqItem(
               'What does it support?',
               'Gajae Code. The app uses the models, presets, skills, and credentials configured in your Gajae Code installation, and you can sign in to providers from inside the app.',
             )}
             ${faqItem(
-              'Do I need the desktop app?',
-              `No. Use the Docker image, run the web UI from source or use the Linux server archive. See <a href="${DOCS_INSTALL_URL}">the install guide</a>.`,
+              'Do I need to install anything on my client device?',
+              `No. Use a browser for normal coding work. Install the <a href="#download">optional companion</a> only on a device you want the agent to automate.`,
             )}
             ${faqItem(
               'Can I use it from my phone?',
@@ -809,8 +766,8 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
               'It is designed as a personal workbench, not a multi-tenant isolation platform. Remote access supports API keys and sign-in, including OIDC. Restrict access to trusted users.',
             )}
             ${faqItem(
-              'Is there a Windows or Intel Mac build?',
-              'The published standalone desktop app is for Apple Silicon. The separate remote computer-use companion has macOS, Linux and Windows builds; it connects to a server rather than replacing it.',
+              'What platforms support the companion?',
+              'macOS (Apple Silicon and Intel), Linux (x64 and ARM64), and Windows (x64). It is a client for remote computer use, not the server or a separate graphical application.',
             )}
           </div>
         </div>
@@ -827,7 +784,7 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
           <p>Run the agent on your own host. Watch the work from any connected device.</p>
           <div class="outro-actions">
             <a class="button button-primary" href="#self-host">${icons.cube}<span>Deploy with Docker</span></a>
-            <a class="button button-ghost" href="#download"><span>Other downloads</span>${icons.arrow}</a>
+            <a class="button button-ghost" href="#download"><span>Get the companion</span>${icons.arrow}</a>
           </div>
         </div>
       </section>
@@ -837,11 +794,11 @@ ${downloads.macosArm64.verifyCommand}</code></pre>
       <div class="container footer-inner">
         <div class="footer-brand">
           <img class="footer-wordmark" src="./brand/wordmark-pixel-on-dark.webp" alt="Gajae Code" width="1422" height="313" loading="lazy" decoding="async" />
-          <p>${PRODUCT_NAME} · ${version} · MIT License</p>
+          <p>${PRODUCT_NAME} · Self-hosted · MIT License</p>
         </div>
         <nav class="footer-links" aria-label="Footer">
           <a href="${GAJAE_CODE_URL}">Gajae Code</a>
-          <a href="${DOCS_INSTALL_URL}">Install guide</a>
+          <a href="${DOCKER_DOCS_URL}">Docker guide</a>
           <a href="${RELEASES_URL}">Releases</a>
           <a href="${LICENSE_URL}">License</a>
           <a href="${ISSUES_URL}">Issues</a>

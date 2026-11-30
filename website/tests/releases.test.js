@@ -1,100 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DOWNLOADS, RELEASE, RELEASES_URL, buildDownloads, releaseFromTag, COMPANION_PLATFORMS } from '../src/releases.js';
 
-import {
-  DOWNLOADS,
-  RELEASE,
-  RELEASES_URL,
-  buildDownloads,
-  checksumName,
-  desktopDmgName,
-  downloadUrl,
-  releaseFromTag,
-  serverArchiveName,
-} from '../src/releases.js';
-
-/**
- * Reviewed public-release fixture: promote this with the verified beta.20 assets.
- * A local/test candidate can advance package.json before publication; coupling
- * the page to that version would advertise download URLs that do not exist.
- * Update this fixture with RELEASE only after verifying the new public assets.
- */
-const publishedVersion = '2.0.0-beta.20';
-const publishedTag = `v${publishedVersion}`;
-const publishedLabel = '2026-11-12';
-
-test('pins the published release and its GitHub URLs independently of local candidates', () => {
-  assert.equal(RELEASE.version, publishedVersion);
-  assert.equal(RELEASE.tag, `v${publishedVersion}`);
-  assert.equal(RELEASE.publishedLabel, publishedLabel);
-  assert.equal(desktopDmgName(), `gajae-app-desktop-${publishedVersion}-macos-arm64.dmg`);
-  assert.equal(serverArchiveName(), `gajae-app-server-${publishedVersion}-linux-x64-node22.tar.gz`);
-  assert.equal(
-    downloadUrl(desktopDmgName()),
-    `${RELEASES_URL}/download/v${publishedVersion}/gajae-app-desktop-${publishedVersion}-macos-arm64.dmg`,
-  );
-  assert.equal(
-    DOWNLOADS.macosArm64.checksumHref,
-    `${RELEASES_URL}/download/v${publishedVersion}/${checksumName(desktopDmgName())}`,
-  );
-  assert.match(DOWNLOADS.macosArm64.verifyCommand, /shasum -a 256 -c /);
-});
-
-test('ships macOS DMG and Linux server artifacts only', () => {
-  assert.deepEqual(Object.keys(DOWNLOADS).sort(), ['linuxServer', 'macosArm64', 'tagUrl']);
-  for (const key of ['macosArm64', 'linuxServer']) {
-    assert.ok(DOWNLOADS[key].label.startsWith('gajae-app-'));
+test('pins the verified companion release independently of the Docker image', () => {
+  assert.equal(RELEASE.tag, 'agent-desktop-companion-v0.1.1');
+  assert.equal(RELEASE.version, '0.1.1');
+  assert.equal(RELEASE.publishedLabel, '2026-11-09');
+  assert.deepEqual(DOWNLOADS.archives.map(a => a.target).sort(), ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'windows-x64']);
+  for (const archive of DOWNLOADS.archives) {
+    assert.ok(archive.href.startsWith(RELEASES_URL + '/download/' + RELEASE.tag + '/'));
+    assert.ok(archive.href.endsWith('gajae-agent-desktop-companion-' + archive.target + '.tar.gz'));
   }
-  for (const key of ['macosArm64', 'linuxServer']) {
-    const download = DOWNLOADS[key];
-    assert.equal(download.href.startsWith(`${RELEASES_URL}/download/${publishedTag}/`), true);
-    assert.equal(download.checksumHref, `${download.href}.sha256`);
-    assert.equal(download.checksumFile, `${download.label}.sha256`);
+  assert.equal(DOWNLOADS.checksumHref, RELEASES_URL + '/download/' + RELEASE.tag + '/SHA256SUMS');
+});
+
+test('only accepts stable companion release tags and valid dates', () => {
+  const release = releaseFromTag(' agent-desktop-companion-v9.9.9 ', '2031-01-02');
+  assert.deepEqual(release, { version: '9.9.9', tag: 'agent-desktop-companion-v9.9.9', publishedLabel: '2031-01-02' });
+  for (const tag of ['v2.0.0-beta.20', 'agent-desktop-companion-dev-abc', 'latest', 'agent-desktop-companion-v1.2.3-rc.1', '']) {
+    assert.equal(releaseFromTag(tag), null);
   }
-});
-
-test('keeps every artifact and checksum on the supplied release when the version changes', () => {
-  const release = { version: '9.9.9-test', tag: 'v9.9.9-test' };
-  const downloads = buildDownloads(release);
-  assert.equal(downloads.tagUrl, `${RELEASES_URL}/tag/${release.tag}`);
-  for (const [key, suffix] of [
-    ['macosArm64', 'desktop-9.9.9-test-macos-arm64.dmg'],
-    ['linuxServer', 'server-9.9.9-test-linux-x64-node22.tar.gz'],
-  ]) {
-    const download = downloads[key];
-    assert.equal(download.label, `gajae-app-${suffix}`);
-    assert.equal(download.href, `${RELEASES_URL}/download/${release.tag}/${download.label}`);
-    assert.equal(download.checksumHref, `${download.href}.sha256`);
-    assert.equal(download.checksumFile, `${download.label}.sha256`);
-    assert.ok(download.verifyCommand.endsWith(download.checksumFile));
-  }
-});
-
-test('accepts only versioned build-time release tag overrides', () => {
-  const release = releaseFromTag(' v9.9.9-test ', '2031-01-02');
-  assert.deepEqual(release, {
-    version: '9.9.9-test',
-    tag: 'v9.9.9-test',
-    channel: 'beta',
-    publishedLabel: '2031-01-02',
-  });
-  assert.equal(releaseFromTag('latest'), null);
-  assert.equal(releaseFromTag('/releases/latest/download'), null);
-  assert.equal(releaseFromTag(''), null);
-});
-
-test('keeps the checked-in label when a build-time publish label is invalid or missing', () => {
   for (const label of [undefined, '', '2031-1-2', '2031-02-29']) {
-    assert.equal(releaseFromTag('v9.9.9-test', label).publishedLabel, publishedLabel);
+    assert.equal(releaseFromTag(release.tag, label).publishedLabel, RELEASE.publishedLabel);
   }
-});
-
-test('does not invent artifacts for platforms other than macOS and the Linux server', () => {
-  const downloads = buildDownloads();
-  assert.deepEqual(Object.keys(downloads).sort(), ['linuxServer', 'macosArm64', 'tagUrl']);
-  for (const key of ['windows', 'macosIntel']) {
-    assert.equal(key in downloads, false, `${key} must not exist`);
-  }
-  assert.match(downloads.macosArm64.href, /-macos-arm64\.dmg$/);
-  assert.ok(downloads.linuxServer.href.includes('linux-x64-node22'));
+  const downloads = buildDownloads(release);
+  assert.equal(downloads.archives.length, COMPANION_PLATFORMS.length);
+  for (const archive of downloads.archives) assert.ok(archive.href.includes('/download/' + release.tag + '/'));
+  assert.ok(downloads.checksumHref.includes('/download/' + release.tag + '/'));
 });

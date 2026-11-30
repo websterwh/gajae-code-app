@@ -37,14 +37,16 @@ test('resolves the first non-draft release when all expected assets exist', asyn
   const fetchImpl = async (url, options) => {
     calls.push({ url, options });
     return jsonResponse([
-      { draft: true, tag_name: 'v9.9.9-draft', assets: [] },
+      { draft: true, tag_name: 'agent-desktop-companion-v9.9.9', assets: releaseAssetList('9.9.9') },
+      { draft: false, prerelease: true, tag_name: 'agent-desktop-companion-v9.9.8', assets: releaseAssetList('9.9.8') },
+      { draft: false, tag_name: 'agent-desktop-companion-dev-abc', assets: releaseAssetList('dev') },
       { draft: false, tag_name: 'agent-desktop-companion-v0.2.0', assets: [] },
-      { draft: false, tag_name: 'v2.0.0-beta.100', published_at: '2031-01-03T00:00:00Z', assets: [] },
+      { draft: false, tag_name: 'v2.0.0-beta.100', published_at: '2031-01-03T00:00:00Z', assets: releaseAssetList('legacy') },
       {
         draft: false,
-        tag_name: 'v2.0.0-beta.99',
+        tag_name: 'agent-desktop-companion-v0.9.9',
         published_at: '2031-01-02T23:45:00Z',
-        assets: releaseAssetList('2.0.0-beta.99'),
+        assets: releaseAssetList('0.9.9'),
       },
     ]);
   };
@@ -59,7 +61,7 @@ test('resolves the first non-draft release when all expected assets exist', asyn
 
   assert.deepEqual(result, {
     releasePublishedLabel: '2031-01-02',
-    releaseTag: 'v2.0.0-beta.99',
+    releaseTag: 'agent-desktop-companion-v0.9.9',
     usedFallback: false,
   });
   assert.equal(calls.length, 1);
@@ -68,21 +70,21 @@ test('resolves the first non-draft release when all expected assets exist', asyn
     'https://api.github.com/repos/websterwh/gajae-code-app/releases?per_page=100&page=1',
   );
   assert.equal(calls[0].options.headers.authorization, 'Bearer workflow-token');
-  assert.ok(logs.some((message) => message.includes('Using latest non-draft release v2.0.0-beta.99')));
+  assert.ok(logs.some((message) => message.includes('Using latest non-draft companion release agent-desktop-companion-v0.9.9')));
   assert.ok(logs.some((message) => message.includes('Verified release assets:')));
 });
 
 test('falls back to the checked-in pin when release asset verification fails', async () => {
-  const missingAsset = 'gajae-app-desktop-2.0.0-beta.99-macos-arm64.dmg.sha256';
+  const missingAsset = 'gajae-agent-desktop-companion-darwin-arm64.tar.gz';
   const logs = [];
   const result = await resolveWebsiteReleaseTag({
     fallbackTag: RELEASE.tag,
     fetchImpl: async () => jsonResponse([
       {
         draft: false,
-        tag_name: 'v2.0.0-beta.99',
+        tag_name: 'agent-desktop-companion-v0.9.9',
         published_at: '2031-01-02T23:45:00Z',
-        assets: releaseAssetList('2.0.0-beta.99', [missingAsset]),
+        assets: releaseAssetList('0.9.9', [missingAsset]),
       },
     ]),
     log: (message) => logs.push(message),
@@ -109,9 +111,9 @@ test('writes the resolved tag and UTC publish date to the workflow output', asyn
     fetchImpl: async () => jsonResponse([
       {
         draft: false,
-        tag_name: 'v2.0.0-beta.99',
+        tag_name: 'agent-desktop-companion-v0.9.9',
         published_at: '2031-01-03T01:00:00+02:00',
-        assets: releaseAssetList('2.0.0-beta.99'),
+        assets: releaseAssetList('0.9.9'),
       },
     ]),
     log: () => {},
@@ -119,7 +121,7 @@ test('writes the resolved tag and UTC publish date to the workflow output', asyn
 
   assert.equal(
     await readFile(outputPath, 'utf8'),
-    'release_tag=v2.0.0-beta.99\nrelease_published_label=2031-01-02\n',
+    'release_tag=agent-desktop-companion-v0.9.9\nrelease_published_label=2031-01-02\n',
   );
 });
 

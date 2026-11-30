@@ -4,10 +4,9 @@ import { join, relative, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { DMG_FACTS, MEDIA, RECORDED_VERSION, renderLandingPage } from '../src/page.js';
+import { MEDIA, RECORDED_VERSION, renderLandingPage } from '../src/page.js';
 import { LANDING_PAGE_MARKER, injectLandingPage } from '../src/prerender.js';
 import {
-  APPLE_GATEKEEPER_HELP_URL,
   DOWNLOADS,
   GAJAE_CODE_URL,
   RELEASE,
@@ -61,103 +60,49 @@ function localReferences(html) {
   return [...refs];
 }
 
-test('landing page exposes the pinned GitHub download buttons', () => {
+test('advertises only the active Docker and companion distribution paths', () => {
   const html = renderLandingPage();
-  assert.match(html, /id="download"/);
-  for (const key of ['macosArm64', 'linuxServer']) {
-    assert.ok(html.includes(`href="${DOWNLOADS[key].href}"`), `${key} download is linked`);
-    assert.ok(html.includes(`href="${DOWNLOADS[key].checksumHref}"`), `${key} checksum is linked`);
-  }
   assert.match(html, /Deploy with Docker/);
-  assert.equal(html.includes('Download for Linux'), false);
-  const releaseHrefs = [...html.matchAll(/href="([^"]*\/releases\/download\/[^"]+)"/g)].map(
-    (match) => match[1],
-  );
-  assert.deepEqual(releaseHrefs.sort(), [
-    DOWNLOADS.macosArm64.href,
-    DOWNLOADS.macosArm64.checksumHref,
-    DOWNLOADS.linuxServer.href,
-    DOWNLOADS.linuxServer.checksumHref,
-  ].sort(), 'only the pinned macOS DMG, its checksum and the server archive + checksum are linked');
-  assert.equal(html.includes('linux-download'), false);
-  assert.equal(html.includes('Windows용 내려받기'), false);
-  assert.equal(html.includes('Download for Windows'), false);
-  assert.equal(html.includes('/latest/download/'), false);
-  assert.match(html, new RegExp(escapeRegExp(RELEASE.tag)));
-  assert.doesNotMatch(html, /\.(?:AppImage|deb|rpm|exe|msi)"/);
-  assert.doesNotMatch(html, /macos-x64|intel\.dmg|darwin-x86_64/i);
+  assert.match(html, /id="download"/);
+  const hrefs = [...html.matchAll(/href="([^"]*\/releases\/download\/[^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(hrefs.sort(), [...DOWNLOADS.archives.map((a) => a.href), DOWNLOADS.checksumHref].sort());
+  assert.doesNotMatch(html, /gajae-app-desktop-|gajae-app-server-|\.dmg|Gatekeeper|notarized|standalone desktop|desktop app|macos-install/i);
+  assert.match(html, /Docker Compose quick start/);
 });
 
-test('the header download button scrolls to the download section instead of linking a file', () => {
+test('makes Docker primary and links the companion separately', () => {
   const html = renderLandingPage();
-  const header = html.slice(html.indexOf('<header class="site-header"'), html.indexOf('</header>'));
-  assert.match(header, /href="#download">Download<\/a>/);
-  assert.equal(header.includes('/releases/download/'), false);
-});
-
-test('leads with the app’s own tagline and positions it as the desktop app for Gajae Code', () => {
-  const hero = section(renderLandingPage(), 'top');
-  assert.match(hero, /<h1 id="hero-title">Run the agent\.<br \/><span class="h1-second">Watch the work\.<\/span><\/h1>/);
-  assert.match(hero, /class="lede">\s*A self-hosted coding workspace powered by Gajae Code\./);
-  assert.ok(hero.includes(`href="${GAJAE_CODE_URL}">About Gajae Code</a>`));
-  assert.match(hero, new RegExp(`Public beta · v${escapeRegExp(RELEASE.version)}`));
-});
-
-test('makes Docker primary and retains source and companion links', () => {
-  const hero = section(renderLandingPage(), 'top');
+  const hero = section(html, 'top');
   const primary = hero.slice(hero.indexOf('class="cta-row"'), hero.indexOf('class="platform-note"'));
-  assert.ok(primary.length > 0, 'the CTA row comes before the platform note');
-  assert.ok(primary.includes('href="#self-host"'));
+  assert.match(hero, /A self-hosted coding workspace powered by Gajae Code/);
+  assert.match(primary, /href="#self-host"/);
   assert.match(primary, /Deploy with Docker/);
-  assert.equal(primary.includes('Download for Linux'), false);
-  assert.equal(primary.includes('#linux-download'), false);
-  assert.equal(primary.includes(DOWNLOADS.linuxServer.href), false);
-  assert.equal(primary.includes(REPOSITORY_URL + '"'), false);
-  assert.equal(hero.includes('button-icon'), false);
-  assert.match(hero, /href="#companion">Remote companion/);
-  assert.ok(hero.includes(`href="${REPOSITORY_URL}">Source code</a>`));
+  assert.match(hero, /href="#download">Remote companion/);
+  assert.ok(hero.includes('href="' + GAJAE_CODE_URL + '">About Gajae Code</a>'));
+  assert.ok(hero.includes('href="' + REPOSITORY_URL + '">Source code</a>'));
+  assert.match(hero, /Self-hosted · Docker · main/);
+  const header = html.slice(html.indexOf('<header class="site-header"'), html.indexOf('</header>'));
+  assert.match(header, /href="#download">Companion<\/a>/);
+  assert.match(header, /href="#self-host">Get started<\/a>/);
 });
 
-test('keeps the desktop download section macOS-only and the server archive under self-host', () => {
+test('shows all five companion archives, and clearly separates their role from the server', () => {
   const html = renderLandingPage();
-  const desktop = section(html, 'download');
-  const selfHost = section(html, 'self-host');
-  assert.ok(desktop.includes(DOWNLOADS.macosArm64.href));
-  assert.equal(desktop.includes('Linux desktop'), false);
-  for (const [, href] of desktop.matchAll(/href="([^"]+)"/g)) {
-    assert.ok(
-      [DOWNLOADS.macosArm64.href, DOWNLOADS.macosArm64.checksumHref, '#macos-install'].includes(href),
-      `desktop section links macOS artifacts only, got: ${href}`,
-    );
+  const companion = section(html, 'download');
+  assert.match(companion, /No companion is needed for ordinary browser-based coding sessions/);
+  assert.match(companion, /SHA256SUMS/);
+  for (const archive of DOWNLOADS.archives) {
+    assert.ok(companion.includes('href="' + archive.href + '"'));
+    assert.ok(companion.includes('aria-label="Download companion for ' + archive.platform + ' ' + archive.architecture + '"'));
   }
-  assert.equal(desktop.includes('DESKTOP-LINUX.md'), false);
-  assert.equal(desktop.includes(DOWNLOADS.linuxServer.href), false);
-  assert.match(desktop, /Intel Mac and Windows companion builds are separate/);
-  // Windows is not planned (issue #175 closed as not planned), so nothing may promise it.
-  assert.doesNotMatch(html, /not available yet|coming soon/i);
-  assert.equal(html.includes('Linux desktop builds are not available yet'), false);
-  assert.ok(selfHost.includes(DOWNLOADS.linuxServer.href));
-  assert.match(selfHost, /Requires Node\.js 22\.22\.2\+ \(22\.x\)/);
-  assert.match(selfHost, /x86_64 · glibc 2\.35\+/);
-});
-
-test('does not nest sections inside the sections the tests slice by id', () => {
-  const html = renderLandingPage();
-  for (const id of ['top', 'download', 'self-host', 'macos-install', 'faq']) {
-    assert.equal(section(html, id).includes('<section'), false, `#${id} has no nested <section>`);
+  const server = section(html, 'self-host');
+  assert.match(server, /ghcr\.io\/websterwh\/gajae-app-docker:latest/);
+  assert.match(server, /Set API_KEY in \.env/);
+  assert.match(server, /docker compose up -d --no-build/);
+  assert.match(section(html, 'companion-setup'), /Settings → Automation → Remote devices/);
+  for (const id of ['top', 'download', 'self-host', 'companion-setup', 'faq']) {
+    assert.equal(section(html, id).includes('<section'), false);
   }
-});
-
-test('gives each checksum link a distinct accessible name', () => {
-  const html = renderLandingPage();
-  for (const [key, label] of [
-    ['macosArm64', 'macOS DMG'],
-    ['linuxServer', 'Linux server archive'],
-  ]) {
-    assert.ok(html.includes(`href="${DOWNLOADS[key].checksumHref}" aria-label="SHA-256 for ${label}"`));
-  }
-  const checksumLabels = [...html.matchAll(/aria-label="SHA-256 for ([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(checksumLabels.sort(), ['Linux server archive', 'macOS DMG']);
 });
 
 test('every in-page link, label and accessibility reference has a unique target', () => {
@@ -171,7 +116,7 @@ test('every in-page link, label and accessibility reference has a unique target'
   assert.match(html, /href="#main"/);
 });
 
-test('keeps page and social metadata aligned with the desktop app positioning', () => {
+test('keeps page and social metadata aligned with the self-hosted app', () => {
   const html = INDEX_HTML;
   assert.match(html, /<title>Gajae Code App — Self-hosted coding workspace for Gajae Code<\/title>/);
   assert.match(html, /property="og:title" content="Gajae Code App — Self-hosted coding workspace for Gajae Code"/);
@@ -201,42 +146,26 @@ test('prerenders into index.html and preloads the self-hosted sans', () => {
   assert.doesNotMatch(css, /@import|url\(\s*["']?(?:https?:)?\/\//, 'no external CSS requests');
 });
 
-test('build-time prerender injects the page and honors the release override', () => {
-  const html = injectLandingPage(INDEX_HTML, { releaseTag: 'v9.9.9-test', publishedLabel: '2031-01-02' });
+test('prerender selects a verified companion release without changing the Docker hero', () => {
+  const html = injectLandingPage(INDEX_HTML, { releaseTag: 'agent-desktop-companion-v9.9.9', publishedLabel: '2031-01-02' });
   assert.equal(html.includes(LANDING_PAGE_MARKER), false);
-  const overridden = buildDownloads({ version: '9.9.9-test', tag: 'v9.9.9-test' });
-  assert.ok(html.includes(`href="${overridden.macosArm64.href}"`));
-  assert.ok(html.includes('Public beta · v9.9.9-test'));
-  assert.ok(html.includes('2031-01-02'));
-  // The footage was recorded in a fixed release; the caption must not follow the override.
-  assert.ok(html.includes(`recorded in v${RECORDED_VERSION}`));
-  const fallback = injectLandingPage(INDEX_HTML, { releaseTag: 'latest' });
-  assert.ok(fallback.includes(`href="${DOWNLOADS.macosArm64.href}"`));
+  const overridden = buildDownloads({ version: '9.9.9', tag: 'agent-desktop-companion-v9.9.9' });
+  assert.ok(html.includes('href="' + overridden.archives[0].href + '"'));
+  assert.ok(html.includes('v9.9.9 · 2031-01-02'));
+  assert.ok(html.includes('recorded in v' + RECORDED_VERSION));
+  assert.match(section(html, 'top'), /Self-hosted · Docker · main/);
+  const fallback = injectLandingPage(INDEX_HTML, { releaseTag: 'v2.0.0-beta.20' });
+  assert.ok(fallback.includes('href="' + DOWNLOADS.archives[0].href + '"'));
   assert.throws(() => injectLandingPage('<html></html>'), /marker/);
 });
 
-test('does not promise upstream notarization for fork builds', () => {
+test('describes current fork features with no upstream application downloads', () => {
   const html = renderLandingPage();
-  assert.match(html, /Public beta/);
-  assert.match(html, /Docker-first/);
-  assert.doesNotMatch(html, /Notarized by Apple|Signed with a Developer ID/);
-  assert.match(html, /System Settings → Privacy &amp; Security/);
-  assert.match(html, /Open Anyway/);
-  assert.match(html, new RegExp(escapeRegExp(APPLE_GATEKEEPER_HELP_URL)));
-  assert.ok(section(html, 'macos-install').includes(DOWNLOADS.macosArm64.verifyCommand));
-});
-
-test('describes the fork with actual Docker and companion destinations', () => {
-  const html = renderLandingPage();
-  assert.match(html, /ghcr\.io\/websterwh\/gajae-app-docker:latest/);
-  assert.match(html, /docker compose up -d --no-build/);
-  assert.match(html, /Set API_KEY in \.env/);
-  assert.match(html, /agent-desktop-companion-v0\.1\.1/);
-  assert.match(html, /OIDC/);
-  assert.match(html, /MemPalace/);
-  assert.match(html, /web push/);
-  assert.match(html, /may lag behind main/);
+  for (const feature of ['OIDC', 'MemPalace', 'web push', 'Telegram', 'MCP', 'Android SDK', 'streaming voice transcription', 'scoped Git actions', 'Aside and Ego']) {
+    assert.ok(html.includes(feature), feature);
+  }
   assert.doesNotMatch(html, /github\.com\/devswha\/gajae-code-app/);
+  assert.match(html, /Earlier UI demonstration/);
 });
 
 test('every media file the page references exists in website/public', () => {
@@ -372,17 +301,6 @@ test('the film starts playing when its dialog opens, without waiting on metadata
 
 test('the retired beta.7 screenshots no longer ship with the site', () => {
   assert.equal(existsSync(new URL('screenshots', PUBLIC_DIR)), false);
-});
-
-test('shows the DMG size and checksum only for the build they were measured on', () => {
-  const facts = DMG_FACTS[RELEASE.version];
-  assert.ok(facts, 'the checked-in release has file facts');
-  const desktop = section(renderLandingPage(), 'download');
-  assert.match(desktop, new RegExp(`DMG · ${Math.round(facts.bytes / 1e6)} MB`));
-  assert.ok(desktop.includes(`<code>${facts.sha256}</code>`));
-  const overridden = section(renderLandingPage({ release: { version: '9.9.9-test', tag: 'v9.9.9-test', publishedLabel: '2031-01-02' } }), 'download');
-  assert.equal(overridden.includes(facts.sha256), false);
-  assert.doesNotMatch(overridden, /DMG · \d+ MB/);
 });
 
 test('controls are hidden until enhanced, named apart, and scrollable code is focusable', () => {
