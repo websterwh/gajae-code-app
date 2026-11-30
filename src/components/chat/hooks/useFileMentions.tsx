@@ -21,6 +21,7 @@ const EMPTY_FILES: MentionableFile[] = [];
 
 export function useFileMentions({ selectedProject, sessionId, executionCwd, input, setInput, textareaRef }: UseFileMentionsOptions) {
   const [listing, setListing] = useState<{ scope: string; files: MentionableFile[]; at: number } | null>(null);
+  const [failedScope, setFailedScope] = useState<string | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
   const [showFileDropdown, setShowFileDropdown] = useState(false);
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
@@ -47,10 +48,13 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
         if (response.ok) {
           const payload = await response.json() as { files?: MentionableFile[] };
           const files = Array.isArray(payload.files) ? payload.files : [];
-          if (!request.signal.aborted) setListing({ scope, files, at: Date.now() });
-        }
+          if (!request.signal.aborted) {
+            setFailedScope(null);
+            setListing({ scope, files, at: Date.now() });
+          }
+        } else if (!request.signal.aborted) setFailedScope(scope);
       } catch (error) {
-        if ((error as { name?: string })?.name !== 'AbortError') console.error('Error fetching files:', error);
+        if (!request.signal.aborted) setFailedScope(scope);
       }
     };
 
@@ -133,5 +137,6 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
     return false;
   }, [filteredFiles, selectedFileIndex, selectFile, showFileDropdown]);
 
-  return { showFileDropdown, filteredFiles, selectedFileIndex, renderInputWithMentions, selectFile, setCursorPosition, handleFileMentionsKeyDown };
+  const fileMentionStatus = !projectId ? 'unavailable' : failedScope === scope ? 'unavailable' : !loaded ? 'loading' : 'ready';
+  return { showFileDropdown, fileMentionStatus, filteredFiles, selectedFileIndex, renderInputWithMentions, selectFile, setCursorPosition, handleFileMentionsKeyDown };
 }
