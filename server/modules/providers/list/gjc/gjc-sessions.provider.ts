@@ -501,7 +501,7 @@ export class GjcSessionsProvider implements IProviderSessions {
         for (const message of this.normalizeHistoryEntry(raw, sessionId)) {
           if (message.kind !== 'text' || message.role !== 'user') continue;
           bytes += Buffer.byteLength(JSON.stringify(message));
-          if (bytes > MAX_BUFFERED_HISTORY_BYTES) return;
+          if (bytes > MAX_BUFFERED_HISTORY_BYTES) throw new AppError('Prompt index exceeds the payload limit.', { code: 'HISTORY_PAGE_TOO_LARGE', statusCode: 413 });
           prompts.push(message);
         }
       }, true);
@@ -509,7 +509,6 @@ export class GjcSessionsProvider implements IProviderSessions {
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
       throw error;
     }
-    if (bytes > MAX_BUFFERED_HISTORY_BYTES) throw new AppError('Prompt index exceeds the payload limit.', { code: 'HISTORY_PAGE_TOO_LARGE', statusCode: 413 });
     return prompts;
   }
 

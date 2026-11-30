@@ -4531,3 +4531,28 @@ test('starting a session turns adaptive compaction on', async () => {
     await f.close();
   }
 });
+
+
+test('move opens the exact managed transcript and preserves its conversation id', async () => {
+  const f = await fixture();
+  try {
+    const cwd = await realpath(f.root);
+    const original = join(cwd, 'original');
+    const destination = join(cwd, 'destination');
+    await mkdir(original);
+    await mkdir(destination);
+    const manager = SessionManager.create(original, SessionManager.managedDestination(original, join(cwd, 'agent')));
+    manager.appendMessage({ role: 'user', content: 'Preserve this prompt across move', timestamp: Date.now() });
+    await manager.flush();
+    const file = manager.getSessionFile()!;
+    const id = manager.getSessionId();
+    const root = manager.getSessionDir();
+    assert.equal((await manager.closeStrict()).kind, 'closed');
+    const moved = await f.adapter.moveGjcSession(id, root, destination, file);
+    assert.equal(moved.cwd, destination);
+    const entries = parseSessionEntries(await readFile(moved.transcriptPath, 'utf8'));
+    assert.equal(entries[0]?.type, 'session');
+    assert.equal(entries[0]?.id, id);
+    assert.match(await readFile(moved.transcriptPath, 'utf8'), /Preserve this prompt across move/);
+  } finally { await f.close(); }
+});
