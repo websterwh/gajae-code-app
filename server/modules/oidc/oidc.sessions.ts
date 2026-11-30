@@ -1,15 +1,14 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { appConfigDb } from '@/modules/database/index.js';
+import { appConfigDb, getConnection } from '@/modules/database/index.js';
 
 const SECRET_KEY = 'oidc.session.secret.v1';
 
 export const SESSION_COOKIE = 'gajae_oidc_session';
 export const TRANSACTION_COOKIE = 'gajae_oidc_tx';
 /**
- * How long a session cookie lives. The client refreshes it while the tab is
- * open (see `/api/auth/oidc/refresh`), so this is the length of a *closed*
- * browser session, not of an active one.
+ * Idle session lifetime. Refreshes are also bounded by the absolute expiry
+ * recorded at login (GAJAE_SESSION_MAX_HOURS, default seven days).
  */
 export const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
@@ -19,8 +18,7 @@ export type OidcSession = {
   name?: string;
   /**
    * The id_token this session was created from, kept only as the
-   * `id_token_hint` for RP-initiated logout. Absent when the provider's token
-   * was too large for the cookie, or for sessions sealed before it was stored.
+   * `id_token_hint` for RP-initiated logout; retained only on the server.
    */
   idToken?: string;
   /** Epoch milliseconds. */
@@ -78,8 +76,73 @@ export function open<T extends object>(token: string | undefined | null): T | nu
   }
 }
 
-export function readSession(cookieHeader: string | undefined): OidcSession | null {
-  return open<OidcSession>(cookieValue(cookieHeader, SESSION_COOKIE));
+type SessionIdentity = Omit<OidcSession, 'exp'>;
+type SessionRow = { identity_json: string; expires_at: number; max_expires_at: number };
+
+function maxSessionMs(env: NodeJS.ProcessEnv = process.env): number {
+  const hours = Number(env.GAJAE_SESSION_MAX_HOURS || 168);
+  return (Number.isFinite(hours) && hours >= 1 && hours <= 8760 ? hours : 168) * 60 * 60 * 1000;
+}
+
+const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
+
+function sessionKey(cookieHeader: string | undefined): string | null {
+  const token = cookieValue(cookieHeader, SESSION_COOKIE);
+  return token && /^[A-Za-z0-9_-]{43}$/u.test(token) ? hashToken(token) : null;
+}
+
+function liveSession(key: string, now: number): SessionRow | undefined {
+  return getConnection().prepare(
+    'SELECT identity_json, expires_at, max_expires_at FROM auth_sessions WHERE token_hash = ? AND expires_at > ? AND max_expires_at > ?',
+  ).get(key, now, now) as SessionRow | undefined;
+}
+
+function cookieLifetime(expiresAt: number, now: number): number {
+  return Math.max(1, Math.floor((expiresAt - now) / 1000));
+}
+
+/** A new login creates an opaque, revocable credential; only its hash is stored. */
+export function createSession(identity: SessionIdentity, now = Date.now()) {
+  const token = randomBytes(32).toString('base64url');
+  const maxExpiresAt = now + maxSessionMs();
+  const expiresAt = Math.min(now + SESSION_TTL_SECONDS * 1000, maxExpiresAt);
+  const db = getConnection();
+  db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ? OR max_expires_at <= ?').run(now, now);
+  db.prepare('INSERT INTO auth_sessions (token_hash, identity_json, expires_at, max_expires_at) VALUES (?, ?, ?, ?)')
+    .run(hashToken(token), JSON.stringify(identity), expiresAt, maxExpiresAt);
+  return { token, expiresAt, maxAgeSeconds: cookieLifetime(expiresAt, now) };
+}
+
+export function readSession(cookieHeader: string | undefined, now = Date.now()): OidcSession | null {
+  const key = sessionKey(cookieHeader);
+  if (!key) return null;
+  try {
+    const row = liveSession(key, now);
+    if (!row) return null;
+    return { ...(JSON.parse(row.identity_json) as SessionIdentity), exp: row.expires_at };
+  } catch {
+    // Missing/unreadable session state is never permission to admit a caller.
+    return null;
+  }
+}
+
+export function refreshSession(cookieHeader: string | undefined, now = Date.now()) {
+  const key = sessionKey(cookieHeader);
+  if (!key) return null;
+  const row = liveSession(key, now);
+  if (!row) return null;
+  const expiresAt = Math.min(now + SESSION_TTL_SECONDS * 1000, row.max_expires_at);
+  getConnection().prepare('UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?').run(expiresAt, key);
+  return { token: cookieValue(cookieHeader, SESSION_COOKIE)!, expiresAt, maxAgeSeconds: cookieLifetime(expiresAt, now) };
+}
+
+export function revokeSession(cookieHeader: string | undefined): void {
+  const key = sessionKey(cookieHeader);
+  if (key) getConnection().prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(key);
+}
+
+export function revokeAllSessions(): void {
+  getConnection().prepare('DELETE FROM auth_sessions').run();
 }
 
 /** Whether the request carries a valid sign-in cookie, without exposing the claims. */

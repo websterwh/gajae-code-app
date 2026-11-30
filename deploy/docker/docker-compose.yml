@@ -24,6 +24,7 @@ services:
       - NO_AUTH=${NO_AUTH:-false}
       # Explicit first-run/private-network opt-out; keep false for public deployments.
       - ALLOW_UNAUTHENTICATED_REMOTE=${ALLOW_UNAUTHENTICATED_REMOTE:-false}
+      - GAJAE_SESSION_MAX_HOURS=${GAJAE_SESSION_MAX_HOURS:-168}
       # A non-loopback bind with neither a key nor sign-in is refused at boot.
       # Set API_KEY for key-authenticated deployments, or configure OIDC sign-in
       # in Settings before exposing the port.

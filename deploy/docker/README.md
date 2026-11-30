@@ -110,6 +110,7 @@ revision is required.
 | `SERVER_PORT` | `3001` | Published WebUI port. |
 | `PUBLISH_ADDRESS` | `127.0.0.1` in example `.env`; `0.0.0.0` for existing configurations without it | Host interface for published WebUI and SSH ports. |
 | `ALLOW_UNAUTHENTICATED_REMOTE` | `false` | Explicitly allow a non-loopback bind without configured sign-in or API key. Use only for isolated setup or intentional private-network access. |
+| `GAJAE_SESSION_MAX_HOURS` | `168` | Absolute session lifetime in hours (1–8760), with 12-hour idle expiry. Logout revokes the session; identity policy or local password changes revoke existing sessions. Upgrading from legacy cookies requires signing in once. LAN access and NO_AUTH are unaffected. |
 | `NO_AUTH` | `false` | Set to `true` to disable sign-in entirely as a break-glass. Saved OIDC settings are kept and apply again once it is unset. |
 | `API_KEY` | *(empty)* | Shared key for non-desktop deployments. Required for a non-loopback bind unless OIDC sign-in is configured. Send it as `x-api-key`; per-user `ck_...` keys from Settings are also accepted. |
 | `GAJAE_LOCAL_PASSWORD` | *(empty)* | Password for the sign-in page's username-and-password form, for a deployment that signs in with OIDC but also wants a local way in. Can also be set from Settings -> Authentication (stored hashed). With neither set, `API_KEY` and per-user `ck_...` keys are accepted as that password. |

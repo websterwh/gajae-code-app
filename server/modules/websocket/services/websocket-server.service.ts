@@ -7,7 +7,7 @@ import { automationService } from '@/modules/automation/index.js';
 import { isTrustedProxy } from '@/modules/oidc/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
-import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
+import { hasLiveWebSocketCredential, verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { startHeartbeat } from '@/modules/websocket/services/websocket-heartbeat.service.js';
 import { isLoopbackAddress, stripMappedV4 } from '@/shared/peer-address.js';
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
@@ -94,9 +94,14 @@ export function createWebSocketServer(server: HttpServer, dependencies: GatewayD
   const gateway = new WebSocketServer({ ...verification, server });
 
   gateway.on('connection', (socket, rawRequest) => {
-    startHeartbeat(socket);
     const request = rawRequest as AuthenticatedWebSocketRequest;
     const pathname = connectionPath(request);
+    // The companion has its own device credential lifecycle. Browser sockets
+    // recheck the same gate as the handshake (including LAN / NO_AUTH).
+    startHeartbeat(socket, 30_000, isRemoteComputerPath(pathname) ? undefined : () => {
+      try { return hasLiveWebSocketCredential(request, dependencies.verifyClient); }
+      catch { return false; }
+    });
     const handleRemoteComputer = () => {
       automationService.remoteComputerHub.handle(socket);
       return true;

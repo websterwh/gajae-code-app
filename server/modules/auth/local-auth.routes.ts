@@ -3,15 +3,15 @@ import express, { type Request, type Response } from 'express';
 import { apiKeysDb } from '@/modules/database/index.js';
 import {
   SESSION_COOKIE,
-  SESSION_TTL_SECONDS,
   clientAddress,
   cookieAttributes,
+  createSession,
   localAccessAdmits,
   noAuthEnabled,
   oidcEnforcing,
   readOidcConfig,
   readSession,
-  seal,
+  revokeAllSessions,
   serializeCookie,
 } from '@/modules/oidc/index.js';
 import { secureEqual } from '@/middleware/desktop-auth.js';
@@ -122,12 +122,14 @@ export function createLocalAuthRouter() {
     const problem = validateLocalPassword(body.password);
     if (problem) return fail(response, 400, 'LOCAL_PASSWORD_INVALID', problem);
     await setLocalPassword(body.password as string, typeof body.username === 'string' ? body.username : undefined);
+    revokeAllSessions();
     return response.json({ success: true, data: { hasPassword: true, username: localUsername() } });
   }));
 
   router.delete('/password', asyncHandler((request, response) => {
     if (!requireOwner(request, response)) return;
     clearLocalPassword();
+    revokeAllSessions();
     return response.json({ success: true, data: { hasPassword: false, username: localUsername() } });
   }));
 
@@ -147,19 +149,17 @@ export function createLocalAuthRouter() {
     const identity = await identityFor(username, password);
     if (!identity) return fail(response, 401, 'INVALID_CREDENTIALS', 'That username or password is not accepted.');
 
-    const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
-    const session = seal({
+    const session = createSession({
       sub: `local:${identity}`,
       email: identity,
       name: identity,
-      exp: expiresAt,
     });
     response.setHeader('set-cookie', serializeCookie(
       SESSION_COOKIE,
-      session,
-      cookieAttributes(request.secure, SESSION_TTL_SECONDS),
+      session.token,
+      cookieAttributes(request.secure, session.maxAgeSeconds),
     ));
-    return response.json({ success: true, data: { signedIn: true, expiresAt } });
+    return response.json({ success: true, data: { signedIn: true, expiresAt: session.expiresAt } });
   }));
 
   return router;

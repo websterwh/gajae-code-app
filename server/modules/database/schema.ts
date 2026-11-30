@@ -173,6 +173,15 @@ export const APP_CONFIG_TABLE_SCHEMA_SQL = table(`
   );
 `);
 
+export const AUTH_SESSIONS_TABLE_SCHEMA_SQL = table(`
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+      token_hash TEXT PRIMARY KEY,
+      identity_json TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      max_expires_at INTEGER NOT NULL
+  );
+`);
+
 const statements = [
   'PRAGMA foreign_keys = ON;',
   USER_TABLE_SCHEMA_SQL,
@@ -202,6 +211,7 @@ const statements = [
   GJC_TERMINAL_NOTIFICATION_META_TABLE_SCHEMA_SQL,
   LAST_SCANNED_AT_SQL,
   APP_CONFIG_TABLE_SCHEMA_SQL,
+  AUTH_SESSIONS_TABLE_SCHEMA_SQL,
 ];
 
 export const INIT_SCHEMA_SQL = `${statements.join('\n')}\n`;
