@@ -620,7 +620,14 @@ export function useChatSessionState({
     setIsLoadingSessionMessages(true);
     const requestView = requestViewRef.current;
     sessionStore.fetchFromServer(sessionId, { limit: PAGE_SIZE, offset: 0, includeImages: showImagePreviews })
-      .then(window => {
+      .then(async window => {
+        // A live turn can fill an entire raw page with tool calls, all folded
+        // into one visible compact row. Widen just that initial window, not
+        // every session open, and keep the request's landing hold armed.
+        if (requestViewRef.current === requestView && density === 'compact' && window?.hasMore && window.serverMessages?.length
+          && window.serverMessages.every(row => row.kind === 'tool_use' || row.kind === 'tool_result' || row.kind === 'thinking')) {
+          window = await sessionStore.fetchFromServer(sessionId, { limit: FIRST_VISIBLE_COUNT, offset: 0, includeImages: showImagePreviews }) ?? window;
+        }
         if (requestViewRef.current !== requestView) return;
         if (window) {
           setHasMoreMessages(window.hasMore);
@@ -637,7 +644,7 @@ export function useChatSessionState({
         setFirstPageSessionKey(key);
         setIsLoadingSessionMessages(false);
       });
-  }, [applySessionState, currentSessionId, resetPagination, resetStreamingState, selectedProject, selectedSession, sendMessage, sessionStore, showImagePreviews, statusCheckSentAtRef, ws]);
+  }, [applySessionState, currentSessionId, density, resetPagination, resetStreamingState, selectedProject, selectedSession, sendMessage, sessionStore, showImagePreviews, statusCheckSentAtRef, ws]);
 
   useEffect(() => {
     const session = selectedSession as (ProjectSession & { __searchTargetSnippet?: unknown; __searchTargetTimestamp?: unknown }) | null;
