@@ -435,7 +435,6 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     if (!pending) {
       const orphan = settleRetainedComposerSteer(sessionId, content, accepted);
       if (orphan?.id) finishComposerOperation(orphan.id);
-      if (orphan && accepted) onSessionProcessing?.(sessionId, { statusText: null, canInterrupt: true });
       return;
     }
     if (!list?.length) steerWaiting.current.delete(key);
@@ -447,13 +446,18 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       if (accepted) {
         addMessage({ type: 'user', content: pending.draft.content, timestamp: new Date() });
         scrollToBottom();
+      } else {
+        addMessage({ type: 'system', isSystemNotice: true, noticeLevel: 'info',
+          content: t('input.queue.steerFallback', { defaultValue: 'Could not steer the current turn. Your message was queued for the next turn.' }),
+          timestamp: new Date() });
       }
     } else {
       updateQueue(pending.route, settle);
     }
     if (pending.draft.id) finishComposerOperation(pending.draft.id);
-    if (accepted) onSessionProcessing?.(sessionId, { statusText: null, canInterrupt: true });
-  }, [addMessage, conversation, onSessionProcessing, projectId, restoreQueue, scrollToBottom, setQueuedDrafts, updateQueue]);
+    // Acceptance confirms queue admission, not a new run. A late reply must
+    // never mark an already completed conversation as processing again.
+  }, [addMessage, conversation, projectId, restoreQueue, scrollToBottom, setQueuedDrafts, t, updateQueue]);
 
   useEffect(() => {
     const switched = priorConversation.current !== composerOwner;

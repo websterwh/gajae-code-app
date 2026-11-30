@@ -198,6 +198,37 @@ test('steering acknowledgements affect their owning queue even when another sess
   assert.equal(echoed.length, 1);
 });
 
+test('Enter queues while Steer sends a live request and a refusal is visible', async () => {
+  const sent: unknown[] = [];
+  const echoed: unknown[] = [];
+  const view = composer({ selectedSession: session('a'), isLoading: true,
+    sendMessage: (message) => { sent.push(message); },
+    addMessage: (message) => { echoed.push(message); } });
+  typeText(view, 'ordinary next turn');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.deepEqual(sent, [], 'ordinary submit must not steer an active turn');
+  typeText(view, 'change course now');
+  act(() => { view.result.current.handleSteer(submit()); });
+  assert.deepEqual(sent, [{ type: 'chat.steer', sessionId: 'a', content: 'change course now' }]);
+  act(() => { view.result.current.resolveSteerResult('change course now', false, 'a'); });
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), ['ordinary next turn', 'change course now']);
+  assert.equal(view.result.current.queuedDrafts[1]?.pendingSteer, false);
+  assert.ok(echoed.some((message) => (message as { isSystemNotice?: boolean }).isSystemNotice
+    && /queued for the next turn/u.test(String((message as { content?: string }).content))));
+});
+
+test('a late steer acknowledgement cannot reopen a finished turn', () => {
+  const processing: unknown[] = [];
+  const onSessionProcessing = (...args: unknown[]) => { processing.push(args); };
+  const view = composer({ selectedSession: session('a'), isLoading: true, onSessionProcessing });
+  typeText(view, 'change course');
+  act(() => { view.result.current.handleSteer(submit()); });
+  view.rerender({ selectedSession: session('a'), isLoading: false, onSessionProcessing });
+  act(() => { view.result.current.resolveSteerResult('change course', true, 'a'); });
+  assert.deepEqual(processing, []);
+  assert.deepEqual(view.result.current.queuedDrafts, []);
+});
+
 test('a rejected background steer stays queued in its own session', () => {
   const view = composer({ selectedSession: session('a'), isLoading: true });
   typeText(view, 'keep for A');

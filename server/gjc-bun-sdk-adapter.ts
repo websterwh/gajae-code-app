@@ -1228,8 +1228,9 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
 
   async #steerGjcSession(runHandle: string, message: string): Promise<boolean> {
     const run = this.#runs.get(runHandle);
-    if (!run || run.abortState !== 'idle') return false;
-    if (run.session.isStreaming === false) return false;
+    if (!run || run.abortState !== 'idle' || run.settling || run.btwAbort) return false;
+    // An unknown streaming state is not permission to start a new prompt.
+    if (run.session.isStreaming !== true) return false;
 
     const text = message.trim();
     if (!text) return false;

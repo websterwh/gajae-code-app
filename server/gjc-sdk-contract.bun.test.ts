@@ -3546,6 +3546,69 @@ test('a settled turn refuses steering rather than silently starting another one'
   } finally { await f.close(); }
 });
 
+test('steering is refused during physical session cleanup even if the SDK still reports streaming', async () => {
+  const disposed = deferred<void>();
+  const f = await fixture();
+  let run: Promise<unknown> | undefined;
+  try {
+    run = f.host.handle(request('session.start', 'steer-cleanup', { message: 'hello', options: f.options }));
+    const session = await firstSession(f.sessions);
+    await session.promptStarted.promise;
+    session.disposeDeferred = disposed;
+    session.complete();
+    await waitFor(() => session.disposed ? true : undefined);
+    await f.host.handle(request('turn.steer', 'steer-cleanup-request', { runId: 'steer-cleanup', message: 'too late' }));
+    assert.deepEqual(response(f.frames, 'steer-cleanup-request').payload,
+      { ok: true, result: { runId: 'steer-cleanup', steered: false } });
+    assert.equal(session.promptCalls, 1);
+  } finally {
+    disposed.resolve();
+    for (const session of f.sessions) session.complete();
+    await run;
+    await f.close();
+  }
+});
+
+test('real SDK delivers a steered message to the model within the same app run', { timeout: 30_000 }, async () => {
+  const f = await identityFixture({ realPrompts: true });
+  const firstCall = deferred<void>();
+  const releaseFirst = deferred<void>();
+  const observed: string[] = [];
+  const marker = 'steer-contract-change-course';
+  registerCustomApi('identity-contract', (_model, context: Context) => {
+    const stream = new AssistantMessageEventStream();
+    observed.push(JSON.stringify(context.messages));
+    const reply = () => {
+      const message = identityAnswer(observed.length === 1 ? 'initial response' : 'steer received');
+      stream.push({ type: 'done', reason: 'stop', message });
+      stream.end(message);
+    };
+    if (observed.length === 1) {
+      firstCall.resolve();
+      void releaseFirst.promise.then(reply);
+    } else reply();
+    return stream;
+  }, f.root);
+  const run = f.host.handle(request('session.start', 'steer-real-sdk', { message: 'initial task', options: f.options }));
+  try {
+    await Promise.race([firstCall.promise, run.then(() => { throw new Error('run finished without requesting the first model response'); })]);
+    await f.host.handle(request('turn.steer', 'steer-real-sdk-request', { runId: 'steer-real-sdk', message: marker }));
+    assert.deepEqual(response(f.frames, 'steer-real-sdk-request').payload,
+      { ok: true, result: { runId: 'steer-real-sdk', steered: true } });
+    assert.equal(observed.length, 1, 'first model response remains held during steering admission');
+    releaseFirst.resolve();
+    await run;
+    assert.equal(f.sessions.length, 1, 'no additional SDK session was started');
+    assert.ok(observed.slice(1).some((messages) => messages.includes(marker)), 'the model must actually receive the steer');
+    assert.equal((response(f.frames, 'steer-real-sdk').payload as { ok: boolean }).ok, true);
+  } finally {
+    releaseFirst.resolve();
+    await run;
+    unregisterCustomApis(f.root);
+    await f.close();
+  }
+});
+
 test('an aborting run refuses steering, because its turn is already ending', async () => {
   const f = await fixture();
   try {
