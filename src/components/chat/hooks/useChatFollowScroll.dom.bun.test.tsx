@@ -117,10 +117,15 @@ test('a wheel-up with nowhere to scroll keeps following', () => {
 });
 
 test('scrolling to the bottom resumes following', () => {
-  const { container, grow } = setup();
+  const { container, grow, getByTestId } = setup();
+  container().scrollTop = 100;
   fireEvent.wheel(container(), { deltaY: -100 });
+  container().scrollTop = 30;
+  fireEvent.scroll(container());
+  assert.equal(getByTestId('following').textContent, 'false');
   container().scrollTop = container().scrollHeight - container().clientHeight;
   fireEvent.scroll(container());
+  assert.equal(getByTestId('following').textContent, 'true');
   grow();
   assertAtBottom(container());
 });
@@ -239,6 +244,45 @@ test('a remounted pane rebinds scroll intent and following', () => {
   fireEvent.wheel(container(), { deltaY: -100 });
   grow();
   assert.equal(container().scrollTop, 30);
+});
+
+test('a small upward trackpad gesture immediately detaches even inside the old 50px threshold', () => {
+  const { container, getByTestId, getByText, grow } = setup({ commitSync: true });
+  const node = container();
+  node.scrollTop = node.scrollHeight - node.clientHeight;
+  fireEvent.scroll(node);
+  fireEvent.wheel(node, { deltaY: -3 });
+  // A delayed scroll event from the previous bottom pin is not user intent.
+  fireEvent.scroll(node);
+  node.scrollTop -= 3;
+  fireEvent.scroll(node);
+  assert.equal(getByTestId('following').textContent, 'false');
+  const top = node.scrollTop;
+  act(() => fireEvent.click(getByText('grow')));
+  grow();
+  act(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(node.scrollTop, top);
+  node.scrollTop = node.scrollHeight - node.clientHeight;
+  fireEvent.scroll(node);
+  assert.equal(getByTestId('following').textContent, 'true');
+});
+
+test('a small upward gesture during focus settling cancels the pending tail pins', async () => {
+  const { container, getByText, getByTestId } = setup();
+  const node = container();
+  act(() => window.dispatchEvent(new Event('focus')));
+  // The test DOM does not clamp scrollTop like a real browser does.
+  node.scrollTop = node.scrollHeight - node.clientHeight;
+  fireEvent.wheel(node, { deltaY: -5 });
+  node.scrollTop -= 5;
+  fireEvent.scroll(node);
+  const top = node.scrollTop;
+  act(() => fireEvent.click(getByText('grow')));
+  for (let frame = 0; frame < 3; frame += 1) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  assert.equal(node.scrollTop, top);
+  assert.equal(getByTestId('following').textContent, 'false');
 });
 
 after(() => {
