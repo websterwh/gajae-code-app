@@ -284,3 +284,16 @@ test('a render without the server-state provider omits the row rather than throw
 
   assert.equal(markup, '');
 });
+
+test('quota arc changes from green to yellow to red as remaining quota falls', async () => {
+  stubQuota([
+    entry({ provider: 'green', windows: [{ id: '5h', label: '5 hour', remainingPercent: 80 }] }),
+    entry({ provider: 'yellow', windows: [{ id: '5h', label: '5 hour', remainingPercent: 40 }] }),
+    entry({ provider: 'red', windows: [{ id: '5h', label: '5 hour', remainingPercent: 10 }] }),
+  ]);
+  renderRow();
+  await waitFor(() => assert.ok(arc('green')));
+  assert.ok(arc('green')?.classList.contains('stroke-green-500'));
+  assert.ok(arc('yellow')?.classList.contains('stroke-yellow-500'));
+  assert.ok(arc('red')?.classList.contains('stroke-red-500'));
+});

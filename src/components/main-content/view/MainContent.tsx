@@ -38,6 +38,7 @@ function MainContent({
   onSessionEstablished,
   onShowSettings,
   newSessionTrigger,
+  draftTabId,
 }: MainContentProps) {
   const { t } = useTranslation(['common', 'settings']);
   const { showImagePreviews, toolOutputDensity, sendByCtrlEnter } = useUiPreferences().preferences;
@@ -160,6 +161,7 @@ function MainContent({
                   showImagePreviews={showImagePreviews}
                   sendByCtrlEnter={sendByCtrlEnter}
                   newSessionTrigger={newSessionTrigger}
+                  draftTabId={draftTabId}
                 />
               </Suspense>
             </ErrorBoundary>
