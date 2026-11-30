@@ -18,13 +18,13 @@ async function request<T>(suffix: string, method = 'GET', body?: unknown): Promi
   return data as T;
 }
 
-export default function AcpPage() {
+export default function AcpPage({ workspace, onMenuClick }: { workspace?: string; onMenuClick?: () => void }) {
   const [registryEnabled, setRegistryEnabled] = useState(false);
   const [catalog, setCatalog] = useState<RegistryAgent[]>([]);
   const [showRegistry, setShowRegistry] = useState(false);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agent, setAgent] = useState('');
-  const [cwd, setCwd] = useState('');
+  const [cwd, setCwd] = useState(workspace ?? '');
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selected, setSelected] = useState('');
   const [view, setView] = useState<SessionView | null>(null);
@@ -40,7 +40,7 @@ export default function AcpPage() {
       setAgents(data.agents);
       setRegistryEnabled(data.registryEnabled === true);
       setAgent(data.agents[0]?.id || '');
-      setCwd(data.root);
+      setCwd((previous) => previous || data.root);
     }).catch((err: Error) => { if (alive) setError(err.message); });
     return () => { alive = false; };
   }, []);
@@ -107,6 +107,7 @@ export default function AcpPage() {
   return (
     <main className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-4 text-sm">
       <header className="flex items-center justify-between">
+        <button type="button" onClick={onMenuClick} className="rounded border px-2 py-1 md:hidden">Menu</button>
         <h1 className="text-lg font-semibold">ACP agents (experimental)</h1>
         <a href="https://agentclientprotocol.com/registry" target="_blank" rel="noreferrer" className="underline">Agent registry</a>
         <Link to="/" className="underline">Native Gajae chat</Link>
@@ -127,6 +128,7 @@ export default function AcpPage() {
           </div>
         </article>)}
       </section>}
+      {workspace && <button type="button" className="self-start rounded border px-2 py-1" onClick={() => setCwd(workspace)}>Use selected project</button>}
       <form className="flex flex-wrap gap-2" onSubmit={(event) => {
         event.preventDefault();
         void action(async () => {
