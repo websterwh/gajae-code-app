@@ -63,7 +63,7 @@ async function session(instance) {
   return result.sessionId;
 }
 
-test('negotiates capabilities and streams a split UTF-8 frame', async (t) => {
+test('negotiates capabilities and streams a split UTF-8 frame', { timeout: 15_000 }, async (t) => {
   const updates = [];
   const instance = client(t, { onUpdate: (update) => updates.push(update) });
   const id = await session(instance);
@@ -71,7 +71,7 @@ test('negotiates capabilities and streams a split UTF-8 frame', async (t) => {
   assert.equal(updates[0].update.content.text, 'hello 🌍');
 });
 
-test('cancels a running prompt and rejects concurrent prompts on the same session', async (t) => {
+test('cancels a running prompt and rejects concurrent prompts on the same session', { timeout: 15_000 }, async (t) => {
   let ready;
   const update = new Promise((resolve) => { ready = resolve; });
   const instance = client(t, { onUpdate: ready });
@@ -83,43 +83,43 @@ test('cancels a running prompt and rejects concurrent prompts on the same sessio
   assert.deepEqual(await pending, { stopReason: 'cancelled' });
 });
 
-test('permissions fail closed without a handler', async (t) => {
+test('permissions fail closed without a handler', { timeout: 15_000 }, async (t) => {
   const instance = client(t);
   const id = await session(instance);
   assert.deepEqual(await instance.prompt(id, 'permission'), { stopReason: 'cancelled' });
 });
 
-test('only an offered permission option may be selected', async (t) => {
+test('only an offered permission option may be selected', { timeout: 15_000 }, async (t) => {
   const instance = client(t, { onPermission: () => 'not-offered' });
   const id = await session(instance);
   assert.deepEqual(await instance.prompt(id, 'permission'), { stopReason: 'cancelled' });
 });
 
-test('explicit permission selection is forwarded', async (t) => {
+test('explicit permission selection is forwarded', { timeout: 15_000 }, async (t) => {
   const instance = client(t, { onPermission: (request) => request.options[0].optionId });
   const id = await session(instance);
   assert.deepEqual(await instance.prompt(id, 'permission'), { stopReason: 'end_turn' });
 });
 
-test('process exit rejects an outstanding prompt', async (t) => {
+test('process exit rejects an outstanding prompt', { timeout: 15_000 }, async (t) => {
   const instance = client(t);
   const id = await session(instance);
   await assert.rejects(instance.prompt(id, 'crash'), /exited/);
 });
 
-test('invalid protocol output rejects an outstanding prompt', async (t) => {
+test('invalid protocol output rejects an outstanding prompt', { timeout: 15_000 }, async (t) => {
   const instance = client(t);
   const id = await session(instance);
   await assert.rejects(instance.prompt(id, 'malformed'), /Invalid ACP protocol/);
 });
 
-test('initialization timeout closes an unresponsive agent', async (t) => {
+test('initialization timeout closes an unresponsive agent', { timeout: 15_000 }, async (t) => {
   const instance = new AcpClient({ command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], timeoutMs: 100 });
   t.after(() => instance.close());
   await assert.rejects(instance.initialize(), /timed out/);
 });
 
-test('rejects an unsupported negotiated protocol version', async (t) => {
+test('rejects an unsupported negotiated protocol version', { timeout: 15_000 }, async (t) => {
   const instance = new AcpClient({ command: process.execPath, args: ['-e', mock.replace('protocolVersion: 1', 'protocolVersion: 2')] });
   t.after(() => instance.close());
   await assert.rejects(instance.initialize(), /Unsupported ACP protocol version/);
