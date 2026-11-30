@@ -86,7 +86,12 @@ async fn download(client: &reqwest::Client, url: &str, max: usize) -> Result<Vec
     Ok(bytes)
 }
 
-pub async fn run() -> Result<(), String> {
+pub async fn run() -> Result<bool, String> {
+    let current = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Replacing a binary inside a signed .app would invalidate the bundle.
+    if current.ancestors().any(|path| path.extension().and_then(|ext| ext.to_str()) == Some("app")) {
+        return Err("Update the macOS application bundle as a whole, or use the standalone CLI.".to_string());
+    }
     let asset = asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
     let installed = version().split('-').next().and_then(stable_version)
         .ok_or_else(|| "Cannot determine installed companion version".to_string())?;
@@ -113,7 +118,7 @@ pub async fn run() -> Result<(), String> {
     let latest = release.tag_name.strip_prefix(PREFIX).and_then(stable_version).unwrap();
     if latest <= installed {
         println!("[info] Already up to date (latest {}).", release.tag_name);
-        return Ok(());
+        return Ok(false);
     }
     let root = format!("https://github.com/{REPO}/releases/download/{}", release.tag_name);
     println!("[info] Downloading {}...", release.tag_name);
@@ -122,10 +127,27 @@ pub async fn run() -> Result<(), String> {
     let binary = download(&client, &format!("{root}/{asset}"), MAX_BINARY_BYTES).await?;
     if binary.is_empty() { return Err("Empty companion release binary".to_string()); }
     verify_checksum(&binary, manifest, asset)?;
-    let current = std::env::current_exe().map_err(|e| e.to_string())?;
     replace_executable(&current, &binary)?;
-    println!("[info] Updated to {}. Restart the companion normally; pairing is preserved.", release.tag_name);
-    Ok(())
+    println!("[info] Updated to {}. Pairing is preserved.", release.tag_name);
+    Ok(true)
+}
+
+/// Re-enter the updated binary before connecting, retaining the original CLI
+/// arguments (including the user's explicit opt-ins), but skip a second check.
+pub fn restart() -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = std::process::Command::new(executable);
+    command.args(std::env::args_os().skip(1)).arg("--no-auto-update");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec().to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(|e| e.to_string())?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }
 
 fn replace_executable(current: &Path, bytes: &[u8]) -> Result<(), String> {

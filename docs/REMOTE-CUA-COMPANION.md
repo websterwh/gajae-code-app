@@ -18,7 +18,13 @@ repository that built it (not the latest application release), downloads the
 matching bare executable, verifies its published SHA-256, and replaces the
 executable in place. It refuses downgrades. It does not change the stored device
 credential, server configuration, or installed/bundled agent-desktop driver.
-Restart the companion normally after updating. If macOS requests accessibility
+Normal connection startup also checks for updates automatically and restarts
+into the new binary before connecting, so it never interrupts active desktop
+work. Network failures or a 20-second update timeout do not block connecting.
+Use `--no-auto-update` to skip this behavior. The standalone CLI is supported;
+signed macOS application bundles must be updated as a whole.
+
+Restart the companion normally after a manual update. If macOS requests accessibility
 or screen recording permissions again, grant them to the updated binary.
 Older binaries without this flag need a one-time manual download.
 

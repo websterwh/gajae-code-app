@@ -43,6 +43,7 @@ struct Args {
     local_shell: bool,
     update: bool,
     version: bool,
+    no_auto_update: bool,
 }
 
 const HELP_TEXT: &str = r#"gajae-agent-desktop-companion - outbound-only remote computer-use companion
@@ -103,7 +104,7 @@ OPTIONS:
                           Only use it with a server you would trust with this machine:
                           it gives the agent the reach your own terminal has, within
                           the documented command, write, output and timeout caps.
-  --update, -u           Download the latest stable companion release for this platform,\n                          verify SHA-256, and replace this executable. Keeps pairing and\n                          agent-desktop installation intact. Stop other instances first.\n  --version, -V          Print the companion version.\n  --help                 Show this message.
+  --update, -u           Download the latest stable companion release for this platform,\n                          verify SHA-256, and replace this executable. Keeps pairing and\n                          agent-desktop installation intact. Stop other instances first.\n  --no-auto-update       Skip the automatic startup update check.\n  --version, -V          Print the companion version.\n  --help                 Show this message.
 
 EXAMPLES:
   agent-desktop-companion --install-agent-desktop
@@ -128,11 +129,14 @@ fn parse_args() -> Args {
     let mut local_shell = false;
     let mut update = false;
     let mut version = false;
+    let mut no_auto_update = false;
     for arg in std::env::args().skip(1) {
         if arg == "--help" || arg == "-h" {
             help = true;
         } else if arg == "--update" || arg == "-u" {
             update = true;
+        } else if arg == "--no-auto-update" {
+            no_auto_update = true;
         } else if arg == "--version" || arg == "-V" {
             version = true;
         } else if arg == "--grant-permissions" {
@@ -153,7 +157,7 @@ fn parse_args() -> Args {
             executable = value.to_string();
         }
     }
-    Args { server, pairing_token, device_name, state_path, executable, help, grant_permissions, install_agent_desktop, local_shell, update, version }
+    Args { server, pairing_token, device_name, state_path, executable, help, grant_permissions, install_agent_desktop, local_shell, update, version, no_auto_update }
 }
 
 /// Real device hostname, used as the default `--name`. Neither `HOSTNAME`
@@ -253,6 +257,20 @@ async fn main() {
     if let Err(cause) = normalize_server_url(&args.server) {
         eprintln!("[error] {cause}");
         std::process::exit(1);
+    }
+    // Update before connecting so an active tool call is never interrupted.
+    // A slow or unavailable GitHub must not prevent this companion connecting.
+    if !args.no_auto_update {
+        match tokio::time::timeout(std::time::Duration::from_secs(20), update::run()).await {
+            Ok(Ok(true)) => {
+                if let Err(cause) = update::restart() {
+                    eprintln!("[warn] Updated, but could not restart: {cause}. Continuing with the current process; restart manually.");
+                }
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(cause)) => eprintln!("[warn] Automatic update skipped: {cause}"),
+            Err(_) => eprintln!("[warn] Automatic update check timed out; connecting normally."),
+        }
     }
     // No agent-desktop permission probe runs here: this would touch the
     // local machine (and can pop a native OS permission dialog) before the
