@@ -698,7 +698,7 @@ export default function AutomationSettingsTab() {
                   <p className="mt-0.5 text-xs text-muted-foreground">Download or pair a companion.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <select aria-label="Companion platform" className={`${selectClass} min-w-0 max-w-full flex-1 sm:flex-none`} value={companionCliPlatform} onChange={(event) => {
+                  <select aria-label="Companion platform" className={selectClass} style={{ minWidth: 0, maxWidth: '100%' }} value={companionCliPlatform} onChange={(event) => {
                     const selected = COMPANION_PLATFORMS.find(([value]) => value === event.target.value);
                     if (selected) {
                       setCompanionCliPlatform(selected[0]);
