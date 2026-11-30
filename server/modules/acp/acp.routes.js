@@ -1,0 +1,229 @@
+import { randomUUID } from 'node:crypto';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+import express from 'express';
+
+import { AcpClient } from './acp-client.js';
+
+const MAX_SESSIONS = 8;
+const MAX_EVENTS = 2000;
+const MAX_EVENT_BYTES = 4 * 1024 * 1024;
+const IDLE_TIMEOUT = 60 * 60 * 1000;
+
+// Only server-operator configured commands are executable. No registry entry,
+// browser input, or agent update can become a launch command.
+export function parseAcpAgents(raw) {
+  if (!raw) return [];
+  const entries = JSON.parse(raw);
+  if (!Array.isArray(entries) || entries.length > 100) throw new Error('Invalid GAJAE_ACP_AGENTS');
+  const seen = new Set();
+  return entries.map((entry) => {
+    if (!entry || typeof entry.id !== 'string' || !/^[\w.-]{1,80}$/.test(entry.id)
+      || seen.has(entry.id) || typeof entry.command !== 'string' || !entry.command
+      || !Array.isArray(entry.args) || entry.args.some((arg) => typeof arg !== 'string')) {
+      throw new Error('Invalid ACP agent configuration');
+    }
+    seen.add(entry.id);
+    return { id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id, command: entry.command, args: entry.args };
+  });
+}
+
+export function createAcpRouter({ agents = [], root = '/workspace', createClient = (options) => new AcpClient(options) } = {}) {
+  const router = express.Router();
+  const sessions = new Map();
+  let closing = false;
+
+  function append(session, kind, payload) {
+    const item = { seq: ++session.seq, kind, payload };
+    const bytes = Buffer.byteLength(JSON.stringify(item));
+    if (bytes > MAX_EVENT_BYTES) {
+      append(session, 'error', { message: 'An oversized ACP event was omitted.' });
+      return;
+    }
+    session.events.push({ item, bytes });
+    session.eventBytes += bytes;
+    while (session.events.length > MAX_EVENTS || session.eventBytes > MAX_EVENT_BYTES) {
+      session.eventBytes -= session.events.shift().bytes;
+    }
+    session.touched = Date.now();
+  }
+
+  function cancelPermissions(session) {
+    for (const pending of session.permissions.values()) pending.resolve(undefined);
+    session.permissions.clear();
+  }
+
+  function dispose(session) {
+    cancelPermissions(session);
+    session.client?.close();
+    sessions.delete(session.id);
+  }
+
+  function reap() {
+    for (const session of sessions.values()) {
+      if (!session.busy && Date.now() - session.touched > IDLE_TIMEOUT) dispose(session);
+    }
+  }
+
+  const timer = agents.length ? setInterval(reap, 60_000) : null;
+  timer?.unref();
+
+  function shutdown() {
+    closing = true;
+    clearInterval(timer);
+    for (const session of sessions.values()) dispose(session);
+  }
+
+  function lookup(req, res) {
+    const session = sessions.get(req.params.id);
+    if (!session || session.owner !== String(req.user?.id)) {
+      res.status(404).json({ error: 'ACP session not found' });
+      return null;
+    }
+    session.touched = Date.now();
+    return session;
+  }
+
+  const snapshot = (session) => ({
+    id: session.id, agentId: session.agentId, cwd: session.cwd,
+    busy: session.busy, remoteId: session.remoteId, info: session.info, configuration: session.configuration,
+    permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
+  });
+
+  router.get('/agents', (_req, res) => res.json({ agents: agents.map(({ id, name }) => ({ id, name })), root }));
+  router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values()].filter((s) => s.owner === String(req.user?.id)).map(snapshot) }));
+
+  router.post('/sessions', async (req, res) => {
+    const agent = agents.find((entry) => entry.id === req.body?.agentId);
+    if (!agent) return res.status(400).json({ error: 'Unknown or disabled ACP agent' });
+    if (closing || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
+    let cwd;
+    try {
+      const base = await realpath(root);
+      const requested = typeof req.body.cwd === 'string' ? req.body.cwd : base;
+      if (!path.isAbsolute(requested)) throw new Error('Absolute path required');
+      cwd = await realpath(requested);
+      const relative = path.relative(base, cwd);
+      if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) || !(await stat(cwd)).isDirectory()) throw new Error('Outside workspace');
+    } catch {
+      return res.status(400).json({ error: 'Choose an existing directory inside the ACP workspace' });
+    }
+    if (closing || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
+    const session = { id: randomUUID(), owner: String(req.user?.id), agentId: agent.id, cwd, busy: true, remoteId: null, info: null, configuration: null, events: [], eventBytes: 0, seq: 0, permissions: new Map(), touched: Date.now() };
+    sessions.set(session.id, session);
+    try {
+      session.client = createClient({
+        command: agent.command, args: agent.args, cwd,
+        onUpdate: (update) => append(session, 'update', update),
+        onPermission: (request) => new Promise((resolve) => {
+          if (session.permissions.size >= 32) { resolve(undefined); return; }
+          const id = randomUUID();
+          session.permissions.set(id, { request, resolve });
+          append(session, 'permission', { id, request });
+        }),
+      });
+      session.info = await session.client.initialize();
+      if (closing) throw new Error('Server shutting down');
+      // Authentication may be required before session/new; allow the user
+      // to choose an advertised method first.
+      if (!session.info.authMethods?.length) {
+        session.configuration = await session.client.newSession(cwd);
+        session.remoteId = session.configuration.sessionId;
+      }
+      session.busy = false;
+      return res.status(201).json(snapshot(session));
+    } catch (error) {
+      dispose(session);
+      return res.status(502).json({ error: String(error.message || 'ACP initialization failed') });
+    }
+  });
+
+  router.get('/sessions/:id', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    const after = Number(req.query.after ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) return res.status(400).json({ error: 'Invalid event cursor' });
+    return res.json({ ...snapshot(session), events: session.events.filter(({ item }) => item.seq > after).map(({ item }) => item), firstSeq: session.events[0]?.item.seq ?? session.seq + 1 });
+  });
+
+  router.post('/sessions/:id/start', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (session.busy || session.remoteId) return res.status(409).json({ error: 'ACP session already started or busy' });
+    const methodId = req.body?.methodId;
+    if (methodId !== undefined && !session.info.authMethods?.some((method) => method.id === methodId)) return res.status(400).json({ error: 'Unknown authentication method' });
+    session.busy = true;
+    res.status(202).json({ accepted: true });
+    void (async () => {
+      try {
+        if (methodId !== undefined) await session.client.authenticate(methodId);
+        session.configuration = await session.client.newSession(session.cwd);
+        session.remoteId = session.configuration.sessionId;
+      } catch (error) {
+        append(session, 'error', { message: String(error.message || 'ACP authentication or session start failed') });
+      } finally {
+        session.busy = false;
+      }
+    })();
+  });
+
+  router.post('/sessions/:id/prompt', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
+    const text = req.body?.text;
+    if (typeof text !== 'string' || !text.trim() || text.length > 200_000) return res.status(400).json({ error: 'Invalid prompt' });
+    session.busy = true;
+    append(session, 'user', { text });
+    res.status(202).json({ accepted: true });
+    void (async () => {
+      try {
+        const result = await session.client.prompt(session.remoteId, text);
+        append(session, 'complete', result);
+      } catch (error) {
+        append(session, 'error', { message: String(error.message || 'ACP prompt failed') });
+      } finally {
+        cancelPermissions(session);
+        session.busy = false;
+      }
+    })();
+  });
+
+  router.post('/sessions/:id/permission', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    const pending = session.permissions.get(req.body?.id);
+    if (!pending) return res.status(404).json({ error: 'Permission request expired' });
+    const option = req.body?.optionId;
+    if (option !== null && !pending.request.options?.some((entry) => entry.optionId === option)) return res.status(400).json({ error: 'Invalid permission option' });
+    session.permissions.delete(req.body.id);
+    pending.resolve(option ?? undefined);
+    return res.json({ ok: true });
+  });
+
+  router.post('/sessions/:id/cancel', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (session.busy && !session.remoteId) {
+      dispose(session);
+    } else if (session.busy) {
+      try {
+        session.client.cancel(session.remoteId);
+      } catch {
+        dispose(session);
+      }
+      cancelPermissions(session);
+    }
+    return res.json({ ok: true });
+  });
+
+  router.delete('/sessions/:id', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    dispose(session);
+    return res.json({ ok: true });
+  });
+
+  return { router, shutdown };
+}
