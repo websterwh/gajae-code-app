@@ -600,6 +600,41 @@ test('busy runtime slash commands remain in the composer instead of the send que
 });
 
 
+test('large pasted text stays separate, survives session switching and sends in full', async () => {
+  const sent: unknown[] = [];
+  const view = composer({ selectedSession: session('a'), sendMessage: (message) => { sent.push(message); } });
+  const long = Array.from({ length: 20 }, (_, index) => 'log line ' + index).join('\n');
+  typeText(view, 'Explain these logs');
+  let prevented = false;
+  act(() => view.result.current.handlePaste({ preventDefault() { prevented = true; }, clipboardData: { items: [], files: [], getData: () => long } } as never));
+  assert.equal(prevented, true);
+  assert.equal(view.result.current.input, 'Explain these logs');
+  assert.equal(view.result.current.pastedTextBlocks[0]?.text, long);
+  view.rerender({ selectedSession: session('b') });
+  assert.equal(view.result.current.pastedTextBlocks.length, 0);
+  view.rerender({ selectedSession: session('a'), sendMessage: (message) => { sent.push(message); } });
+  assert.equal(view.result.current.pastedTextBlocks[0]?.text, long);
+  const block = view.result.current.pastedTextBlocks[0];
+  act(() => view.result.current.updatePastedText(block.id, long + '\nlast line'));
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.equal((sent[0] as { content: string }).content, 'Explain these logs\n\n' + long + '\nlast line');
+  assert.equal(view.result.current.pastedTextBlocks.length, 0);
+});
+
+test('short paste stays native and paste-only drafts queue without losing content', async () => {
+  const view = composer({ selectedSession: session('a'), isLoading: true });
+  let prevented = false;
+  const paste = (text: string) => act(() => view.result.current.handlePaste({ preventDefault() { prevented = true; }, clipboardData: { items: [], files: [], getData: () => text } } as never));
+  paste('short');
+  assert.equal(prevented, false);
+  const long = 'x'.repeat(1100);
+  paste(long);
+  assert.equal(view.result.current.input, '');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.equal(view.result.current.queuedDrafts[0]?.content, long);
+  assert.equal(view.result.current.pastedTextBlocks.length, 0);
+});
+
 test('provider logout opens the provider dialog instead of sending a runtime turn, even while busy', async () => {
   const sent: unknown[] = [];
   const providers: Array<string | undefined> = [];
