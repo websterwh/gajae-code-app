@@ -356,13 +356,13 @@ async function setup(options: { pane?: boolean; density?: 'compact' | 'balanced'
       rows = next;
       await act(async () => { pageResolve!({ failed: false, addedCount, hasMore: false, total: next.length }); });
     },
-    async all(next: NormalizedMessage[] | null) {
+    async all(next: NormalizedMessage[] | null, hasMore = false) {
       let request: Promise<void>;
       act(() => { request = state!.loadAllMessages(); });
       assert.ok(allResolve);
       await act(async () => {
         if (next) rows = next;
-        allResolve!(next ? { serverMessages: rows, hasMore: false, total: rows.length } : null);
+        allResolve!(next ? { serverMessages: rows, hasMore, total: rows.length + (hasMore ? 20 : 0) } : null);
         await request!;
       });
     },
@@ -453,6 +453,18 @@ test('the load-all pill follows the reader, not the transcript', async () => {
   } finally { harness.close(); }
 });
 
+test('a bounded load-all response leaves older pages reachable', async () => {
+  const harness = await setup();
+  try {
+    await harness.all([message('older', 10), ...harness.rows()], true);
+    assert.equal(harness.state().allMessagesLoaded, false);
+    assert.equal(harness.state().loadAllJustFinished, false);
+    await harness.page([message('oldest', 0), ...harness.rows()]);
+    assert.equal(harness.pageRequests(), 1);
+    assert.equal(harness.state().allMessagesLoaded, true);
+  } finally { harness.close(); }
+});
+
 test('reaching the top loads immediately without another leave-and-return gesture', async () => {
   const harness = await setup();
   try {
@@ -499,8 +511,35 @@ test('a folded transcript at its tail does not page history or stop following', 
     await act(async () => { await harness.state().handleScroll(); });
     assert.equal(harness.pageRequests(), 0, 'the tail is not a request for older history');
     assert.equal(harness.state().isUserScrolledUp, false, 'and it does not turn following off');
+    assert.equal(harness.state().showLoadAllOverlay, true, 'history is accessible even when the pane cannot scroll');
   } finally { harness.close(); }
 });
+
+for (const density of ['compact', 'balanced'] as const) {
+  test(`${density} upward wheel intent loads older messages when the initial page fits`, async () => {
+    const harness = await setup({ density });
+    try {
+      const pane = harness.state().scrollContainerRef.current!;
+      Object.defineProperties(pane, {
+        scrollTop: { configurable: true, get: () => 0, set: () => {} },
+        scrollHeight: { configurable: true, get: () => 300 },
+        clientHeight: { configurable: true, get: () => 400 },
+      });
+      act(() => harness.state().setIsUserScrolledUp(false));
+      assert.equal(harness.state().showLoadAllOverlay, true);
+      act(() => { pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 })); });
+      assert.equal(harness.pageRequests(), 0);
+      act(() => { pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })); });
+      assert.equal(harness.pageRequests(), 1);
+      assert.equal(harness.state().isUserScrolledUp, true);
+      act(() => { pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })); });
+      assert.equal(harness.pageRequests(), 1, 'no duplicate in-flight request');
+      await harness.page([message('older', 10), ...harness.rows()]);
+      assert.equal(harness.state().allMessagesLoaded, true);
+      assert.equal(harness.state().showLoadAllOverlay, false);
+    } finally { harness.close(); }
+  });
+}
 
 test('loading an older page does not announce existing messages below as new', async () => {
   const harness = await setup();
