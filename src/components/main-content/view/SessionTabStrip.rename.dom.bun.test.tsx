@@ -173,3 +173,14 @@ test('empty session tabs remain selectable, independent and promote without a du
   assert.equal(stored.tabs.filter((tab: { id: string }) => tab.id === 'real-session').length, 1);
   client.clear();
 });
+
+
+test('compact tabs show workspace subtitles, browser tabs do not', async () => {
+  for (const style of ['compact', 'browser'] as const) {
+    const { view, client } = await mount(style);
+    const first = view.getByRole('tab', { name: 'First chat' });
+    assert.equal(first.textContent?.includes('Test project'), style === 'compact');
+    cleanup();
+    client.clear();
+  }
+});

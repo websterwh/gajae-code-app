@@ -308,7 +308,7 @@ export default function PackagesSettingsTab() {
             <input
               value={form.spec}
               onChange={(event) => setForm({ ...form, spec: event.target.value })}
-              placeholder={form.manager === 'shell' ? 'agy=https://antigravity.google/cli/install.sh' : t('packages.specPlaceholder')}
+              placeholder={form.manager === 'shell' ? 'https://antigravity.google/cli/install.sh' : t('packages.specPlaceholder')}
               aria-label={t('packages.spec')}
               className={inputClass}
             />
@@ -325,7 +325,7 @@ export default function PackagesSettingsTab() {
               {busy === 'add' ? t('packages.adding') : t('packages.add')}
             </button>
           </form>
-          {form.manager === 'shell' ? <p className="px-4 pb-3 text-xs text-muted-foreground">{t('packages.shellWarning', 'Trusted installers only: scripts run with server privileges. Use executable=https://…/install.sh. Supports standalone CLI binaries with --version; not version pins or multi-file apps.')}</p> : null}
+          {form.manager === 'shell' ? <p className="px-4 pb-3 text-xs text-muted-foreground">{t('packages.shellWarning', 'Trusted installers only: scripts run with server privileges. Paste an HTTPS installer URL, or use executable=https://…/install.sh for a custom executable name. Supports standalone CLI binaries with --version; not version pins or multi-file apps.')}</p> : null}
 
           {search.kind !== 'idle' ? (
             <div aria-live="polite" className="border-t border-border px-4 py-3">

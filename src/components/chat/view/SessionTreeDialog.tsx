@@ -47,6 +47,7 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
   const { t } = useTranslation('chat');
   const [query, setQuery] = useState(initialQuery);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [limit, setLimit] = useState(100);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
@@ -55,25 +56,35 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
     if (!open) return;
     setQuery(initialQuery);
     setActiveIndex(0);
+    setLimit(100);
   }, [open, initialQuery]);
 
   // Newest first: the prompt someone wants is usually the one they just sent.
   const visible = useMemo(() => {
+    if (!open) return [];
     const needle = query.trim().toLowerCase();
-    const ordered = [...prompts].reverse();
+    const ordered = [...prompts].sort((left, right) => {
+      const difference = new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime();
+      return (Number.isFinite(difference) ? difference : 0) || right.position - left.position;
+    });
     if (!needle) return ordered;
     return ordered.filter((prompt) => prompt.content.toLowerCase().includes(needle));
-  }, [prompts, query]);
+  }, [open, prompts, query]);
 
   useEffect(() => {
     setActiveIndex(0);
+    setLimit(100);
   }, [query]);
 
   useEffect(() => {
+    if (activeIndex >= limit) {
+      setLimit(activeIndex + 100);
+      return;
+    }
     listRef.current
       ?.querySelector<HTMLElement>(`[data-prompt-index="${activeIndex}"]`)
       ?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex]);
+  }, [activeIndex, limit]);
 
   const choose = (prompt: SessionTreePrompt | undefined) => {
     if (!prompt) return;
@@ -139,7 +150,7 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
           {!loading && prompts.length > 0 && visible.length === 0 && (
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">{t('tree.noMatches')}</p>
           )}
-          {visible.map((prompt, index) => (
+          {visible.slice(0, limit).map((prompt, index) => (
             <button
               key={`${prompt.anchor}:${prompt.position}`}
               type="button"
@@ -159,6 +170,7 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
               </span>
             </button>
           ))}
+          {visible.length > limit && <button type="button" onClick={() => setLimit(value => value + 100)} className="w-full rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-accent">{t('tree.showMore', { defaultValue: 'Show more prompts' })}</button>}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">

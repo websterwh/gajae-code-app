@@ -94,3 +94,23 @@ test('history loading stays in the dialog and newly loaded older prompts appear 
   assert.equal(screen.queryByRole('status'), null);
   assert.match(screen.getByRole('option').textContent ?? '', /fix the adb pairing flow/);
 });
+
+
+test('large trees render a bounded initial list while filtering all loaded prompts', () => {
+  const large = Array.from({ length: 250 }, (_, index) => ({
+    anchor: `message-user-${index}`, content: index === 0 ? 'unique oldest prompt' : `prompt ${index}`, timestamp: 0, position: index + 1,
+  }));
+  render(createElement(SessionTreeDialog, { open: true, prompts: large, onSelect: () => {}, onClose: () => {} }));
+  assert.equal(screen.getAllByRole('option').length, 100);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Filter prompts' }), { target: { value: 'unique oldest' } });
+  assert.equal(screen.getAllByRole('option').length, 1);
+  assert.match(screen.getByRole('option').textContent ?? '', /unique oldest prompt/);
+});
+
+
+test('tree orders prompts by timestamp even when supplied newest first', () => {
+  render(createElement(SessionTreeDialog, { open: true, prompts: [...prompts].reverse(), onSelect: () => {}, onClose: () => {} }));
+  const options = screen.getAllByRole('option');
+  assert.match(options[0]!.textContent ?? '', /pair the device again/);
+  assert.match(options[2]!.textContent ?? '', /fix the adb pairing flow/);
+});

@@ -126,3 +126,18 @@ test('compensates late row measurement without undoing intervening user scroll',
   });
   assert.equal(pane.scrollTop, 320);
 });
+
+
+test('a sidebar width change restores the pre-resize reading anchor after scroll clamping', async () => {
+  const { pane } = await setup();
+  Object.defineProperty(pane, 'clientWidth', { configurable: true, value: 200 });
+  act(() => { for (const callback of observers) callback([], {} as ResizeObserver); });
+  pane.scrollTop = 150;
+  fireEvent.scroll(pane);
+  Object.defineProperty(pane, 'clientWidth', { configurable: true, value: 400 });
+  pane.querySelector<HTMLElement>('[data-scroll-anchor="a"]')!.dataset.height = '60';
+  pane.scrollTop = 110;
+  fireEvent.scroll(pane);
+  act(() => { for (const callback of observers) callback([], {} as ResizeObserver); });
+  assert.equal(pane.scrollTop, 110);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, tabDropTarget, togglePin } from './sessionTabsModel';
+import { closeEmptyDraftTabs, closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, tabDropTarget, togglePin } from './sessionTabsModel';
 const tab = (id: string) => ({ id, title: id, project: 'test', pinned: false });
 
 test('reopening a session focuses the same entry without duplicates', () => {
@@ -52,4 +52,14 @@ test('empty draft tabs persist independently and promote in place', () => {
   const promoted = promoteDraftTab(running, first.id, tab('real'));
   assert.deepEqual(promoted.tabs, [{ ...tab('real'), pinned: true }, second]);
   assert.deepEqual(closeTabs(promoted, ['real']).tabs, [second]);
+});
+
+
+test('only verified empty inactive draft tabs auto-close', () => {
+  const ids = ['empty', 'typed', 'unknown', 'pinned', 'active', 'promoting'];
+  let state = openTab(emptyTabs, tab('real'));
+  for (const id of ids) state = openTab(state, { ...tab(id), draftProjectId: 'p', pinned: id === 'pinned' });
+  const emptiness = new Map<string, boolean | undefined>([['empty', true], ['typed', false], ['pinned', true], ['active', true], ['promoting', true]]);
+  const next = closeEmptyDraftTabs(state, 'active', emptiness, 'promoting');
+  assert.deepEqual(next.tabs.map(entry => entry.id), ['real', 'typed', 'unknown', 'pinned', 'active', 'promoting']);
 });

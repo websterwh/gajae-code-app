@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChangeEvent, ClipboardEvent, Dispatch, FormEvent, KeyboardEvent, MouseEvent, MutableRefObject, RefObject, SetStateAction, TouchEvent } from 'react';
 import { useDropzone } from 'react-dropzone';
 import type { DropEvent } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
+import { useSessionTabs } from '../../main-content/SessionTabsContext';
 import { useAppShellStore } from '../../../stores/useAppShellStore';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';
 import { usePaletteOps } from '../../../stores/usePaletteOpsStore';
@@ -73,6 +74,14 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const composerFrozen = useSyncExternalStore(subscribeComposerFreeze, isComposerFrozen, () => false);
   const { input: storedInput, setInput: setStoredInput, images: attachedImages, setImages: setAttachedImages, queue: queuedDrafts, setQueue: setQueuedDrafts, getQueue: restoreQueue, updateQueue, persistence: draftPersistence, ready: draftReady, retryPersistence: retryDraftPersistence } = drafts;
   const { input, blocks: pastedTextBlocks } = decodePastedTextDraft(storedInput);
+  const reportDraft = useSessionTabs()?.reportDraft;
+  const hasUnsentDraft = Boolean(storedInput.length || attachedImages.length || queuedDrafts.length);
+  useLayoutEffect(() => {
+    if (!args.draftTabId || draftConversation !== args.draftTabId) return;
+    // Report before the provider handles route changes; never assume an
+    // unreadable or still-loading stored draft is empty.
+    reportDraft?.(args.draftTabId, hasUnsentDraft ? false : draftReady && draftPersistence.phase !== 'error' ? true : undefined);
+  }, [args.draftTabId, draftConversation, draftReady, draftPersistence.phase, hasUnsentDraft, reportDraft]);
   const storedInputRef = useRef(storedInput);
   storedInputRef.current = storedInput;
   const updatePastedDraft = useCallback((action: (draft: ReturnType<typeof decodePastedTextDraft>) => ReturnType<typeof decodePastedTextDraft>) => {

@@ -60,6 +60,9 @@ export default function AgentSidebarStats({ projectId, projectPath, sessionId }:
   const percent = Math.min(100, Math.max(0, Math.round(contextPercent ?? 0)));
   const tone = percent >= 90 ? 'bg-destructive' : percent >= 70 ? 'bg-primary' : 'bg-foreground/70';
   const tokenWord = t('workspace.statusTab.tokens').toLowerCase();
+  const estimated = status.contextSource === 'preview';
+  const displayPercent = estimated && contextTokens !== undefined && contextWindow !== undefined
+    ? Math.max(0, Math.round(contextTokens / contextWindow * 100)) : percent;
 
   return (
     <section aria-labelledby="agent-sidebar-stats" className="border-t border-border/50 px-1 py-2 text-xs">
@@ -72,7 +75,7 @@ export default function AgentSidebarStats({ projectId, projectPath, sessionId }:
           <div className="flex items-center gap-2">
             <PieChart className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden />
             <span className="min-w-0 flex-1 truncate text-foreground">{t('agentSidebar.stats.context')}</span>
-            <span className="shrink-0 text-muted-foreground tabular-nums">{percent}%</span>
+            <span className="shrink-0 text-muted-foreground tabular-nums">{estimated ? '~' : ''}{displayPercent}%</span>
           </div>
           <div
             role="progressbar"
@@ -93,6 +96,11 @@ export default function AgentSidebarStats({ projectId, projectPath, sessionId }:
             {' '}
             {tokenWord}
           </p>
+          {estimated && <p className="mt-1 ml-[22px] text-[10px] text-muted-foreground">
+            {displayPercent >= 100
+              ? t('agentSidebar.stats.contextOverWindow', { defaultValue: 'Estimated context exceeds this model’s window.' })
+              : t('agentSidebar.stats.contextPreview', { defaultValue: 'Estimate before sending. Auto-compaction may begin below 100%.' })}
+          </p>}
         </div>
       )}
 

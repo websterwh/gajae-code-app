@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { Project, ProjectSession } from '../../types/app';
 import { useRenameSession } from '../../hooks/useRenameSession';
@@ -9,7 +9,7 @@ import { useQuickChatStore } from '../../stores/useQuickChatStore';
 import { useSessionStatusResolver } from '../sidebar/hooks/useSessionStatusResolver';
 import type { SessionStatus } from '../../stores/sessionStatusModel';
 
-import { closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
+import { closeEmptyDraftTabs, closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
 
 type VisibleTab = SessionTab & { status: SessionStatus };
 type TabsContext = {
@@ -17,6 +17,7 @@ type TabsContext = {
   select: (id: string) => void; close: (ids: string[]) => void; pin: (id: string) => void;
   move: (from: string, to: string) => void; newSession: () => void;
   rename: (id: string, title: string) => Promise<void>;
+  reportDraft: (id: string, empty: boolean | undefined) => void;
 };
 const Context = createContext<TabsContext | null>(null);
 export const useSessionTabs = () => useContext(Context);
@@ -41,6 +42,10 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   const quickChat = useQuickChatStore((state) => state.quickChat);
   const visible = enabled && available && Boolean(project) && !quickChat;
   const [state, setState] = useState(initial);
+  const draftEmptiness = useRef(new Map<string, boolean | undefined>());
+  const reportDraft = useCallback((id: string, empty: boolean | undefined) => {
+    draftEmptiness.current.set(id, empty);
+  }, []);
   const getStatus = useSessionStatusResolver(processing, activeId);
   const lookup = new Map<string, SessionTab>();
   for (const item of projects) for (const entry of item.sessions ?? []) lookup.set(entry.id, describe(entry, item));
@@ -62,11 +67,18 @@ export function SessionTabsProvider({ children, projects, project, session, acti
         if (current.tabs.some((tab) => tab.id === activeId)) return current;
         return openTab(current, { id: activeId, title: 'New session', project: draftProjectName || '', pinned: false, draftProjectId });
       }
-      return openTab(current, { id: activeId, title: selectedTitle || activeId, project: selectedProject || '', pinned: false });
+      const previous = current.tabs.find((tab) => tab.id === activeId);
+      return openTab(current, { id: activeId, title: selectedTitle || previous?.title || activeId, project: selectedProject || previous?.project || '', pinned: false });
     });
     // Metadata is refreshed from the live projects when rendering below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, activeId, draftId, draftProjectId, promotedDraft]);
+  useEffect(() => {
+    if (!visible) return;
+    // The mounted composer reports its live draft, including unsaved edits.
+    // Unknown/restored drafts are retained until their contents are known.
+    setState((current) => closeEmptyDraftTabs(current, activeId, draftEmptiness.current, promotedDraft?.draftId));
+  }, [activeId, promotedDraft?.draftId, visible]);
   useEffect(() => {
     if (!visible) return;
     setState((current) => {
@@ -119,7 +131,7 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     if (!project || !openDraft) { newSession(); return; }
     openDraft(project, 'draft-tab:' + randomUUID());
   };
-  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename,
+  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename, reportDraft,
     pin: (id) => setState((current) => togglePin(current, id)),
     move: (from, to) => setState((current) => moveTab(current, from, to)),
   }}>{children}</Context.Provider>;

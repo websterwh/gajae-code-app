@@ -65,6 +65,7 @@ function parseRuntimeModels(value: unknown): RuntimeModelOption[] {
     return [{
       value: model.value,
       label: model.label,
+      ...(typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
       ...(typeof model.group === 'string' ? { group: model.group } : {}),
       ...(typeof model.canonicalId === 'string' && model.canonicalId
         ? { canonicalId: model.canonicalId }
@@ -565,6 +566,7 @@ export class GjcProviderModels implements IProviderModels {
       .map((model) => ({
         value: model.value,
         label: model.label,
+        ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
         ...(model.group ? { group: model.group } : {}),
         effort: model.effort,
       }));

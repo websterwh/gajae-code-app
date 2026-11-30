@@ -33,7 +33,7 @@ type HistoryIndexCacheEntry = {
  * exceeds the cap. `readline` buffers an entire line before yielding it, which
  * would allow a malformed multi-gigabyte JSONL record to exhaust server memory.
  */
-async function* readBoundedJsonlLines(sessionFilePath: string): AsyncGenerator<string> {
+export async function* readBoundedJsonlLines(sessionFilePath: string): AsyncGenerator<string> {
   const fileStream = fsSync.createReadStream(sessionFilePath);
   let lineChunks: Buffer[] = [];
   let lineByteLength = 0;

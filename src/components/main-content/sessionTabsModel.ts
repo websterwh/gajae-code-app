@@ -16,6 +16,11 @@ export function renameTab(state: TabState, id: string, title: string): TabState 
 export function closeTabs(state: TabState, ids: readonly string[]): TabState {
   return { tabs: state.tabs.filter((tab) => !ids.includes(tab.id)), closed: [...new Set([...state.closed, ...ids])].slice(-300) };
 }
+/** Close only inactive, unpinned drafts known to contain no unsent data. */
+export function closeEmptyDraftTabs(state: TabState, activeId: string | null, emptiness: ReadonlyMap<string, boolean | undefined>, promotingId?: string): TabState {
+  const ids = state.tabs.filter(tab => tab.draftProjectId && !tab.pinned && tab.id !== activeId && tab.id !== promotingId && emptiness.get(tab.id) === true).map(tab => tab.id);
+  return ids.length ? closeTabs(state, ids) : state;
+}
 /** Find the insertion target once the pointer crosses a neighboring tab's midpoint. */
 export function tabDropTarget(rows: readonly { id: string; midpoint: number }[], source: string, x: number): string | null {
   const index = rows.findIndex((row) => row.id === source);

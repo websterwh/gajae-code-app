@@ -286,3 +286,10 @@ test('shell installs reject invalid URLs and pins before writing desired state',
   assert.throws(() => service.queue({ manager: 'shell', spec: 'agy=https://example.com/install.sh', pin: '1.0' }), /cannot be pinned/u);
   assert.deepEqual(calls, []);
 });
+
+
+test('shell URL input accepts AGY installer before checking pins', async (t) => {
+  const root = await workspace(t);
+  const service = serviceFor(root, scripted({}, []));
+  assert.throws(() => service.queue({ manager: 'shell', spec: 'https://antigravity.google/cli/install.sh', pin: '1.0' }), /cannot be pinned/u);
+});

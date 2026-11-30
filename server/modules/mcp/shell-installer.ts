@@ -4,13 +4,24 @@
  */
 export function shellInstallerSpec(spec: string): { name: string; url: string } {
   const match = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63})=(https:\/\/\S+)$/u.exec(spec);
-  if (!match || !safeShellName(match[1])) throw new Error('Invalid shell package: use executable=https://example.com/install.sh');
+  const rawUrl = match?.[2] ?? spec;
+  if (!rawUrl.startsWith('https://') || /\s/u.test(rawUrl)) throw new Error('Invalid shell package: use an HTTPS installer URL.');
   let url: URL;
-  try { url = new URL(match[2]); } catch { throw new Error('Invalid shell installer URL.'); }
+  try { url = new URL(rawUrl); } catch { throw new Error('Invalid shell installer URL.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) {
     throw new Error('Shell installer must be a public HTTPS URL without credentials, query or fragment.');
   }
-  return { name: match[1], url: url.href };
+  // The official AGY script has a generic filename. For other installers,
+  // prefer a meaningful filename, then the repository/parent or host label.
+  const parts = url.pathname.split('/').filter(Boolean);
+  const file = (parts.pop() ?? '').replace(/\.sh$/iu, '');
+  const generic = /^(?:install(?:er)?|setup|bootstrap|get|cli)?$/iu;
+  const inferred = ['antigravity.google', 'www.antigravity.google', 'agy.dev', 'www.agy.dev'].includes(url.hostname)
+    ? 'agy'
+    : [file, ...parts.reverse(), url.hostname.split('.')[0]].find(candidate => !generic.test(candidate) && safeShellName(candidate));
+  const name = match?.[1] ?? inferred;
+  if (!name || !safeShellName(name)) throw new Error('Invalid shell executable name; use executable=https://…/install.sh to specify one.');
+  return { name, url: url.href };
 }
 export function safeShellName(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(name)

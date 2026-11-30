@@ -25,6 +25,7 @@ import {
   type CommandRunner,
 } from './provision.js';
 import { parsePackageSpec } from './pins.js';
+import { shellInstallerSpec } from './shell-installer.js';
 import { provisionStateIsLive } from './provision-state.js';
 
 type Reply = { code: number; stdout?: string; stderr?: string };
@@ -459,4 +460,11 @@ test('shell installer provisions a named HTTPS script and verifies its persisten
   assert.throws(() => installCommand('shell', parsePackageSpec('agy=http://example.com/install.sh'), null), /Invalid shell/u);
   assert.throws(() => uninstallCommand('shell', '../agy'), /Invalid shell/u);
   assert.deepEqual(uninstallCommand('shell', 'agy').args.slice(-1), ['agy']);
+});
+
+
+test('shell URL input resolves the official AGY executable and preserves explicit names', () => {
+  assert.deepEqual(shellInstallerSpec('https://antigravity.google/cli/install.sh'), { name: 'agy', url: 'https://antigravity.google/cli/install.sh' });
+  assert.deepEqual(shellInstallerSpec('https://example.com/tool/install.sh'), { name: 'tool', url: 'https://example.com/tool/install.sh' });
+  assert.deepEqual(shellInstallerSpec('custom=https://example.com/install.sh'), { name: 'custom', url: 'https://example.com/install.sh' });
 });

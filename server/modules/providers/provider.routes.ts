@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { readGjcContextPreview } from '@/modules/providers/list/gjc/gjc-context-preview.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerCommandsService } from '@/modules/providers/services/provider-commands.service.js';
@@ -142,6 +143,15 @@ router.get('/:provider/commands', asyncHandler(async (req: Request, res: Respons
   const sessionId = querySessionId(queryScope(req.query, 'sessionId'));
   const workspace = sessionId ? await resolveSessionCommandWorkspace(projectId, sessionId) : undefined;
   res.json(createApiSuccessResponse({ provider: 'gjc', commands: await providerCommandsService.listProviderCommands(projectId, workspace) }));
+}));
+
+router.get('/:provider/sessions/:sessionId/context-preview', asyncHandler(async (req: Request, res: Response) => {
+  providerFrom(req.params.provider);
+  const session = sessionsDb.getSessionById(sessionFrom(req.params.sessionId));
+  const preview = session?.provider === 'gjc' && session.jsonl_path
+    ? await readGjcContextPreview(session.jsonl_path).catch(() => null)
+    : null;
+  res.json(createApiSuccessResponse(preview));
 }));
 
 router.get('/:provider/sessions/:sessionId/active-model', asyncHandler(async (req: Request, res: Response) => {

@@ -3,7 +3,7 @@ export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'gjc';
 type ProviderRole = 'default' | 'planner' | 'executor' | 'architect' | 'critic';
 interface ModelEffortValue { value: string; description?: string; }
 interface ModelEffort { values: ModelEffortValue[]; default?: string; }
-export interface ProviderModelOption { label: string; value: string; description?: string; group?: string; roles?: Partial<Record<ProviderRole, string>>; effort?: ModelEffort; }
+export interface ProviderModelOption { label: string; value: string; description?: string; group?: string; roles?: Partial<Record<ProviderRole, string>>; effort?: ModelEffort; contextWindow?: number; }
 export interface ProviderModelsDefinition { DEFAULT: string; OPTIONS: ProviderModelOption[]; MODELS?: ProviderModelOption[]; }
 export interface ProviderModelsCacheInfo { expiresAt: string; source: 'memory' | 'disk' | 'fresh'; updatedAt: string; }
 

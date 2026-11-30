@@ -8,7 +8,7 @@ type Props = {
   children: ReactNode;
 };
 
-type Anchor = { element: HTMLElement; key: string; attribute: 'data-scroll-anchor' | 'data-message-anchor'; offset: number; scrollTop: number };
+type Anchor = { element: HTMLElement; key: string; attribute: 'data-scroll-anchor' | 'data-message-anchor'; offset: number; scrollTop: number; width: number; height: number };
 
 /** A commit snapshot is required here: an effect cleanup runs after DOM mutation. */
 export default class ChatScrollAnchor extends Component<Props, Record<string, never>, Anchor | null> {
@@ -105,7 +105,7 @@ export default class ChatScrollAnchor extends Component<Props, Record<string, ne
     const element = message ?? group;
     const attribute = message ? 'data-message-anchor' : 'data-scroll-anchor';
     const rect = element.getBoundingClientRect();
-    return { element, key: element.getAttribute(attribute)!, attribute, offset: rect.top - viewport.top, scrollTop: node.scrollTop };
+    return { element, key: element.getAttribute(attribute)!, attribute, offset: rect.top - viewport.top, scrollTop: node.scrollTop, width: node.clientWidth, height: node.clientHeight };
   }
 
   private firstVisible(rows: NodeListOf<HTMLElement>, viewport: DOMRect): HTMLElement | null {
@@ -131,14 +131,18 @@ export default class ChatScrollAnchor extends Component<Props, Record<string, ne
     if (!element) return this.capture();
     const offset = element.getBoundingClientRect().top - node.getBoundingClientRect().top;
     // A wheel/scrollbar move can precede its scroll event. Keep that user movement.
-    const wanted = saved.offset - (node.scrollTop - saved.scrollTop);
+    const resized = saved.width !== node.clientWidth || saved.height !== node.clientHeight;
+    const wanted = resized ? saved.offset : saved.offset - (node.scrollTop - saved.scrollTop);
     const change = offset - wanted;
     if (Math.abs(change) > 0.5) node.scrollTop += change;
-    return { element, key: saved.key, attribute: saved.attribute, offset: wanted, scrollTop: node.scrollTop };
+    return { element, key: saved.key, attribute: saved.attribute, offset: wanted, scrollTop: node.scrollTop, width: node.clientWidth, height: node.clientHeight };
   }
 
   private onScroll = () => {
-    if (this.props.enabled && this.node?.scrollTop !== this.anchor?.scrollTop) this.anchor = this.capture();
+    if (!this.props.enabled || !this.node || this.node.scrollTop === this.anchor?.scrollTop) return;
+    // Keep the pre-resize anchor until ResizeObserver restores it.
+    if (this.anchor && (this.anchor.width !== this.node.clientWidth || this.anchor.height !== this.node.clientHeight)) return;
+    this.anchor = this.capture();
   };
 
   private onResize = () => {

@@ -246,6 +246,7 @@ export default function ChatComposer({
   const [editorExpanded, setEditorExpanded] = useState(false);
   const hasDraftText = Boolean(input.trim()) || pastedTextBlocks.some((block) => Boolean(block.text.trim()));
   const largeEditor = editorExpanded && hasDraftText;
+  const showEditorToggle = largeEditor || (isTextareaExpanded && hasDraftText);
   useEffect(() => { if (!hasDraftText) setEditorExpanded(false); }, [hasDraftText]);
   const toggleEditorSize = () => {
     setEditorExpanded(!largeEditor);
@@ -511,8 +512,8 @@ export default function ChatComposer({
           <input {...getInputProps()} />
 
           <PromptInputBody className={`flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
-            {(largeEditor || (isTextareaExpanded && hasDraftText)) && (
-              <div className="flex shrink-0 justify-end px-2 pt-1">
+            {showEditorToggle && (
+              <div className="absolute top-1 right-2 z-10">
                 <PromptInputButton
                   type="button"
                   aria-label={largeEditor ? t('input.collapseEditor', { defaultValue: 'Collapse editor' }) : t('input.expandEditor', { defaultValue: 'Expand editor' })}
@@ -527,14 +528,14 @@ export default function ChatComposer({
             )}
             <div className={`relative flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
-              <div className="chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent">
+              <div className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent ${showEditorToggle ? 'pr-12' : ''}`}>
                 {renderInputWithMentions(input)}
               </div>
             </div>
 
             <PromptInputTextarea
               ref={attachInput}
-              className={`min-h-0 overscroll-contain ${largeEditor ? 'max-h-none flex-1 sm:max-h-none' : 'max-h-[40dvh] shrink sm:max-h-[40dvh]'}`}
+              className={`min-h-0 overscroll-contain ${showEditorToggle ? 'pr-12' : ''} ${largeEditor ? 'max-h-none flex-1 sm:max-h-none' : 'max-h-[40dvh] shrink sm:max-h-[40dvh]'}`}
               readOnly={sealed}
               dir="auto"
               value={input}
