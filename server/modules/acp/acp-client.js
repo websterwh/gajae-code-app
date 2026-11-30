@@ -179,6 +179,26 @@ export class AcpClient {
     if (!this.#initialized || this.#closed) throw new Error('ACP connection not initialized or closed');
   }
 
+  authenticate(methodId) {
+    this.#requireInitialized();
+    return this.#request('authenticate', { methodId }, 0);
+  }
+
+  loadSession(sessionId, cwd) {
+    this.#requireInitialized();
+    return this.#request('session/load', { sessionId, cwd, mcpServers: [] });
+  }
+
+  setModel(sessionId, modelId) {
+    this.#requireInitialized();
+    return this.#request('session/set_model', { sessionId, modelId });
+  }
+
+  setConfigOption(sessionId, configId, value) {
+    this.#requireInitialized();
+    return this.#request('session/set_config_option', { sessionId, configId, value });
+  }
+
   async newSession(cwd) {
     this.#requireInitialized();
     const result = await this.#request('session/new', { cwd, mcpServers: [] });
