@@ -292,10 +292,12 @@ export default function ChatComposer({
     : undefined;
   const displayedModel = sessionPinnedModel?.trim() || reportedModel;
 
-  const canQueueDraft = isLoading && Boolean(input.trim());
+  const disposition = classifyCommandInput(input);
+  const canSubmitSideQuestion = isLoading && disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat';
+  const canQueueDraft = isLoading && Boolean(input.trim()) && !canSubmitSideQuestion;
   const canSteer = canQueueDraft
     && attachedImages.length === 0
-    && isAutoSendable(classifyCommandInput(input));
+    && isAutoSendable(disposition);
   const submitHint = sendByCtrlEnter
     ? t('input.hintText.ctrlEnter')
     : t('input.hintText.enter');
@@ -575,6 +577,18 @@ export default function ChatComposer({
                 className="shrink-0 rounded-full border border-border/70 bg-background/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"
               >
                 <ForwardIcon />
+              </PromptInputButton>
+            )}
+            {canSubmitSideQuestion && (
+              <PromptInputButton
+                onClick={queueDraft}
+                disabled={composerFrozen}
+                tooltip={{ content: t('btw.title', { defaultValue: 'Side chat' }) }}
+                aria-label={t('btw.title', { defaultValue: 'Side chat' })}
+                data-run-control="side-chat"
+                className="shrink-0 rounded-full border border-border/70 bg-background/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"
+              >
+                <ArrowUpIcon />
               </PromptInputButton>
             )}
             {canQueueDraft && (

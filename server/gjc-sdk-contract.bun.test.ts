@@ -3609,6 +3609,45 @@ test('real SDK delivers a steered message to the model within the same app run',
   }
 });
 
+test('real SDK answers a side question while the main turn is still streaming', { timeout: 30_000 }, async () => {
+  const f = await identityFixture({ realPrompts: true });
+  const mainStarted = deferred<void>();
+  const releaseMain = deferred<void>();
+  const observed: string[] = [];
+  registerCustomApi('identity-contract', (_model, context: Context) => {
+    const stream = new AssistantMessageEventStream();
+    observed.push(JSON.stringify(context.messages));
+    const main = observed.length === 1;
+    const reply = () => {
+      const message = identityAnswer(main ? 'main answer' : 'side answer');
+      stream.push({ type: 'done', reason: 'stop', message });
+      stream.end(message);
+    };
+    if (main) { mainStarted.resolve(); void releaseMain.promise.then(reply); }
+    else reply();
+    return stream;
+  }, f.root);
+  const main = f.host.handle(request('session.start', 'btw-main', { message: 'main task', options: f.options }));
+  try {
+    await Promise.race([mainStarted.promise, main.then(() => { throw new Error('main ended early'); })]);
+    await f.host.handle(request('session.start', 'btw-side', {
+      message: '', options: { liveBtw: { parentRunId: 'btw-main', question: 'side question', exchanges: [] } },
+    }));
+    assert.equal((response(f.frames, 'btw-side').payload as { ok: boolean }).ok, true);
+    assert.equal(observed.length, 2);
+    assert.match(observed[1], /side question/);
+    assert.equal(f.sessions.length, 1);
+    releaseMain.resolve();
+    await main;
+    assert.equal((response(f.frames, 'btw-main').payload as { ok: boolean }).ok, true);
+  } finally {
+    releaseMain.resolve();
+    await main;
+    unregisterCustomApis(f.root);
+    await f.close();
+  }
+});
+
 test('an aborting run refuses steering, because its turn is already ending', async () => {
   const f = await fixture();
   try {

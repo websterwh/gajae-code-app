@@ -68,6 +68,7 @@ export type GjcWorkerRuntime = {
   inspectGjcGoal?(scope: GjcGoalScope, providerSessionId: string, sessionRoot: string): Promise<GjcGoalSnapshot>;
   controlGjcGoal?(runId: string, scope: GjcGoalScope, command?: GjcGoalCommand, stopAfterMutation?: boolean): Promise<GjcGoalSnapshot>;
   spawnGjc(message: string, options: JsonObject, writer: GjcWorkerWriter): SpawnedRun;
+  spawnLiveBtw?(parentRunId: string, runId: string, config: unknown, writer: GjcWorkerWriter): SpawnedRun;
   abortGjcSession(sessionId: string): Promise<boolean>;
   /** Native whole-session fork; resolves to the successor session and its transcript. */
   forkGjcSession?(providerSessionId: string, sessionRoot: string): Promise<GjcBranchedSession>;
@@ -565,12 +566,25 @@ export class GjcWorkerHost {
     let asideUnavailable = false;
     let failureKind: GjcRunFailureKind | null = null;
     try {
-      const spawned = this.#runtime!.spawnGjc(input.message, {
-        ...options(input.options)!,
-        runHandle: run.runId,
-        appSessionId: run.scope,
-        ...(run.providerSessionId ? { sessionId: run.providerSessionId } : {}),
-      }, writer);
+      const runOptions = options(input.options)!;
+      let spawned: SpawnedRun;
+      if (runOptions.liveBtw !== undefined) {
+        const side = runOptions.liveBtw;
+        if (!object(side) || typeof side.parentRunId !== 'string' || request.method !== 'session.start'
+          || input.message !== '' || Object.keys(runOptions).length !== 1) throw new Error('Invalid side-chat request.');
+        const parent = this.#runs.get(side.parentRunId);
+        if (!parent || parent === run || !parent.active || parent.scope !== run.scope || parent.aborted || parent.abortPromise
+          || !this.#runtime?.spawnLiveBtw) throw new Error('No live session for side chat.');
+        spawned = this.#runtime.spawnLiveBtw(parent.abortHandle ?? parent.runId, run.runId,
+          { question: side.question, exchanges: side.exchanges }, writer);
+      } else {
+        spawned = this.#runtime!.spawnGjc(input.message, {
+          ...runOptions,
+          runHandle: run.runId,
+          appSessionId: run.scope,
+          ...(run.providerSessionId ? { sessionId: run.providerSessionId } : {}),
+        }, writer);
+      }
       run.abortHandle = spawned.abortHandle;
       const processId = spawned.processId;
       if (typeof processId === 'number' && Number.isSafeInteger(processId) && processId > 0) {

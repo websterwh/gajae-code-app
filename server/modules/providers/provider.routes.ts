@@ -17,7 +17,7 @@ import { getHomeDir, getHomeDirSuggestions } from '@/modules/providers/services/
 import type { LLMProvider, ProviderChangeActiveModelInput } from '@/shared/types.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
 
-import { abortGjcRun, isGjcSessionActive, spawnGjcRun } from '../../gjc-worker-client.js';
+import { abortGjcRun, isGjcSessionActive, spawnGjcRun, spawnLiveGjcBtw } from '../../gjc-worker-client.js';
 
 const router = express.Router();
 const SESSION_ID = /^[a-zA-Z0-9._-]{1,120}$/;
@@ -192,11 +192,8 @@ router.post('/sessions/:sessionId/btw', asyncHandler(async (req: Request, res: R
   if (stored.provider !== 'gjc') throw new AppError('Side chats are available for Gajae Code sessions.', { code: 'UNSUPPORTED_PROVIDER', statusCode: 400 });
   const providerSessionId = stored.provider_session_id;
   if (!providerSessionId) throw new AppError('Send a message before opening a side chat.', { code: 'SESSION_NOT_STARTED', statusCode: 409 });
-  if (isGjcSessionActive(providerSessionId)) {
-    throw new AppError('Wait for the current turn to finish before opening a side chat.', { code: 'RUN_IN_PROGRESS', statusCode: 409 });
-  }
-
-  const model = await providerModelsService.resolveResumeModel('gjc', sessionId, null, { firstTurn: false });
+  const active = isGjcSessionActive(providerSessionId);
+  const model = active ? null : await providerModelsService.resolveResumeModel('gjc', sessionId, null, { firstTurn: false });
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -207,7 +204,9 @@ router.post('/sessions/:sessionId/btw', asyncHandler(async (req: Request, res: R
   const stream = createBtwStream(res, sessionId);
   let run: ReturnType<typeof spawnGjcRun>;
   try {
-    run = spawnGjcRun('', {
+    run = isGjcSessionActive(providerSessionId)
+      ? spawnLiveGjcBtw(providerSessionId, sessionId, { question, exchanges }, stream.writer)
+      : spawnGjcRun('', {
       sessionId: providerSessionId,
       resume: true,
       cwd: stored.project_path ?? undefined,
@@ -215,6 +214,7 @@ router.post('/sessions/:sessionId/btw', asyncHandler(async (req: Request, res: R
       permissions: resolveProjectRunPermissions(stored.project_path),
       ...(model ? { model } : {}),
       btw: { question, exchanges },
+      notificationOwner: 'terminal-adapter',
     }, stream.writer);
   } catch {
     stream.fail('Side-chat request failed.');

@@ -231,6 +231,7 @@ for (const sendByCtrlEnter of [false, true]) {
       { isLoading: true, input: '', labels: [`${english.input.stop} · Esc`] },
       { isLoading: true, input: 'Draft message', labels: [english.input.queue.steerNow, english.input.queue.sendNext, `${english.input.stop} · Esc`] },
       { isLoading: true, input: '/help', labels: [english.input.queue.sendNext, `${english.input.stop} · Esc`] },
+      { isLoading: true, input: '/btw question', labels: [english.btw.title, `${english.input.stop} · Esc`] },
     ]) {
       view.rerender(composer({ ...props, isLoading: state.isLoading, input: state.input }));
       const actions = footer.lastElementChild as HTMLElement;
