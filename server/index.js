@@ -127,7 +127,7 @@ import {
 } from './modules/notifications/index.js';
 import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
-import { createAcpRouter, parseAcpAgents } from './modules/acp/index.js';
+import { createAcpHistory, createAcpRouter, parseAcpAgents } from './modules/acp/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';
@@ -468,7 +468,16 @@ try {
 } catch {
     console.warn('[ACP] Invalid agent configuration; ACP disabled');
 }
-const acp = createAcpRouter({ agents: acpAgents, root: process.env.GAJAE_ACP_WORKSPACE || '/workspace' });
+let acpHistory = null;
+if (acpAgents.length) {
+    try {
+        acpHistory = createAcpHistory(process.env.GAJAE_ACP_HISTORY || path.join(path.dirname(process.env.DATABASE_PATH || path.join(os.homedir(), '.gajae-app', 'auth.db')), 'acp-history'));
+    } catch {
+        console.warn('[ACP] History directory unavailable; ACP disabled');
+        acpAgents = [];
+    }
+}
+const acp = createAcpRouter({ agents: acpAgents, history: acpHistory, root: process.env.GAJAE_ACP_WORKSPACE || '/workspace' });
 app.use('/api/acp', authenticateToken, acp.router);
 
 // Chromium/CDP and remote-companion automation. Beyond the sign-in gate these
