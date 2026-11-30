@@ -1,6 +1,7 @@
 import express, { type Response } from 'express';
 
 import { asyncHandler } from '@/shared/utils.js';
+import { GJC_BUNDLED_SKILLS } from '@/gjc-command-surface.generated.js';
 
 import {
   SKILL_SCOPES,
@@ -66,7 +67,7 @@ export default function createSkillsRouter() {
       return fail(response, 400, 'PROJECT_PATH_REQUIRED', 'A project path is required for project scope.');
     }
     const skills = await listSkills(scope, projectPath);
-    return response.json({ success: true, data: { skills, scope, projectPath: projectPath ?? null } });
+    return response.json({ success: true, data: { skills, bundledSkills: scope === 'project' ? [] : GJC_BUNDLED_SKILLS, scope, projectPath: projectPath ?? null } });
   }));
 
   router.post('/', asyncHandler(async (request, response) => {

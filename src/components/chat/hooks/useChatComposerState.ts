@@ -19,6 +19,7 @@ import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
 import type { ComposerDraftRepository, ComposerRoute, DurableQueuedDraft } from '../utils/composerDraftStorage';
 import { decideQueueFlush } from '../utils/queueFlush';
+import { orderedListContinuation } from '../utils/orderedListContinuation';
 import type { ComposerAttachmentRejection } from '../utils/composerAttachmentIntake';
 import { MAX_COMPOSER_IMAGES, MAX_COMPOSER_IMAGE_BYTES, chooseComposerAttachments, composerFilesFromEvent, partitionComposerAttachments } from '../utils/composerAttachmentIntake';
 import { formatShellRun, type ShellRunOutput } from '../utils/shellRunFormat';
@@ -561,7 +562,32 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [handleImageFiles]);
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
   const handleTextareaInput = useCallback((event: FormEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.currentTarget.value = inputRef.current; return; } resize(event.currentTarget); setCursorPosition(event.currentTarget.selectionStart); syncInputOverlayScroll(event.currentTarget); }, [resize, setCursorPosition, syncInputOverlayScroll]);
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault(); return; } if (handleMoveSuggestionsKeyDown(event) || handleCommandMenuKeyDown(event) || handleFileMentionsKeyDown(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return; if ((event.ctrlKey || event.metaKey) && !event.shiftKey || (!event.shiftKey && !event.ctrlKey && !event.metaKey && !sendByCtrlEnter)) { event.preventDefault(); void handleSubmit(event); }   }, [handleCommandMenuKeyDown, handleFileMentionsKeyDown, handleMoveSuggestionsKeyDown, handleSubmit, sendByCtrlEnter]);
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposerSealed()) { event.preventDefault(); return; }
+    if (handleMoveSuggestionsKeyDown(event) || handleCommandMenuKeyDown(event) || handleFileMentionsKeyDown(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    // Enter and Shift+Enter continue a numbered list; Ctrl/Cmd+Enter still sends.
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      const target = event.currentTarget;
+      const edit = orderedListContinuation(target.value, target.selectionStart, target.selectionEnd);
+      if (edit) {
+        event.preventDefault();
+        target.setRangeText(edit.text, edit.start, edit.end, 'end');
+        const next = target.value;
+        const position = target.selectionStart;
+        setInput(next);
+        inputRef.current = next;
+        setCursorPosition(position);
+        handleCommandInputChange(next, position);
+        resize(target);
+        syncInputOverlayScroll(target);
+        return;
+      }
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey || (!event.shiftKey && !event.ctrlKey && !event.metaKey && !sendByCtrlEnter)) {
+      event.preventDefault();
+      void handleSubmit(event);
+    }
+  }, [handleCommandInputChange, handleCommandMenuKeyDown, handleFileMentionsKeyDown, handleMoveSuggestionsKeyDown, handleSubmit, resize, sendByCtrlEnter, setCursorPosition, setInput, syncInputOverlayScroll]);
   // Live streaming replaces one phrase at a time. The baseline is what the
   // composer held when speech started, so partials never stack up and the final
   // transcript replaces the last partial rather than repeating it.
