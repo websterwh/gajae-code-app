@@ -1,9 +1,9 @@
-import { isChatProject } from '../../../../shared/conversationMode';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
 import { authenticatedFetch } from '../../../utils/api';
 import type { NormalizedMessage } from '../../../stores/useSessionStore';

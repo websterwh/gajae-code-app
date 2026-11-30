@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
-import { isChatProject } from '../../../../shared/conversationMode';
 import { Trash2, Zap } from 'lucide-react';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import { useSessionTabs } from '../../main-content/SessionTabsContext';
 import { ScrollArea } from '../../../shared/view/ui';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';

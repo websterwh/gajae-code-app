@@ -32,6 +32,7 @@ import { generateSessionTitle } from '@gajae-code/coding-agent/utils/title-gener
 import { getSupportedEfforts } from '@gajae-code/ai/model-thinking';
 import { collapseUsageLimitsForDisplay, type UsageReport } from '@gajae-code/ai/usage';
 
+import { CHAT_SYSTEM_PROMPT, CHAT_TOOL_NAMES } from '../shared/conversationMode.js';
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
 import type { ProviderQuotaSnapshot } from '../shared/providerQuota.js';
 
@@ -86,8 +87,6 @@ type ExactCredentialRef =
   | { kind: 'stored'; providerId?: string; credentialId?: number }
   | { kind: 'runtime-env'; envVar: string };
 type AppBashPolicy = { allowedPrefixes: string[]; restrictionProfile?: 'workflow' | 'read-only' };
-import { CHAT_SYSTEM_PROMPT, CHAT_TOOL_NAMES } from '../shared/conversationMode.js';
-
 export type SdkRunConfig = {
   chatMode?: boolean;
   cwd: string;

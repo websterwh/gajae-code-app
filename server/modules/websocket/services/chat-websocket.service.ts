@@ -1,8 +1,5 @@
 import path from 'node:path';
 
-import { isChatWorkspace } from '@/modules/providers/services/chat-workspace.service.js';
-import { isChatRuntimeCommandAllowed } from '../../../../shared/conversationMode.js';
-
 import type { WebSocket } from 'ws';
 
 import { sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
@@ -10,11 +7,13 @@ import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { GjcJobProjectionService } from '@/modules/websocket/services/gjc-job-projection.service.js';
+import { isChatWorkspace } from '@/shared/chat-workspace.js';
 import { getGlobalImageAssetsDir, normalizeImageDescriptors } from '@/shared/image-attachments.js';
 import type { DesktopWorkAdmission } from '@/shared/interfaces.js';
 import type { AnyRecord, AuthenticatedWebSocketRequest, LLMProvider } from '@/shared/types.js';
 import { createNormalizedMessage, parseIncomingJsonObject } from '@/shared/utils.js';
 
+import { isChatRuntimeCommandAllowed } from '../../../../shared/conversationMode.js';
 import type { GjcGoalCommand } from '../../../../shared/gjc-goal.js';
 import type { SessionWorktreeRuntime } from '../../../../shared/session-worktree-protocol.js';
 

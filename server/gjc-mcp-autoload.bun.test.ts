@@ -159,6 +159,7 @@ test('opting out of the autoload is what removes user-scope servers, and the app
 test('Chat mode conversational SDK configuration does not expose coding or MCP tools', async () => {
   const f = await fixture({ projectStdio: true });
   try {
+    applyGjcToolSettingsPolicy(f.settings);
     f.settings.override('skills.enabled', false);
     f.settings.override('memory.backend', 'off');
     f.settings.override('mcp.enableProjectConfig', false);

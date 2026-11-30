@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { pruneListedSessionsWithMissingTranscripts, sessionSynchronizerService } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
-import { isChatWorkspace } from '@/modules/providers/services/chat-workspace.service.js';
+import { isChatWorkspace } from '@/shared/chat-workspace.js';
 import type { RealtimeClientConnection } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 

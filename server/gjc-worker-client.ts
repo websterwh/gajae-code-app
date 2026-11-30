@@ -402,7 +402,7 @@ export async function enrichGjcSdkRunOptions(
   const sessionRoot = requestedSessionId && resumable
     ? await resolveGjcResumeSessionRoot(requestedSessionId, liveSessionRoot) ?? liveSessionRoot
     : liveSessionRoot;
-  const { isChatWorkspace } = await import('./modules/providers/services/chat-workspace.service.js');
+  const { isChatWorkspace } = await import('./shared/chat-workspace.js');
   const chatMode = isChatWorkspace(typeof options.projectPath === 'string' ? options.projectPath : typeof options.cwd === 'string' ? options.cwd : undefined);
   const base: GjcWorkerOptions = { ...options };
   if (requestedSessionId && !resumable) delete base.sessionId;

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
-import { isChatProject } from '../../../../shared/conversationMode';
 import { useTranslation } from 'react-i18next';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import type { MainContentProps } from '../types/types';
 import { usePaletteOpsRegister } from '../../../stores/usePaletteOpsStore';
 import { SessionStatusProvider } from '../../../contexts/SessionStatusContext';
