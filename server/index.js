@@ -462,7 +462,7 @@ app.use('/api/providers', authenticateToken, providerRoutes);
 // admitted to desktop restart fencing or native GJC job orchestration.
 let acpAgents = [];
 try {
-    if (process.env.GAJAE_ACP_AGENTS && !process.env.GAJAE_DESKTOP_MODE) {
+    if (process.env.GAJAE_ACP_AGENTS && process.env.GJC_DESKTOP !== '1') {
         acpAgents = parseAcpAgents(process.env.GAJAE_ACP_AGENTS);
     }
 } catch {
