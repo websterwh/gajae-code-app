@@ -21,6 +21,9 @@ const PAGE_SIZE = 20;
 // rows stay reachable through the paged scroll path.
 export const LOAD_ALL_LIMIT = 1000;
 const FIRST_VISIBLE_COUNT = 100;
+// Recent turns can contain hundreds of folded tool rows. Widen the open
+// only when necessary, with a hard bound independent of transcript length.
+const MAX_RECENT_TURN_ROWS = 500;
 const NO_MESSAGES: NormalizedMessage[] = [];
 
 type Props = {
@@ -240,6 +243,7 @@ export function useChatSessionState({
   const previousTriggerRef = useRef(newSessionTrigger ?? 0);
   const imageStateRef = useRef({ sessionKey: null as string | null, enabled: showImagePreviews });
   const loadedKeyRef = useRef<string | null>(null);
+  const openingFetchRef = useRef<object | null>(null);
   const initialScrollRef = useRef(true);
   // Armed while a session is opening. The follow reset for that open is a state
   // update scheduled by a sibling effect, so the first commit after the switch
@@ -305,6 +309,12 @@ export function useChatSessionState({
   // active session before any request or realtime emit.
   useLayoutEffect(() => { sessionStore.setActiveSession(activeSession); }, [activeSession, sessionStore]);
   const storedMessages = activeSession ? sessionStore.getMessages(activeSession) : NO_MESSAGES;
+  // A warm tab already has a transcript worth painting. The tail landing
+  // can continue while a refresh is pending, without hiding that transcript.
+  const cachedHistoryAtOpen = useRef({ key: viewKey, present: Boolean(activeSession && storedMessages.length && sessionStore.getSessionSlot?.(activeSession)?.fetchedAt) });
+  if (cachedHistoryAtOpen.current.key !== viewKey) {
+    cachedHistoryAtOpen.current = { key: viewKey, present: Boolean(activeSession && storedMessages.length && sessionStore.getSessionSlot?.(activeSession)?.fetchedAt) };
+  }
   if (messageLengthRef.current !== storedMessages.length) {
     messageLengthRef.current = storedMessages.length;
     if (viewHiddenCount) setViewHiddenCount(0);
@@ -594,6 +604,10 @@ export function useChatSessionState({
       statusCheckSentAtRef.current.set(sessionId, Date.now());
       sendMessage({ type: 'chat.subscribe', sessions: [{ sessionId, ...sessionStore.getReplayCursor(sessionId) }] });
     };
+    if (loadedKeyRef.current === key && openingFetchRef.current === requestViewRef.current) {
+      subscribe();
+      return;
+    }
     if (loadedKeyRef.current === key && sessionStore.has(sessionId) && !sessionStore.isStale(sessionId)) {
       subscribe();
       setFirstPageSessionKey(key);
@@ -616,18 +630,41 @@ export function useChatSessionState({
     setCurrentSessionId(sessionId);
     subscribe();
     loadedKeyRef.current = key;
+    const cached = sessionStore.getSessionSlot?.(sessionId);
+    const cachedCount = cached?.serverMessages.length ?? 0;
+    const needsRecentTurns = (rows: readonly NormalizedMessage[]) => rows.some(row => row.kind === 'tool_use' || row.kind === 'tool_result' || row.kind === 'thinking')
+      && rows.filter(row => row.kind === 'text' && row.role === 'user').length < 2;
+    if (cached?.fetchedAt && cachedCount > 0) {
+      setHasMoreMessages(cached.hasMore);
+      setTotalMessages(cached.total);
+      if (cached.tokenUsage) setTokenBudget(cached.tokenUsage as Record<string, unknown>);
+      // A warm, sufficiently populated tab is already open. The subscription
+      // catches up its realtime events without replacing the saved window.
+      if (!sessionStore.isStale(sessionId) && !refreshImages && (!cached.hasMore || (cachedCount >= FIRST_VISIBLE_COUNT && (!needsRecentTurns(cached.serverMessages) || cachedCount >= MAX_RECENT_TURN_ROWS)))) {
+        setFirstPageSessionKey(key);
+        setIsLoadingSessionMessages(false);
+        return;
+      }
+    }
     setFirstPageSessionKey(null);
     setIsLoadingSessionMessages(true);
     const requestView = requestViewRef.current;
-    sessionStore.fetchFromServer(sessionId, { limit: PAGE_SIZE, offset: 0, includeImages: showImagePreviews })
-      .then(async window => {
-        // A live turn can fill an entire raw page with tool calls, all folded
-        // into one visible compact row. Widen just that initial window, not
-        // every session open, and keep the request's landing hold armed.
-        if (requestViewRef.current === requestView && density === 'compact' && window?.hasMore && window.serverMessages?.length
-          && window.serverMessages.every(row => row.kind === 'tool_use' || row.kind === 'tool_result' || row.kind === 'thinking')) {
-          window = await sessionStore.fetchFromServer(sessionId, { limit: FIRST_VISIBLE_COUNT, offset: 0, includeImages: showImagePreviews }) ?? window;
-        }
+    openingFetchRef.current = requestView;
+    const limit = Math.max(FIRST_VISIBLE_COUNT, Math.min(cachedCount, LOAD_ALL_LIMIT));
+    const fetchRecent = async () => {
+      let window = await sessionStore.fetchFromServer(sessionId, { limit, offset: 0, includeImages: showImagePreviews });
+      if (requestViewRef.current !== requestView) return window;
+      // If a larger page was refused, retain the warm cache. On a cold open
+      // fall back to the previous small-page behavior rather than go blank.
+      if (!window && !cachedCount) window = await sessionStore.fetchFromServer(sessionId, { limit: PAGE_SIZE, offset: 0, includeImages: showImagePreviews });
+      if (requestViewRef.current === requestView && window?.hasMore && window.serverMessages?.length
+        && window.serverMessages.length < MAX_RECENT_TURN_ROWS && needsRecentTurns(window.serverMessages)) {
+        window = await sessionStore.fetchFromServer(sessionId, { limit: MAX_RECENT_TURN_ROWS, offset: 0, includeImages: showImagePreviews }) ?? window;
+      }
+      return window;
+    };
+    fetchRecent()
+      .then(window => {
         if (requestViewRef.current !== requestView) return;
         if (window) {
           setHasMoreMessages(window.hasMore);
@@ -643,8 +680,10 @@ export function useChatSessionState({
         // history retry is the honest result, not a spinner forever.
         setFirstPageSessionKey(key);
         setIsLoadingSessionMessages(false);
+      }).finally(() => {
+        if (openingFetchRef.current === requestView) openingFetchRef.current = null;
       });
-  }, [applySessionState, currentSessionId, density, resetPagination, resetStreamingState, selectedProject, selectedSession, sendMessage, sessionStore, showImagePreviews, statusCheckSentAtRef, ws]);
+  }, [applySessionState, currentSessionId, resetPagination, resetStreamingState, selectedProject, selectedSession, sendMessage, sessionStore, showImagePreviews, statusCheckSentAtRef, ws]);
 
   useEffect(() => {
     const session = selectedSession as (ProjectSession & { __searchTargetSnippet?: unknown; __searchTargetTimestamp?: unknown }) | null;
@@ -755,7 +794,25 @@ export function useChatSessionState({
     return () => { cancelled = true; };
   }, [applySessionState, usageProjectId, usageSessionId]);
 
-  const visibleMessages = useMemo(() => chatMessages.length <= visibleMessageCount ? chatMessages : chatMessages.slice(-visibleMessageCount), [chatMessages, visibleMessageCount]);
+  const visibleMessages = useMemo(() => {
+    if (chatMessages.length <= visibleMessageCount) return chatMessages;
+    let start = chatMessages.length - visibleMessageCount;
+    // In compact mode the raw row budget is not the visible chat budget: a
+    // long work block can otherwise hide the user's most recent prompts.
+    if (density === 'compact') {
+      const floor = Math.max(0, chatMessages.length - MAX_RECENT_TURN_ROWS);
+      let prompts = 0;
+      for (let index = chatMessages.length - 1; index >= floor; index -= 1) {
+        const row = chatMessages[index];
+        if (row.type === 'user' && !row.isSystemNotice && ++prompts === 2) {
+          start = Math.min(start, index);
+          break;
+        }
+        if (row.type === 'user' && !row.isSystemNotice) start = Math.min(start, index);
+      }
+    }
+    return chatMessages.slice(start);
+  }, [chatMessages, density, visibleMessageCount]);
 
   useEffect(() => {
     const before = priorContentRef.current;
@@ -880,6 +937,7 @@ export function useChatSessionState({
     hasMoreMessages,
     totalMessages,
     isLandingAtTail,
+    hasCachedHistoryOnOpen: cachedHistoryAtOpen.current.present,
     isUserScrolledUp,
     hasNewMessagesBelow,
     setIsUserScrolledUp,

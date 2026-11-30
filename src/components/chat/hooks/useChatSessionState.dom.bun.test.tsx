@@ -886,3 +886,40 @@ test('folded tool calls do not announce new messages in compact mode, but a real
     assert.equal(harness.state().hasNewMessagesBelow, true);
   } finally { harness.close(); }
 });
+
+
+test('switching back to a warm running tab keeps its recent window and widens a tool-only cold page', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const requests: Array<{ id: string; limit: number }> = [];
+  const firstPrompt = { ...message('first-prompt', 0, 'Earlier question'), sessionId: 'a', role: 'user' as const };
+  const latestPrompt = { ...message('latest-prompt', 2, 'Current question'), sessionId: 'a', role: 'user' as const };
+  const rows: NormalizedMessage[] = [firstPrompt, { ...message('answer', 1, 'Earlier answer'), sessionId: 'a' }, latestPrompt,
+    ...Array.from({ length: 150 }, (_, index): NormalizedMessage => ({ ...message(`tool-${index}`, index + 3), sessionId: 'a', kind: 'tool_use', toolName: 'read', toolId: `tool-${index}` }))];
+  globalThis.fetch = (async (url: string) => {
+    const parsed = new URL(url, 'http://localhost');
+    if (!parsed.pathname.endsWith('/messages')) return new Response('{}');
+    const id = parsed.pathname.split('/').at(-2)!;
+    const limit = Number(parsed.searchParams.get('limit'));
+    requests.push({ id, limit });
+    const all = id === 'a' ? rows : [{ ...message('other', 0), sessionId: 'b' }];
+    return new Response(JSON.stringify({ messages: all.slice(-limit), total: all.length, hasMore: all.length > limit }));
+  }) as typeof fetch;
+  const shared = renderHook(useSessionStore, { wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children) });
+  const store = shared.result.current;
+  const statusCheckSentAtRef = { current: new Map<string, number>() };
+  const view = renderHook(({ id }) => useChatSessionState({ selectedProject: project, selectedSession: { id } as ProjectSession,
+    ws: null, sendMessage: noop, resetStreamingState: noop, sessionStore: store, statusCheckSentAtRef, density: 'compact' }), { initialProps: { id: 'a' } });
+  await act(async () => {});
+  // The store is parent-owned; re-render the hook after the server cache settles.
+  view.rerender({ id: 'a' });
+  assert.deepEqual(requests.filter(r => r.id === 'a').map(r => r.limit), [100, 500]);
+  assert.ok(view.result.current.visibleMessages.some(row => row.content === 'Current question'));
+  assert.ok(view.result.current.visibleMessages.some(row => row.content === 'Earlier answer'));
+  await act(async () => view.rerender({ id: 'b' }));
+  await act(async () => view.rerender({ id: 'a' }));
+  assert.deepEqual(requests.filter(r => r.id === 'a').map(r => r.limit), [100, 500], 'warm tab does not fetch a smaller replacement page');
+  assert.equal(view.result.current.hasCachedHistoryOnOpen, true);
+  assert.ok(view.result.current.visibleMessages.some(row => row.content === 'Current question'));
+  assert.ok(view.result.current.visibleMessages.some(row => row.content === 'Earlier answer'));
+  client.clear();
+});

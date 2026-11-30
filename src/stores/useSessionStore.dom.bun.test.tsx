@@ -164,6 +164,8 @@ test('LRU slot eviction leaves its settled message window in the query cache', a
       (queryClient.getQueryData(['messages', 'evicted']) as { messages: SessionSlot['serverMessages'] }).messages.map((message) => message.id),
       ['cached'],
     );
+    await act(async () => { store.setActiveSession('evicted'); });
+    assert.deepEqual(store.getMessages('evicted').map(message => message.id), ['cached'], 'focusing the tab restores its retained query window');
   } finally {
     globalThis.fetch = originalFetch;
   }
