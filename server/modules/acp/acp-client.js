@@ -18,6 +18,7 @@ export class AcpClient {
   #initialized = false;
   #initializing = false;
   #active = new Set();
+  #cancelling = new Set();
   #onUpdate;
   #onPermission;
   #timeout;
@@ -143,7 +144,7 @@ export class AcpClient {
           : undefined;
         const selected = typeof optionId === 'string' && Array.isArray(params?.options)
           && params.options.some((option) => option.optionId === optionId)
-          && this.#active.has(params.sessionId);
+          && this.#active.has(params.sessionId) && !this.#cancelling.has(params.sessionId);
         response = { result: { outcome: selected
           ? { outcome: 'selected', optionId }
           : { outcome: 'cancelled' } } };
@@ -194,11 +195,15 @@ export class AcpClient {
       return await this.#request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, 0);
     } finally {
       this.#active.delete(sessionId);
+      this.#cancelling.delete(sessionId);
     }
   }
 
   cancel(sessionId) {
     this.#requireInitialized();
-    if (this.#active.has(sessionId)) this.#send({ method: 'session/cancel', params: { sessionId } });
+    if (this.#active.has(sessionId)) {
+      this.#cancelling.add(sessionId);
+      this.#send({ method: 'session/cancel', params: { sessionId } });
+    }
   }
 }
