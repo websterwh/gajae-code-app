@@ -1,14 +1,6 @@
-# The upstream bundle contract requires the Linux binaries to be compiled on
-# glibc 2.35 (Ubuntu 22.04/Jammy).
-#
-# This packaging lives in `deploy/docker` of the app repository; the workflow in
-# `.github/workflows/docker-publish.yml` builds it with this directory as the
-# build context and passes the triggering branch as APP_REF.
-FROM ubuntu:22.04 AS app-build
-
-ARG APP_REPOSITORY=https://github.com/websterwh/gajae-code-app.git
-ARG APP_REF=main
-ARG APP_SOURCE_REFRESH=manual
+# syntax=docker/dockerfile:1
+# Linux native modules must be built on Ubuntu Jammy / glibc 2.35.
+FROM ubuntu:22.04 AS build-tools
 
 # Retried: a runner that cannot reach the archive for one moment should not fail
 # a release, and a stale index here turns the install into "no installation
@@ -33,35 +25,91 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
     apt-get install -y --no-install-recommends nodejs && \
     rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
-ENV PATH="/root/.cargo/bin:${PATH}"
-
+# Manual/standalone builds can still fetch a branch or exact commit. CI overrides
+# this stage with a named context exported from its verified checkout.
+FROM build-tools AS appsource
+ARG APP_REPOSITORY=https://github.com/websterwh/gajae-code-app.git
+ARG APP_REF=main
+ARG APP_SOURCE_REFRESH=manual
 WORKDIR /src
-# The @vscode/ripgrep postinstall asks the GitHub API for a release binary, and an
-# unauthenticated request is rate limited per build IP: once the hour's allowance
-# was spent, every image build failed at npm ci. The token is mounted as a build
-# secret, so it stays out of the image layers and its history.
-RUN --mount=type=secret,id=github_token \
-    git clone "${APP_REPOSITORY}" . && \
+RUN git init && \
+    git remote add origin "${APP_REPOSITORY}" && \
     git fetch --depth=1 origin "${APP_REF}" && \
     git checkout --detach FETCH_HEAD && \
     test -n "${APP_SOURCE_REFRESH}" && \
-    APP_COMMIT="$(git rev-parse HEAD)" && \
+    git rev-parse HEAD > .gajae-build-revision && \
+    rm -rf .git
+
+# Both npm installs use the exact lockfile and lifecycle patch inputs. Separate
+# development and production trees avoid leaking build-only packages at runtime.
+FROM build-tools AS dependency-inputs
+WORKDIR /src
+COPY --from=appsource /src/package.json /src/package-lock.json /src/.npmrc ./
+COPY --from=appsource /src/scripts/fix-node-pty.js /src/scripts/apply-sdk-lifecycle-patch.mjs /src/scripts/
+COPY --from=appsource /src/shared/sdkLifecyclePolicy.json /src/shared/
+COPY --from=appsource /src/patches/gjc-sdk-lifecycle/manifest.json /src/patches/gjc-sdk-lifecycle/
+COPY --from=appsource /src/scripts/release/prime-ripgrep-cache.mjs /src/scripts/release/
+
+FROM dependency-inputs AS build-deps
+RUN --mount=type=secret,id=github_token \
+    node scripts/release/prime-ripgrep-cache.mjs && \
     GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" npm ci && \
-    node scripts/fetch-bun.mjs && \
-    npm run server:bundle && \
-    mkdir /opt/gajae-app && \
-    tar -xzf release/server/gajae-app-server-*-linux-x64-node22.tar.gz -C /opt/gajae-app && \
+    rm -rf /root/.npm /tmp/vscode-ripgrep-cache-*
+
+FROM dependency-inputs AS runtime-deps
+COPY --from=appsource /src/shared/productIdentity.js /src/shared/
+COPY --from=appsource /src/server/gjc-runtime-manifest.json /src/server/
+COPY --from=appsource /src/scripts/start-isolated-dev.mjs /src/scripts/
+COPY --from=appsource /src/scripts/release/ /src/scripts/release/
+RUN --mount=type=secret,id=github_token \
+    node scripts/release/prime-ripgrep-cache.mjs && \
+    GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" \
+      node scripts/release/build-server-bundle.js --prepare-dependencies /bundle-deps && \
+    chmod -R u+rwX,go+rX,go-w /bundle-deps/node_modules && \
+    rm -rf /root/.npm /tmp/vscode-ripgrep-cache-*
+
+# The verified Bun executable is rebuilt only if its fetcher/pins change.
+FROM build-tools AS bun-runtime
+WORKDIR /src
+COPY --from=appsource /src/scripts/fetch-bun.mjs /src/scripts/
+RUN node scripts/fetch-bun.mjs
+
+# Cargo downloads persist in an ordinary layer across GitHub-hosted runners.
+FROM build-tools AS rust-deps
+WORKDIR /src
+COPY --from=appsource /src/rust-toolchain.toml ./
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+ENV PATH="/root/.cargo/bin:${PATH}"
+COPY --from=appsource /src/native/gajae-core/Cargo.toml /src/native/gajae-core/Cargo.lock /src/native/gajae-core/
+RUN mkdir -p native/gajae-core/src && \
+    touch native/gajae-core/src/lib.rs native/gajae-core/src/main.rs && \
+    cargo fetch --locked --manifest-path native/gajae-core/Cargo.toml
+
+FROM rust-deps AS rust-core
+COPY --from=appsource /src/native/gajae-core/src/ /src/native/gajae-core/src/
+COPY --from=appsource /src/scripts/build-rust-core.mjs /src/scripts/
+RUN node scripts/build-rust-core.mjs --release
+
+FROM build-deps AS app-build
+COPY --from=appsource /src/ /src/
+COPY --from=bun-runtime /src/dist-native/bun /src/dist-native/bun
+# Keep client/server ordering; independent native and dependency stages run concurrently.
+RUN npm run build:client && npm run build:server
+COPY --from=rust-core /src/dist-native/gajae-core /src/dist-native/gajae-core
+# Keep the production tree read-only and out of the application layer. Existing
+# native/SDK smoke checks still execute on a standalone copy.
+RUN --mount=type=bind,from=runtime-deps,source=/bundle-deps/node_modules,target=/opt/gajae-app/node_modules \
+    node scripts/release/build-server-bundle.js --directory /opt/gajae-app
+ARG APP_REPOSITORY=https://github.com/websterwh/gajae-code-app.git
+ARG APP_REF=main
+RUN APP_COMMIT="$(cat /src/.gajae-build-revision)" && \
+    test -n "${APP_COMMIT}" && \
+    if [ "${#APP_REF}" -eq 40 ]; then test "${APP_COMMIT}" = "${APP_REF}"; fi && \
     printf '%s\n' "${APP_COMMIT}" > /opt/gajae-app/.image_revision && \
     APP_REPOSITORY_WEB="${APP_REPOSITORY%.git}" && \
     printf '%s\n' "${APP_REPOSITORY_WEB}/releases/latest/download/gajae-agent-desktop-companion-{platform}" > /opt/gajae-app/.companion_download_template && \
     printf '%s\n' "${APP_REPOSITORY_WEB}" > /opt/gajae-app/.image_repository && \
     printf '%s\n' "${APP_REF}" > /opt/gajae-app/.image_ref
-
-# Split the runtime tree: the dependency directory changes only when the lockfile
-# does, while the code changes on every commit. Kept as two directories so the
-# final image can layer them separately.
-RUN mkdir -p /opt/gajae-deps && mv /opt/gajae-app/node_modules /opt/gajae-deps/node_modules
 
 # Debian 13 (trixie) rather than bookworm: bookworm's package set is frozen at
 # the 2023 release, so anything packaged afterwards (newer ffmpeg, the OpenSSH
@@ -159,8 +207,8 @@ RUN chmod +x /usr/local/bin/install-github-app
 # Dependencies first, code second. Docker keeps each COPY as its own layer, so a
 # redeploy after a code change transfers the small code layer and reuses the
 # dependency layer, instead of pulling the whole ~700 MB tree every time.
-COPY --from=app-build /opt/gajae-deps /opt/gajae-deps
-COPY --from=app-build /opt/gajae-app /opt/gajae-app
+COPY --link --from=runtime-deps /bundle-deps/node_modules /opt/gajae-deps/node_modules
+COPY --link --from=app-build /opt/gajae-app /opt/gajae-app
 # Node resolves the tree through this link; the app directory itself stays code-only.
 RUN ln -sfn /opt/gajae-deps/node_modules /opt/gajae-app/node_modules
 

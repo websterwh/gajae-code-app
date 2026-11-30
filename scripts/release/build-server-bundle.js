@@ -582,6 +582,9 @@ async function rebuildStageNatives(stageDir) {
     env: npmEnvironment({ npm_config_build_from_source: 'true' }),
   });
   await execute(process.execPath, ['scripts/fix-node-pty.js'], { cwd: stageDir });
+}
+
+async function verifyStageRuntime(stageDir) {
   await auditGlibcRequirements(stageDir);
   await smokeNativeRuntime(stageDir);
 }
@@ -627,6 +630,7 @@ async function assembleBundle(stageDir, packageJson, locations) {
   await installStageDependencies(stageDir);
   await excludeDistributionPackages(stageDir);
   await rebuildStageNatives(stageDir);
+  await verifyStageRuntime(stageDir);
   await finalizeStageMetadata(stageDir, packageJson);
   await writeBundleArchive(locations);
 }
@@ -650,4 +654,43 @@ async function buildServerBundle() {
   await reportBundleOutput(locations);
 }
 
-if (process.argv[1] && await fs.realpath(process.argv[1]).catch(() => null) === fileURLToPath(import.meta.url)) await buildServerBundle();
+// Docker prepares a separate, exact production tree keyed to installation
+// inputs. The direct stage consumes that tree without reinstalling or archiving.
+async function prepareDockerDependencies(stageDir) {
+  assertTargetEnvironment();
+  const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, 'package.json'), 'utf8'));
+  assertGjcSdkProductionDependency(packageJson);
+  await fs.mkdir(stageDir, { recursive: true });
+  for (const input of [
+    'package-lock.json', '.npmrc', 'scripts/fix-node-pty.js',
+    'scripts/apply-sdk-lifecycle-patch.mjs', 'shared/sdkLifecyclePolicy.json',
+    'patches/gjc-sdk-lifecycle/manifest.json',
+  ]) {
+    await fs.mkdir(path.dirname(path.join(stageDir, input)), { recursive: true });
+    await stageRequiredInput(stageDir, input);
+  }
+  await writeInstallPackageJson(stageDir, packageJson);
+  await installStageDependencies(stageDir);
+  await excludeDistributionPackages(stageDir);
+  await rebuildStageNatives(stageDir);
+}
+
+async function stageDockerDirectory(stageDir) {
+  assertTargetEnvironment();
+  const packageJson = await loadBundlePackageJson();
+  await validateRequiredInputs(SERVER_BUNDLE_INPUTS);
+  await stageBundleFiles(stageDir, packageJson);
+  await assertInstalledGjcSdkDependencies(stageDir);
+  await verifyStageRuntime(stageDir);
+  await finalizeStageMetadata(stageDir, packageJson);
+  console.log('Prepared verified Docker runtime directory:', stageDir);
+}
+
+if (process.argv[1] && await fs.realpath(process.argv[1]).catch(() => null) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (!args.length) await buildServerBundle();
+  else if (args.length === 2 && path.isAbsolute(args[1]) && args[0] === '--prepare-dependencies') await prepareDockerDependencies(args[1]);
+  else if (args.length === 2 && path.isAbsolute(args[1]) && args[0] === '--directory') await stageDockerDirectory(args[1]);
+  else throw new Error('Usage: build-server-bundle.js [--prepare-dependencies /absolute/path | --directory /absolute/path]');
+}
+

@@ -209,3 +209,7 @@ background at the lowest CPU and I/O priority, so they do not delay a login.
 ## License
 
 MIT
+
+### Build cache and source selection
+
+CI exports only tracked files from the triggering checkout as a named BuildKit context. It imports and exports a separate GHCR `buildcache` tag; `latest` remains the verified deployment image. Manual builds still fetch `APP_REPOSITORY` / `APP_REF`. For a moving branch, pass a new `APP_SOURCE_REFRESH` value (or use `--no-cache`) to refresh the manual source stage. Exact commit SHAs are recommended for reproducible builds. The Ubuntu 22.04 native build, SDK patch check, glibc audit and isolated native smoke remain mandatory.
