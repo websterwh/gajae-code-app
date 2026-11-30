@@ -86,3 +86,54 @@ test('right-click renames an inactive tab without navigating; Escape cancels', a
   assert.deepEqual(navigations, []);
   client.clear();
 });
+
+test('dragging the tab title reorders without opening the session and persists the order', async () => {
+  for (const style of ['compact', 'browser'] as const) {
+    const { view, calls, client, navigations } = await mount(style);
+    const first = view.getAllByRole('tab')[0];
+    const second = view.getByRole('tab', { name: 'Second chat' });
+    const strip = view.getByRole('tablist');
+    const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 32, width: right - left, height: 32, x: left, y: 0, toJSON: () => ({}) });
+    strip.getBoundingClientRect = () => rect(0, 300);
+    first.parentElement!.getBoundingClientRect = () => rect(0, 100);
+    second.parentElement!.getBoundingClientRect = () => rect(100, 200);
+    fireEvent.mouseDown(second, { button: 0, clientX: 150, clientY: 16 });
+    fireEvent.mouseMove(window, { clientX: 30, clientY: 16 });
+    assert.ok(first.parentElement!.style.boxShadow.includes('2px'));
+    fireEvent.mouseUp(window, { clientX: 30, clientY: 16 });
+    fireEvent.click(second, { detail: 1 });
+    assert.equal(view.getAllByRole('tab')[0], second);
+    assert.deepEqual(navigations, []);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(JSON.parse(sessionStorage.getItem('session-tabs-v1')!).tabs.map((entry: { id: string }) => entry.id), ['b', 'a']);
+    // A new ordinary click still selects the tab, and a double click still edits.
+    fireEvent.mouseDown(second, { button: 0, clientX: 30, clientY: 16 });
+    fireEvent.mouseUp(window, { clientX: 30, clientY: 16 });
+    fireEvent.click(second, { detail: 1 });
+    assert.deepEqual(navigations, ['b']);
+    fireEvent.doubleClick(second);
+    assert.ok(view.getByRole('textbox', { name: 'Rename session' }));
+    cleanup();
+    client.clear();
+  }
+});
+
+test('drag cancelled with Escape or released outside the tab strip does not reorder', async () => {
+  const { view, client } = await mount('compact');
+  const first = view.getAllByRole('tab')[0];
+  const second = view.getAllByRole('tab')[1];
+  const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 32, width: right - left, height: 32, x: left, y: 0, toJSON: () => ({}) });
+  view.getByRole('tablist').getBoundingClientRect = () => rect(0, 300);
+  first.parentElement!.getBoundingClientRect = () => rect(0, 100);
+  second.parentElement!.getBoundingClientRect = () => rect(100, 200);
+  fireEvent.mouseDown(first, { button: 0, clientX: 50, clientY: 16 });
+  fireEvent.mouseMove(window, { clientX: 180, clientY: 16 });
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.mouseUp(window, { clientX: 180, clientY: 16 });
+  assert.equal(view.getAllByRole('tab')[0], first);
+  fireEvent.mouseDown(first, { button: 0, clientX: 50, clientY: 16 });
+  fireEvent.mouseMove(window, { clientX: 180, clientY: 16 });
+  fireEvent.mouseUp(window, { clientX: 180, clientY: 100 });
+  assert.equal(view.getAllByRole('tab')[0], first);
+  client.clear();
+});

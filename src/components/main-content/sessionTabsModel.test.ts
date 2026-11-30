@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { closeTabs, emptyTabs, moveTab, openTab, renameTab, restoreTabs, togglePin } from './sessionTabsModel';
+import { closeTabs, emptyTabs, moveTab, openTab, renameTab, restoreTabs, tabDropTarget, togglePin } from './sessionTabsModel';
 const tab = (id: string) => ({ id, title: id, project: 'test', pinned: false });
 
 test('reopening a session focuses the same entry without duplicates', () => {
@@ -31,4 +31,14 @@ test('renaming a pinned or inactive tab preserves navigation and never reopens a
   const closed = closeTabs(renamed, ['a']);
   assert.equal(renameTab(closed, 'a', 'Later title'), closed);
   assert.equal(restoreTabs(JSON.stringify(renamed)).tabs[0].title, 'New title');
+});
+
+test('drag targets use tab midpoints and support moving across multiple tabs in either direction', () => {
+  const rows = [{ id: 'a', midpoint: 50 }, { id: 'b', midpoint: 140 }, { id: 'c', midpoint: 240 }];
+  assert.equal(tabDropTarget(rows, 'a', 139), null);
+  assert.equal(tabDropTarget(rows, 'a', 140), 'b');
+  assert.equal(tabDropTarget(rows, 'a', 250), 'c');
+  assert.equal(tabDropTarget(rows, 'c', 40), 'a');
+  assert.equal(tabDropTarget(rows, 'b', 100), null);
+  assert.equal(tabDropTarget(rows, 'missing', 200), null);
 });
