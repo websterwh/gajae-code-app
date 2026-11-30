@@ -11,7 +11,7 @@ import type {
   TouchEvent,
 } from 'react';
 import type { DropzoneInputProps, DropzoneRootProps } from 'react-dropzone';
-import { PlusIcon, Loader2, ArrowUpIcon, ForwardIcon, AlertTriangleIcon, XIcon } from 'lucide-react';
+import { PlusIcon, Loader2, ArrowUpIcon, ForwardIcon, AlertTriangleIcon, XIcon, Maximize2Icon, Minimize2Icon } from 'lucide-react';
 
 import { classifyCommandInput, isAutoSendable } from '../commandDispatchPolicy';
 import { isComposerSealed, registerComposerInputValue, subscribeComposerFreeze } from '../../../shared/composerFreeze';
@@ -236,6 +236,14 @@ export default function ChatComposer({
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const sealed = useSyncExternalStore(subscribeComposerFreeze, isComposerSealed, () => false);
+  const [editorExpanded, setEditorExpanded] = useState(false);
+  const hasDraftText = Boolean(input.trim());
+  const largeEditor = editorExpanded && hasDraftText;
+  useEffect(() => { if (!hasDraftText) setEditorExpanded(false); }, [hasDraftText]);
+  const toggleEditorSize = () => {
+    setEditorExpanded(!largeEditor);
+    textareaRef.current?.focus({ preventScroll: true });
+  };
   const attachInput = (inputElement: HTMLTextAreaElement | null) => {
     textareaRef.current = inputElement;
     if (!inputElement) return;
@@ -425,7 +433,7 @@ export default function ChatComposer({
         <PromptInput
           onSubmit={handleFormSubmit}
           status={isLoading ? 'streaming' : 'ready'}
-          className={isTextareaExpanded ? 'chat-input-expanded' : undefined}
+          className={`flex min-h-0 flex-col overflow-y-auto ${largeEditor ? 'h-[80dvh] max-h-[80dvh]' : 'max-h-[50dvh]'} ${isTextareaExpanded ? 'chat-input-expanded' : ''}`}
           {...getRootProps()}
         >
           {isDragActive && (
@@ -444,7 +452,7 @@ export default function ChatComposer({
             </div>
           )}
           {attachmentNotice && (
-            <PromptInputHeader>
+            <PromptInputHeader className="shrink-0">
               {/* A refused attachment is reported here. The desktop open panel
                   ignores `accept`, so the composer is handed files it cannot
                   take, and discarding them silently reads as a broken button. */}
@@ -463,7 +471,7 @@ export default function ChatComposer({
             </PromptInputHeader>
           )}
           {attachedImages.length > 0 && (
-            <PromptInputHeader>
+            <PromptInputHeader className="shrink-0">
               <div className="rounded-xl bg-muted/40 p-2">
                 <div className="flex flex-wrap gap-2">
                   {attachedImages.map((file, index) => (
@@ -476,7 +484,22 @@ export default function ChatComposer({
 
           <input {...getInputProps()} />
 
-          <PromptInputBody>
+          <PromptInputBody className={`flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
+            {(largeEditor || (isTextareaExpanded && hasDraftText)) && (
+              <div className="flex shrink-0 justify-end px-2 pt-1">
+                <PromptInputButton
+                  type="button"
+                  aria-label={largeEditor ? t('input.collapseEditor', { defaultValue: 'Collapse editor' }) : t('input.expandEditor', { defaultValue: 'Expand editor' })}
+                  title={largeEditor ? t('input.collapseEditor', { defaultValue: 'Collapse editor' }) : t('input.expandEditor', { defaultValue: 'Expand editor' })}
+                  aria-expanded={largeEditor}
+                  onClick={toggleEditorSize}
+                  className="h-7 w-7 text-muted-foreground"
+                >
+                  {largeEditor ? <Minimize2Icon aria-hidden="true" /> : <Maximize2Icon aria-hidden="true" />}
+                </PromptInputButton>
+              </div>
+            )}
+            <div className={`relative flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
               <div className="chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent">
                 {renderInputWithMentions(input)}
@@ -485,6 +508,7 @@ export default function ChatComposer({
 
             <PromptInputTextarea
               ref={attachInput}
+              className={`min-h-0 overscroll-contain ${largeEditor ? 'max-h-none flex-1 sm:max-h-none' : 'max-h-[40dvh] shrink sm:max-h-[40dvh]'}`}
               readOnly={sealed}
               dir="auto"
               value={input}
@@ -498,9 +522,10 @@ export default function ChatComposer({
               onInput={onTextareaInput}
               placeholder={placeholder}
             />
+            </div>
         </PromptInputBody>
 
-        <PromptInputFooter className="flex-wrap items-end gap-y-1">
+        <PromptInputFooter className="shrink-0 flex-wrap items-end gap-y-1">
           {/*
             Wraps rather than clips. This row carries attach, voice, two model
             controls and skills; `overflow-hidden` meant a narrow
@@ -652,7 +677,7 @@ export default function ChatComposer({
         {sendByCtrlEnter && (
           <div
             data-slot="prompt-input-submit-hint"
-            className={`hidden min-w-0 px-3 pb-2 text-right text-xs wrap-anywhere text-muted-foreground/50 transition-opacity duration-200 lg:block ${
+            className={`hidden min-w-0 shrink-0 px-3 pb-2 text-right text-xs wrap-anywhere text-muted-foreground/50 transition-opacity duration-200 lg:block ${
               input.trim() ? 'opacity-0' : 'opacity-100'
             }`}
           >
