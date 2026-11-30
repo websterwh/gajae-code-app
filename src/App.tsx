@@ -7,6 +7,7 @@ import { AuthProvider, ProtectedRoute } from './components/auth';
 import { useSessionKeepalive } from './components/auth/useSessionKeepalive';
 import { WebSocketProvider } from './contexts/WebSocketContext';
 import AppContent from './components/app/AppContent';
+import AcpPage from './components/app/AcpPage';
 import DesktopDeepLinkBridge from './components/app/DesktopDeepLinkBridge';
 import DesktopMenuBridge from './components/app/DesktopMenuBridge';
 import PushNavigationBridge from './components/app/PushNavigationBridge';
@@ -91,6 +92,7 @@ function ApplicationRoutes({ routerBasename }: ApplicationLayoutProps) {
       {appShellRoutePaths.map((path) => (
         <Route key={path} path={path} element={<AppContent />} />
       ))}
+      <Route path="/acp" element={<AcpPage />} />
       <Route path={rootFallbackRoutePath} element={<Navigate to="/" replace />} />
     </Routes>
   </Router>;
