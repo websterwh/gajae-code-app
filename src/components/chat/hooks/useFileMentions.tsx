@@ -53,7 +53,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
             setListing({ scope, files, at: Date.now() });
           }
         } else if (!request.signal.aborted) setFailedScope(scope);
-      } catch (error) {
+      } catch {
         if (!request.signal.aborted) setFailedScope(scope);
       }
     };
