@@ -692,13 +692,13 @@ export default function AutomationSettingsTab() {
 
           {status?.computerUse?.enabled === true && (
           <>
-              <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="flex flex-col gap-3 p-4">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-foreground">Remote computers</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">Download or pair a companion.</p>
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <select aria-label="Companion platform" className={selectClass} value={companionCliPlatform} onChange={(event) => {
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label="Companion platform" className={`${selectClass} min-w-0 max-w-full flex-1 sm:flex-none`} value={companionCliPlatform} onChange={(event) => {
                     const selected = COMPANION_PLATFORMS.find(([value]) => value === event.target.value);
                     if (selected) {
                       setCompanionCliPlatform(selected[0]);
