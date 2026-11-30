@@ -1569,7 +1569,11 @@ fn dispatch(
     request: &Request,
 ) -> Result<Value, AuthorityError> {
     if request.method.starts_with("schedule.") {
-        return schedules::dispatch(&mut authority.connection, &request.method, request.payload.as_ref());
+        return schedules::dispatch(
+            &mut authority.connection,
+            &request.method,
+            request.payload.as_ref(),
+        );
     }
     let id = || {
         request

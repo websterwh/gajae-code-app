@@ -39,7 +39,11 @@ fn text<'a>(value: &'a Value, key: &str, max: usize) -> Result<&'a str, Authorit
 }
 
 fn integer(value: &Value, key: &str) -> Result<i64, AuthorityError> {
-    value.get(key).and_then(Value::as_i64).filter(|v| *v >= 0 && *v <= 8_640_000_000_000_000).ok_or_else(invalid)
+    value
+        .get(key)
+        .and_then(Value::as_i64)
+        .filter(|v| *v >= 0 && *v <= 8_640_000_000_000_000)
+        .ok_or_else(invalid)
 }
 
 fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
@@ -63,7 +67,11 @@ fn next_due(due: i64, interval: i64, now: i64) -> Option<i64> {
     due.checked_add(periods.checked_mul(interval)?)
 }
 
-pub(super) fn dispatch(connection: &mut Connection, method: &str, payload: Option<&Value>) -> Result<Value, AuthorityError> {
+pub(super) fn dispatch(
+    connection: &mut Connection,
+    method: &str,
+    payload: Option<&Value>,
+) -> Result<Value, AuthorityError> {
     let empty = json!({});
     let v = payload.unwrap_or(&empty);
     match method {
@@ -80,7 +88,8 @@ pub(super) fn dispatch(connection: &mut Connection, method: &str, payload: Optio
             let due = integer(v, "dueAt")?;
             let interval = v.get("intervalMs").and_then(Value::as_i64);
             if !matches!(mode, "time" | "quota" | "idle")
-                || interval.is_some_and(|i| mode != "time" || !(60_000..=31_536_000_000).contains(&i))
+                || interval
+                    .is_some_and(|i| mode != "time" || !(60_000..=31_536_000_000).contains(&i))
             {
                 return Err(invalid());
             }
@@ -97,14 +106,28 @@ pub(super) fn dispatch(connection: &mut Connection, method: &str, payload: Optio
             let owner = text(v, "owner", 128)?;
             let after = v.get("after").and_then(Value::as_str).unwrap_or("");
             let mut stmt = connection.prepare(&format!("SELECT {PREVIEW} FROM chat_schedules WHERE owner=?1 AND id>?2 ORDER BY id LIMIT 21")).map_err(storage)?;
-            let mut rows = stmt.query_map(params![owner,after], record).map_err(storage)?.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)?;
-            let next = if rows.len() > 20 { rows.pop(); rows.last().and_then(|r| r.get("id")).cloned() } else { None };
+            let mut rows = stmt
+                .query_map(params![owner, after], record)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(storage)?;
+            let next = if rows.len() > 20 {
+                rows.pop();
+                rows.last().and_then(|r| r.get("id")).cloned()
+            } else {
+                None
+            };
             Ok(json!({"items":rows,"next":next}))
         }
         "schedule.due" => {
             let now = integer(v, "now")?;
-            let sql = format!("SELECT {FULL} FROM chat_schedules WHERE state='scheduled' AND check_at<=?1 ORDER BY check_at,id LIMIT 1");
-            let row = connection.query_row(&sql, [now], record).optional().map_err(storage)?;
+            let sql = format!(
+                "SELECT {FULL} FROM chat_schedules WHERE state='scheduled' AND check_at<=?1 ORDER BY check_at,id LIMIT 1"
+            );
+            let row = connection
+                .query_row(&sql, [now], record)
+                .optional()
+                .map_err(storage)?;
             Ok(row.unwrap_or(Value::Null))
         }
         "schedule.claim" => {
@@ -131,14 +154,17 @@ pub(super) fn dispatch(connection: &mut Connection, method: &str, payload: Optio
             }
             let tx = connection.transaction().map_err(storage)?;
             let current: Option<(i64, Option<i64>)> = tx.query_row("SELECT due_at,interval_ms FROM chat_schedules WHERE id=?1 AND state='running' AND attempt=?2", params![id,attempt], |r| Ok((r.get(0)?,r.get(1)?))).optional().map_err(storage)?;
-            let Some((due, interval)) = current else { return Ok(json!(false)); };
+            let Some((due, interval)) = current else {
+                return Ok(json!(false));
+            };
             let (state, next, check) = match outcome {
-                "busy" => ("scheduled",due,now.saturating_add(15_000)),
+                "busy" => ("scheduled", due, now.saturating_add(15_000)),
                 "completed" if interval.is_some() => {
-                    let next = next_due(due, interval.unwrap_or(60_000), now).ok_or_else(invalid)?;
-                    ("scheduled",next,next)
+                    let next =
+                        next_due(due, interval.unwrap_or(60_000), now).ok_or_else(invalid)?;
+                    ("scheduled", next, next)
                 }
-                _ => (outcome,due,due),
+                _ => (outcome, due, due),
             };
             tx.execute("UPDATE chat_schedules SET state=?3,due_at=?4,check_at=?5,last_outcome=?6 WHERE id=?1 AND attempt=?2", params![id,attempt,state,next,check,outcome]).map_err(storage)?;
             tx.commit().map_err(storage)?;
@@ -150,12 +176,23 @@ pub(super) fn dispatch(connection: &mut Connection, method: &str, payload: Optio
             let action = text(v, "action", 16)?;
             let now = integer(v, "now")?;
             let sql = match action {
-                "pause" => "UPDATE chat_schedules SET state='paused' WHERE id=?1 AND owner=?2 AND state='scheduled' AND ?3>=0",
-                "resume" => "UPDATE chat_schedules SET state='scheduled',check_at=MAX(due_at,?3) WHERE id=?1 AND owner=?2 AND state IN ('paused','failed','uncertain')",
-                "cancel" => "UPDATE chat_schedules SET state='cancelled' WHERE id=?1 AND owner=?2 AND state IN ('scheduled','paused','failed','uncertain') AND ?3>=0",
+                "pause" => {
+                    "UPDATE chat_schedules SET state='paused' WHERE id=?1 AND owner=?2 AND state='scheduled' AND ?3>=0"
+                }
+                "resume" => {
+                    "UPDATE chat_schedules SET state='scheduled',check_at=MAX(due_at,?3) WHERE id=?1 AND owner=?2 AND state IN ('paused','failed','uncertain')"
+                }
+                "cancel" => {
+                    "UPDATE chat_schedules SET state='cancelled' WHERE id=?1 AND owner=?2 AND state IN ('scheduled','paused','failed','uncertain') AND ?3>=0"
+                }
                 _ => return Err(invalid()),
             };
-            Ok(json!(connection.execute(sql, params![id,owner,now]).map_err(storage)? == 1))
+            Ok(json!(
+                connection
+                    .execute(sql, params![id, owner, now])
+                    .map_err(storage)?
+                    == 1
+            ))
         }
         _ => Err(invalid()),
     }
@@ -170,21 +207,46 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
         let request = json!({"id":"task-a","owner":"1","sessionId":"session-a","model":"api/model","effort":"default","prompt":"check","mode":"time","dueAt":1000,"intervalMs":60000});
-        dispatch(&mut db,"schedule.create",Some(&request)).unwrap();
+        dispatch(&mut db, "schedule.create", Some(&request)).unwrap();
         let claim = json!({"id":"task-a","attempt":0,"now":1000});
-        assert_eq!(dispatch(&mut db,"schedule.claim",Some(&claim)).unwrap(),json!(true));
-        assert_eq!(dispatch(&mut db,"schedule.claim",Some(&claim)).unwrap(),json!(false));
+        assert_eq!(
+            dispatch(&mut db, "schedule.claim", Some(&claim)).unwrap(),
+            json!(true)
+        );
+        assert_eq!(
+            dispatch(&mut db, "schedule.claim", Some(&claim)).unwrap(),
+            json!(false)
+        );
         initialize(&db).unwrap();
-        assert_eq!(dispatch(&mut db,"schedule.due",Some(&json!({"now":999999}))).unwrap(),Value::Null);
-        assert_eq!(dispatch(&mut db,"schedule.finish",Some(&json!({"id":"task-a","attempt":1,"now":1001,"outcome":"completed"}))).unwrap(),json!(false));
-        let items = dispatch(&mut db,"schedule.list",Some(&json!({"owner":"1"}))).unwrap();
-        assert_eq!(items["items"][0]["state"],"uncertain");
-        assert_eq!(dispatch(&mut db,"schedule.control",Some(&json!({"id":"task-a","owner":"2","action":"resume","now":1001}))).unwrap(),json!(false));
+        assert_eq!(
+            dispatch(&mut db, "schedule.due", Some(&json!({"now":999999}))).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.finish",
+                Some(&json!({"id":"task-a","attempt":1,"now":1001,"outcome":"completed"}))
+            )
+            .unwrap(),
+            json!(false)
+        );
+        let items = dispatch(&mut db, "schedule.list", Some(&json!({"owner":"1"}))).unwrap();
+        assert_eq!(items["items"][0]["state"], "uncertain");
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.control",
+                Some(&json!({"id":"task-a","owner":"2","action":"resume","now":1001}))
+            )
+            .unwrap(),
+            json!(false)
+        );
     }
 
     #[test]
     fn recurring_completion_skips_missed_occurrences() {
-        assert_eq!(next_due(1000,60000,181000),Some(241000));
-        assert_eq!(next_due(1000,60000,1000),Some(61000));
+        assert_eq!(next_due(1000, 60000, 181000), Some(241000));
+        assert_eq!(next_due(1000, 60000, 1000), Some(61000));
     }
 }
