@@ -27,7 +27,7 @@ export interface NormalizedMessage {
   id: string; sessionId: string; timestamp: string; provider: LLMProvider; kind: MessageKind; seq?: number; replayGeneration?: string;
   role?: 'user' | 'assistant'; content?: string; displayText?: string; commandName?: string; commandMessage?: string; commandArgs?: string;
   isLocalCommand?: boolean; isLocalCommandStdout?: boolean; isCompactSummary?: boolean; images?: Array<{ path?: string; data?: string; name?: string }>;
-  toolName?: string; toolInput?: unknown; toolId?: string; toolResult?: { content: string; isError: boolean; isFinal?: boolean; toolUseResult?: unknown } | null; toolUseResult?: unknown;
+  toolName?: string; toolInput?: unknown; toolId?: string; toolResult?: { content: string; isError: boolean; isFinal?: boolean; toolUseResult?: unknown; images?: NormalizedMessage['images'] } | null; toolUseResult?: unknown;
   toolResultTruncated?: boolean; toolResultBytes?: number; isError?: boolean; level?: 'info' | 'warning' | 'error'; text?: string; tokens?: number;
   canInterrupt?: boolean; tokenBudget?: unknown; requestId?: string; input?: unknown; context?: unknown; newSessionId?: string; status?: string;
   summary?: string; exitCode?: number; actualSessionId?: string; parentToolUseId?: string; subagentTools?: unknown[]; isFinal?: boolean; sequence?: number; rowid?: number;
@@ -56,7 +56,7 @@ const MAX_SESSION_SLOTS = 50;
 const STALE_THRESHOLD_MS = 30_000;
 const messageKey = (message: NormalizedMessage) => message.id ? `id:${message.id}` : typeof message.sequence === 'number' && Number.isFinite(message.sequence) ? `sequence:${message.sessionId}:${message.sequence}` : null;
 
-type ToolResultUpdate = Pick<NormalizedMessage, 'content' | 'isError' | 'isFinal' | 'toolUseResult'>;
+type ToolResultUpdate = Pick<NormalizedMessage, 'content' | 'isError' | 'isFinal' | 'toolUseResult' | 'images'>;
 
 /** Partial details patch records; arrays and explicit null remain replacements. */
 function mergeToolDetails(previous: unknown, update: unknown): unknown {
@@ -72,10 +72,13 @@ function mergeToolDetails(previous: unknown, update: unknown): unknown {
 function mergeToolUpdate(previous: ToolResultUpdate | undefined, update: NormalizedMessage): NormalizedMessage {
   // Missing isFinal is the legacy final-result contract. Only explicit partial
   // frames are patches; a final result can clear text and replace all details.
-  if (!previous || update.isFinal !== false) return update;
+  if (!previous) return update;
+  const images = update.images ?? previous.images;
+  if (update.isFinal !== false) return images === undefined ? update : { ...update, images };
   return {
     ...update,
     content: update.content || previous.content || '',
+    ...(images === undefined ? {} : { images }),
     toolUseResult: mergeToolDetails(previous.toolUseResult, update.toolUseResult),
     isError: previous.isError === true || update.isError === true,
     isFinal: previous.isFinal !== false,
