@@ -91,6 +91,7 @@ export type GjcWorkerSpawnRun = {
   message: string;
   options?: GjcWorkerOptions;
   writer: GjcWorkerWriter;
+  liveBtw?: { parentRunId: string; question: string; exchanges: Array<{ question: string; answer: string }> };
 };
 export type GjcWorkerOutcome = 'not_started' | 'aborted' | 'completed' | 'reaped' | 'unconfirmed';
 export type GjcWorkerAbortOutcome = 'not_started' | 'aborted' | 'unconfirmed';
@@ -154,6 +155,7 @@ type Run = {
   appScope: string;
   writer: GjcWorkerWriter;
   options: GjcWorkerOptions;
+  liveBtw?: GjcWorkerSpawnRun['liveBtw'];
   aborted: boolean;
   runtimeAborted?: boolean;
   cleanupUnconfirmed?: boolean;
@@ -875,6 +877,19 @@ export class GjcWorkerSupervisor {
     }
   }
 
+  spawnLiveBtw(alias: string, appSessionId: string, question: { question: string; exchanges: Array<{ question: string; answer: string }> }, writer: GjcWorkerWriter): GjcWorkerRun {
+    const parentId = this.aliases.get(alias);
+    const parent = parentId ? this.runs.get(parentId) : undefined;
+    if (!parent || parent.appScope !== appSessionId || parent.phase !== 'request_issued' || parent.aborted || parent.abortPromise || parent.liveBtw || parent.options.btw) {
+      throw new Error('The live session is not ready for a side question.');
+    }
+    return this.spawnRun({
+      runId: `run-${randomUUID()}`, appSessionId, message: '', writer,
+      options: { notificationOwner: 'terminal-adapter' },
+      liveBtw: { parentRunId: parent.runId, ...question },
+    });
+  }
+
   spawnRun(input: GjcWorkerSpawnRun): GjcWorkerRun {
     const { runId, appSessionId, message, options = {}, writer } = input;
     if (!safeId(runId) || !safeId(appSessionId) || this.runs.has(runId) || this.shuttingDown) {
@@ -894,7 +909,7 @@ export class GjcWorkerSupervisor {
     const started = new Promise<void>((res, rej) => { resolveStarted = res; rejectStarted = rej; });
     void started.catch(() => {});
     const run: Run = {
-      runId, appScope: appSessionId, writer, options, aborted: false, phase: 'registered',
+      runId, appScope: appSessionId, writer, options, liveBtw: input.liveBtw, aborted: false, phase: 'registered',
       terminalForwarded: false, terminalFailed: false, resolve, reject,
       resolveOutcome, resolveStarted, rejectStarted, started: false,
     };
@@ -949,7 +964,12 @@ export class GjcWorkerSupervisor {
         this.activityChanged();
       }
 
-      const enriched = await this.runtime.enrichOptions(run.options);
+      const enriched = run.liveBtw
+        ? { liveBtw: run.liveBtw }
+        : await this.runtime.enrichOptions(run.options);
+      // Only the server's dedicated side-question entry point may set this
+      // worker option; ordinary chat.send options are not an authority.
+      if (!run.liveBtw) delete enriched.liveBtw;
       // Enrichment may refuse to resume (the transcript the app points at is
       // gone); the run must start a new provider session instead of asking the
       // worker to reopen a file that no longer exists.
@@ -1427,7 +1447,7 @@ export class GjcWorkerSupervisor {
       this.activityChanged();
       // Anything the agent installed during this turn should survive the
       // container, so it joins the same ledger boot provisioning installs.
-      this.#adoptAgentPackageInstalls(run.appScope, run.providerSessionId ?? null);
+      if (!run.liveBtw && !run.options.btw) this.#adoptAgentPackageInstalls(run.appScope, run.providerSessionId ?? null);
     }
   }
 
@@ -1862,6 +1882,10 @@ export function spawnGjcRun(message: string, options: GjcWorkerOptions = {}, wri
   const completion = run.completion as Promise<void> & { abortHandle: string };
   completion.abortHandle = run.abortHandle;
   return completion;
+}
+export function spawnLiveGjcBtw(alias: string, appSessionId: string, question: { question: string; exchanges: Array<{ question: string; answer: string }> }, writer: GjcWorkerWriter): Promise<void> & { abortHandle: string } {
+  const run = supervisor.spawnLiveBtw(alias, appSessionId, question, writer);
+  return Object.assign(run.completion, { abortHandle: run.abortHandle });
 }
 export function abortGjcRun(runId: string) { return supervisor.abort(runId); }
 /** Delivers a message into a run that is still streaming; false when there is nothing live to steer. */
