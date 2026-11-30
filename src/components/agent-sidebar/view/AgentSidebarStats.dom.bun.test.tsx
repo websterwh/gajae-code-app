@@ -110,3 +110,12 @@ test('a project with no cost reported shows a dash rather than zero dollars', as
   await screen.findByText('agentSidebar.stats.project');
   assert.equal(within(screen.getByText('agentSidebar.stats.cost').parentElement!).getByText('—').textContent, '—');
 });
+
+
+test('session lifetime cost and totals are separate from the current context and project usage', async () => {
+  globalThis.fetch = (async (input) => new Response(JSON.stringify(String(input).includes('/api/stats/sessions/') ? { data: { tokens: 12345, turns: 8, cost: 0.125 } } : overview()))) as typeof fetch;
+  render(createElement(AgentSidebarStats, { projectId: 'project-alpha', projectPath: '/work/alpha', sessionId: 'session-1' }));
+  await waitFor(() => assert.ok(screen.getByTitle('Reported model cost: USD 0.1250 (not necessarily billed cost)')));
+  assert.ok(screen.getByText('12K'));
+  assert.ok(screen.getByText('8'));
+});

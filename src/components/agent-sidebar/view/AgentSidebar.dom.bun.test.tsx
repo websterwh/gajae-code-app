@@ -71,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.removeItem(AGENT_SIDEBAR_STORAGE_KEY);
+  localStorage.removeItem('agent-sidebar-width');
   useSessionAttentionStore.setState({ pendingInput: {}, outcomes: {}, lastViewedAt: {} });
   globalThis.fetch = originalFetch;
 });
@@ -127,24 +128,28 @@ test('the desktop lane holds the environment card with the existing git summary 
 
   // No header, no close, no separator: the refresh is the lane's only control.
   assert.equal(within(lane()).queryByRole('heading', { level: 2 }), null);
-  assert.equal(screen.queryByRole('separator'), null);
+  assert.ok(screen.getByRole('separator'));
   const buttons = within(lane()).getAllByRole('button');
-  assert.equal(buttons.length, 2);
+  assert.equal(buttons.length, 6);
   assert.equal(buttons[0].getAttribute('aria-label'), 'agentSidebar.environment.refresh');
-  assert.equal(buttons[1].getAttribute('aria-label'), 'agentSidebar.layout.title');
+  assert.equal(buttons.at(-1)?.getAttribute('aria-label'), 'agentSidebar.layout.title');
 
   fireEvent.click(buttons[0]);
   await waitFor(() => assert.equal(gitRequests().length, 2));
 });
 
-test('the desktop lane sets no inline width and carries no rail chrome', async () => {
+test('the desktop lane resizes by keyboard and remembers its width', async () => {
   seed({ open: true, width: 1_200 });
   render(createElement(Harness));
 
   const element = lane();
-  assert.equal(element.getAttribute('style'), null);
+  assert.match(element.getAttribute('style') ?? '', /width: 320px/);
+  const handle = screen.getByRole('separator');
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+  assert.match(element.getAttribute('style') ?? '', /width: 330px/);
+  assert.equal(localStorage.getItem('agent-sidebar-width'), '330');
   assert.doesNotMatch(element.className, /border-l|bg-sidebar|inset-y-0/);
-  assert.match(element.className, /\bw-64\b.*\blg:w-80\b/);
+  assert.match(element.className, /\bshrink-0\b/);
   await within(element).findByText('main');
 });
 
@@ -216,4 +221,40 @@ test('the mobile close button dismisses the drawer', async () => {
 
   assert.equal(screen.queryByRole('complementary'), null);
   assert.equal(persisted().open, false);
+});
+
+
+test('non-repositories hide the Git actions and repository-specific rows', async () => {
+  globalThis.fetch = (async (input) => {
+    requests.push(String(input));
+    return new Response(JSON.stringify(String(input).includes('/api/git/status') ? { isRepository: false } : {}), { status: 200 });
+  }) as typeof fetch;
+  seed({ open: true });
+  render(createElement(Harness));
+  await waitFor(() => assert.equal(screen.queryByRole('button', { name: 'agentSidebar.environment.refresh' }), null));
+  assert.equal(screen.queryByRole('region', { name: 'agentSidebar.git.title' }), null);
+  assert.equal(screen.queryByText('agentSidebar.environment.changes'), null);
+  assert.ok(screen.getByTitle('/work/alpha'));
+});
+
+test('git actions use the selected session checkout and local commits need no GitHub token', async () => {
+  const calls: Array<{ url: string; body: unknown }> = [];
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (url.includes('/api/git/status')) return new Response(JSON.stringify({ branch: 'topic', hasRemotes: true, staged: ['a.ts'] }));
+    if (url.startsWith('/api/git/')) { calls.push({ url, body: JSON.parse(String(init?.body)) }); return new Response(JSON.stringify({ success: true, output: 'done' })); }
+    return new Response('{}');
+  }) as typeof fetch;
+  seed({ open: true });
+  render(createElement(Harness));
+  fireEvent.click(await screen.findByRole('button', { name: 'agentSidebar.git.pull' }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  fireEvent.click(await screen.findByRole('button', { name: 'agentSidebar.git.commit' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'agentSidebar.git.message' }), { target: { value: 'test commit' } });
+  fireEvent.click(screen.getByRole('button', { name: 'agentSidebar.git.submit' }));
+  await waitFor(() => assert.equal(calls.length, 2));
+  assert.deepEqual(calls, [
+    { url: '/api/git/pull', body: { project: 'project-alpha', sessionId: 'session-1' } },
+    { url: '/api/git/commit', body: { project: 'project-alpha', sessionId: 'session-1', message: 'test commit' } },
+  ]);
 });

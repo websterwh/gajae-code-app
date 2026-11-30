@@ -11,6 +11,7 @@ export type AgentSidebarEnvironmentProps = {
   /** Where the session runs: its worktree when it has one, else the project. */
   projectPath?: string;
   sessionId?: string;
+  gitSummary?: ReturnType<typeof useProjectGitSummary>;
 };
 
 /**
@@ -38,18 +39,20 @@ export type AgentSidebarEnvironmentProps = {
  * existing refresh, since a rail that stays open has no other way to notice
  * the agent changing files.
  */
-export default function AgentSidebarEnvironment({ projectId, projectPath, sessionId }: AgentSidebarEnvironmentProps) {
+export default function AgentSidebarEnvironment({ projectId, projectPath, sessionId, gitSummary }: AgentSidebarEnvironmentProps) {
   const { t } = useTranslation();
   const status = useSessionStatus();
-  const { state: git, refresh } = useProjectGitSummary(projectId, Boolean(projectId), sessionId, projectPath);
+  const localGit = useProjectGitSummary(projectId, Boolean(projectId) && !gitSummary, sessionId, projectPath);
+  const { state: git, refresh } = gitSummary ?? localGit;
   // A git action in the lane (pull, push, commit) changes the same working tree
   // this summary counts, so it re-reads rather than showing counts that were
   // true a moment before the command ran.
   useEffect(() => {
+    if (gitSummary) return;
     const onChanged = () => { void refresh(); };
     window.addEventListener('gajae:git-changed', onChanged);
     return () => window.removeEventListener('gajae:git-changed', onChanged);
-  }, [refresh]);
+  }, [gitSummary, refresh]);
 
   const directory = status.cwd ?? projectPath;
   const worktree = directory ? sessionWorktreeOf(directory) : null;
@@ -60,7 +63,7 @@ export default function AgentSidebarEnvironment({ projectId, projectPath, sessio
         <h3 id="agent-sidebar-environment" className="text-[10px] font-semibold tracking-wide text-muted-foreground/80 uppercase">
           {t('agentSidebar.environment.title')}
         </h3>
-        {projectId && (
+        {projectId && git.kind !== 'not-a-repository' && (
           <button
             type="button"
             onClick={() => { void refresh(); }}
@@ -107,9 +110,6 @@ export default function AgentSidebarEnvironment({ projectId, projectPath, sessio
           <span className="sr-only">{t('agentSidebar.environment.branch')}: </span>
           {displayBranch(git.summary.branch)}
         </Row>
-      )}
-      {git.kind === 'not-a-repository' && (
-        <p className="px-2 py-1.5 text-muted-foreground">{t('agentSidebar.environment.notARepository')}</p>
       )}
       {git.kind === 'unavailable' && (
         <p className="px-2 py-1.5 text-muted-foreground">{t('agentSidebar.environment.gitUnavailable')}</p>

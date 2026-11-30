@@ -93,7 +93,8 @@ test('a directory that is not a repository says so and renders no branch or coun
   answer(JSON.stringify({ error: 'Project directory is not a git repository' }));
   render(environment());
 
-  await screen.findByText('agentSidebar.environment.notARepository');
+  await waitFor(() => assert.equal(within(section()).queryByRole('button'), null));
+  assert.equal(screen.queryByText('agentSidebar.environment.notARepository'), null);
 
   assert.equal(screen.queryByText('agentSidebar.environment.changes'), null);
   assert.equal(screen.queryByText('main'), null);

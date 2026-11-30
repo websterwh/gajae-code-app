@@ -172,14 +172,14 @@ function streamNullRecords(command, args, { cwd, onRecord, timeoutMs = 15000 }) 
 
 // Input validation helpers (defense-in-depth)
 function validateBranchName(branch) {
-  if (!/^[a-zA-Z0-9._\/-]+$/.test(branch)) {
+  if (branch.startsWith('-') || !/^[a-zA-Z0-9._\/-]+$/.test(branch)) {
     throw new Error('Invalid branch name');
   }
   return branch;
 }
 
 function validateRemoteName(remote) {
-  if (!/^[a-zA-Z0-9._-]+$/.test(remote)) {
+  if (remote.startsWith('-') || !/^[a-zA-Z0-9._-]+$/.test(remote)) {
     throw new Error('Invalid remote name');
   }
   return remote;
@@ -730,6 +730,7 @@ router.get('/status', asyncHandler(async (req, res) => {
     const { repositoryRoot, projectPrefix } = await getGitProjectContext(projectPath);
     const branch = await getCurrentBranchName(repositoryRoot);
     const hasCommits = await repositoryHasCommits(repositoryRoot);
+    const remotes = await spawnAsync('git', ['remote'], { cwd: repositoryRoot });
 
     const { stdout: statusOutput } = await spawnAsync(
       'git',
@@ -747,6 +748,7 @@ router.get('/status', asyncHandler(async (req, res) => {
       // larger repository have to run in the project checkout instead.
       worktreeEligible: !projectPrefix && hasCommits,
       hasCommits,
+      hasRemotes: Boolean(remotes.stdout.trim()),
       modified,
       added,
       deleted,
@@ -1008,31 +1010,45 @@ router.get('/commits', asyncHandler(async (req, res) => {
   }
 }));
 
+/** Prefer the branch upstream, origin, or the sole configured remote. */
+export async function resolveGitRemote(projectPath, { requireBranch = true } = {}) {
+  const branch = await getCurrentBranchName(projectPath);
+  if (requireBranch && (!branch || branch === 'HEAD')) throw new Error('Check out a branch before pulling or pushing.');
+  const { stdout } = await spawnAsync('git', ['remote'], { cwd: projectPath });
+  const remotes = stdout.split(/\r?\n/u).map((name) => name.trim()).filter(Boolean);
+  let remoteName;
+  let remoteBranch = branch;
+  if (branch && branch !== 'HEAD') {
+    try {
+      const result = await spawnAsync('git', ['config', '--get', `branch.${branch}.remote`], { cwd: projectPath });
+      const candidate = result.stdout.trim();
+      if (remotes.includes(candidate)) {
+        remoteName = candidate;
+        const merge = await spawnAsync('git', ['config', '--get', `branch.${branch}.merge`], { cwd: projectPath });
+        if (merge.stdout.trim().startsWith('refs/heads/')) remoteBranch = merge.stdout.trim().slice(11);
+      }
+    } catch { /* No upstream configured. */ }
+  }
+  remoteName ??= remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined;
+  if (!remoteName) throw new Error(remotes.length ? 'Multiple remotes are configured. Set the branch upstream first.' : 'No remote repository configured.');
+  validateRemoteName(remoteName);
+  if (requireBranch) validateBranchName(remoteBranch);
+  return { remoteName, remoteBranch };
+}
+
 // Fetch from remote (using smart remote detection)
 router.post('/fetch', asyncHandler(async (req, res) => {
-  const { project } = req.body;
+  const { project, sessionId } = req.body ?? {};
   
   if (!project) {
     return res.status(400).json({ error: 'Project id is required' });
   }
 
   try {
-    const projectPath = await getActualProjectPath(project);
+    const projectPath = await getActualProjectPath(project, sessionId);
     await validateGitRepository(projectPath);
 
-    // Get current branch and its upstream remote
-    const branch = await getCurrentBranchName(projectPath);
-
-    let remoteName = 'origin'; // fallback
-    try {
-      const { stdout } = await spawnAsync('git', ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { cwd: projectPath });
-      remoteName = stdout.trim().split('/')[0]; // Extract remote name
-    } catch (error) {
-      // No upstream, try to fetch from origin anyway
-      console.log('No upstream configured, using origin as fallback');
-    }
-
-    validateRemoteName(remoteName);
+    const { remoteName } = await resolveGitRemote(projectPath, { requireBranch: false });
     const { stdout } = await spawnAsync('git', ['fetch', remoteName], { cwd: projectPath });
 
     res.json({ success: true, output: stdout || 'Fetch completed successfully', remoteName });
@@ -1040,44 +1056,28 @@ router.post('/fetch', asyncHandler(async (req, res) => {
     console.error('Git fetch error:', error);
     res.status(500).json({ 
       error: 'Fetch failed', 
-      details: error.message.includes('Could not resolve hostname') 
+      details: String(error.stderr || error.message).includes('Could not resolve hostname') 
         ? 'Unable to connect to remote repository. Check your internet connection.'
-        : error.message.includes('fatal: \'origin\' does not appear to be a git repository')
+        : String(error.stderr || error.message).includes('fatal: \'origin\' does not appear to be a git repository')
         ? 'No remote repository configured. Add a remote with: git remote add origin <url>'
-        : error.message
+        : String(error.stderr || error.message).trim()
     });
   }
 }));
 
 // Pull from remote (fetch + merge using smart remote detection)
 router.post('/pull', asyncHandler(async (req, res) => {
-  const { project } = req.body;
+  const { project, sessionId } = req.body ?? {};
   
   if (!project) {
     return res.status(400).json({ error: 'Project id is required' });
   }
 
   try {
-    const projectPath = await getActualProjectPath(project);
+    const projectPath = await getActualProjectPath(project, sessionId);
     await validateGitRepository(projectPath);
 
-    // Get current branch and its upstream remote
-    const branch = await getCurrentBranchName(projectPath);
-
-    let remoteName = 'origin'; // fallback
-    let remoteBranch = branch; // fallback
-    try {
-      const { stdout } = await spawnAsync('git', ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { cwd: projectPath });
-      const tracking = stdout.trim();
-      remoteName = tracking.split('/')[0]; // Extract remote name
-      remoteBranch = tracking.split('/').slice(1).join('/'); // Extract branch name
-    } catch (error) {
-      // No upstream, use fallback
-      console.log('No upstream configured, using origin/branch as fallback');
-    }
-
-    validateRemoteName(remoteName);
-    validateBranchName(remoteBranch);
+    const { remoteName, remoteBranch } = await resolveGitRemote(projectPath);
     const { stdout } = await spawnAsync('git', ['pull', remoteName, remoteBranch], { cwd: projectPath });
 
     res.json({
@@ -1091,21 +1091,21 @@ router.post('/pull', asyncHandler(async (req, res) => {
 
     // Enhanced error handling for common pull scenarios
     let errorMessage = 'Pull failed';
-    let details = error.message;
+    let details = String(error.stderr || error.message).trim();
     
-    if (error.message.includes('CONFLICT')) {
+    if (String(error.stderr || error.message).includes('CONFLICT')) {
       errorMessage = 'Merge conflicts detected';
       details = 'Pull created merge conflicts. Please resolve conflicts manually in the editor, then commit the changes.';
-    } else if (error.message.includes('Please commit your changes or stash them')) {
+    } else if (String(error.stderr || error.message).includes('Please commit your changes or stash them')) {
       errorMessage = 'Uncommitted changes detected';  
       details = 'Please commit or stash your local changes before pulling.';
-    } else if (error.message.includes('Could not resolve hostname')) {
+    } else if (String(error.stderr || error.message).includes('Could not resolve hostname')) {
       errorMessage = 'Network error';
       details = 'Unable to connect to remote repository. Check your internet connection.';
-    } else if (error.message.includes('fatal: \'origin\' does not appear to be a git repository')) {
+    } else if (String(error.stderr || error.message).includes('fatal: \'origin\' does not appear to be a git repository')) {
       errorMessage = 'Remote not configured';
       details = 'No remote repository configured. Add a remote with: git remote add origin <url>';
-    } else if (error.message.includes('diverged')) {
+    } else if (String(error.stderr || error.message).includes('diverged')) {
       errorMessage = 'Branches have diverged';
       details = 'Your local branch and remote branch have diverged. Consider fetching first to review changes.';
     }
@@ -1119,34 +1119,18 @@ router.post('/pull', asyncHandler(async (req, res) => {
 
 // Push commits to remote repository
 router.post('/push', asyncHandler(async (req, res) => {
-  const { project } = req.body;
+  const { project, sessionId } = req.body ?? {};
   
   if (!project) {
     return res.status(400).json({ error: 'Project id is required' });
   }
 
   try {
-    const projectPath = await getActualProjectPath(project);
+    const projectPath = await getActualProjectPath(project, sessionId);
     await validateGitRepository(projectPath);
 
-    // Get current branch and its upstream remote
-    const branch = await getCurrentBranchName(projectPath);
-
-    let remoteName = 'origin'; // fallback
-    let remoteBranch = branch; // fallback
-    try {
-      const { stdout } = await spawnAsync('git', ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], { cwd: projectPath });
-      const tracking = stdout.trim();
-      remoteName = tracking.split('/')[0]; // Extract remote name
-      remoteBranch = tracking.split('/').slice(1).join('/'); // Extract branch name
-    } catch (error) {
-      // No upstream, use fallback
-      console.log('No upstream configured, using origin/branch as fallback');
-    }
-
-    validateRemoteName(remoteName);
-    validateBranchName(remoteBranch);
-    const { stdout } = await spawnAsync('git', ['push', remoteName, remoteBranch], { cwd: projectPath });
+    const { remoteName, remoteBranch } = await resolveGitRemote(projectPath);
+    const { stdout } = await spawnAsync('git', ['push', remoteName, `HEAD:refs/heads/${remoteBranch}`], { cwd: projectPath });
 
     res.json({
       success: true,
@@ -1159,24 +1143,24 @@ router.post('/push', asyncHandler(async (req, res) => {
     
     // Enhanced error handling for common push scenarios
     let errorMessage = 'Push failed';
-    let details = error.message;
+    let details = String(error.stderr || error.message).trim();
     
-    if (error.message.includes('rejected')) {
+    if (String(error.stderr || error.message).includes('rejected')) {
       errorMessage = 'Push rejected';
       details = 'The remote has newer commits. Pull first to merge changes before pushing.';
-    } else if (error.message.includes('non-fast-forward')) {
+    } else if (String(error.stderr || error.message).includes('non-fast-forward')) {
       errorMessage = 'Non-fast-forward push';
       details = 'Your branch is behind the remote. Pull the latest changes first.';
-    } else if (error.message.includes('Could not resolve hostname')) {
+    } else if (String(error.stderr || error.message).includes('Could not resolve hostname')) {
       errorMessage = 'Network error';
       details = 'Unable to connect to remote repository. Check your internet connection.';
-    } else if (error.message.includes('fatal: \'origin\' does not appear to be a git repository')) {
+    } else if (String(error.stderr || error.message).includes('fatal: \'origin\' does not appear to be a git repository')) {
       errorMessage = 'Remote not configured';
       details = 'No remote repository configured. Add a remote with: git remote add origin <url>';
-    } else if (error.message.includes('Permission denied')) {
+    } else if (String(error.stderr || error.message).includes('Permission denied')) {
       errorMessage = 'Authentication failed';
       details = 'Permission denied. Check your credentials or SSH keys.';
-    } else if (error.message.includes('no upstream branch')) {
+    } else if (String(error.stderr || error.message).includes('no upstream branch')) {
       errorMessage = 'No upstream branch';
       details = 'No upstream branch configured. Use: git push --set-upstream origin <branch>';
     }
@@ -1192,14 +1176,14 @@ router.post('/push', asyncHandler(async (req, res) => {
 // the agent sidebar offers a commit, not a "commit everything" gesture that
 // could sweep in files the agent never meant to include.
 router.post('/commit', asyncHandler(async (req, res) => {
-  const { project, message } = req.body ?? {};
+  const { project, sessionId, message } = req.body ?? {};
   if (!project) return res.status(400).json({ error: 'Project id is required' });
   const commitMessage = typeof message === 'string' ? message.trim() : '';
   if (!commitMessage) return res.status(400).json({ error: 'A commit message is required' });
   if (commitMessage.length > 5000) return res.status(400).json({ error: 'Commit message is too long' });
 
   try {
-    const projectPath = await getActualProjectPath(project);
+    const projectPath = await getActualProjectPath(project, sessionId);
     await validateGitRepository(projectPath);
     const { stdout } = await spawnAsync('git', ['commit', '-m', commitMessage], { cwd: projectPath });
     res.json({ success: true, output: stdout || 'Committed staged changes' });

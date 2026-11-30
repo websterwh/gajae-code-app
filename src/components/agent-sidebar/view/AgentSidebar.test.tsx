@@ -83,12 +83,12 @@ test('the desktop surface is not presented as a full-height rail', () => {
   const aside = html.match(/<aside[^>]*>/)?.[0] ?? '';
 
   // No resize handle, no persisted width, no rail chrome on the lane itself.
-  assert.doesNotMatch(html, /role="separator"/);
-  assert.doesNotMatch(html, /style="width:/);
+  assert.match(html, /role="separator"/);
+  assert.match(html, /style="width:320px"/);
   assert.doesNotMatch(aside, /border-l|bg-sidebar|inset-y-0|h-full/);
   // Sized to the content: the lane is a column whose only child is the card.
   assert.match(aside, /class="[^"]*\bflex\b[^"]*\bflex-col\b/);
-  assert.match(aside, /class="[^"]*\bw-64\b[^"]*\blg:w-80\b/);
+  assert.match(aside, /\bshrink-0\b/);
 });
 
 test('a block switched off in the layout is not rendered', () => {

@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -129,6 +129,7 @@ async function collectTranscripts(directory: string, depth = 0): Promise<string[
 
 type FileScan = {
   used: boolean;
+  costReported: boolean;
   turns: number;
   totals: UsageTotals;
   models: Map<string, UsageModelRow>;
@@ -149,6 +150,7 @@ function timestampOf(entry: Record<string, unknown>, message: Record<string, unk
 async function scanTranscript(filePath: string): Promise<FileScan> {
   const scan: FileScan = {
     used: false,
+    costReported: false,
     turns: 0,
     totals: emptyTotals(),
     models: new Map(),
@@ -187,7 +189,9 @@ async function scanTranscript(filePath: string): Promise<FileScan> {
     if (total <= 0) continue;
 
     const costRecord = recordOf(usage.cost);
-    const cost = costRecord ? num(costRecord.total) : num(usage.cost);
+    const rawCost = costRecord ? costRecord.total : usage.cost;
+    const cost = num(rawCost);
+    if (typeof rawCost === 'number' && Number.isFinite(rawCost) && rawCost >= 0) scan.costReported = true;
     const model = typeof message?.model === 'string' && message.model ? message.model : 'unknown';
     const provider = typeof message?.provider === 'string' && message.provider ? message.provider : 'gjc';
 
@@ -227,6 +231,30 @@ function sessionsRoot(root?: string): string {
   if (root) return root;
   const agentDir = process.env.GJC_WORKER_AGENT_DIR || path.join(os.homedir(), '.gjc', 'agent');
   return path.join(agentDir, 'sessions');
+}
+
+export type SessionUsage = { tokens: number; turns: number; cost: number | null };
+const sessionCache = new Map<string, { size: number; mtimeMs: number; usage: SessionUsage | null }>();
+const sessionInFlight = new Map<string, Promise<SessionUsage | null>>();
+
+/** The caller resolves an indexed transcript, not a path supplied by the browser. */
+export async function collectSessionUsage(file: string): Promise<SessionUsage | null> {
+  const existing = sessionInFlight.get(file);
+  if (existing) return existing;
+  const run = (async () => {
+    const info = await stat(file);
+    if (!info.isFile() || info.size > MAX_BYTES) return null;
+    const cached = sessionCache.get(file);
+    if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.usage;
+    const scan = await scanTranscript(file);
+    const usage = scan.used ? { tokens: scan.totals.total, turns: scan.turns, cost: scan.costReported ? round(scan.totals.cost) : null } : null;
+    sessionCache.set(file, { size: info.size, mtimeMs: info.mtimeMs, usage });
+    const oldest = sessionCache.keys().next().value;
+    if (sessionCache.size > 128 && oldest) sessionCache.delete(oldest);
+    return usage;
+  })();
+  sessionInFlight.set(file, run);
+  try { return await run; } finally { sessionInFlight.delete(file); }
 }
 
 let cache: { at: number; value: UsageOverview } | null = null;
