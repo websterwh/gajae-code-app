@@ -152,7 +152,7 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
         {current.login && <section className="space-y-2 rounded border p-3">
           <p className="font-semibold">Interactive agent login</p>
           <p className="text-muted-foreground">Follow the agent's instructions. Open any official sign-in URL in your browser, then enter the code if requested. Terminal output is not saved in conversation history.</p>
-          <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs">{current.login.output || 'Waiting for agent…'}</pre>
+          <pre className="max-h-80 overflow-auto rounded bg-muted p-2 font-mono text-xs" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{current.login.output || 'Waiting for agent…'}</pre>
           <form className="flex gap-2" onSubmit={(event) => {
             event.preventDefault();
             const text = loginInput + '\r';
@@ -191,7 +191,7 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
           {current.firstSeq > 1 && <p>Older events were trimmed from this preview.</p>}
           {lines.map((line) => <article key={line.key} className="rounded border p-2">
             <div className="font-medium text-muted-foreground">{line.label.replace(/_/g, ' ')}</div>
-            <div className="whitespace-pre-wrap break-words">{line.text}</div>
+            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'break-word' }}>{line.text}</div>
           </article>)}
           {current.busy && <p>Agent running…</p>}
         </div>
