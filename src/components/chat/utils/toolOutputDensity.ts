@@ -23,11 +23,10 @@
  * `turnWork.ts`): every tool call between a user message and the answer,
  * folded into one row that reads `Reading src/foo.ts… · 12s` while the
  * run is going and `Worked for 42s · 5 files read · 3 commands · 2 edits` once
- * it is done. Compact and balanced fold; detailed shows the cards as they are.
- * The block never unfolds itself, not even for a failure: the row carries the
- * error label and the failed count, and `failureOpens` applies to the rows
- * inside once the reader opens it. Unfolding the whole turn's work because one
- * command exited non-zero would undo the fold the level exists for.
+ * it is done. Compact starts folded; balanced starts open and can still
+ * be folded by hand. Detailed shows the cards without a work block.
+ * A failure never changes the work block's open state: the summary carries
+ * the error label and failed count, and failureOpens applies to its cards.
  */
 
 export const TOOL_OUTPUT_DENSITIES = ['compact', 'balanced', 'detailed'] as const;
@@ -66,6 +65,8 @@ export type ToolOutputDensityRules = {
    * cards and same-tool groups render at the top level as they always did.
    */
   workBlock: boolean;
+  /** The work block starts expanded, while retaining its disclosure control. */
+  workBlockOpen: boolean;
 };
 
 const DENSITY_RULES: Record<ToolOutputDensity, ToolOutputDensityRules> = {
@@ -81,6 +82,7 @@ const DENSITY_RULES: Record<ToolOutputDensity, ToolOutputDensityRules> = {
     subagentOpen: false,
     subagentHistory: false,
     workBlock: true,
+    workBlockOpen: false,
   },
   balanced: {
     groupThreshold: 2,
@@ -94,6 +96,7 @@ const DENSITY_RULES: Record<ToolOutputDensity, ToolOutputDensityRules> = {
     subagentOpen: false,
     subagentHistory: true,
     workBlock: true,
+    workBlockOpen: true,
   },
   detailed: {
     groupThreshold: Number.POSITIVE_INFINITY,
@@ -107,6 +110,7 @@ const DENSITY_RULES: Record<ToolOutputDensity, ToolOutputDensityRules> = {
     subagentOpen: true,
     subagentHistory: true,
     workBlock: false,
+    workBlockOpen: false,
   },
 };
 
