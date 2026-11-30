@@ -216,7 +216,7 @@ export class ChromiumBrowser {
             await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.click();return true})()');
           } else {
             if (typeof command.text !== 'string' || Buffer.byteLength(command.text) > 65536) throw new Error('invalid_text');
-            await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.focus();if(typeof e.select==='function')e.select();return true})()');
+            await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.focus();if(typeof e.select==="function")e.select();return true})()');
             await this.send('Input.insertText', { text: command.text }, page.cdp);
           }
           break;
