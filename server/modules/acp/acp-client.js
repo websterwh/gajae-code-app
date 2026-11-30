@@ -20,6 +20,8 @@ export class AcpClient {
   #active = new Set();
   #version = 1;
   #requestedVersion;
+  #mcpServers;
+  #negotiatedInfo;
   #turns = new Map();
   #cancelling = new Set();
   #onUpdate;
@@ -27,7 +29,7 @@ export class AcpClient {
   #timeout;
   #closeTimer;
 
-  constructor({ command, args = [], cwd, env = process.env, onUpdate = () => {}, onPermission, timeoutMs = 30_000, protocolVersion = 1 }) {
+  constructor({ command, args = [], cwd, env = process.env, onUpdate = () => {}, onPermission, timeoutMs = 30_000, protocolVersion = 1, mcpServers = [] }) {
     if (typeof command !== 'string' || !command || !Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
       throw new TypeError('ACP requires an executable and an array of arguments');
     }
@@ -35,6 +37,7 @@ export class AcpClient {
     this.#onPermission = onPermission;
     this.#timeout = timeoutMs;
     this.#requestedVersion = protocolVersion === 2 ? 2 : 1;
+    this.#mcpServers = mcpServers;
     this.#child = spawn(command, args, { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.#child.stderr.resume(); // Never mix logs or possible credentials into protocol events.
     this.#child.stdout.on('data', (chunk) => this.#receive(chunk));
@@ -177,6 +180,7 @@ export class AcpClient {
         : { protocolVersion: 1, clientCapabilities: {} });
       if (![1, this.#requestedVersion].includes(info?.protocolVersion)) throw new Error('Unsupported ACP protocol version');
       this.#version = info.protocolVersion;
+      this.#negotiatedInfo = info;
       if (this.#version === 2 && !info.capabilities?.session) throw new Error('Agent does not support ACP sessions');
       this.#initialized = true;
       return this.#version === 2 ? {
@@ -201,9 +205,20 @@ export class AcpClient {
     return this.#request(this.#version === 2 ? 'auth/login' : 'authenticate', { methodId }, 0);
   }
 
+  #sessionMcp() {
+    return this.#mcpServers.map((server) => {
+      if (this.#version === 2) {
+        if (!this.#negotiatedInfo.capabilities?.session?.mcp?.stdio) throw new Error('Agent does not support stdio MCP servers');
+        return { ...server, type: 'stdio' };
+      }
+      const { type: _type, ...v1 } = server;
+      return v1;
+    });
+  }
+
   loadSession(sessionId, cwd) {
     this.#requireInitialized();
-    return this.#request(this.#version === 2 ? 'session/resume' : 'session/load', { sessionId, cwd, mcpServers: [], ...(this.#version === 2 ? { replayFrom: { type: 'start' } } : {}) });
+    return this.#request(this.#version === 2 ? 'session/resume' : 'session/load', { sessionId, cwd, mcpServers: this.#sessionMcp(), ...(this.#version === 2 ? { replayFrom: { type: 'start' } } : {}) });
   }
 
   setModel(sessionId, modelId) {
@@ -218,7 +233,7 @@ export class AcpClient {
 
   async newSession(cwd) {
     this.#requireInitialized();
-    const result = await this.#request('session/new', { cwd, mcpServers: [] });
+    const result = await this.#request('session/new', { cwd, mcpServers: this.#sessionMcp() });
     if (typeof result?.sessionId !== 'string' || !result.sessionId) throw new Error('ACP agent returned no session ID');
     return result;
   }
