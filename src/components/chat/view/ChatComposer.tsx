@@ -498,7 +498,7 @@ export default function ChatComposer({
             <PromptInputHeader className="shrink-0">
               <div className="flex flex-wrap items-start justify-start gap-1.5">
                 {pastedTextBlocks.map((block) => (
-                  <div key={block.id} className="flex min-w-0 max-w-full items-start gap-1 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 has-[details[open]]:w-full">
+                  <div key={block.id} className="flex max-w-full min-w-0 items-start gap-1 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 has-[details[open]]:w-full">
                     <details className="min-w-0 flex-1">
                       <summary className="cursor-pointer text-[11px] leading-5 text-muted-foreground">
                         {t('input.pastedText', { defaultValue: 'Pasted text' })} · {t('input.pastedLines', { count: block.text.split('\n').length, defaultValue: '{{count}} lines' })}
