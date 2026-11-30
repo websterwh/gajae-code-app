@@ -6,7 +6,7 @@ import { authenticatedFetch } from '../../utils/api';
 type Agent = { id: string; name: string; version?: string; source?: string };
 type Permission = { id: string; request: { title?: string; description?: string; toolCall?: { title?: string }; options: { optionId: string; name: string }[] } };
 type ConfigOption = { id?: string; configId?: string; name: string; type: string; currentValue: string; options?: { value?: string; name: string; options?: { value: string; name: string }[] }[] };
-type Session = { id: string; agentId: string; cwd: string; busy: boolean; archived?: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string }[] }; permissions: Permission[]; usage?: { used?: number; size?: number; cost?: { amount?: number; currency?: string } }; configuration?: { configOptions?: ConfigOption[]; availableCommands?: { name: string; description?: string }[]; models?: { currentModelId: string; availableModels: { modelId: string; name: string }[] } } };
+type Session = { id: string; agentId: string; cwd: string; busy: boolean; archived?: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string; type?: string; args?: string[]; envNames?: string[] }[] }; login?: { output: string; done: boolean } | null; permissions: Permission[]; usage?: { used?: number; size?: number; cost?: { amount?: number; currency?: string } }; configuration?: { configOptions?: ConfigOption[]; availableCommands?: { name: string; description?: string }[]; models?: { currentModelId: string; availableModels: { modelId: string; name: string }[] } } };
 type Event = { seq: number; kind: string; payload: { text?: string; message?: string; stopReason?: string; update?: { sessionUpdate?: string; title?: string; status?: string; messageId?: string; content?: { type?: string; text?: string } | { type?: string; text?: string }[] } } };
 type SessionView = Session & { events: Event[]; firstSeq: number };
 
@@ -25,6 +25,9 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
   const [selected, setSelected] = useState('');
   const [view, setView] = useState<SessionView | null>(null);
   const [resumeId, setResumeId] = useState('');
+  const [workflows, setWorkflows] = useState<{ id: string; description: string }[]>([]);
+  const [workflow, setWorkflow] = useState('');
+  const [loginInput, setLoginInput] = useState('');
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -37,6 +40,7 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
       setAgent(data.agents[0]?.id || '');
       setCwd((previous) => previous || data.root);
     }).catch((err: Error) => { if (alive) setError(err.message); });
+    void request<{ workflows: { id: string; description: string }[] }>('/workflows').then((data) => { if (alive) setWorkflows(data.workflows); }).catch(() => {});
     return () => { alive = false; };
   }, []);
 
@@ -45,9 +49,11 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const data = await request<{ sessions: Session[] }>('/sessions');
+        const [data, available] = await Promise.all([request<{ sessions: Session[] }>('/sessions'), request<{ agents: Agent[]; root: string }>('/agents')]);
         if (!alive) return;
         setSessions(data.sessions);
+        setAgents(available.agents);
+        setAgent((previous) => available.agents.some((item) => item.id === previous) ? previous : available.agents[0]?.id || '');
         if (selected) {
           if (!data.sessions.some((item) => item.id === selected)) {
             setSelected('');
@@ -140,9 +146,26 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
           <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { if (!window.confirm('Delete this app conversation history?')) return; void action(async () => { await request(route, 'DELETE'); setSelected(''); setView(null); }); }}>{current.archived ? 'Delete history' : 'Close and delete session'}</button>
           {!current.archived && !current.remoteId && !current.busy && <>
             <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>Use existing login</button>
-            {current.info?.authMethods?.map((method) => <button key={method.id} type="button" title={method.description} className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { methodId: method.id, ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>{method.name}</button>)}
+            {current.info?.authMethods?.map((method) => <button key={method.id} type="button" title={method.description} className="rounded border px-2 py-1" disabled={sending} onClick={() => { if (method.type === 'terminal' && !window.confirm('Run interactive login with appended arguments ' + JSON.stringify(method.args ?? []) + ' and environment names ' + (method.envNames ?? []).join(', ') + '?')) return; void action(() => request(route + '/start', 'POST', { methodId: method.id, confirmed: method.type === 'terminal', ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>{method.name}</button>)}
           </>}
         </div>
+        {current.login && <section className="space-y-2 rounded border p-3">
+          <p className="font-semibold">Interactive agent login</p>
+          <p className="text-muted-foreground">Follow the agent's instructions. Open any official sign-in URL in your browser, then enter the code if requested. Terminal output is not saved in conversation history.</p>
+          <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs">{current.login.output || 'Waiting for agent…'}</pre>
+          <form className="flex gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const text = loginInput + '\r';
+            setLoginInput('');
+            void action(() => request(route + '/login/input', 'POST', { text }));
+          }}>
+            <input type="password" autoComplete="off" aria-label="Terminal login input" className="min-w-0 flex-1 rounded border bg-background p-2" value={loginInput} onChange={(event) => setLoginInput(event.target.value)} />
+            <button type="submit" className="rounded border px-2 py-1" disabled={sending || current.login.done}>Enter</button>
+          </form>
+          <div className="flex flex-wrap gap-2">
+            {([['Up', '\x1b[A'], ['Down', '\x1b[B'], ['Left', '\x1b[D'], ['Right', '\x1b[C'], ['Tab', '\t'], ['Escape', '\x1b'], ['Ctrl-C', '\x03']] as const).map(([name, text]) => <button key={name} type="button" className="rounded border px-2 py-1" disabled={sending || current.login?.done} onClick={() => { void action(() => request(route + '/login/input', 'POST', { text })); }}>{name}</button>)}
+          </div>
+        </section>}
         {current.usage && <p className="text-muted-foreground">Context: {current.usage.used ?? '—'} / {current.usage.size ?? '—'} tokens {current.usage.cost?.amount !== undefined ? ' · ' + current.usage.cost.amount + ' ' + (current.usage.cost.currency ?? '') : ''}</p>}
         {current.configuration?.models && <label>Model{' '}
           <select className="rounded border bg-background p-1" disabled={sending || current.busy || current.archived} value={current.configuration.models.currentModelId} onChange={(event) => {
@@ -180,15 +203,24 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
             <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/permission', 'POST', { id: permission.id, optionId: null })); }}>Cancel request</button>
           </div>
         </section>)}
-        {!!current.configuration?.availableCommands?.length && <select aria-label="Agent slash commands" className="self-start rounded border bg-background p-1" value="" disabled={current.archived || current.busy} onChange={(event) => setPrompt('/' + event.target.value + ' ')}>
+        {!!current.configuration?.availableCommands?.length && <select aria-label="Agent slash commands" className="self-start rounded border bg-background p-1" value="" disabled={current.archived || current.busy} onChange={(event) => { setWorkflow(''); setPrompt('/' + event.target.value + ' '); }}>
           <option value="">Agent commands</option>
           {current.configuration.availableCommands.map((command) => <option key={command.name} value={command.name}>{command.name} — {command.description}</option>)}
         </select>}
+        {!!workflows.length && <label>Gajae workflow (adapted for ACP){' '}
+          <select className="rounded border bg-background p-1" disabled={current.archived || current.busy} value={workflow} onChange={(event) => setWorkflow(event.target.value)}>
+            <option value="">Normal chat</option>
+            {workflows.map((item) => <option key={item.id} value={item.id}>{item.id} — {item.description}</option>)}
+          </select>
+        </label>}
         <form className="flex gap-2" onSubmit={(event) => {
           event.preventDefault();
           void action(async () => {
-            await request(route + '/prompt', 'POST', { text: prompt });
+            const slash = prompt.match(/^\/([a-z-]+)\s+([\s\S]+)$/);
+            const selectedWorkflow = workflow || (slash && workflows.some((item) => item.id === slash[1]) ? slash[1] : '');
+            await request(route + '/prompt', 'POST', { text: selectedWorkflow && !workflow && slash ? slash[2] : prompt, ...(selectedWorkflow ? { workflow: selectedWorkflow } : {}) });
             setPrompt('');
+            setWorkflow('');
           });
         }}>
           <textarea aria-label="Prompt" className="min-w-0 flex-1 rounded border bg-background p-2" value={prompt} onChange={(event) => setPrompt(event.target.value)} />
