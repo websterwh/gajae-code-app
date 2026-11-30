@@ -36,11 +36,14 @@ type SessionTreeDialogProps = {
   /** `/tree <text>` opens with that text already filtering the list. */
   initialQuery?: string;
   prompts: readonly SessionTreePrompt[];
+  loading?: boolean;
+  incomplete?: boolean;
+  onRetry?: () => void;
   onClose: () => void;
   onSelect: (prompt: SessionTreePrompt) => void;
 };
 
-export default function SessionTreeDialog({ open, initialQuery = '', prompts, onClose, onSelect }: SessionTreeDialogProps) {
+export default function SessionTreeDialog({ open, initialQuery = '', prompts, loading = false, incomplete = false, onRetry, onClose, onSelect }: SessionTreeDialogProps) {
   const { t } = useTranslation('chat');
   const [query, setQuery] = useState(initialQuery);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -123,10 +126,17 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, on
         </div>
 
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" role="listbox" aria-label={t('tree.title')}>
-          {prompts.length === 0 && (
+          {loading && <p role="status" className="px-3 py-3 text-xs text-muted-foreground">{t('tree.loadingHistory', { defaultValue: 'Loading conversation history…' })}</p>}
+          {!loading && incomplete && (
+            <div role="status" className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
+              <span>{t('tree.partialHistory', { defaultValue: 'Only loaded prompts are shown. Older messages may require paged history.' })}</span>
+              {onRetry && <button type="button" onClick={onRetry} className="shrink-0 rounded border border-border px-2 py-1">{t('tree.retryHistory', { defaultValue: 'Retry' })}</button>}
+            </div>
+          )}
+          {!loading && prompts.length === 0 && (
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">{t('tree.empty')}</p>
           )}
-          {prompts.length > 0 && visible.length === 0 && (
+          {!loading && prompts.length > 0 && visible.length === 0 && (
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">{t('tree.noMatches')}</p>
           )}
           {visible.map((prompt, index) => (

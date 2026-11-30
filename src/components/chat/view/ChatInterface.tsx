@@ -257,7 +257,10 @@ function ChatInterface({
     setPendingPermissionRequests,
     onRetryLastTurn: retryFailedTurn,
     onOpenSideChat: openSideChat,
-    onOpenSessionTree: (query) => setSessionTreeQuery(query),
+    onOpenSessionTree: (query) => {
+      setSessionTreeQuery(query);
+      if (!session.allMessagesLoaded && !session.isLoadingAllMessages && selectedSession) void session.loadAllMessages();
+    },
   });
 
   const { allMessagesLoaded, loadAllMessages } = session;
@@ -653,6 +656,9 @@ function ChatInterface({
         open={sessionTreeQuery !== null}
         initialQuery={sessionTreeQuery ?? ''}
         prompts={treePrompts}
+        loading={session.isLoadingAllMessages}
+        incomplete={Boolean(selectedSession) && !session.allMessagesLoaded && !session.isLoadingAllMessages}
+        onRetry={() => void loadAllMessages()}
         onClose={() => setSessionTreeQuery(null)}
         onSelect={(prompt) => jumpToPrompt(prompt.anchor)}
       />
