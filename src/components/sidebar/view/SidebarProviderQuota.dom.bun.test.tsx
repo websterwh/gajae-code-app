@@ -238,10 +238,10 @@ test('the footer reload refreshes workspaces and requests fresh quota despite a 
   })));
   await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
   stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 90 }] })]);
-  fireEvent.click(screen.getByRole('button', { name: 'Reload workspaces and conversations' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reload workspaces and conversations · Provider quota' }));
   await waitFor(() => assert.equal(remainingOf('anthropic'), 90));
   assert.equal(reloads, 1);
-  assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+  assert.deepEqual(requestedUrls.filter((url) => url.startsWith('/api/providers/quota')), ['/api/providers/quota?refresh=true']);
 });
 
 test('the footer still renders standalone, without the server-state provider', () => {

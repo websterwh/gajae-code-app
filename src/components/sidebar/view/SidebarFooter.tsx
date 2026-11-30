@@ -33,6 +33,7 @@ export default function SidebarFooter({
   const quotaRefreshInFlight = useRef(false);
   const [isQuotaRefreshing, setIsQuotaRefreshing] = useState(false);
   const refreshing = isRefreshing || isQuotaRefreshing;
+  const refreshLabel = `${t('tooltips.refresh')} · ${t('providerQuota.title')}`;
   const refresh = () => {
     if (isRefreshing || quotaRefreshInFlight.current) return;
     if (queryClient) {
@@ -69,7 +70,7 @@ export default function SidebarFooter({
           <button className={utilityClassName} onClick={onOpenArchive} aria-label={t('archived.openArchive', 'Open archive')} title={t('archived.openArchive', 'Open archive')}>
             <Archive className="size-4" />
           </button>
-          <button className={utilityClassName} onClick={refresh} disabled={refreshing} aria-label={t('tooltips.refresh')} title={t('tooltips.refresh')}>
+          <button className={utilityClassName} onClick={refresh} disabled={refreshing} aria-label={refreshLabel} title={refreshLabel}>
             <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
           <a className={utilityClassName} href={GITHUB_ISSUES_URL} target="_blank" rel="noopener noreferrer" aria-label={t('actions.reportIssue')} title={t('actions.reportIssue')}>
