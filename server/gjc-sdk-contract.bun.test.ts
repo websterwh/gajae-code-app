@@ -11,7 +11,7 @@ import { ACP_BUILTIN_SLASH_COMMANDS } from '@gajae-code/coding-agent/slash-comma
 import { createAgentSession, discoverAuthStorage, type AutomationTools } from '@gajae-code/coding-agent/sdk/session';
 import { ModelRegistry } from '@gajae-code/coding-agent/config/model-registry';
 import { Settings } from '@gajae-code/coding-agent/config/settings';
-import { SessionManager } from '@gajae-code/coding-agent/session/session-manager';
+import { parseSessionEntries, SessionManager } from '@gajae-code/coding-agent/session/session-manager';
 import { SessionDisposalIncompleteError } from '@gajae-code/coding-agent/session/agent-session';
 import { AsyncJobManager } from '@gajae-code/coding-agent/async/job-manager';
 import { reset as resetCapabilityCache } from '@gajae-code/coding-agent/capability';
