@@ -156,3 +156,51 @@ export function fileTreeRequest(req: Request, res: Response) {
     },
   };
 }
+
+/** Bounded, query-specific completion. Unlike the full tree, partial results
+ * are useful here, and a large workspace cannot make @ entirely unavailable. */
+export async function searchProjectFiles(root: string, query: string, signal?: AbortSignal) {
+  if (activeScans >= MAX_ACTIVE_SCANS) throw new AppError('File listing is busy. Try again shortly.', { code: 'FILE_TREE_BUSY', statusCode: 503 });
+  activeScans++;
+  const needle = query.trim().toLowerCase().slice(0, 256);
+  const deadline = Date.now() + 5_000;
+  const matches: { name: string; path: string; relativePath: string; score: number }[] = [];
+  const directories = [{ dir: root, depth: 0 }];
+  let visited = 0;
+  let truncated = false;
+  try {
+    scan: for (let index = 0; index < directories.length; index++) {
+      signal?.throwIfAborted();
+      const { dir, depth } = directories[index];
+      try {
+        const handle = await fs.opendir(dir, { bufferSize: 32 });
+        for await (const entry of handle) {
+          signal?.throwIfAborted();
+          if (++visited > MAX_ENTRIES || Date.now() > deadline) { truncated = true; break scan; }
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (depth < (needle ? MAX_DEPTH : 2) && !IGNORED_DIRS.has(entry.name) && !(path.basename(dir) === '.gjc' && entry.name.startsWith('_session-'))) {
+              directories.push({ dir: full, depth: depth + 1 });
+            }
+            continue;
+          }
+          if (!entry.isFile()) continue;
+          const relative = path.relative(root, full).split(path.sep).join('/');
+          const name = entry.name.toLowerCase();
+          const rel = relative.toLowerCase();
+          const score = !needle || name === needle || rel === needle ? 0 : name.startsWith(needle) ? 1 : rel.startsWith(needle) ? 2 : name.includes(needle) ? 3 : rel.includes(needle) ? 4 : -1;
+          if (score < 0) continue;
+          matches.push({ name: entry.name, path: relative, relativePath: full, score });
+          // Retain a bounded candidate set while still ranking across the scan.
+          if (matches.length >= 160) {
+            matches.sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path));
+            matches.length = 80;
+          }
+        }
+      } catch (error) {
+        if (!UNREADABLE.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      }
+    }
+    return { files: matches.sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path)).slice(0, 80).map(({ score: _score, ...file }) => file), truncated };
+  } finally { activeScans--; }
+}
