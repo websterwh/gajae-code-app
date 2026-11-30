@@ -283,8 +283,10 @@ function ChatInterface({
    */
   const jumpToPrompt = useCallback((anchor: string) => {
     const selector = `[data-message-anchor="${anchor.replace(/["\\]/gu, '\\$&')}"]`;
-    revealLoadedMessages();
-    if (!allMessagesLoaded) void loadAllMessages();
+    if (!document.querySelector(selector)) {
+      revealLoadedMessages();
+      if (!allMessagesLoaded) void loadAllMessages();
+    }
     let remaining = 25;
     const scroll = () => {
       const element = document.querySelector<HTMLElement>(selector);
