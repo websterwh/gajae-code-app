@@ -64,12 +64,14 @@ function registerBrowserRoutes(router: Router, prefix: string, service: Automati
   router.get(`${prefix}/:sessionId/frame`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;
+    if (!service.chromium?.available()) { response.sendStatus(404); return; }
     try { response.setHeader('Cache-Control', 'no-store'); response.json(await service.chromium.frame(id)); }
     catch (error) { errorResponse(response, error); }
   }));
   router.post(`${prefix}/:sessionId/input`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;
+    if (!service.chromium?.available()) { response.sendStatus(404); return; }
     if (!isBuiltinBrowserBinding(request.body?.expected)) { response.status(400).json({ error: 'browser_observation_required' }); return; }
     try { response.json(await service.chromium.input(id, request.body?.input ?? {}, request.body.expected)); }
     catch (error) { errorResponse(response, error); }

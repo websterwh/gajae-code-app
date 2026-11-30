@@ -352,7 +352,7 @@ export async function enrichGjcSdkRunOptions(
     const status = object(await authorities.browserStatus());
     builtinBrowserAvailable = status?.state === 'ready'
       && status.ready === true
-      && (status.engine === 'webview' || status.engine === 'chromium');
+      && (status.engine === 'webview' || (status.engine === 'chromium' && Boolean(appSessionId) && !injectedAuthorities));
     if (status?.engine === 'chromium' && builtinBrowserAvailable) browserBackend = 'builtin';
   } catch {
     builtinBrowserAvailable = false;

@@ -50,7 +50,7 @@ export class ChromiumBrowser {
   private queue: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private stopping = false;
-  available(): boolean { return process.env.GJC_DESKTOP !== '1' && Boolean(executable()); }
+  available(): boolean { return process.env.GJC_DESKTOP !== '1' && (process.env.GJC_WEB_CHROMIUM === '1' || Boolean(process.env.GJC_CHROMIUM_PATH)) && Boolean(executable()); }
   isOpen(id: string): boolean { return this.pages.has(id); }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -120,7 +120,7 @@ export class ChromiumBrowser {
     if (process.getuid?.() === 0 && process.env.GJC_CHROMIUM_NO_SANDBOX !== '1') throw new Error('builtin_browser_unavailable: run as an unprivileged user with Chromium sandbox support; GJC_CHROMIUM_NO_SANDBOX=1 is an explicit isolated-container-only opt-in');
     const profile = process.env.GJC_CHROMIUM_PROFILE || join(dirname(getDatabasePath()), 'chromium-profile');
     await mkdir(profile, { recursive: true, mode: 0o700 });
-    const args = ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-popup-blocking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
+    const args = ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
     if (process.env.GJC_CHROMIUM_NO_SANDBOX === '1') args.unshift('--no-sandbox');
     const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
     this.child = child;
