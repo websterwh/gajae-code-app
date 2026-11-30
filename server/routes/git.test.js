@@ -14,6 +14,7 @@ import {
   parseGitStatusOutput,
   projectRelativeGitPath,
   readProjectDiff,
+  resolveGitRemote,
 } from './git.js';
 
 // Builds `git status --porcelain=v1 -z` output: NUL-separated entries with a
@@ -292,4 +293,21 @@ test('readProjectDiff previews dangling symlinks without following their targets
   const link = result.files.find((file) => file.path === 'link');
   assert.match(link.patch, /\+missing\n\+target/);
   assert.equal(link.binary, false);
+});
+
+
+test('sidebar remote resolution supports a non-origin remote and a differently named upstream', async (t) => {
+  const repository = await temporaryRepository(t);
+  await writeFile(path.join(repository, 'file.txt'), 'initial');
+  git(repository, 'add', 'file.txt');
+  git(repository, 'commit', '-qm', 'initial');
+  git(repository, 'branch', '-M', 'local');
+  git(repository, 'remote', 'add', 'upstream', repository);
+  assert.deepEqual(await resolveGitRemote(repository), { remoteName: 'upstream', remoteBranch: 'local' });
+  git(repository, 'config', 'branch.local.remote', 'upstream');
+  git(repository, 'config', 'branch.local.merge', 'refs/heads/main');
+  assert.deepEqual(await resolveGitRemote(repository), { remoteName: 'upstream', remoteBranch: 'main' });
+  git(repository, 'checkout', '--detach');
+  await assert.rejects(resolveGitRemote(repository), /Check out a branch/);
+  assert.equal((await resolveGitRemote(repository, { requireBranch: false })).remoteName, 'upstream');
 });

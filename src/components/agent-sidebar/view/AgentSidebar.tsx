@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useProjectGitSummary } from '../../workspace/hooks/useProjectGitSummary';
 import { useAgentSidebarResize } from '../hooks/useAgentSidebarResize';
 import type { SessionStore } from '../../../stores/useSessionStore';
 import {
@@ -63,10 +64,11 @@ export default function AgentSidebar({
 }: AgentSidebarProps) {
   const { t } = useTranslation();
   const resize = useAgentSidebarResize(isMobile);
+  const git = useProjectGitSummary(projectId, Boolean(projectId), sessionId, projectPath);
 
   const sections: Record<AgentSidebarBlock, ReactNode> = {
-    environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} />,
-    git: <AgentSidebarGit projectId={projectId} />,
+    environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} gitSummary={git} />,
+    git: git.state.kind === 'ready' ? <AgentSidebarGit key={JSON.stringify([projectId, sessionId])} projectId={projectId} sessionId={sessionId} summary={git.state.summary} /> : null,
     stats: <AgentSidebarStats projectId={projectId} projectPath={projectPath} />,
     work: <AgentSidebarWork sessionId={sessionId} sessionStore={sessionStore} />,
     actionRequired: <AgentSidebarActionRequired sessionId={sessionId} onRequestShown={isMobile ? onClose : undefined} />,
