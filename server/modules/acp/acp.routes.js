@@ -4,9 +4,12 @@ import path from 'node:path';
 
 import express from 'express';
 
+import { childEnvironment } from '../../shared/child-environment.js';
+
 import { installBinary } from './acp-binary.js';
 import { AcpClient } from './acp-client.js';
 import { createRegistry, registryAgent } from './acp-registry.js';
+import { createTerminalLogin, terminalLaunch } from './acp-terminal-auth.js';
 
 const MAX_SESSIONS = 8;
 const MAX_EVENTS = 2000;
@@ -33,7 +36,7 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, registry = createRegistry(), createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
   let enabled = settingsManaged ? history?.readSettings().enabled === true : Boolean(registryEnabled || agents.length);
@@ -79,6 +82,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
 
   function dispose(session, remove = false) {
     cancelPermissions(session);
+    session.login?.stop();
     session.client?.close();
     sessions.delete(session.id);
     if (remove || !session.remoteId) {
@@ -124,7 +128,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
 
   const snapshot = (session) => ({
     id: session.id, agentId: session.agentId, cwd: session.cwd,
-    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info, configuration: session.configuration, usage: session.usage ?? null,
+    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info ? { ...session.info, authMethods: (session.info.authMethods ?? []).map(({ id, name, description, type, args, env }) => ({ id, name, description, type, args, envNames: Array.isArray(env) ? env.map((item) => item.name) : Object.keys(env ?? {}) })) } : null, login: session.login ? session.login.read() : null, configuration: session.configuration, usage: session.usage ?? null,
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
@@ -211,8 +215,8 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     const session = { id: randomUUID(), owner: String(req.user?.id), agentId: agent.id, cwd, busy: true, remoteId: null, info: null, configuration: null, events: [], eventBytes: 0, seq: 0, permissions: new Map(), touched: Date.now() };
     sessions.set(session.id, session);
     try {
-      session.client = createClient({
-        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
+      session.clientOptions = {
+        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], env: childEnvironment(), terminalAuth: true, timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
         onUpdate: (update) => {
           if (update?.update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.update.availableCommands)) {
             session.configuration = { ...session.configuration, availableCommands: update.update.availableCommands };
@@ -229,8 +233,10 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
           session.permissions.set(id, { request, resolve });
           append(session, 'permission', { id, request });
         }),
-      });
+      };
+      session.client = createClient(session.clientOptions);
       session.info = await session.client.initialize();
+      session.agent = agent;
       if (closing) throw new Error('Server shutting down');
       // Authentication may be required before session/new; allow the user
       // to choose an advertised method first.
@@ -268,12 +274,27 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     if (!session) return;
     if (session.busy || session.remoteId) return res.status(409).json({ error: 'ACP session already started or busy' });
     const methodId = req.body?.methodId;
-    if (methodId !== undefined && !session.info.authMethods?.some((method) => method.id === methodId)) return res.status(400).json({ error: 'Unknown authentication method' });
+    const method = session.info.authMethods?.find((item) => item.id === methodId);
+    if (methodId !== undefined && (!method || (method.type && method.type !== 'agent' && method.type !== 'terminal'))) return res.status(400).json({ error: 'Unknown authentication method' });
+    if (method?.type === 'terminal') {
+      if (req.body.confirmed !== true) return res.status(400).json({ error: 'Confirm terminal login first' });
+      try { terminalLaunch(session.agent, method); } catch (error) { return res.status(400).json({ error: error.message }); }
+    }
     session.busy = true;
     res.status(202).json({ accepted: true });
     void (async () => {
       try {
-        if (methodId !== undefined) await session.client.authenticate(methodId);
+        if (method?.type === 'terminal') {
+          session.client.close();
+          session.login = await terminalLogin(session.agent, method, session.cwd);
+          if (!sessions.has(session.id) || closing) { session.login.stop(); return; }
+          const code = await session.login.completed;
+          if (!sessions.has(session.id) || closing) return;
+          session.login = null;
+          session.client = createClient(session.clientOptions);
+          session.info = await session.client.initialize();
+          if (code !== 0) throw new Error('Terminal login cancelled or failed');
+        } else if (methodId !== undefined) await session.client.authenticate(methodId);
         const resumeId = req.body?.resumeId;
         if (typeof resumeId === 'string' && resumeId && session.info.agentCapabilities?.loadSession) {
           session.configuration = await session.client.loadSession(resumeId, session.cwd);
@@ -291,6 +312,14 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
         if (sessions.has(session.id) && session.remoteId) persist(session);
       }
     })();
+  });
+
+  router.post('/sessions/:id/login/input', (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (!session.login) return res.status(409).json({ error: 'No terminal login running' });
+    try { session.login.write(req.body?.text); return res.json({ ok: true }); }
+    catch { return res.status(400).json({ error: 'Invalid terminal input' }); }
   });
 
   router.post('/sessions/:id/model', async (req, res) => {
@@ -367,7 +396,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   router.post('/sessions/:id/cancel', (req, res) => {
     const session = lookup(req, res);
     if (!session) return;
-    if (session.busy && !session.remoteId) {
+    if (session.login) {
+      session.login.stop();
+    } else if (session.busy && !session.remoteId) {
       dispose(session);
     } else if (session.busy) {
       try {
