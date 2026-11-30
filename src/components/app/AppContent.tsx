@@ -2,6 +2,7 @@ import { type SyntheticEvent, useCallback, useEffect } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
+import { SessionTabsProvider } from '../main-content/SessionTabsContext';
 import Sidebar from '../sidebar/view/Sidebar';
 import MainContent from '../main-content/view/MainContent';
 import type { MainContentProps } from '../main-content/types/types';
@@ -66,6 +67,7 @@ function SidebarLayer({ isMobile, isOpen, onClose, closeLabel, sidebarProps }: S
         <Sidebar {...sidebarProps} />
       </div>
     </div>
+    </SessionTabsProvider>
   );
 }
 
@@ -89,6 +91,7 @@ export default function AppContent() {
   } = useSessionProtection();
 
   const {
+    projects,
     selectedProject,
     selectedSession,
     sidebarOpen,
@@ -158,6 +161,9 @@ export default function AppContent() {
   }, []);
 
   return (
+    <SessionTabsProvider projects={projects} project={selectedProject} session={selectedSession}
+      activeId={activeSessionId} processing={processingSessions} available={!showingStats && !isLoadingProjects}
+      navigate={navigateToSession} newSession={startNewChat}>
     <div className="fixed inset-0 flex bg-background">
       <SidebarLayer
         isMobile={isMobile}

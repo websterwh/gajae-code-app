@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { Trash2, Zap } from 'lucide-react';
 
+import { useSessionTabs } from '../../main-content/SessionTabsContext';
 import { ScrollArea } from '../../../shared/view/ui';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';
 import { api } from '../../../utils/api';
@@ -86,7 +87,8 @@ export default function SidebarContent({
   const listProps = filter.listProps;
   // Counts describe the whole workspace, not the filtered view: the heading is
   // a status line, and hiding a failed run behind a filter would be a lie.
-  const workRows = collectWorkRows(projectListProps);
+  const hideRunning = useSessionTabs()?.visible === true;
+  const workRows = collectWorkRows(projectListProps).filter((row) => !hideRunning || row.status !== 'running');
   const workCounts = countWorkRows(workRows);
   // Work is a status area - what runs, waits, failed, or finished unread. It
   // appears when there is something to report and not before; a permanent
@@ -307,7 +309,7 @@ export default function SidebarContent({
                 onOpenChange={setWorkOpen}
                 trailing={<SidebarWorkCounts counts={workCounts} t={t} />}
               >
-                <SidebarWorkList projectListProps={workProps} />
+                <SidebarWorkList projectListProps={workProps} hideRunning={hideRunning} />
               </SidebarSection>
             )}
             <SidebarSection

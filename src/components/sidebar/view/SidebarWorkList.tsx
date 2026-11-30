@@ -8,9 +8,10 @@ import type { SidebarProjectListProps } from './SidebarProjectList';
 
 type SidebarWorkListProps = {
   readonly projectListProps: SidebarProjectListProps;
+  readonly hideRunning?: boolean;
 };
 
-export default function SidebarWorkList({ projectListProps }: SidebarWorkListProps) {
+export default function SidebarWorkList({ projectListProps, hideRunning = false }: SidebarWorkListProps) {
   const {
     projects,
     filteredProjects,
@@ -41,7 +42,7 @@ export default function SidebarWorkList({ projectListProps }: SidebarWorkListPro
     t,
   } = projectListProps;
 
-  const sessionRows = collectWorkRows({ filteredProjects, getProjectSessions, getSessionStatus });
+  const sessionRows = collectWorkRows({ filteredProjects, getProjectSessions, getSessionStatus }).filter((row) => !hideRunning || row.status !== 'running');
   // Active is a status list, not a browse: a running conversation left behind
   // a "Show more" button is exactly what this section exists to surface, so it
   // pulls every remaining page of the projects it draws from on its own. The
