@@ -964,7 +964,7 @@ export class GjcWorkerSupervisor {
         this.activityChanged();
       }
 
-      const enriched = run.liveBtw
+      const enriched: GjcWorkerOptions = run.liveBtw
         ? { liveBtw: run.liveBtw }
         : await this.runtime.enrichOptions(run.options);
       // Only the server's dedicated side-question entry point may set this
