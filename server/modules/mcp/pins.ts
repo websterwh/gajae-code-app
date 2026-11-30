@@ -24,6 +24,9 @@ export function parsePackageSpec(rawSpec: string): ParsedPackageSpec {
   const raw = String(rawSpec ?? '').trim();
   if (!raw) return { raw, name: '', version: null, manager: 'other' };
 
+  const shell = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63})=(https:\/\/\S+)$/u.exec(raw);
+  if (shell) return { raw, name: shell[1], version: null, manager: 'other' };
+
   if (raw.startsWith('git+') || /^https?:\/\//u.test(raw)) {
     const name = stripGitSource(raw) || raw;
     return { raw, name, version: null, manager: 'git' };
@@ -61,7 +64,7 @@ export function normalizePin(value: unknown): string | null {
 export function pinnedSpec(
   parsed: ParsedPackageSpec,
   pin: string | null | undefined,
-  manager?: 'uv' | 'pip' | 'npm' | 'aqua' | 'apt' | 'android',
+  manager?: 'uv' | 'pip' | 'npm' | 'aqua' | 'apt' | 'android' | 'shell',
 ): string {
   const version = normalizePin(pin);
   if (!version) return parsed.raw;
@@ -69,7 +72,7 @@ export function pinnedSpec(
   if (parsed.manager === 'git') return parsed.raw;
   // An SDK component names its own revision (`build-tools;35.0.0`), so there is
   // no separate pin syntax to apply.
-  if (manager === 'android') return parsed.raw;
+  if (manager === 'android' || manager === 'shell') return parsed.raw;
   // apt addresses a version as `name=version`.
   if (manager === 'apt') return `${parsed.name}=${version}`;
   // A GitHub release is pinned by the tag it was fetched at: `skylot/jadx@v1.5.1`.

@@ -27,7 +27,7 @@ async function pinsFromConfigAndLedger(ledger: Awaited<ReturnType<typeof readLed
   } catch {
     // A malformed mcp.json must not stop package provisioning.
   }
-  for (const manager of ['uv', 'pip', 'npm', 'aqua', 'apt', 'android'] as const) {
+  for (const manager of ['uv', 'pip', 'npm', 'aqua', 'apt', 'android', 'shell'] as const) {
     for (const [name, entry] of Object.entries(ledger.packages[manager])) {
       if (entry.pin) pins[name] = entry.pin;
     }
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   const runner = spawnCommandRunner();
 
   const seeds = envSeeds(env);
-  const groups: Array<{ manager: InstallManager; packages: string[] }> = (['uv', 'pip', 'npm', 'aqua', 'apt', 'android'] as const)
+  const groups: Array<{ manager: InstallManager; packages: string[] }> = (['uv', 'pip', 'npm', 'aqua', 'apt', 'android', 'shell'] as const)
     .map((manager) => ({
       manager,
       packages: seeds.filter((seed) => seed.manager === manager).map((seed) => seed.spec),
@@ -143,7 +143,7 @@ async function main(): Promise<void> {
   // System tools and Android can share apt or Java dependencies; finish those
   // first. Python shares uv caches, so keep uv and pip in one lane. npm and
   // aqua have independent install roots. Respect CPU affinity and cap at 3.
-  for (const manager of ['apt', 'android'] as const) {
+  for (const manager of ['apt', 'android', 'shell'] as const) {
     const group = groups.find((candidate) => candidate.manager === manager);
     if (group) await runGroup(group);
   }

@@ -1,3 +1,5 @@
+import { shellInstallerSpec } from '../mcp/shell-installer.js';
+
 import {
   desiredPackagesPath,
   envSeeds,
@@ -58,7 +60,7 @@ export type PackagesServiceOptions = {
 
 function managerOf(value: unknown): InstallManager {
   if (typeof value !== 'string' || !INSTALL_MANAGERS.includes(value as InstallManager)) {
-    throw new Error('manager must be one of uv, pip, npm, aqua, apt or android.');
+    throw new Error('manager must be one of uv, pip, npm, aqua, apt, android or shell.');
   }
   return value as InstallManager;
 }
@@ -204,6 +206,10 @@ export class PackagesService {
     const parsed = parsePackageSpec(spec);
     if (!parsed.name) throw new Error('The package spec has no name.');
     const pin = normalizePin(input.pin);
+    if (manager === 'shell') {
+      shellInstallerSpec(spec);
+      if (pin) throw new Error('Shell installers cannot be pinned.');
+    }
 
     return this.serialize(async () => {
       const key = `${manager}:${parsed.name}`;
@@ -234,6 +240,10 @@ export class PackagesService {
     const parsed = parsePackageSpec(spec);
     if (!parsed.name) throw new Error('The package spec has no name.');
     const pin = normalizePin(input.pin);
+    if (manager === 'shell') {
+      shellInstallerSpec(spec);
+      if (pin) throw new Error('Shell installers cannot be pinned.');
+    }
     void this.add({ manager, spec, pin }).catch(async (error: unknown) => {
       // The request that queued this install has already answered, so the row
       // is the only place its outcome can be read. A failure raised before the
@@ -264,6 +274,7 @@ export class PackagesService {
     // An SDK component names its own revision (`build-tools;35.0.0`), and that
     // name is what sdkmanager installs. A pin here would not change what is
     // installed; it would only stop the component being updated.
+    if (manager === 'shell') throw new Error('Shell installers cannot be pinned.');
     if (manager === 'android') {
       throw new Error('Android SDK components cannot be pinned; name the revision instead, for example build-tools;35.0.0.');
     }
