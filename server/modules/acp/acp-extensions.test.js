@@ -10,6 +10,8 @@ import { AcpClient } from './acp-client.js';
 import { createAcpHistory } from './acp-history.js';
 import { registryCatalog, registryAgent } from './acp-registry.js';
 import { binaryChoice, installBinary } from './acp-binary.js';
+import { createTerminalLogin, terminalLaunch } from './acp-terminal-auth.js';
+import { expandAcpWorkflow, listAcpWorkflows } from './acp-workflows.js';
 
 test('history persists bounded events and registry selections across store instances', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-history-'));
@@ -92,4 +94,44 @@ test('v2 prompt acknowledgment does not complete the turn before idle notificati
   const result = await client.prompt(session.sessionId, 'hello');
   assert.deepEqual(states, ['running', 'idle']);
   assert.equal(result.stopReason, 'end_turn');
+});
+
+
+test('terminal authentication appends advertised arguments and rejects dangerous environment or shell targets', async () => {
+  const agent = { command: 'trusted-agent', args: ['acp'] };
+  const method = { type: 'terminal', args: ['--login'], env: [{ name: 'ACP_INTERACTIVE_LOGIN', value: '1' }] };
+  assert.deepEqual(terminalLaunch(agent, method).args, ['acp', '--login']);
+  assert.throws(() => terminalLaunch(agent, { ...method, env: { NODE_OPTIONS: '--require=x' } }), /Unsafe/);
+  assert.throws(() => terminalLaunch({ command: 'bash', args: [] }, method), /Shell launch/);
+  let onData;
+  let onExit;
+  let written;
+  const login = await createTerminalLogin(agent, method, process.cwd(), (command, args, options) => {
+    assert.equal(command, 'trusted-agent');
+    assert.deepEqual(args, ['acp', '--login']);
+    assert.equal(options.env.ACP_INTERACTIVE_LOGIN, '1');
+    return {
+      onData: (handler) => { onData = handler; },
+      onExit: (handler) => { onExit = handler; },
+      write: (text) => { written = text; },
+      kill: () => {},
+    };
+  });
+  onData('\x1b[32mLogin code\x1b[0m');
+  assert.equal(login.read().output, 'Login code');
+  login.write('code\r');
+  assert.equal(written, 'code\r');
+  onExit({ exitCode: 0 });
+  assert.equal(await login.completed, 0);
+  assert.throws(() => login.write('more'), /closed/);
+});
+
+test('workflow bridge prefers advertised commands and adapts unavailable workflows without native tool claims', async () => {
+  assert.deepEqual(listAcpWorkflows().map(({ id }) => id), ['deep-interview', 'ralplan', 'ultragoal', 'autoresearch']);
+  assert.equal(await expandAcpWorkflow('deep-interview', 'clarify this', undefined, [{ name: '/skill:deep-interview' }]), '/skill:deep-interview clarify this');
+  const portable = await expandAcpWorkflow('ralplan', 'build it');
+  assert.match(portable, /not native GJC runtime execution/);
+  assert.match(portable, /Do not start implementation until the user approves/);
+  assert.match(portable, /User goal:\nbuild it/);
+  await assert.rejects(expandAcpWorkflow('../outside', 'test'), /Unknown/);
 });
