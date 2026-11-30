@@ -15,7 +15,7 @@ const readStorageJson = (key: string): unknown => {
   }
 };
 
-const sessionTimestamp = (session: SessionWithProvider) => String(session.lastActivity || session.createdAt || session.created_at || '');
+const sessionTimestamp = (session: ProjectSession) => String(session.lastActivity || session.createdAt || session.created_at || '');
 
 const providerFor = (session: ProjectSession): LLMProvider => {
   const candidate = session.__provider ?? session.provider;
@@ -43,7 +43,7 @@ export const clearLegacyStarredProjectIds = () => {
 
 const getSessionTime = (session: SessionWithProvider): string => sessionTimestamp(session);
 
-const getSessionDate = (session: SessionWithProvider): Date => new Date(sessionTimestamp(session) || 0);
+const getSessionDate = (session: ProjectSession): Date => new Date(sessionTimestamp(session) || 0);
 
 const getSessionName = (session: SessionWithProvider, t: TFunction): string => session.summary || session.name || t('projects.newSession');
 
