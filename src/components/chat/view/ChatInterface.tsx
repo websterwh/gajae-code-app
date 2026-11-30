@@ -638,7 +638,7 @@ function ChatInterface({
               scrollContainerRef={session.scrollContainerRef}
               attachScrollContainer={session.attachScrollContainer}
               preserveScrollPosition={session.isUserScrolledUp && !session.isLoadingSessionMessages}
-              isLandingAtTail={session.isLandingAtTail}
+              isLandingAtTail={session.isLandingAtTail && !session.hasCachedHistoryOnOpen}
               onWheel={session.handleScroll}
               onTouchMove={session.handleScroll}
               isLoadingSessionMessages={session.isLoadingSessionMessages}

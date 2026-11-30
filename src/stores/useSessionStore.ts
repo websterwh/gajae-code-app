@@ -316,7 +316,7 @@ export function useSessionStore() {
   const setJobError = useCallback((id: string, error: JobProjectionErrorCode | 'protocol_violation') => { const slot = getJobSlot(id); slot.status = 'error'; slot.error = error; emitJob(id); }, [emitJob, getJobSlot]);
   const clearJobs = useCallback(() => { const wasActive = activeJob.current !== null; jobs.current.clear(); activeJob.current = null; if (wasActive) redraw((version) => version + 1); }, []);
 
-  const setActiveSession = useCallback((id: string | null) => { activeSession.current = id; setObservedSession(id); if (id) { const slot = slots.current.get(id); if (slot) remember(id, slot); } evict(); }, [evict, remember]);
+  const setActiveSession = useCallback((id: string | null) => { activeSession.current = id; setObservedSession(id); if (id) { const slot = slots.current.get(id) ?? (queryClient.getQueryData<MessagesWindow>(['messages', id]) ? newSlot(id, queryClient) : undefined); if (slot) remember(id, slot); } evict(); }, [evict, queryClient, remember]);
   const observerSlot = observedSession ? slots.current.get(observedSession) : undefined;
   const observedWindow = useQuery({
     queryKey: ['messages', observedSession ?? '__no_active_session__'], staleTime: Infinity,
