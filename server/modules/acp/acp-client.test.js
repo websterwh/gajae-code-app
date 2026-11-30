@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { AcpClient } from './acp-client.js';
 
 const mock = String.raw`
