@@ -17,7 +17,7 @@ test('operator configuration validates commands and unique ids', () => {
   assert.throws(() => parseAcpAgents(JSON.stringify([{ ...valid, args: 'acp' }])), /Invalid ACP agent/);
 });
 
-test('interactive ACP API enforces configured agents, workspace, ownership and approvals', async (t) => {
+test('interactive ACP API enforces configured agents, workspace, ownership and approvals', { timeout: 30_000 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-'));
   const outside = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-outside-'));
   await mkdir(path.join(root, 'project'));
@@ -53,10 +53,10 @@ test('interactive ACP API enforces configured agents, workspace, ownership and a
   app.use(acp.router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(() => { acp.shutdown(); server.closeAllConnections(); server.close(); });
+  t.after(() => { acp.shutdown(); server.close(); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + server.address().port;
   const call = async (route, method = 'GET', body, user = 'owner') => {
-    const response = await fetch(base + route, { method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const response = await fetch(base + route, { signal: AbortSignal.timeout(5000), method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, data: await response.json() };
   };
 
@@ -86,7 +86,7 @@ test('interactive ACP API enforces configured agents, workspace, ownership and a
 });
 
 
-test('web settings persist and interactive login reconnects the same agent without persisting terminal output', async (t) => {
+test('web settings persist and interactive login reconnects the same agent without persisting terminal output', { timeout: 30_000 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-settings-'));
   const history = createAcpHistory(path.join(root, 'history'));
   let launches = 0;
@@ -125,10 +125,10 @@ test('web settings persist and interactive login reconnects the same agent witho
   app.use(acp.router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(async () => { acp.shutdown(); server.closeAllConnections(); server.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { acp.shutdown(); server.close(); server.closeAllConnections(); await rm(root, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + server.address().port;
   async function call(route, method = 'GET', body, user = 'owner') {
-    const response = await fetch(base + route, { method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const response = await fetch(base + route, { signal: AbortSignal.timeout(5000), method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, data: await response.json() };
   }
   assert.deepEqual((await call('/settings')).data, { enabled: false, supported: true });
