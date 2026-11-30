@@ -3,6 +3,36 @@
 // plus reload always serves the current assets. Its only jobs are to show a
 // pushed notification and to bring the app to the pushed session on tap.
 
+// A service worker cannot play Web Audio or choose the OS notification tone.
+// Ask one open page to play the app chime and silence the native sound only
+// after the page confirms it handled the sound (including the mute setting).
+async function requestAppSound() {
+  try {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = clients.find(candidate => candidate.focused)
+      || clients.find(candidate => candidate.visibilityState === 'visible')
+      || clients[0];
+    if (!client) return false;
+    return await new Promise(resolve => {
+      const channel = new MessageChannel();
+      const finish = handled => {
+        clearTimeout(timeout);
+        channel.port1.close();
+        resolve(handled);
+      };
+      const timeout = setTimeout(() => finish(false), 900);
+      channel.port1.onmessage = event => finish(event.data === true);
+      try {
+        client.postMessage({ type: 'notification:sound', deadline: Date.now() + 700 }, [channel.port2]);
+      } catch {
+        finish(false);
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
@@ -20,14 +50,15 @@ self.addEventListener('push', (event) => {
     payload = { title: 'Gajae Code App', body: event.data.text() };
   }
   const data = payload.data || {};
-  event.waitUntil(self.registration.showNotification(payload.title || 'Gajae Code App', {
+  event.waitUntil(requestAppSound().then(handled => self.registration.showNotification(payload.title || 'Gajae Code App', {
     body: payload.body || '',
     icon: '/icons/icon-192x192.png',
     badge: '/icons/icon-96x96.png',
     data,
     tag: data.tag || `${data.sessionId || 'global'}:${data.code || 'default'}`,
     renotify: true,
-  }));
+    ...(handled ? { silent: true } : {}),
+  })));
 });
 
 self.addEventListener('notificationclick', (event) => {

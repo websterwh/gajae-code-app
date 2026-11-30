@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { authenticatedFetch } from '../utils/api';
+import { prepareNotificationSound } from '../utils/notificationSound';
 
 import { useDeviceSettings } from './useDeviceSettings';
 
@@ -131,6 +132,8 @@ export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
   }, [busy, onChannelChange, supported]);
 
   const sendTest = useCallback(async () => {
+    // The button click is a user gesture, unlike an eventual push delivery.
+    void prepareNotificationSound();
     setError(null);
     try {
       const response = await authenticatedFetch('/api/notifications/web-push/test', { method: 'POST' });

@@ -5,6 +5,8 @@ const audioApi = typeof window === 'undefined'
 
 let sharedContext: AudioContext | null = null;
 let suspendTimer: ReturnType<typeof setTimeout> | null = null;
+let lastAutomaticToneAt = -Infinity;
+const AUTOMATIC_TONE_GAP_MS = 1200;
 
 /** How long after the last note starts the context can be parked, in ms. */
 const TONE_TAIL_MS = 700;
@@ -59,22 +61,53 @@ const addNote = (context: AudioContext, frequency: number, time: number, length:
   source.stop(time + length + 0.02);
 };
 
-export const playNotificationSound = async ({ force = false } = {}): Promise<void> => {
-  if (!force && !preferenceAllowsSound()) return;
+/** Unlock the same context in the explicit test-notification click gesture. */
+export async function prepareNotificationSound(): Promise<void> {
+  if (!preferenceAllowsSound()) return;
+  try {
+    const context = contextForPlayback();
+    if (!context) return;
+    if (context.state === 'suspended') await context.resume();
+    if (context.state === 'running') suspendWhenSilent(context);
+  } catch { /* native notification remains available if autoplay is blocked */ }
+}
 
-  const context = contextForPlayback();
-  if (!context) return;
+async function playTone({ force = false, deadline = Infinity } = {}): Promise<boolean> {
+  if (Date.now() >= deadline) return false;
+  if (!force && !preferenceAllowsSound()) return true;
+  // Websocket and push can report the same completion within a moment of
+  // each other. Coalesce automatic chimes, but never a manual sound preview.
+  if (!force && Date.now() - lastAutomaticToneAt < AUTOMATIC_TONE_GAP_MS) return true;
 
   try {
+    const context = contextForPlayback();
+    if (!context) return false;
     if (context.state === 'suspended') await context.resume();
+    if (context.state !== 'running' || Date.now() >= deadline) {
+      if (context.state === 'running') suspendWhenSilent(context);
+      return false;
+    }
+    if (!force && !preferenceAllowsSound()) { suspendWhenSilent(context); return true; }
+    if (!force && Date.now() - lastAutomaticToneAt < AUTOMATIC_TONE_GAP_MS) { suspendWhenSilent(context); return true; }
     const firstNoteAt = context.currentTime;
     addNote(context, 740, firstNoteAt, 0.12, 0.075);
     addNote(context, 988, firstNoteAt + 0.11, 0.16, 0.06);
+    if (!force) lastAutomaticToneAt = Date.now();
     suspendWhenSilent(context);
+    return true;
   } catch (error) {
     // Autoplay policy can reject playback before an interaction occurs.
     console.warn('Unable to play notification sound:', error);
+    return false;
   }
-};
+}
+
+export async function playNotificationSound(options: { force?: boolean } = {}): Promise<void> {
+  await playTone(options);
+}
+
+export function playPushNotificationSound(deadline: number): Promise<boolean> {
+  return playTone({ deadline });
+}
 
 export const playChatCompletionSound = (options = {}): Promise<void> => playNotificationSound(options);
