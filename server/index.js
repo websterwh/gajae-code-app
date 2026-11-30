@@ -127,7 +127,7 @@ import {
 } from './modules/notifications/index.js';
 import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
-import { createAcpHistory, createAcpRouter, parseAcpAgents } from './modules/acp/index.js';
+import { createAcpHistory, createAcpRouter } from './modules/acp/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';
@@ -458,28 +458,17 @@ app.use('/api/system', authenticateToken, systemRoutes);
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, providerRoutes);
 
-// Experimental ACP is explicitly enabled by a server operator. It is not
+// Experimental ACP is explicitly enabled from authenticated web settings. It is not
 // admitted to desktop restart fencing or native GJC job orchestration.
-let acpAgents = [];
-try {
-    if (process.env.GAJAE_ACP_AGENTS && process.env.GJC_DESKTOP !== '1') {
-        acpAgents = parseAcpAgents(process.env.GAJAE_ACP_AGENTS);
-    }
-} catch {
-    console.warn('[ACP] Invalid agent configuration; ACP disabled');
-}
 let acpHistory = null;
-let acpRegistryEnabled = process.env.GJC_DESKTOP !== '1' && process.env.GAJAE_ACP_REGISTRY === '1';
-if (acpAgents.length || acpRegistryEnabled) {
+if (process.env.GJC_DESKTOP !== '1') {
     try {
-        acpHistory = createAcpHistory(process.env.GAJAE_ACP_HISTORY || path.join(path.dirname(process.env.DATABASE_PATH || path.join(os.homedir(), '.gajae-app', 'auth.db')), 'acp-history'));
+        acpHistory = createAcpHistory(path.join(path.dirname(process.env.DATABASE_PATH || path.join(os.homedir(), '.gajae-app', 'auth.db')), 'acp-history'));
     } catch {
         console.warn('[ACP] History directory unavailable; ACP disabled');
-        acpAgents = [];
-        acpRegistryEnabled = false;
     }
 }
-const acp = createAcpRouter({ agents: acpAgents, history: acpHistory, registryEnabled: acpRegistryEnabled, root: process.env.GAJAE_ACP_WORKSPACE || '/workspace' });
+const acp = createAcpRouter({ history: acpHistory, settingsManaged: true, root: process.env.WORKSPACE_ROOT || '/workspace' });
 app.use('/api/acp', authenticateToken, acp.router);
 
 // Chromium/CDP and remote-companion automation. Beyond the sign-in gate these
