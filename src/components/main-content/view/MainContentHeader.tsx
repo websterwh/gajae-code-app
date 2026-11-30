@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 
 import type { MainContentHeaderProps } from '../types/types';
 import ToolOutputDensityToggle from '../../chat/view/ToolOutputDensityToggle';
-
 import { useSessionTabs } from '../SessionTabsContext';
+
 import SessionTabStrip from './SessionTabStrip';
 import MobileMenuButton from './MobileMenuButton';
 import MainContentTitle from './MainContentTitle';

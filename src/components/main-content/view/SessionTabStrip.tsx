@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, Loader2, Pin, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+
 import { useSessionTabs } from '../SessionTabsContext';
 import type { SessionStatus } from '../../../stores/sessionStatusModel';
 
@@ -72,7 +73,7 @@ export default function SessionTabStrip() {
     {background.length > 0 && <div className="relative shrink-0">
       <button type="button" title="Background sessions" aria-label={`Background sessions: ${background.length}`} aria-expanded={showBackground} onClick={() => setShowBackground(!showBackground)}
         className="flex items-center gap-1 rounded p-2 text-xs text-muted-foreground hover:bg-accent"><Loader2 className="size-3 animate-spin" />{background.length}<ChevronDown className="size-3" /></button>
-      {showBackground && <div className="absolute right-0 top-full z-40 max-h-64 w-56 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
+      {showBackground && <div className="absolute top-full right-0 z-40 max-h-64 w-56 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
         <div className="px-3 py-1 text-xs text-muted-foreground">Background sessions</div>
         {background.map((tab) => <button key={tab.id} type="button" className={menuClass} onClick={() => { select(tab.id); setShowBackground(false); }}><span className="flex items-center gap-2"><Status status={tab.status}/><span className="truncate">{tab.title}</span></span></button>)}
       </div>}

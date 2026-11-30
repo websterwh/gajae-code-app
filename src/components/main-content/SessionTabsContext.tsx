@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+
 import type { Project, ProjectSession } from '../../types/app';
 import type { SessionActivityMap } from '../../hooks/useSessionProtection';
 import { useSessionTabsPreferences, type SessionTabStyle } from '../../stores/useSessionTabsPreferences';
 import { useQuickChatStore } from '../../stores/useQuickChatStore';
 import { useSessionStatusResolver } from '../sidebar/hooks/useSessionStatusResolver';
 import type { SessionStatus } from '../../stores/sessionStatusModel';
+
 import { closeTabs, emptyTabs, moveTab, openTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
 
 type VisibleTab = SessionTab & { status: SessionStatus };
