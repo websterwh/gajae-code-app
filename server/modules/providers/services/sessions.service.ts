@@ -273,6 +273,7 @@ export const sessionsService = {
       offset,
       projectPath: sessionTranscriptWorkspace(sessionId, row.project_path ?? ''),
       providerSessionId: row.provider_session_id,
+      includeImages: options.includeImages !== false,
     });
     const remapped = history.messages.map((message) => ({ ...message, sessionId }));
     return { ...history, messages: prepareHistoryMessagesForTransport(remapped, options.includeImages !== false) };
@@ -293,6 +294,7 @@ export const sessionsService = {
     const result = embedded ?? (independent ? {
       content: independent.content,
       isError: independent.isError,
+      images: independent.images,
       toolUseResult: independent.toolUseResult,
     } : null);
     if (!result) {
