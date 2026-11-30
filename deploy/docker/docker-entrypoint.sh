@@ -60,7 +60,8 @@ export GEM_PATH="${GEM_PATH:-/data/gem}"
 export PIPX_HOME="${PIPX_HOME:-/data/pipx}"
 export PIPX_BIN_DIR="${PIPX_BIN_DIR:-/root/.local/bin}"
 # Ensure PATH prioritizes the persisted tool roots, /data/bin, /root/.local/bin, and aqua bin
-export PATH="${CARGO_HOME}/bin:${GEM_HOME}/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:$PATH"
+export GJC_SHELL_BIN_DIR="/data/shell/bin"
+export PATH="${GJC_SHELL_BIN_DIR}:${CARGO_HOME}/bin:${GEM_HOME}/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:$PATH"
 export UV_CACHE_DIR="/data/cache/uv"
 export PIP_CACHE_DIR="/data/cache/pip"
 export UV_LINK_MODE="copy"
@@ -82,7 +83,7 @@ export UV_TOOL_BIN_DIR="${UV_TOOL_BIN_DIR:-${gjc_config_root}/app/bin}"
 mkdir -p "${UV_TOOL_DIR}" "${UV_TOOL_BIN_DIR}"
 # The app and every gjc child inherit this PATH, so `serena` and friends are
 # found without a second launcher.
-case ":${PATH}:" in *":${UV_TOOL_BIN_DIR}:"*) ;; *) export PATH="${UV_TOOL_BIN_DIR}:${PATH}" ;; esac
+case ":${PATH}:" in *":${UV_TOOL_BIN_DIR}:"*) ;; *) export PATH="${GJC_SHELL_BIN_DIR}:${UV_TOOL_BIN_DIR}:${PATH}" ;; esac
 # mempalace stores its palace on the mount but looks for it under $HOME, so the
 # link has to be recreated on every fresh container. Newer releases resolve the
 # config dir through XDG when ~/.mempalace holds nothing yet, which would put the
@@ -549,7 +550,7 @@ UsePAM no
 X11Forwarding no
 PrintMotd no
 AcceptEnv LANG LC_*
-SetEnv PATH=${UV_TOOL_BIN_DIR}:${CARGO_HOME}/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:/usr/bin:/bin
+SetEnv PATH=${GJC_SHELL_BIN_DIR}:${UV_TOOL_BIN_DIR}:${CARGO_HOME}/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:/usr/bin:/bin
 Subsystem sftp /usr/lib/openssh/sftp-server
 EOF
 
@@ -637,7 +638,7 @@ if [ ! -f /data/shell/.bash_profile ]; then
     cat > /data/shell/.bash_profile <<EOF
 export RUSTUP_HOME=/data/rustup
 export CARGO_HOME=/data/cargo
-export PATH="${UV_TOOL_BIN_DIR}:/data/cargo/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:\$PATH"
+export PATH="${GJC_SHELL_BIN_DIR}:${UV_TOOL_BIN_DIR}:/data/cargo/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:\$PATH"
 export EDITOR="nano"
 export VISUAL="nano"
 if [ -f /root/.bashrc ]; then
@@ -653,7 +654,7 @@ if [ ! -f /data/shell/.bashrc ]; then
     cat > /data/shell/.bashrc <<EOF
 export RUSTUP_HOME=/data/rustup
 export CARGO_HOME=/data/cargo
-export PATH="${UV_TOOL_BIN_DIR}:/data/cargo/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:\$PATH"
+export PATH="${GJC_SHELL_BIN_DIR}:${UV_TOOL_BIN_DIR}:/data/cargo/bin:/data/npm-global/bin:/data/bin:/root/.local/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:\$PATH"
 export EDITOR="nano"
 export VISUAL="nano"
 # Set shell working directory to WORKSPACES_ROOT

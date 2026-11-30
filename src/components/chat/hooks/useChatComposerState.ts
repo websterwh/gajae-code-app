@@ -14,7 +14,7 @@ import type { LLMProvider, Project, ProjectSession, ProviderModelsCacheInfo } fr
 import { randomUUID } from '../../../utils/uuid';
 import { api, authenticatedFetch } from '../../../utils/api';
 import { classifyCommandInput, isAutoSendable, parseCommandName } from '../commandDispatchPolicy';
-import { findAppUiCommand, getLocalCommandNotice, resolveCommandAlias, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
+import { findAppUiCommand, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
 import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
 import type { ComposerDraftRepository, ComposerRoute, DurableQueuedDraft } from '../utils/composerDraftStorage';
@@ -344,44 +344,48 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const sendOptions = queued?.options ?? optionsFor(text);
     const files = queued?.images ?? attachedImages;
     const signIn = /^\/login(?:\s+(.*))?$/.exec(text.trim()); if (signIn) { login(signIn[1]?.trim() || undefined); resetCommandMenuState(); return; }
-    // `/retry` names the turn that already ended, so it is a command rather
-    // than a message: queued while the composer is busy, it would sit behind
-    // the queue Stop deliberately holds closed and never run at all. A stop
-    // still in flight is waited for, which is the CLI's Ctrl+C then /retry.
-    const retryCommand = (() => {
-      const candidate = text.trimEnd();
-      if (!candidate.startsWith('/')) return null;
-      const gap = candidate.indexOf(' ');
-      const command = findAppUiCommand(resolveCommandAlias(gap > 0 ? candidate.slice(0, gap) : candidate));
-      return command?.actionId === 'retry-last-turn' ? command : null;
-    })();
-    if (retryCommand) {
+    const disposition = classifyCommandInput(text);
+    if (disposition.kind === 'app-action') {
+      const commandArgs = parseCommandName(text)?.args ?? '';
+      // Moving the session changes its execution directory; wait for the
+      // current turn to finish rather than mutating the active runtime.
+      if (isLoading && disposition.command.actionId === 'move-session') {
+        addMessage({ type: 'system', isSystemNotice: true, noticeLevel: 'info', content: t('input.commandRequiresIdle', { defaultValue: 'This command requires an idle session. Wait for the current turn to finish or stop it, then send the command again.' }), timestamp: new Date() });
+        return;
+      }
       clearComposer();
-      if (isLoading && abortedTurn.current !== null && abortedTurn.current === conversation) {
+      eraseDraft();
+      // A /retry typed while Stop is settling must run after that stop.
+      if (disposition.command.actionId === 'retry-last-turn' && isLoading && abortedTurn.current !== null && abortedTurn.current === conversation) {
         retryAfterStop.current = true;
         return;
       }
-      applyAppCommand(retryCommand);
+      applyAppCommand(disposition.command, commandArgs);
       return;
     }
-    const disposition = classifyCommandInput(text);
-    // A side question is ephemeral and independent of the main turn. Never
-    // persist it as a normal queued message or send it to the main model.
-    if (disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat') {
-      const question = parseCommandName(text)?.args ?? '';
+    if (disposition.kind === 'notice') {
       clearComposer();
       eraseDraft();
-      applyAppCommand(disposition.command, question);
+      addMessage({ type: 'assistant', content: disposition.text, timestamp: Date.now() });
       return;
     }
-    if (isLoading) { queueOwner.current = composerOwner; setQueuedDrafts((q) => [...q, { id: newQueuedDraftId(), content: text, images: files, options: sendOptions }]); clearComposer(); eraseDraft(); return; }
-    const candidate = text.trimEnd(); const help = candidate.trim().toLowerCase() === 'help';
-    if (candidate.startsWith('/') || help) { const gap = candidate.indexOf(' '); const name = help ? '/help' : gap > 0 ? candidate.slice(0, gap) : candidate; const commandArgs = gap > 0 ? candidate.slice(gap).trim() : ''; const app = findAppUiCommand(resolveCommandAlias(name)); if (app && (app.interceptWithArgs !== false || !commandArgs)) { clearComposer(); applyAppCommand(app, commandArgs); return; } const notice = getLocalCommandNotice(name, commandArgs); if (notice) { clearComposer(); addMessage({ type: 'assistant', content: notice, timestamp: Date.now() }); return; } 
-      // Runtime slash commands run at once, as in the GJC CLI. A handoff moves
-      // the runtime to a fresh session; the next session_upserted for a new id
-      // in this project is it, and the app follows instead of staying on the
-      // old session (issue #6).
-      if (/^\/handoff\b/.test(candidate.trim())) useAppShellStore.getState().setPendingHandoff({ fromSessionId: conversation, projectId, at: Date.now() }); }
+    if (isLoading) {
+      // The websocket runtime accepts only one active turn per session.
+      // Do not send a slash command as steering prose or stash it to execute
+      // unexpectedly later. Preserve the typed command for an explicit retry.
+      if (disposition.kind === 'command') {
+        addMessage({ type: 'system', isSystemNotice: true, noticeLevel: 'info', content: t('input.commandRequiresIdle', { defaultValue: 'This command requires an idle session. Wait for the current turn to finish or stop it, then send the command again.' }), timestamp: new Date() });
+        return;
+      }
+      queueOwner.current = composerOwner;
+      setQueuedDrafts((q) => [...q, { id: newQueuedDraftId(), content: text, images: files, options: sendOptions }]);
+      clearComposer();
+      eraseDraft();
+      return;
+    }
+    if (disposition.kind === 'command' && /^\/handoff\b/.test(text.trim())) {
+      useAppShellStore.getState().setPendingHandoff({ fromSessionId: conversation, projectId, at: Date.now() });
+    }
     const owner = submissionOwner.current;
     if (!owner || submissionInFlight.current === owner) return;
     const finishOperation = beginComposerOperation('send');

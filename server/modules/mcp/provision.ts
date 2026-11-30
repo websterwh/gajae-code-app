@@ -7,6 +7,7 @@ import { bundledCatalog, type CatalogEntry } from './catalog.js';
 import { recordFailure, recordInstalled, type InstallManager, type Ledger, type LedgerEntry } from './ledger.js';
 import { packageSpecFromEntry, type McpServerEntry } from './mcp.config.js';
 import { normalizePin, parsePackageSpec, pinnedSpec } from './pins.js';
+import { shellInstallCommand, shellInstallerSpec, shellRemoveCommand, shellVerifyCommand } from './shell-installer.js';
 
 export type CommandResult = { code: number; stdout: string; stderr: string };
 export type CommandRunner = (
@@ -103,6 +104,7 @@ export function installCommand(
 ): { command: string; args: string[] } {
   const spec = pinnedSpec(parsed, pin, manager);
   switch (manager) {
+    case 'shell': return shellInstallCommand(parsed.raw);
     case 'uv':
       return { command: 'uv', args: ['tool', 'install', '-q', spec] };
     case 'pip':
@@ -182,10 +184,12 @@ export function provisionEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   const binDir = base.UV_TOOL_BIN_DIR || path.join(configRoot(base), 'app', 'bin');
   const sdkRoot = androidSdkRoot(base);
   const pathEntries = (base.PATH ?? '').split(':').filter(Boolean);
-  const wanted = [binDir, path.join(sdkRoot, 'cmdline-tools', 'latest', 'bin'), path.join(sdkRoot, 'platform-tools')];
+  const shellBin = base.GJC_SHELL_BIN_DIR || path.join(configRoot(base), 'app', 'shell', 'bin');
+  const wanted = [shellBin, binDir, path.join(sdkRoot, 'cmdline-tools', 'latest', 'bin'), path.join(sdkRoot, 'platform-tools')];
   const searchPath = [...wanted.filter((entry) => !pathEntries.includes(entry)), ...pathEntries].join(':');
   return {
     ...base,
+    GJC_SHELL_BIN_DIR: shellBin,
     UV_TOOL_DIR: toolDir,
     UV_TOOL_BIN_DIR: binDir,
     ANDROID_HOME: sdkRoot,
@@ -215,6 +219,7 @@ export function spawnCommandRunner(): CommandRunner {
 
 export function verifyCommand(manager: InstallManager, name: string): { command: string; args: string[] } {
   switch (manager) {
+    case 'shell': return shellVerifyCommand(name);
     case 'uv':
       return { command: 'uv', args: ['tool', 'list'] };
     case 'pip':
@@ -242,6 +247,7 @@ export type UninstallOutcome = { status: 'removed' | 'failed'; command: string; 
  */
 export function uninstallCommand(manager: InstallManager, spec: string): { command: string; args: string[] } {
   switch (manager) {
+    case 'shell': return shellRemoveCommand(spec);
     case 'uv':
       return { command: 'uv', args: ['tool', 'uninstall', spec] };
     case 'pip':
@@ -319,7 +325,7 @@ export async function uninstallPackage(options: {
       error: `exit ${result.code}: ${tailLines(result.stderr || result.stdout)}`,
     };
   }
-  pruneDanglingLinks([parsed.name]);
+  if (options.manager !== 'shell') pruneDanglingLinks([parsed.name]);
   return { status: 'removed', command: printable };
 }
 
@@ -428,6 +434,7 @@ function verificationConfirms(manager: InstallManager, name: string, output: str
 
 export function parseInstalledVersion(manager: InstallManager, name: string, output: string): string | null {
   switch (manager) {
+    case 'shell': return /\b(\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?)/u.exec(output)?.[1] ?? null;
     case 'uv': {
       const match = new RegExp(`^\\s*${escapeRegExp(name)}\\s+v?(\\S+)\\s*$`, 'mu').exec(output);
       return match?.[1] ?? null;
@@ -491,6 +498,7 @@ export async function provisionPackages(options: {
   for (const raw of options.packages) {
     const parsed = parsePackageSpec(raw);
     if (!parsed.name) continue;
+    if (options.manager === 'shell') shellInstallerSpec(raw);
     const pin = normalizePin(options.pins?.[parsed.name]);
     const spec = pinnedSpec(parsed, pin, options.manager);
     // Verify first: a healthy install is left alone, so a reboot costs one
@@ -507,7 +515,8 @@ export async function provisionPackages(options: {
       : (options.manager === 'apt' ? await aptProviderVersion(options.runner, parsed.name) : null);
     const preflightHealthy = (preflightResult.code === 0 || preflightVersion !== null)
       && verificationConfirms(options.manager, parsed.name, preflightResult.stdout, preflightVersion)
-      && (!pin || preflightVersion === null || preflightVersion === pin);
+      && (!pin || preflightVersion === null || preflightVersion === pin)
+      && (options.manager !== 'shell' || !options.ledger.packages.shell[parsed.name] || options.ledger.packages.shell[parsed.name].spec === spec);
     if (preflightHealthy) {
       const version = preflightVersion ?? pin ?? parsed.version;
       recordInstalled(options.ledger, options.manager, parsed.name, { spec, version, pin, at: now() });
@@ -761,6 +770,7 @@ export function serverPackages(
 
 function upgradeCommand(manager: InstallManager, parsed: ReturnType<typeof parsePackageSpec>): { command: string; args: string[] } {
   switch (manager) {
+    case 'shell': return shellInstallCommand(parsed.raw);
     case 'uv':
       return { command: 'uv', args: ['tool', 'upgrade', '-q', parsed.name] };
     case 'pip':

@@ -276,3 +276,13 @@ test('an Android SDK component refuses a pin it could not apply', async (t) => {
   // pin would be stored but never installed - and it would stop auto-updates.
   await assert.rejects(service.setPin('android', 'platform-tools', '37.0.3'), /cannot be pinned/u);
 });
+
+
+test('shell installs reject invalid URLs and pins before writing desired state', async (t) => {
+  const root = await workspace(t);
+  const calls: string[] = [];
+  const service = serviceFor(root, scripted({}, calls));
+  assert.throws(() => service.queue({ manager: 'shell', spec: 'agy=http://example.com/install.sh' }), /Invalid shell/u);
+  assert.throws(() => service.queue({ manager: 'shell', spec: 'agy=https://example.com/install.sh', pin: '1.0' }), /cannot be pinned/u);
+  assert.deepEqual(calls, []);
+});

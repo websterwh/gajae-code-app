@@ -556,6 +556,50 @@ test('unsent tabs keep independent composer text and attachments before a sessio
 });
 
 
+test('app commands and local notices bypass the active turn queue', async () => {
+  const sent: unknown[] = [];
+  const added: unknown[] = [];
+  let settings = 0;
+  const view = composer({ selectedSession: session('a'), isLoading: true,
+    sendMessage: (message) => { sent.push(message); },
+    addMessage: (message) => { added.push(message); },
+    onShowSettings: () => { settings += 1; } });
+  typeText(view, 'normal follow-up');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  for (const text of ['/settings', '/cost', '/help']) {
+    typeText(view, text);
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+    assert.equal(view.result.current.input, '', text);
+  }
+  assert.equal(settings, 1);
+  assert.equal(view.result.current.commandModalPayload?.kind, 'cost');
+  assert.ok(added.some((message) => /not available in the app/u.test((message as { content?: string }).content ?? '')));
+  assert.deepEqual(sent, []);
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), ['normal follow-up']);
+});
+
+test('busy runtime slash commands remain in the composer instead of the send queue', async () => {
+  const sent: unknown[] = [];
+  const added: unknown[] = [];
+  const view = composer({ selectedSession: session('a'), isLoading: true,
+    sendMessage: (message) => { sent.push(message); },
+    addMessage: (message) => { added.push(message); } });
+  for (const text of ['/compact', '/model other-model', '/skill:review', '/some-future-command', '/move /workspace/other']) {
+    typeText(view, text);
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+    assert.equal(view.result.current.input, text);
+    assert.equal(view.result.current.queuedDrafts.length, 0);
+    assert.equal(sent.length, 0);
+  }
+  assert.equal(added.filter((message) => (message as { type?: string }).type === 'system').length, 5);
+  view.rerender({ selectedSession: session('a'), isLoading: false, sendMessage: (message) => { sent.push(message); } });
+  typeText(view, '/compact');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.equal(sent.length, 1);
+  assert.equal((sent[0] as { content: string }).content, '/compact');
+});
+
+
 test('large pasted text stays separate, survives session switching and sends in full', async () => {
   const sent: unknown[] = [];
   const view = composer({ selectedSession: session('a'), sendMessage: (message) => { sent.push(message); } });

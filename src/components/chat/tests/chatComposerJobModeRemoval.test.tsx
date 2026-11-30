@@ -277,7 +277,8 @@ test('commands cannot bypass their normal pipeline through the steering action',
     input: '/help',
   }));
 
-  assert.match(html, /aria-label="input\.queue\.sendNext"/);
+  assert.match(html, /data-run-control="command"/);
+  assert.doesNotMatch(html, /data-run-control="queue"/);
   assert.doesNotMatch(html, /aria-label="input\.queue\.steerNow"/);
 });
 

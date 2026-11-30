@@ -436,3 +436,27 @@ test('failed pip batch falls back to individual updates', async () => {
   assert.ok(outcomes.every((item) => item.status === 'installed' && item.version === '2.0.0'));
   assert.equal(calls.filter((line) => line.startsWith('uv pip install')).length, 3);
 });
+
+
+test('shell installer provisions a named HTTPS script and verifies its persistent executable', async () => {
+  const spec = 'agy=https://antigravity.google/cli/install.sh';
+  const calls: string[][] = [];
+  let installed = false;
+  const runner: CommandRunner = async (command, args) => {
+    calls.push([command, ...args]);
+    if (command === 'bash') { installed = true; return { code: 0, stdout: '', stderr: '' }; }
+    return { code: installed ? 0 : 1, stdout: installed ? 'agy 1.5.20' : '', stderr: '' };
+  };
+  const ledger = emptyLedger();
+  const options = { manager: 'shell' as const, packages: [spec], ledger, runner };
+  const first = await provisionPackages(options);
+  assert.equal(first[0].version, '1.5.20');
+  assert.equal(ledger.packages.shell.agy.spec, spec);
+  assert.deepEqual(calls[1].slice(-2), ['agy', 'https://antigravity.google/cli/install.sh']);
+  const second = await provisionPackages(options);
+  assert.equal(second[0].action, 'verified');
+  assert.equal(calls.filter((call) => call[0] === 'bash').length, 1);
+  assert.throws(() => installCommand('shell', parsePackageSpec('agy=http://example.com/install.sh'), null), /Invalid shell/u);
+  assert.throws(() => uninstallCommand('shell', '../agy'), /Invalid shell/u);
+  assert.deepEqual(uninstallCommand('shell', 'agy').args.slice(-1), ['agy']);
+});

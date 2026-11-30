@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 
-const BOTTOM_THRESHOLD = 50;
+// Only an actual return to the tail should re-arm a detached reader.
+const BOTTOM_THRESHOLD = 2;
 
 type UseChatFollowScrollArgs = {
   // The attached node, not a ref object: the transcript pane mounts and
@@ -11,16 +12,21 @@ type UseChatFollowScrollArgs = {
   enabled: boolean;
   /** Changes when React commits transcript content or a run changes state. */
   contentRevision?: unknown;
+  /** Cancels any initial-session landing work when the reader takes control. */
+  onUserScrollAway?: () => void;
 };
 
 function isNearBottom(node: HTMLDivElement) {
   return node.scrollHeight - node.scrollTop - node.clientHeight < BOTTOM_THRESHOLD;
 }
 
-export function useChatFollowScroll({ container, enabled, contentRevision }: UseChatFollowScrollArgs) {
+export function useChatFollowScroll({ container, enabled, contentRevision, onUserScrollAway }: UseChatFollowScrollArgs) {
   const [isFollowing, setIsFollowing] = useState(true);
   const isFollowingRef = useRef(true);
   const enabledRef = useRef(enabled);
+  const lastScrollTop = useRef(0);
+  const onUserScrollAwayRef = useRef(onUserScrollAway);
+  onUserScrollAwayRef.current = onUserScrollAway;
   enabledRef.current = enabled;
 
   const setFollowing = useCallback((value: SetStateAction<boolean>) => {
@@ -34,7 +40,14 @@ export function useChatFollowScroll({ container, enabled, contentRevision }: Use
     setFollowing(true);
   }, [container, setFollowing]);
   const handleScroll = useCallback(() => {
-    if (container && enabledRef.current && document.visibilityState !== 'hidden' && isNearBottom(container)) follow();
+    if (!container) return;
+    const top = container.scrollTop;
+    const movedDown = top > lastScrollTop.current;
+    lastScrollTop.current = top;
+    // A wheel-up stops following before the browser applies its scroll delta.
+    // Its first scroll event (or a late event from our previous bottom pin)
+    // can still be near the tail. Neither is a deliberate return to it.
+    if (!isFollowingRef.current && movedDown && enabledRef.current && document.visibilityState !== 'hidden' && isNearBottom(container)) follow();
   }, [container, follow]);
 
   // Reconciliation may replace a running work block with its final result,
@@ -49,7 +62,12 @@ export function useChatFollowScroll({ container, enabled, contentRevision }: Use
     const node = container;
     if (!node) return;
 
-    const stopFollowing = () => setFollowing(false);
+    lastScrollTop.current = node.scrollTop;
+    const stopFollowing = () => {
+      lastScrollTop.current = node.scrollTop;
+      setFollowing(false);
+      onUserScrollAwayRef.current?.();
+    };
     const onWheel = (event: WheelEvent) => {
       // With no scrolled distance there is nothing above to leave for: a
       // bounce, an overscroll or a short transcript reports the same negative
