@@ -297,3 +297,42 @@ test('quota arc changes from green to yellow to red as remaining quota falls', a
   assert.ok(arc('yellow')?.classList.contains('stroke-yellow-500'));
   assert.ok(arc('red')?.classList.contains('stroke-red-500'));
 });
+
+
+test('browser refocus forces a fresh provider read even with a warm query cache', async () => {
+  stubQuota([entry()]);
+  renderRow();
+  await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
+  stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 84 }] })]);
+  fireEvent(window, new Event('focus'));
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => assert.equal(remainingOf('anthropic'), 84));
+  assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+});
+
+test('hidden tabs do not refresh until they become visible and unmount removes listeners', async () => {
+  const original = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  let visibility = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  try {
+    stubQuota([entry()]);
+    const view = renderRow();
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
+    stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 19 }] })]);
+    visibility = 'hidden';
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent(window, new Event('focus'));
+    assert.deepEqual(requestedUrls, []);
+    visibility = 'visible';
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 19));
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+    view.unmount();
+    requestedUrls.length = 0;
+    fireEvent(window, new Event('focus'));
+    assert.deepEqual(requestedUrls, []);
+  } finally {
+    if (original) Object.defineProperty(document, 'visibilityState', original);
+    else Reflect.deleteProperty(document, 'visibilityState');
+  }
+});

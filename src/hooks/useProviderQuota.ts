@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { api } from '../utils/api';
 import { parseProviderQuotaSnapshot, type ProviderQuotaSnapshot } from '../../shared/providerQuota';
@@ -18,6 +18,9 @@ const PROVIDER_QUOTA_STALE_MS = 2 * 60_000;
  * TanStack does not run it while the tab is hidden.
  */
 const PROVIDER_QUOTA_REFETCH_MS = 5 * 60_000;
+// A single return to the page can emit both visibilitychange and focus.
+const FOCUS_COALESCE_MS = 1000;
+const lastFocusRefresh = new WeakMap<QueryClient, number>();
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -58,9 +61,9 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
 /**
  * Reads the normalized provider quota snapshot.
  *
- * Refresh triggers: mount, cache staleness, window focus while stale, and the
- * mounted background cadence. Nothing here fetches per render, and concurrent
- * readers share one query.
+ * Refresh triggers: mount, five-minute polling, and an explicit fresh provider
+ * read whenever the browser window regains focus or the tab becomes visible.
+ * Concurrent readers share one query and duplicate focus events are coalesced.
  */
 export function useProviderQuota() {
   const client = useQueryClient();
@@ -70,12 +73,33 @@ export function useProviderQuota() {
     queryFn: () => fetchProviderQuota(),
     staleTime: PROVIDER_QUOTA_STALE_MS,
     gcTime: 10 * 60_000,
-    refetchOnWindowFocus: true,
+    // TanStack's default focus handler only refetches stale data and uses the
+    // passive endpoint. The explicit listener below bypasses both caches.
+    refetchOnWindowFocus: false,
     refetchInterval: PROVIDER_QUOTA_REFETCH_MS,
     retry: 1,
   });
 
   const refresh = useCallback(() => refreshProviderQuota(client), [client]);
+
+  useEffect(() => {
+    const onRefocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      const previous = lastFocusRefresh.get(client);
+      if (previous !== undefined && now - previous < FOCUS_COALESCE_MS) return;
+      lastFocusRefresh.set(client, now);
+      // Keep the existing snapshot if the foreground refresh fails. An ambient
+      // event must never produce an unhandled rejection or a UI error toast.
+      void refreshProviderQuota(client).catch(() => undefined);
+    };
+    window.addEventListener('focus', onRefocus);
+    document.addEventListener('visibilitychange', onRefocus);
+    return () => {
+      window.removeEventListener('focus', onRefocus);
+      document.removeEventListener('visibilitychange', onRefocus);
+    };
+  }, [client]);
 
   return {
     providers: query.data?.providers ?? [],
