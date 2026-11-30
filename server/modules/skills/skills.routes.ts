@@ -1,7 +1,7 @@
 import express, { type Response } from 'express';
 
 import { asyncHandler } from '@/shared/utils.js';
-import { GJC_BUNDLED_SKILLS } from '@/gjc-command-surface.generated.js';
+import { GJC_BUNDLED_SKILLS } from '@/gjc-engine.js';
 
 import {
   SKILL_SCOPES,
