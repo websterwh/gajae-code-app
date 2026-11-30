@@ -468,7 +468,7 @@ if (process.env.GJC_DESKTOP !== '1') {
         console.warn('[ACP] History directory unavailable; ACP disabled');
     }
 }
-const acp = createAcpRouter({ history: acpHistory, settingsManaged: true, skillRoot: path.join(APP_ROOT, 'node_modules', '@gajae-code', 'coding-agent', 'src', 'defaults', 'gjc', 'skills'), root: process.env.WORKSPACE_ROOT || '/workspace' });
+const acp = createAcpRouter({ history: acpHistory, settingsManaged: true, skillRoot: path.join(APP_ROOT, 'node_modules', '@gajae-code', 'coding-agent', 'src', 'defaults', 'gjc', 'skills'), root: process.env.WORKSPACES_ROOT || '/workspace' });
 app.use('/api/acp', authenticateToken, acp.router);
 
 // Chromium/CDP and remote-companion automation. Beyond the sign-in gate these
