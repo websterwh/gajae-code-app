@@ -10,6 +10,7 @@ import { installBinary } from './acp-binary.js';
 import { AcpClient } from './acp-client.js';
 import { createRegistry, registryAgent } from './acp-registry.js';
 import { createTerminalLogin, terminalLaunch } from './acp-terminal-auth.js';
+import { expandAcpWorkflow, listAcpWorkflows } from './acp-workflows.js';
 
 const MAX_SESSIONS = 8;
 const MAX_EVENTS = 2000;
@@ -36,7 +37,7 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, skillRoot, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
   let enabled = settingsManaged ? history?.readSettings().enabled === true : Boolean(registryEnabled || agents.length);
@@ -154,6 +155,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       return res.json({ id: entry.id, name: entry.name, source: entry.source });
     } catch { return res.status(400).json({ error: 'Invalid custom agent configuration' }); }
   });
+  router.get('/workflows', (_req, res) => res.json({ workflows: enabled ? listAcpWorkflows() : [] }));
   router.get('/agents', (_req, res) => res.json({ agents: available().map(({ id, name, version, source }) => ({ id, name, version, source })), root, registryEnabled: registryAvailable(), enabled, supported }));
   router.get('/registry', async (_req, res) => {
     if (!registryAvailable()) return res.status(403).json({ error: 'Registry installation is disabled by the operator' });
@@ -358,18 +360,25 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     }
   });
 
-  router.post('/sessions/:id/prompt', (req, res) => {
+  router.post('/sessions/:id/prompt', async (req, res) => {
     const session = lookup(req, res);
     if (!session) return;
     if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
     const text = req.body?.text;
     if (typeof text !== 'string' || !text.trim() || text.length > 200_000) return res.status(400).json({ error: 'Invalid prompt' });
     session.busy = true;
-    if (session.info?.protocolVersion !== 2) append(session, 'user', { text });
+    let outgoing = text;
+    const workflow = req.body?.workflow;
+    if (workflow !== undefined) {
+      try { outgoing = await expandAcpWorkflow(workflow, text, skillRoot); }
+      catch (error) { session.busy = false; return res.status(400).json({ error: error.message }); }
+      if (!sessions.has(session.id) || closing) { session.busy = false; return res.status(409).json({ error: 'Session closed' }); }
+    }
+    if (session.info?.protocolVersion !== 2) append(session, 'user', { text: workflow ? '/' + workflow + ' ' + text : text });
     res.status(202).json({ accepted: true });
     void (async () => {
       try {
-        const result = await session.client.prompt(session.remoteId, text);
+        const result = await session.client.prompt(session.remoteId, outgoing);
         append(session, 'complete', result);
       } catch (error) {
         append(session, 'error', { message: String(error.message || 'ACP prompt failed') });
