@@ -590,7 +590,7 @@ test('golden protocol order: session, stream, tool, ask, usage, terminal, respon
     // footer needs. Same method because they update at the same instant, but
     // separate payloads — the budget comes off the message, the snapshot off
     // the live session, which is the only place the context window exists.
-    assert.deepEqual(methods(f.frames), ['session.created', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'ask.presented', 'message.completed', 'usage.updated', 'usage.updated', 'turn.completed', 'worker.status']);
+    assert.deepEqual(methods(f.frames), ['session.created', 'usage.updated', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'ask.presented', 'message.completed', 'usage.updated', 'usage.updated', 'turn.completed', 'worker.status']);
     assert.equal(methods(f.frames).filter((method) => method === 'turn.completed').length, 1);
     assert.equal(response(f.frames, 'golden').payload instanceof Object, true);
   } finally { await f.close(); }
@@ -865,6 +865,7 @@ test('advertised GJC builtins execute in the SDK worker without becoming model p
     assert.equal(session.promptCalls, 0);
     assert.deepEqual(methods(f.frames), [
       'session.created',
+      'usage.updated',
       'message.completed',
       'turn.completed',
       'worker.status',

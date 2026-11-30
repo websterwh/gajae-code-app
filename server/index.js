@@ -81,7 +81,7 @@ import {
 } from './services/session-worktree-runtime.js';
 import { configureNativeDesktopRestartAdmission, createNativeDesktopRestartReader } from './services/gjc-git-client.js';
 import { createProjectUploadStorage, streamProjectFile } from './services/project-file-transfer.js';
-import { fileTreeRequest, getFileTree } from './services/project-file-tree.js';
+import { fileTreeRequest, getFileTree, searchProjectFiles } from './services/project-file-tree.js';
 import { getProductionGjcJobGitService } from './services/gjc-job-git.service.js';
 import {
     stripAnsiSequences,
@@ -792,6 +792,10 @@ app.get('/api/projects/:projectId/files', authenticateToken, asyncHandler(async 
         // files from. Walking it ten levels deep stats every file in every
         // repo and pins the event loop for minutes, so it lists the root's own
         // entries but does not open any child repo.
+        if (req.query.mention === '1') {
+            const query = typeof req.query.q === 'string' ? req.query.q : '';
+            return res.json(await searchProjectFiles(actualPath, query, listing.signal));
+        }
         const depth = (await isWorkspaceRoot(actualPath)) ? 0 : 10;
         // `?metadata=0` is the path-only listing used by completion and
         // reference resolution; it skips the per-entry stat entirely.

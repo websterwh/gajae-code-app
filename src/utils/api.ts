@@ -235,6 +235,12 @@ export const api = {
   },
 
 
+  mentionFiles: (projectId: string, query: string, options: RequestInit = {}, sessionId?: string) => {
+    const params = new URLSearchParams({ mention: '1', q: query });
+    if (sessionId) params.set('sessionId', sessionId);
+    return authenticatedFetch(`/api/projects/${encodeURIComponent(projectId)}/files?${params}`, options);
+  },
+
   // Lifetime token usage read from every gjc transcript, for the stats page.
   // `refresh` bypasses the server's short-lived cache.
   statsOverview: (refresh: boolean = false) =>

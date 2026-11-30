@@ -873,3 +873,16 @@ test('tree history can load without rendering all cached messages', async () => 
     assert.equal(harness.state().visibleMessages.length, 150);
   } finally { harness.close(); }
 });
+
+test('folded tool calls do not announce new messages in compact mode, but a real answer does', async () => {
+  const harness = await setup({ density: 'compact' });
+  try {
+    const tool: NormalizedMessage = { ...message('tool', 40), kind: 'tool_use', toolId: 'call', toolName: 'bash', toolInput: { command: 'test' } };
+    act(() => harness.update([...harness.rows(), tool]));
+    assert.equal(harness.state().hasNewMessagesBelow, false);
+    act(() => harness.update([...harness.rows(), { ...message('tool-2', 50), kind: 'tool_use', toolId: 'call-2', toolName: 'read' }]));
+    assert.equal(harness.state().hasNewMessagesBelow, false);
+    act(() => harness.update([...harness.rows(), message('answer', 60)]));
+    assert.equal(harness.state().hasNewMessagesBelow, true);
+  } finally { harness.close(); }
+});

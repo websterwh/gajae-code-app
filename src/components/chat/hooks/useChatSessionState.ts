@@ -92,7 +92,8 @@ function hasNewTailContent(previous: ChatMessage[], next: ChatMessage[]): boolea
   const beforeKey = getIntrinsicMessageKey(before);
   const afterKey = getIntrinsicMessageKey(after);
   if (before === after || (beforeKey !== null && beforeKey === afterKey)) {
-    return (after.content?.length ?? 0) > (before.content?.length ?? 0);
+    return (after.content?.length ?? 0) > (before.content?.length ?? 0)
+      || (after.toolResult?.images?.length ?? 0) > (before.toolResult?.images?.length ?? 0);
   }
   // Rewind/removal exposes a message we already had, not a new arrival.
   if (afterKey !== null && previous.some(message => getIntrinsicMessageKey(message) === afterKey)) return false;
@@ -112,10 +113,14 @@ function hasNewTailContent(previous: ChatMessage[], next: ChatMessage[]): boolea
  * message and compact and balanced hide those rows, so an arrival that is only
  * thoughts is nothing on screen - the pill must not claim a new message for it.
  */
-function renderedTail(messages: ChatMessage[], showReasoning: boolean): ChatMessage[] {
-  if (showReasoning) return messages;
+function renderedTail(messages: ChatMessage[], showReasoning: boolean, foldedTools: boolean, showImages: boolean): ChatMessage[] {
+  if (showReasoning && !foldedTools) return messages;
   let end = messages.length;
-  while (end > 0 && messages[end - 1].isThinking) end -= 1;
+  while (end > 0) {
+    const row = messages[end - 1];
+    if ((!showReasoning && row.isThinking) || (foldedTools && row.isToolUse && !(showImages && row.toolResult?.images?.length))) end -= 1;
+    else break;
+  }
   return end === messages.length ? messages : messages.slice(0, end);
 }
 
@@ -615,7 +620,14 @@ export function useChatSessionState({
     setIsLoadingSessionMessages(true);
     const requestView = requestViewRef.current;
     sessionStore.fetchFromServer(sessionId, { limit: PAGE_SIZE, offset: 0, includeImages: showImagePreviews })
-      .then(window => {
+      .then(async window => {
+        // A live turn can fill an entire raw page with tool calls, all folded
+        // into one visible compact row. Widen just that initial window, not
+        // every session open, and keep the request's landing hold armed.
+        if (requestViewRef.current === requestView && density === 'compact' && window?.hasMore && window.serverMessages?.length
+          && window.serverMessages.every(row => row.kind === 'tool_use' || row.kind === 'tool_result' || row.kind === 'thinking')) {
+          window = await sessionStore.fetchFromServer(sessionId, { limit: FIRST_VISIBLE_COUNT, offset: 0, includeImages: showImagePreviews }) ?? window;
+        }
         if (requestViewRef.current !== requestView) return;
         if (window) {
           setHasMoreMessages(window.hasMore);
@@ -632,7 +644,7 @@ export function useChatSessionState({
         setFirstPageSessionKey(key);
         setIsLoadingSessionMessages(false);
       });
-  }, [applySessionState, currentSessionId, resetPagination, resetStreamingState, selectedProject, selectedSession, sendMessage, sessionStore, showImagePreviews, statusCheckSentAtRef, ws]);
+  }, [applySessionState, currentSessionId, density, resetPagination, resetStreamingState, selectedProject, selectedSession, sendMessage, sessionStore, showImagePreviews, statusCheckSentAtRef, ws]);
 
   useEffect(() => {
     const session = selectedSession as (ProjectSession & { __searchTargetSnippet?: unknown; __searchTargetTimestamp?: unknown }) | null;
@@ -752,14 +764,19 @@ export function useChatSessionState({
       setHasNewMessagesBelow(false);
       return;
     }
-    if (isLoadingSessionMessages || searchInProgressRef.current || isFollowing) return;
+    if (isFollowing || (scrollContainer && scrollContainer.clientHeight > 0 && scrollContainer.scrollHeight - scrollContainer.clientHeight <= 2)) {
+      setHasNewMessagesBelow(false);
+      return;
+    }
+    if (isLoadingSessionMessages || searchInProgressRef.current) return;
     // Loading flags cannot identify insertion direction: pagination and realtime
     // updates may commit together, or a genuine arrival may happen mid-request.
     const showReasoning = toolOutputDensityRules(density).showReasoning;
-    if (hasNewTailContent(renderedTail(before.messages, showReasoning), renderedTail(chatMessages, showReasoning))) {
+    const foldedTools = density === 'compact';
+    if (hasNewTailContent(renderedTail(before.messages, showReasoning, foldedTools, showImagePreviews), renderedTail(chatMessages, showReasoning, foldedTools, showImagePreviews))) {
       setHasNewMessagesBelow(true);
     }
-  }, [activeSession, chatMessages, density, isFollowing, isLoadingSessionMessages]);
+  }, [activeSession, chatMessages, density, isFollowing, isLoadingSessionMessages, scrollContainer, showImagePreviews]);
   // Scroll events the layout raises on its own - a restored offset clamping
   // when a shorter window replaces the previous transcript, a row resizing
   // under the pointer - are not the reader leaving the tail. While an open is

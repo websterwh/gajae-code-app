@@ -132,6 +132,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
     setFullToolResultError(false);
   }, [message.sessionId, message.toolId]);
   const effectiveToolResult = fullToolResult ?? message.toolResult;
+  const toolImages = effectiveToolResult?.images ?? message.toolResult?.images;
 
   const loadFullToolResult = async () => {
     if (!message.sessionId || !message.toolId || isLoadingFullToolResult) return;
@@ -342,6 +343,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
                     </div>
                   )
                 )}
+                {showImagePreviews && toolImages?.length ? (
+                  <ChatMessageImages images={toolImages} toolImages />
+                ) : null}
                 {message.toolResultTruncated && !fullToolResult && (
                   <div className="mt-2 flex items-center gap-2 text-xs">
                     <button

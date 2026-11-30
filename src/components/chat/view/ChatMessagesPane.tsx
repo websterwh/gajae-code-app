@@ -175,7 +175,7 @@ function ChatMessagesPane({
         className="chat-messages-pane relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-3 pb-3 sm:pt-4 sm:pb-4"
       >
         <ChatScrollAnchor scrollContainerRef={scrollContainerRef} sessionKey={sessionKey} enabled={preserveScrollPosition}>
-          <div className="mx-auto w-full max-w-chat space-y-3 px-4 sm:space-y-4" style={holdLandingPaint ? { visibility: 'hidden' } : undefined}>
+          <div className={`mx-auto w-full max-w-chat space-y-3 px-4 sm:space-y-4 ${chatMessages.length > 0 ? "flex min-h-full flex-col justify-end" : ""}`} style={holdLandingPaint ? { visibility: 'hidden' } : undefined}>
             {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
               <div className="mt-8 text-center text-muted-foreground">
                 <div className="flex items-center justify-center space-x-2">

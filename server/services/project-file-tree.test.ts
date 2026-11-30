@@ -11,7 +11,7 @@ import express, { type Request, type Response } from 'express';
 
 import { asyncHandler, snapshotHttpActivity } from '../shared/utils.js';
 
-import { fileTreeRequest, getFileTree, type ProjectFileNode } from './project-file-tree.js';
+import { fileTreeRequest, getFileTree, searchProjectFiles, type ProjectFileNode } from './project-file-tree.js';
 
 async function fixture(t: TestContext) {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'gajae-file-tree-'));
@@ -245,4 +245,16 @@ test('HTTP disconnect cancels enumeration but holds handler ownership until disk
   release.resolve();
   await completed.promise; await tick();
   assert.equal(snapshotHttpActivity().running, initial);
+});
+
+
+test('file mentions search nested paths and ignore build trees without loading metadata', async (t) => {
+  const root = await fixture(t);
+  await fs.mkdir(path.join(root, 'repo/src'), { recursive: true });
+  await fs.mkdir(path.join(root, 'repo/node_modules'), { recursive: true });
+  await fs.writeFile(path.join(root, 'repo/src/target.ts'), 'x');
+  await fs.writeFile(path.join(root, 'repo/node_modules/target.ts'), 'x');
+  const result = await searchProjectFiles(root, 'target.ts');
+  assert.deepEqual(result.files.map(file => file.path), ['repo/src/target.ts']);
+  assert.equal(result.truncated, false);
 });

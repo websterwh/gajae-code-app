@@ -2,7 +2,8 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { normalizeGjcGoal } from '../shared/gjc-goal.js';
 
-import { classifyGjcRunFailure, type GjcRunFailureKind } from './gjc-run-failure.js';
+import { storeToolResultImages } from './shared/image-attachments.js';
+import { classifyGjcRunFailure, gjcRunFailure, type GjcRunFailureKind } from './gjc-run-failure.js';
 import type { GjcSessionSnapshot } from './gjc-session-state.js';
 import type { GjcWorkerWriter } from './gjc-worker.js';
 
@@ -245,6 +246,13 @@ export function forwardSdkEvent(
         writer.send({ kind: 'error', content: errorMessage || 'GJC run failed.' });
         return;
       }
+      // A recovered retry/overflow can emit a successful assistant turn after
+      // an earlier failed attempt. The terminal outcome must follow the latest
+      // successful attempt, not a sticky failure flag from the predecessor.
+      if (message.stopReason !== 'aborted') {
+        state.finalError = false;
+        delete state.failureKind;
+      }
       const text = contentText(message);
       if (text) writer.send({ kind: 'stream_end', content: text });
       if (message.stopReason === 'aborted') {
@@ -292,19 +300,23 @@ export function forwardSdkEvent(
       // are keyed by `toolId`, so each update supersedes the last.
       const content = stringifyToolOutput(event.partialResult);
       const details = toolResultDetails(event.partialResult);
+      const images = storeToolResultImages(event.partialResult);
       const isError = object(event.partialResult) && event.partialResult.isError === true;
-      if (content || details !== undefined || isError) writer.send({
+      if (content || details !== undefined || isError || images.length) writer.send({
         kind: 'tool_result', toolId: str(event.toolCallId), content, isError, isFinal: false,
+        ...(images.length ? { images } : {}),
         ...(details === undefined ? {} : { toolUseResult: details }),
       });
       return;
     }
     case 'tool_execution_end': {
       const details = toolResultDetails(event.result);
+      const images = storeToolResultImages(event.result);
       writer.send({
         kind: 'tool_result',
         toolId: str(event.toolCallId),
         content: stringifyToolOutput(event.result),
+        ...(images.length ? { images } : {}),
         isError: event.isError === true,
         isFinal: true,
         // The runtime returns `{ content, details }`, where `details` is the
@@ -323,6 +335,10 @@ export function forwardSdkEvent(
     }
     case 'auto_compaction_end': {
       forwardCompactionEnd(event, writer);
+      if (event.result && !event.aborted && !event.errorMessage && event.publicationError === undefined) {
+        const snapshot = readSnapshot?.();
+        if (snapshot) writer.send({ kind: 'status', text: 'session_state', sessionState: snapshot });
+      }
       return;
     }
     case 'auto_retry_start': {
@@ -424,7 +440,9 @@ export function forwardPromptTerminal(writer: GjcWorkerWriter, state: SdkRunStat
   if (state.abortRequested || state.terminalEmitted) return;
   state.terminalEmitted = true;
   if (error !== undefined || state.finalError) {
-    if (!state.finalError) writer.send({ kind: 'error', content: 'GJC run failed.' });
+    const thrownKind = classifyGjcRunFailure(error instanceof Error ? `${error.name}: ${error.message}` : error);
+    state.failureKind = thrownKind ?? state.failureKind;
+    if (!state.finalError) writer.send({ kind: 'error', content: gjcRunFailure(state.failureKind).message });
     // The cause rides the terminal frame so the worker can settle the response
     // with it; the provider's own text stays in the transcript row.
     writer.send({ kind: 'complete', exitCode: 1, ...(state.failureKind ? { failureKind: state.failureKind } : {}) });

@@ -27,3 +27,12 @@ test('a home-relative path is passed to the endpoint, which expands it', () => {
   assert.deepEqual(moveFolderListing('~/proj', '/workspace/temp'), { directory: '~', prefix: 'proj' });
   assert.deepEqual(moveFolderListing('~/a/b', '/workspace/temp'), { directory: '~/a', prefix: 'b' });
 });
+
+
+test('directory separators and parent segments browse inside the chosen folder', () => {
+  assert.deepEqual(moveFolderListing('/workspace/', '/workspace/temp'), { directory: '/workspace/', prefix: '' });
+  assert.deepEqual(moveFolderListing('/', '/workspace/temp'), { directory: '/', prefix: '' });
+  assert.deepEqual(moveFolderListing('..', '/workspace/temp'), { directory: '/workspace/temp/..', prefix: '' });
+  assert.deepEqual(moveFolderListing('../', '/workspace/temp'), { directory: '/workspace/temp/../', prefix: '' });
+  assert.deepEqual(moveFolderListing('../other', '/workspace/temp'), { directory: '/workspace/temp/..', prefix: 'other' });
+});

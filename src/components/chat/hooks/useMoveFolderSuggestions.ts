@@ -41,6 +41,11 @@ export const moveFolderListing = (
   basePath: string | null,
 ): { directory: string | null; prefix: string } | null => {
   if (!query) return { directory: basePath, prefix: '' };
+  if (query === '~' || query === '/' || query === '.' || query === '..' || query.endsWith('/')) {
+    const directory = query.startsWith('/') || query.startsWith('~')
+      ? query : basePath ? `${trimSlashes(basePath)}/${query}` : null;
+    return { directory, prefix: '' };
+  }
   if (query.startsWith('/')) return { directory: dirnameOf(query), prefix: basenameOf(query) };
   // `~` is expanded by the browse endpoint, the same way the server resolves
   // the `/move` argument, so it is passed through rather than guessed here.
@@ -71,7 +76,7 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
   const suggestions = useMemo(() => {
     if (!directory || loaded?.directory !== directory || dismissed === input) return [];
     return loaded.entries
-      .filter((entry) => !entry.name.startsWith('.') || prefix.startsWith('.'))
+      .filter((entry) => entry.name === '..' || !entry.name.startsWith('.') || prefix.startsWith('.'))
       .filter((entry) => !prefix || entry.name.toLowerCase().startsWith(prefix))
       .slice(0, 12);
   }, [directory, loaded, prefix, dismissed, input]);
@@ -90,11 +95,14 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
       void api.browseFilesystem(directory, { signal: controller.signal })
         .then(async (response) => {
           if (!response.ok) return null;
-          const payload = await response.json() as { suggestions?: Array<{ name?: unknown; path?: unknown; type?: unknown }> };
-          return (payload.suggestions ?? [])
+          const payload = await response.json() as { path?: string; suggestions?: Array<{ name?: unknown; path?: unknown; type?: unknown }> };
+          const entries = (payload.suggestions ?? [])
             .filter((entry) => entry.type === undefined || entry.type === 'directory')
             .map((entry) => ({ name: String(entry.name ?? ''), path: String(entry.path ?? '') }))
             .filter((entry) => entry.name && entry.path);
+          const current = payload.path;
+          if (current && current !== '/') entries.unshift({ name: '..', path: dirnameOf(current) });
+          return entries;
         })
         .then((entries) => {
           if (controller.signal.aborted || !entries) return;
@@ -116,9 +124,15 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
   const showSuggestions = query !== null && suggestions.length > 0;
 
   const choose = useCallback((suggestion: MoveFolderSuggestion) => {
-    setDismissed(`/move ${suggestion.path}`);
+    const next = `/move ${suggestion.path}`;
     setSelectedIndex(-1);
-    setInput(`/move ${suggestion.path}`);
+    if (suggestion.name === '..') {
+      setDismissed(null);
+      setInput(next.endsWith('/') ? next : `${next}/`);
+    } else {
+      setDismissed(next);
+      setInput(next);
+    }
   }, [setInput]);
 
   const handleMoveSuggestionsKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {

@@ -189,8 +189,8 @@ export function prepareMessagesForTransport(
   includeImages = true,
 ): NormalizedMessage[] {
   return messages.map((message) => prepareMessageForTransport(
-    includeImages || message.images === undefined
+    includeImages || (message.images === undefined && message.toolResult?.images === undefined)
       ? message
-      : { ...message, images: undefined },
+      : { ...message, ...(message.images === undefined ? {} : { images: undefined }), ...(message.toolResult?.images === undefined ? {} : { toolResult: { ...message.toolResult, images: undefined } }) },
   ));
 }

@@ -1,7 +1,7 @@
 import { promises as fileSystem } from 'node:fs';
 import nodePath from 'node:path';
 
-import { getGlobalImageAssetsDir as assetsDirectory, toPosixPath as posixPath } from '@/shared/image-attachments.js';
+import { getGlobalImageAssetsDir as assetsDirectory, isToolImageAssetName, resolveToolImageAssetFile, toPosixPath as posixPath } from '@/shared/image-attachments.js';
 
 type StoredImageAsset = { name: string; path: string; size: number; mimeType: string };
 type UploadedImageFile = { originalname: string; filename: string; size: number; mimetype: string };
@@ -39,6 +39,7 @@ export function resolveImageAssetFile(filename: string): string | null {
   // Route parameters identify a file, never a path below the asset root.
   if (!name || name.includes('..') || /[\\/\0]/.test(name)) return null;
 
+  if (isToolImageAssetName(name)) return resolveToolImageAssetFile(name);
   const directory = nodePath.resolve(assetsDirectory());
   const assetPath = nodePath.resolve(directory, name);
   return nodePath.dirname(assetPath) === directory ? assetPath : null;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { cacheContextFacts, readCachedContextFacts } from './contextSnapshotCache';
+import { cacheContextFacts, mergeSessionContextFacts, readCachedContextFacts } from './contextSnapshotCache';
 
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -68,4 +68,17 @@ test('the cache is bounded, evicting the oldest sessions first', () => {
   assert.equal(readCachedContextFacts('session-4'), null);
   assert.equal(readCachedContextFacts('session-5')?.contextPercent, 5, 'the newest 200 survive');
   assert.equal(readCachedContextFacts('session-204')?.contextPercent, 204);
+});
+
+
+test('compaction invalidates stale live and persisted context measurements', () => {
+  const before = { modelId: 'p/large', contextTokens: 700_000, contextPercent: 70, contextWindow: 1_000_000 };
+  const after = { contextWindow: 1_000_000, contextSource: 'unknown' };
+  const merged = mergeSessionContextFacts(before, after);
+  assert.equal(merged.contextTokens, undefined);
+  assert.equal(merged.contextPercent, undefined);
+  cacheContextFacts('compacted', before);
+  cacheContextFacts('compacted', after);
+  assert.equal(readCachedContextFacts('compacted')?.contextTokens, undefined);
+  assert.equal(readCachedContextFacts('compacted')?.contextPercent, undefined);
 });

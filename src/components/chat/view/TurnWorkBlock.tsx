@@ -14,6 +14,7 @@ import { toolOutputDensityRules } from '../utils/toolOutputDensity';
 import { formatTurnWorkCounts, isPendingWorkBlock, summarizeTurnWork } from '../utils/turnWork';
 import type { TurnWorkBlockItem } from '../utils/turnWork';
 
+import ChatMessageImages from './ChatMessageImages';
 import GroupedMessageList from './GroupedMessageList';
 import type { MessageRenderProps } from './GroupedMessageList';
 import RunningActivityRow from './RunningActivityRow';
@@ -156,6 +157,9 @@ function FoldedTurnWork({ block, prevMessage, running = false, liveActivity, run
         )}
       </button>
 
+      {!isExpanded && renderProps.showImagePreviews !== false && (
+        <ChatMessageImages images={block.messages.flatMap(message => message.toolResult?.images ?? [])} toolImages />
+      )}
       {items && (
         <div id={bodyId} className="mt-2 ml-1.5 space-y-3 border-l border-border/60 pl-3 sm:space-y-4">
           <GroupedMessageList items={items} prevMessage={prevMessage} {...renderProps} />

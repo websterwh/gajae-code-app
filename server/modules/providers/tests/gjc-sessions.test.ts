@@ -1313,3 +1313,32 @@ test('gjc history keeps every other custom transcript entry invisible', { concur
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('tool image previews are recreated for selected history rows only when enabled', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'gjc-tool-image-history-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const restoreLiveSessionDir = patchLiveSessionDir(path.join(tempRoot, 'live-sessions'));
+  try {
+    const file = await writeGjcTranscript(tempRoot, 'gjc-image-history', workspacePath, { firstUserMessage: 'Take a screenshot', withConversation: true });
+    const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    lines.find(line => line.message?.role === 'toolResult').message.content.push({ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/1sAAAAASUVORK5CYII=' });
+    await writeFile(file, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+    await withIsolatedDatabase(async () => {
+      await new GjcSessionSynchronizer().synchronize();
+      const provider = new GjcSessionsProvider();
+      const disabled = await provider.fetchHistory('gjc-image-history', { limit: 1, includeImages: false });
+      assert.equal(disabled.messages[0]?.toolResult?.images, undefined);
+      const enabled = await provider.fetchHistory('gjc-image-history', { limit: 1, includeImages: true });
+      const images = enabled.messages[0]?.toolResult?.images as { path: string }[];
+      assert.equal(images.length, 1);
+      assert.match(images[0].path, /^tool-[a-f0-9]{64}\.png$/u);
+      assert.doesNotMatch(JSON.stringify(enabled), /iVBORw0KGgo/);
+    });
+  } finally {
+    restoreLiveSessionDir();
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

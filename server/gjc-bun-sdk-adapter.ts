@@ -1647,7 +1647,13 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         }
         if (resolvedCredential.credential) writer.setCredential?.(resolvedCredential.credential);
         writer.setModel?.(model.id);
-        if (result.modelFallbackMessage) throw new Error(FAILURE);
+        // A resumed transcript may have restored an unavailable previous model.
+        // An explicit startup override above can already have resolved it. Only
+        // reject when the actual model still disagrees with the requested one.
+        if (result.modelFallbackMessage && !(config.modelId !== 'default' && !config.modelProfile
+          && result.session.model?.id === model.id && result.session.model?.provider === model.provider)) {
+          throw new GjcModelResolutionError();
+        }
         result.setToolUIContext(askController.uiContext, true);
         if (config.permissions) {
           // The runtime's SDK permission mode defaults to `allow`, which runs
@@ -1745,7 +1751,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         const startingSessionId = sessionManager.getSessionId();
         if (!resumedId) writer.setSessionId?.(startingSessionId);
         const initialSnapshot = readSessionSnapshot(result.session, sessionManager);
-        if (goals) writer.send({ kind: 'status', text: 'session_state', sessionState: { ...initialSnapshot, goal: goals.snapshot() } });
+        if (initialSnapshot || goals) writer.send({ kind: 'status', text: 'session_state', sessionState: { ...initialSnapshot, ...(goals ? { goal: goals.snapshot() } : {}) } });
         if (config.btw) {
           // The runtime owns the side-chat contract: a frozen, visible-text-only
           // scope and an ephemeral turn that persists nothing and runs no tools.
@@ -1873,6 +1879,10 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
               promptMessage = commandResult.prompt;
             }
           }
+          if (commandName === 'compact') {
+            const snapshot = readSessionSnapshot(result.session, sessionManager);
+            if (snapshot) writer.send({ kind: 'status', text: 'session_state', sessionState: snapshot });
+          }
         }
         // The runtime's TUI titles a session from its first message with a
         // smol-model completion and records it in the transcript header. The
@@ -1984,6 +1994,9 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
             // Attachments ride as an <images_input> block: the title above used
             // the bare user text, the model reads the files its own way.
             await result.session.prompt(appendImagesInputTag(promptMessage, config.images));
+            // Keep the SDK owner alive until its queued overflow recovery and
+            // automatic maintenance have settled, just as for explicit retry.
+            await result.session.waitForIdle();
           }
         } catch (error) {
           promptError = error;

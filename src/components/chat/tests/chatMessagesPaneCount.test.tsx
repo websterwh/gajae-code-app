@@ -104,3 +104,11 @@ test('all chat densities omit auto-approval rows while showing other notices and
     assert.equal((html.match(/role="note"/g) ?? []).length, 3);
   }
 });
+
+test('a compact folded screenshot stays visible and a short transcript uses bottom alignment', () => {
+  const messages: ChatMessage[] = [{ type: 'assistant', timestamp: '2026-09-07T00:00:00Z', isToolUse: true, toolId: 'shot', toolName: 'desktop_screenshot', toolResult: { images: [{ path: 'tool-preview.png', name: 'Agent screenshot' }] } }];
+  const html = renderCount(1, 100, { chatMessages: messages, visibleMessages: messages, density: 'compact', isProcessing: true });
+  assert.match(html, /Agent screenshot/);
+  assert.match(html, /min-h-full flex-col justify-end/);
+  assert.doesNotMatch(renderCount(1, 100, { chatMessages: messages, visibleMessages: messages, density: 'compact', showImagePreviews: false }), /Agent screenshot/);
+});

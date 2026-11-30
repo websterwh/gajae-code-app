@@ -103,6 +103,7 @@ interface ChatComposerProps {
   attachmentNotice: string | null;
   onDismissAttachmentNotice: () => void;
   showFileDropdown: boolean;
+  fileMentionStatus?: string;
   filteredFiles: MentionableFile[];
   /** `/move` is being typed and the server offered folders for its argument. */
   showMoveDropdown?: boolean;
@@ -189,6 +190,7 @@ export default function ChatComposer({
   attachmentNotice,
   onDismissAttachmentNotice,
   showFileDropdown,
+  fileMentionStatus = 'ready',
   filteredFiles,
   showMoveDropdown = false,
   moveSuggestions = [],
@@ -402,8 +404,9 @@ export default function ChatComposer({
           </div>
         )}
 
-        {showFileDropdown && filteredFiles.length > 0 && (
+        {showFileDropdown && (
           <div className="absolute right-0 bottom-full left-0 z-50 mb-2 max-h-48 overflow-y-auto rounded-xl border border-border bg-card shadow-lg">
+            {filteredFiles.length === 0 && <div className="px-3 py-2 text-xs text-muted-foreground">{fileMentionStatus === 'loading' ? t('input.fileMentionLoading', { defaultValue: 'Searching files…' }) : fileMentionStatus === 'unavailable' ? t('input.fileMentionUnavailable', { defaultValue: 'File search unavailable. Try again.' }) : t('input.fileMentionEmpty', { defaultValue: 'No matching files. Try another filename or path.' })}</div>}
             {filteredFiles.map((file, index) => (
               <div
                 key={file.path}
@@ -493,12 +496,12 @@ export default function ChatComposer({
 
           {pastedTextBlocks.length > 0 && (
             <PromptInputHeader className="shrink-0">
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-start justify-start gap-1.5">
                 {pastedTextBlocks.map((block) => (
-                  <div key={block.id} className="flex min-w-0 items-start gap-1 rounded-lg border border-border/60 bg-muted/30 px-2 py-1.5">
+                  <div key={block.id} className="flex max-w-full min-w-0 items-start gap-1 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 has-[details[open]]:w-full">
                     <details className="min-w-0 flex-1">
-                      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
-                        {t('input.pastedText', { defaultValue: 'Pasted text' })} · {t('input.pastedLines', { count: block.text.split('\n').length, defaultValue: '{{count}} lines' })} · {block.text.length.toLocaleString()} {t('input.pastedChars', { defaultValue: 'characters' })}
+                      <summary className="cursor-pointer text-[11px] leading-5 text-muted-foreground">
+                        {t('input.pastedText', { defaultValue: 'Pasted text' })} · {t('input.pastedLines', { count: block.text.split('\n').length, defaultValue: '{{count}} lines' })}
                       </summary>
                       <textarea value={block.text} readOnly={sealed} onChange={(event) => onUpdatePastedText?.(block.id, event.target.value)} aria-label={t('input.editPastedText', { defaultValue: 'Edit pasted text' })} className="mt-2 block h-32 w-full resize-y rounded-md border border-border bg-background p-2 font-mono text-xs" spellCheck={false} />
                     </details>

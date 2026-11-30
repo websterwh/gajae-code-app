@@ -59,13 +59,27 @@ function factsOf(state: Record<string, unknown>): CachedContextFacts {
   return facts;
 }
 
+/** The SDK deliberately reports unknown usage immediately after compaction.
+ * Never retain a pre-compaction measurement as if it described the new prefix. */
+export function mergeSessionContextFacts(previous: Record<string, unknown> | null, incoming: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...(previous ?? {}), ...incoming };
+  if (incoming.contextSource === 'unknown' || (typeof incoming.modelId === 'string'
+    && incoming.modelId !== previous?.modelId && typeof incoming.contextTokens !== 'number')) {
+    delete next.contextTokens;
+    delete next.contextPercent;
+    if (incoming.contextWindow === undefined) delete next.contextWindow;
+    if (incoming.contextSource === undefined) delete next.contextSource;
+  }
+  return next;
+}
+
 /** Merges the reported facts into what is cached for this session. */
 export function cacheContextFacts(sessionId: string, state: Record<string, unknown> | null | undefined): void {
   if (!sessionId || !state || !storageAvailable()) return;
   const facts = factsOf(state);
   if (Object.keys(facts).length === 0) return;
 
-  safeLocalStorage.setItem(`${CACHE_PREFIX}${sessionId}`, JSON.stringify({ ...readCachedContextFacts(sessionId), ...facts }));
+  safeLocalStorage.setItem(`${CACHE_PREFIX}${sessionId}`, JSON.stringify(mergeSessionContextFacts(readCachedContextFacts(sessionId), facts)));
 
   const index = readIndex().filter((id) => id !== sessionId);
   index.push(sessionId);
