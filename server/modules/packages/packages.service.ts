@@ -200,8 +200,12 @@ export class PackagesService {
 
   async add(input: { manager?: unknown; spec?: unknown; pin?: unknown }): Promise<PackageRow> {
     const manager = managerOf(input.manager);
-    const spec = String(input.spec ?? '').trim();
+    let spec = String(input.spec ?? '').trim();
     if (!spec) throw new Error('A package spec is required.');
+    if (manager === 'shell') {
+      const installer = shellInstallerSpec(spec);
+      spec = `${installer.name}=${installer.url}`;
+    }
     const parsed = parsePackageSpec(spec);
     if (!parsed.name) throw new Error('The package spec has no name.');
     const pin = normalizePin(input.pin);
@@ -234,8 +238,12 @@ export class PackagesService {
    */
   queue(input: { manager?: unknown; spec?: unknown; pin?: unknown }): PackageRow {
     const manager = managerOf(input.manager);
-    const spec = String(input.spec ?? '').trim();
+    let spec = String(input.spec ?? '').trim();
     if (!spec) throw new Error('A package spec is required.');
+    if (manager === 'shell') {
+      const installer = shellInstallerSpec(spec);
+      spec = `${installer.name}=${installer.url}`;
+    }
     const parsed = parsePackageSpec(spec);
     if (!parsed.name) throw new Error('The package spec has no name.');
     const pin = normalizePin(input.pin);
