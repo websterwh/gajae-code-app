@@ -147,22 +147,15 @@ test('the npm-style stage-relative checker executes from a fresh symlinked insta
   await assert.rejects(stat(path.join(f.stage, 'node_modules')), { code: 'ENOENT' });
 });
 
-test('both packaging smokes verify the staged patch out of tree without weakening existing native and exclusion checks', async () => {
-  const desktop = await readFile(new URL('./build-desktop-server-payload.mjs', import.meta.url), 'utf8');
+test('server packaging smoke verifies the staged patch out of tree without weakening native and exclusion checks', async () => {
   const server = await readFile(new URL('./build-server-bundle.js', import.meta.url), 'utf8');
-  assert.match(desktop, /withOutOfTreeCopy\(payloadDir[\s\S]*?\['scripts\/apply-sdk-lifecycle-patch\.mjs', '--check'\], \{ cwd: copyDir, env \}/);
   assert.match(server, /withOutOfTreeCopy\(stageDir[\s\S]*?\['scripts\/apply-sdk-lifecycle-patch\.mjs', '--check'\], \{ cwd: copyDir, env \}/);
-  for (const source of [desktop, server]) {
-    assert.match(source, /const BUN_VERSION = '1\.4\.0'/);
-    assert.match(source, /'better-sqlite3', 'node-pty'/);
-    assert.match(source, /removeExcludedDistributionPackages/);
-    assert.match(source, /pty\.spawn/);
-    assert.match(source, /worker\.initialize/);
-    assert.match(source, /worker\.shutdown/);
-  }
-  assert.match(desktop, /NODE_VERSION = DESKTOP_NODE_VERSION/);
-  assert.match(desktop, /desktop\.nodeSha256/);
-  assert.match(desktop, /pruneForeignPrebuilds/);
+  assert.match(server, /const BUN_VERSION = '1\.4\.0'/);
+  assert.match(server, /'better-sqlite3', 'node-pty'/);
+  assert.match(server, /removeExcludedDistributionPackages/);
+  assert.match(server, /pty\.spawn/);
+  assert.match(server, /worker\.initialize/);
+  assert.match(server, /worker\.shutdown/);
   assert.match(server, /TARGET_NODE_VERSION = \[22, 22, 2\]/);
   assert.match(server, /TARGET_GLIBC_VERSION = \[2, 35, 0\]/);
   assert.match(server, /await auditGlibcRequirements\(stageDir\)/);

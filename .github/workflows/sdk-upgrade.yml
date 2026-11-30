@@ -14,6 +14,11 @@ on:
       - 'server/gjc-bun-sdk-adapter.ts'
       - 'server/gjc-sdk-contract.bun.test.ts'
       - 'server/modules/providers/tests/gjc-models.provider.test.ts'
+      # Fixes to verification itself must also recheck the candidate.
+      - 'src/**/*.test.*'
+      - 'server/**/*.test.*'
+      - 'scripts/**/*.test.*'
+      - 'scripts/run-tests.mjs'
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
