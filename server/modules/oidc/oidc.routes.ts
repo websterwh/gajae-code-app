@@ -1,6 +1,8 @@
 import express, { type Request, type Response } from 'express';
 
 import { getConnection } from '@/modules/database/index.js';
+import { createAuthAttemptLimiter } from '@/shared/auth-attempt-limiter.js';
+import { safeReturnTo } from '@/shared/safe-return-to.js';
 import { asyncHandler } from '@/shared/utils.js';
 
 import {
@@ -41,26 +43,7 @@ import {
  * sign-ins per session, so this blocks a loop without being felt. Audio and
  * agent endpoints are not throttled here - their providers meter them.
  */
-const AUTH_WINDOW_MS = 5 * 60 * 1000;
-const AUTH_MAX_PER_WINDOW = 120;
-const authAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function allowAuthAttempt(request: Request): boolean {
-  const now = Date.now();
-  const key = clientAddress(request) || 'unknown';
-  const entry = authAttempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    if (authAttempts.size > 5_000) {
-      for (const [candidate, value] of authAttempts) {
-        if (value.resetAt <= now) authAttempts.delete(candidate);
-      }
-    }
-    authAttempts.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= AUTH_MAX_PER_WINDOW;
-}
+const allowAuthAttempt = createAuthAttemptLimiter(5 * 60 * 1000, 120);
 
 const ok = (response: Response, data: unknown) => response.json({ success: true, data });
 const fail = (response: Response, status: number, code: string, message: string) => response
@@ -231,11 +214,11 @@ export function createOidcRouter() {
   router.get('/start', asyncHandler(async (request, response) => {
     const config = readOidcConfig();
     if (!oidcEnforcing(config)) return fail(response, 404, 'OIDC_DISABLED', 'OIDC sign-in is not configured.');
-    if (!allowAuthAttempt(request)) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
+    if (!allowAuthAttempt(clientAddress(request))) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     const discovery = await discoverOidc(config.issuer);
     const redirectUri = redirectUriFor(request, config);
     const transaction = createTransaction(redirectUri);
-    const returnTo = text(request.query.returnTo, 2048) || '/';
+    const returnTo = safeReturnTo(request.query.returnTo);
 
     response.setHeader('set-cookie', serializeCookie(
       TRANSACTION_COOKIE,
@@ -248,7 +231,7 @@ export function createOidcRouter() {
   router.get('/callback', asyncHandler(async (request, response) => {
     const config = readOidcConfig();
     if (!oidcEnforcing(config)) return fail(response, 404, 'OIDC_DISABLED', 'OIDC sign-in is not configured.');
-    if (!allowAuthAttempt(request)) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
+    if (!allowAuthAttempt(clientAddress(request))) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     const transaction = readTransaction(request.headers.cookie);
     if (!transaction) return fail(response, 400, 'OIDC_STATE_INVALID', 'This sign-in attempt expired. Start again.');
     const error = text(request.query.error, 256);
@@ -293,9 +276,7 @@ export function createOidcRouter() {
     ]);
     // Only a same-app path is acceptable: a sealed cookie must never become an
     // open redirect into another origin.
-    const destination = transaction.returnTo.startsWith('/') && !transaction.returnTo.startsWith('//')
-      ? transaction.returnTo
-      : '/';
+    const destination = safeReturnTo(transaction.returnTo);
     return response.redirect(302, destination);
   }));
 

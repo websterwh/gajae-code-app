@@ -15,6 +15,7 @@ import {
   serializeCookie,
 } from '@/modules/oidc/index.js';
 import { secureEqual } from '@/middleware/desktop-auth.js';
+import { createAuthAttemptLimiter } from '@/shared/auth-attempt-limiter.js';
 import { asyncHandler } from '@/shared/utils.js';
 
 import {
@@ -39,26 +40,7 @@ import {
 
 const LOCAL_PASSWORD_ENV = 'GAJAE_LOCAL_PASSWORD';
 
-const LOCAL_WINDOW_MS = 5 * 60 * 1000;
-const LOCAL_MAX_PER_WINDOW = 20;
-const attempts = new Map<string, { count: number; resetAt: number }>();
-
-function allowAttempt(request: Request): boolean {
-  const now = Date.now();
-  const key = clientAddress(request) || 'unknown';
-  const entry = attempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    if (attempts.size > 5_000) {
-      for (const [candidate, value] of attempts) {
-        if (value.resetAt <= now) attempts.delete(candidate);
-      }
-    }
-    attempts.set(key, { count: 1, resetAt: now + LOCAL_WINDOW_MS });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= LOCAL_MAX_PER_WINDOW;
-}
+const allowAttempt = createAuthAttemptLimiter(5 * 60 * 1000, 20);
 
 function envPassword(): string {
   return String(process.env[LOCAL_PASSWORD_ENV] ?? '').trim();
@@ -155,7 +137,7 @@ export function createLocalAuthRouter() {
     if (!localLoginEnabled()) {
       return fail(response, 404, 'LOCAL_LOGIN_DISABLED', 'No local password is configured. Use single sign-on.');
     }
-    if (!allowAttempt(request)) {
+    if (!allowAttempt(clientAddress(request))) {
       return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     }
 

@@ -6,7 +6,7 @@ import { renderLoginPage, safeReturnTo } from './login-page.js';
 test('only a same-app path survives as a post-sign-in destination', () => {
   assert.equal(safeReturnTo('/session/abc?tab=1'), '/session/abc?tab=1');
   assert.equal(safeReturnTo('/'), '/');
-  for (const hostile of ['https://evil.example/', '//evil.example/x', '/login', '', undefined, 42]) {
+  for (const hostile of ['https://evil.example/', '//evil.example/x', '/\\evil.example/x', '/\t/evil.example/x', '/login', '', undefined, 42]) {
     assert.equal(safeReturnTo(hostile), '/');
   }
 });

@@ -207,8 +207,8 @@ async function verifyIdToken(
   idToken: string,
   nonce: string,
 ): Promise<JsonObject> {
-  const [headerSegment, payloadSegment, signatureSegment] = idToken.split('.');
-  if (!headerSegment || !payloadSegment || !signatureSegment) throw new Error('The id_token is malformed.');
+  const [headerSegment, payloadSegment, signatureSegment, extra] = idToken.split('.');
+  if (extra !== undefined || !headerSegment || !payloadSegment || !signatureSegment) throw new Error('The id_token is malformed.');
   const header = decodeSegment(headerSegment);
   const algorithm = String(header.alg ?? '');
   const digest = DIGESTS[algorithm];
@@ -226,7 +226,7 @@ async function verifyIdToken(
   const verificationKey = algorithm.startsWith('ES')
     ? { key: publicKey, dsaEncoding: 'ieee-p1363' as const }
     : algorithm.startsWith('PS')
-      ? { key: publicKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 }
+      ? { key: publicKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_DIGEST }
       : { key: publicKey };
   if (!verifySignature(digest, signed, verificationKey, signature)) {
     throw new Error('The id_token signature is invalid.');
@@ -237,6 +237,9 @@ async function verifyIdToken(
   const audience = claims.aud;
   const audiences = Array.isArray(audience) ? audience.map(String) : [String(audience ?? '')];
   if (!audiences.includes(config.clientId)) throw new Error('The id_token audience is not this client.');
+  if (claims.azp !== undefined && claims.azp !== config.clientId) {
+    throw new Error('The id_token authorized party is not this client.');
+  }
   if (typeof claims.exp !== 'number' || claims.exp * 1000 <= Date.now()) throw new Error('The id_token has expired.');
   if (claims.nonce !== nonce) throw new Error('The id_token nonce does not match this sign-in.');
   return claims;
