@@ -35,7 +35,7 @@ export const ENV_PACKAGE_VARIABLES: ReadonlyArray<{ manager: InstallManager; var
 ];
 
 export function emptyDesired(): DesiredState {
-  return { version: 1, packages: { uv: {}, pip: {}, npm: {}, aqua: {}, apt: {}, android: {} } };
+  return { version: 1, packages: { uv: {}, pip: {}, npm: {}, aqua: {}, apt: {}, android: {}, shell: Object.create(null) as Record<string, DesiredPackage> } };
 }
 
 export function envSeeds(env: NodeJS.ProcessEnv = process.env): EnvSeed[] {

@@ -285,6 +285,10 @@ export class UpdatesService {
         return this.githubLatestTag(name);
       case 'apt':
         return apt.get(name) ?? null;
+      case 'shell':
+        // Arbitrary installer scripts have no common read-only version index.
+        // Updates are available through the package's explicit Update action.
+        return null;
       case 'android':
         // `sdkmanager --list` is a network round trip measured in tens of
         // seconds; checking it on every popup would make the check unusable.

@@ -230,7 +230,8 @@ RUN printf '#!/bin/sh\nexec node /opt/gajae-app/dist-server/server/cli.js "$@"\n
 # Create default mount points for persistent state.
 RUN mkdir -p /data /data/bin /workspace /root/.gjc /var/run/sshd
 # Default environment configuration
-ENV PATH="/data/npm-global/bin:/data/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:$PATH" \
+ENV GJC_SHELL_BIN_DIR=/data/shell/bin
+ENV PATH="/data/shell/bin:/data/npm-global/bin:/data/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:$PATH" \
     EDITOR="nano" \
     VISUAL="nano" \
     UV_CACHE_DIR="/data/cache/uv" \

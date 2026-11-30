@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from '../../../../shared/view/ui';
 import SettingsCard from '../SettingsCard';
 import SettingsSection from '../SettingsSection';
 
-type Manager = 'uv' | 'pip' | 'npm' | 'aqua' | 'apt' | 'android';
+type Manager = 'uv' | 'pip' | 'npm' | 'aqua' | 'apt' | 'android' | 'shell';
 /** `auto` searches every source and installs through whichever one matched. */
 type ManagerChoice = Manager | 'auto';
 type PackageSuggestion = {
@@ -46,7 +46,7 @@ type SearchState =
   | { kind: 'ready'; query: string; suggestions: PackageSuggestion[] }
   | { kind: 'error'; query: string; message: string };
 
-const MANAGERS: ManagerChoice[] = ['auto', 'uv', 'pip', 'npm', 'aqua', 'apt', 'android'];
+const MANAGERS: ManagerChoice[] = ['auto', 'uv', 'pip', 'npm', 'aqua', 'apt', 'android', 'shell'];
 
 const inputClass = 'w-full touch-manipulation rounded-lg border border-input bg-card p-2 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary';
 const buttonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50';
@@ -124,6 +124,7 @@ export default function PackagesSettingsTab() {
   // exactly like work in progress, so a broken source read as a broken feature.
   useEffect(() => {
     const query = form.spec.trim();
+    if (form.manager === 'shell') { setSearch({ kind: 'idle' }); return; }
     if (query.length < 2) {
       setSearch({ kind: 'idle' });
       return undefined;
@@ -206,6 +207,7 @@ export default function PackagesSettingsTab() {
   /** The manager `auto` means for a hand-typed spec that was never clicked. */
   const resolveManager = (spec: string): Manager => {
     if (form.manager !== 'auto') return form.manager;
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]*=https:\/\//u.test(spec)) return 'shell';
     const needle = spec.toLowerCase();
     const exact = suggestions.find((suggestion) => (
       suggestion.name.toLowerCase() === needle || suggestion.spec.toLowerCase() === needle
@@ -226,7 +228,7 @@ export default function PackagesSettingsTab() {
     const spec = form.spec.trim();
     if (!spec) return;
     const manager = resolveManager(spec);
-    void queueInstall({ manager, spec, pin: form.pin.trim() || null }).then((queued) => {
+    void queueInstall({ manager, spec, pin: manager === 'shell' ? null : form.pin.trim() || null }).then((queued) => {
       if (queued) setForm({ ...form, spec: '', pin: '' });
     });
   };
@@ -299,19 +301,20 @@ export default function PackagesSettingsTab() {
             >
               {MANAGERS.map((manager) => (
                 <option key={manager} value={manager}>
-                  {manager === 'auto' ? t('packages.managerAuto') : manager}
+                  {manager === 'auto' ? t('packages.managerAuto') : manager === 'shell' ? t('packages.shellManager', 'Shell installer') : manager}
                 </option>
               ))}
             </select>
             <input
               value={form.spec}
               onChange={(event) => setForm({ ...form, spec: event.target.value })}
-              placeholder={t('packages.specPlaceholder')}
+              placeholder={form.manager === 'shell' ? 'agy=https://antigravity.google/cli/install.sh' : t('packages.specPlaceholder')}
               aria-label={t('packages.spec')}
               className={inputClass}
             />
             <input
               value={form.pin}
+              disabled={form.manager === 'shell'}
               onChange={(event) => setForm({ ...form, pin: event.target.value })}
               placeholder={t('packages.pinPlaceholder')}
               aria-label={t('packages.pin')}
@@ -322,6 +325,7 @@ export default function PackagesSettingsTab() {
               {busy === 'add' ? t('packages.adding') : t('packages.add')}
             </button>
           </form>
+          {form.manager === 'shell' ? <p className="px-4 pb-3 text-xs text-muted-foreground">{t('packages.shellWarning', 'Trusted installers only: scripts run with server privileges. Use executable=https://…/install.sh. Supports standalone CLI binaries with --version; not version pins or multi-file apps.')}</p> : null}
 
           {search.kind !== 'idle' ? (
             <div aria-live="polite" className="border-t border-border px-4 py-3">
@@ -383,7 +387,7 @@ export default function PackagesSettingsTab() {
             // A row installed by a catalog entry (mobile MCP, for one) is in
             // the ledger but was never added here; it still has a version to
             // pin and a binary to remove.
-            const versionControl = Boolean(row.version);
+            const versionControl = Boolean(row.version) && row.manager !== 'shell';
             const version = row.pin ?? row.version;
             return (
               // Off-screen rows stay out of layout and paint, so a long list
@@ -473,6 +477,11 @@ export default function PackagesSettingsTab() {
                         {row.pin ? t('packages.unpin') : t('packages.pinAction')}
                       </button>
                     </div>
+                  ) : null}
+                  {row.manager === 'shell' && row.status === 'installed' ? (
+                    <button type="button" disabled={busy !== null || row.installing} onClick={() => void run(`upgrade:${key}`, () => request(`${packagePath(row)}/upgrade`, { method: 'POST' }))} className={buttonClass}>
+                      <RefreshCw className="h-3 w-3" aria-hidden />{t('packages.upgrade', 'Update')}
+                    </button>
                   ) : null}
                   {row.source !== 'env' ? (
                     <button
