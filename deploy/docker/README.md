@@ -213,3 +213,5 @@ MIT
 ### Build cache and source selection
 
 CI exports only tracked files from the triggering checkout as a named BuildKit context. It imports and exports a separate GHCR `buildcache` tag; `latest` remains the verified deployment image. Manual builds still fetch `APP_REPOSITORY` / `APP_REF`. For a moving branch, pass a new `APP_SOURCE_REFRESH` value (or use `--no-cache`) to refresh the manual source stage. Exact commit SHAs are recommended for reproducible builds. The Ubuntu 22.04 native build, SDK patch check, glibc audit and isolated native smoke remain mandatory.
+
+The `Docker Build Benchmark` PR workflow compares an uncached build against a second build with only a harmless server source edit. It checks the image revision, SDK patch, Rust/Bun executables and HTTP health. The warm measurement reuses the same BuildKit runner, so it isolates layer invalidation rather than measuring GHCR cache transfer. Production runs measure cross-runner registry-cache behavior; no PR benchmark pushes a deployment image.

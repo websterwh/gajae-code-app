@@ -8,9 +8,9 @@ name: Build and Publish Docker Image
 on:
   push:
     branches: [main]
-    # A doc, website or desktop-lane change cannot alter the image. Nine minutes
-    # of build per README edit is a waste; the lanes that own those files still
-    # run on their own paths.
+    # Website-only changes have their own workflow. Some Markdown/docs are
+    # packaged or used to generate the command surface, so do not ignore them
+    # globally. Keep the gate conservative for any application input.
     paths-ignore:
       - 'website/**'
       - '.github/workflows/website-pages.yml'

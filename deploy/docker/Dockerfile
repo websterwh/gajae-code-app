@@ -100,6 +100,9 @@ COPY --from=rust-core /src/dist-native/gajae-core /src/dist-native/gajae-core
 # native/SDK smoke checks still execute on a standalone copy.
 RUN --mount=type=bind,from=runtime-deps,source=/bundle-deps/node_modules,target=/opt/gajae-app/node_modules \
     node scripts/release/build-server-bundle.js --directory /opt/gajae-app
+# A bind mount must never leave an empty directory that shadows the final symlink.
+RUN if [ -d /opt/gajae-app/node_modules ]; then rmdir /opt/gajae-app/node_modules; fi && \
+    chmod -R u+rwX,go+rX,go-w /opt/gajae-app
 ARG APP_REPOSITORY=https://github.com/websterwh/gajae-code-app.git
 ARG APP_REF=main
 RUN APP_COMMIT="$(cat /src/.gajae-build-revision)" && \
@@ -210,7 +213,7 @@ RUN chmod +x /usr/local/bin/install-github-app
 COPY --link --from=runtime-deps /bundle-deps/node_modules /opt/gajae-deps/node_modules
 COPY --link --from=app-build /opt/gajae-app /opt/gajae-app
 # Node resolves the tree through this link; the app directory itself stays code-only.
-RUN ln -sfn /opt/gajae-deps/node_modules /opt/gajae-app/node_modules
+RUN test ! -e /opt/gajae-app/node_modules && ln -s /opt/gajae-deps/node_modules /opt/gajae-app/node_modules
 
 # Install global CLI wrapper for convenience.
 RUN printf '#!/bin/sh\nexec node /opt/gajae-app/dist-server/server/cli.js "$@"\n' > /usr/local/bin/gajae-app && \

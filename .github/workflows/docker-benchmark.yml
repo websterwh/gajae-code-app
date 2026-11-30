@@ -1,0 +1,95 @@
+name: Docker Build Benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/docker/**'
+      - 'scripts/release/**'
+      - 'scripts/fetch-bun.mjs'
+      - 'scripts/build-rust-core.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.npmrc'
+      - 'patches/gjc-sdk-lifecycle/**'
+      - 'native/gajae-core/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/docker-publish.yml'
+      - '.github/workflows/docker-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: network=host
+
+      - name: Cold and warm code-only builds
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/gajae-source/src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/gajae-source/src"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
+          build() {
+            local label="$1"
+            shift
+            local started=$SECONDS
+            docker buildx build --progress=plain --load \
+              --build-context "appsource=$RUNNER_TEMP/gajae-source" \
+              --build-arg "APP_REF=$GITHUB_SHA" \
+              --build-arg "APP_REPOSITORY=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+              --secret id=github_token,env=GITHUB_TOKEN \
+              --tag "gajae-benchmark:$label" "$@" deploy/docker
+            printf '| %s | %ss |\n' "$label" "$((SECONDS - started))" >> "$GITHUB_STEP_SUMMARY"
+          }
+          {
+            echo '### Docker build timings (including local image load)'
+            echo '| Build | Seconds |'
+            echo '| --- | ---: |'
+          } >> "$GITHUB_STEP_SUMMARY"
+          build cold --no-cache
+          # A harmless source-only edit invalidates the app compilation without
+          # changing npm, SDK patch, Bun or Cargo inputs. Never publish this image.
+          printf '\n// Docker benchmark only: code-only change\n' >> "$RUNNER_TEMP/gajae-source/src/server/index.js"
+          build warm-code
+
+      - name: Smoke resulting image
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tag in cold warm-code; do
+            image="gajae-benchmark:$tag"
+            test "$(docker run --rm --entrypoint cat "$image" /opt/gajae-app/.image_revision)" = "$GITHUB_SHA"
+            docker run --rm --entrypoint node "$image" /opt/gajae-app/scripts/apply-sdk-lifecycle-patch.mjs --check
+            docker run --rm --entrypoint /opt/gajae-app/dist-native/gajae-core "$image" --version
+            docker run --rm --entrypoint /opt/gajae-app/dist-native/bun "$image" --version
+            # Exercise the packaged server without boot-time optional package
+            # provisioning, which is unrelated to image compilation speed.
+            cid="$(docker run -d --entrypoint node -e API_KEY=benchmark-only-key \
+              -p 127.0.0.1::3001 "$image" /opt/gajae-app/dist-server/server/index.js)"
+            trap 'docker logs "$cid" || true; docker rm -f "$cid" || true' EXIT
+            port="$(docker port "$cid" 3001/tcp | sed -n 's/^127\.0\.0\.1://p')"
+            curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-all-errors \
+              --max-time 5 "http://127.0.0.1:$port/health"
+            docker rm -f "$cid"
+            trap - EXIT
+          done
