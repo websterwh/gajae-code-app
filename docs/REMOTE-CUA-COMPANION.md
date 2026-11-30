@@ -20,7 +20,7 @@ executable in place. It refuses downgrades. It does not change the stored device
 credential, server configuration, or installed/bundled agent-desktop driver.
 Normal connection startup also checks for updates automatically and restarts
 into the new binary before connecting, so it never interrupts active desktop
-work. Network failures or a 20-second update timeout do not block connecting.
+work. Network failures or a 10-second update timeout do not block connecting.
 Use `--no-auto-update` to skip this behavior. The standalone CLI is supported;
 signed macOS application bundles must be updated as a whole.
 
