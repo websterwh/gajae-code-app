@@ -1,0 +1,92 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+
+import type { Project, ProjectSession } from '../../types/app';
+import type { SessionActivityMap } from '../../hooks/useSessionProtection';
+import { useSessionTabsPreferences, type SessionTabStyle } from '../../stores/useSessionTabsPreferences';
+import { useQuickChatStore } from '../../stores/useQuickChatStore';
+import { useSessionStatusResolver } from '../sidebar/hooks/useSessionStatusResolver';
+import type { SessionStatus } from '../../stores/sessionStatusModel';
+
+import { closeTabs, emptyTabs, moveTab, openTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
+
+type VisibleTab = SessionTab & { status: SessionStatus };
+type TabsContext = {
+  visible: boolean; style: SessionTabStyle; activeId: string | null; tabs: VisibleTab[]; background: VisibleTab[];
+  select: (id: string) => void; close: (ids: string[]) => void; pin: (id: string) => void;
+  move: (from: string, to: string) => void; newSession: () => void;
+};
+const Context = createContext<TabsContext | null>(null);
+export const useSessionTabs = () => useContext(Context);
+const key = 'session-tabs-v1';
+function initial() {
+  try { return restoreTabs(sessionStorage.getItem(key)); } catch { return emptyTabs; }
+}
+function describe(session: ProjectSession, project: Project): SessionTab {
+  return { id: session.id, title: session.summary || session.name || session.title || 'New session', project: project.displayName, pinned: false };
+}
+type Props = {
+  children: ReactNode; projects: Project[]; project: Project | null; session: ProjectSession | null;
+  activeId: string | null; processing: SessionActivityMap; available: boolean;
+  navigate: (id: string) => void; newSession: () => void;
+};
+export function SessionTabsProvider({ children, projects, project, session, activeId, processing, available, navigate, newSession }: Props) {
+  const { enabled, style } = useSessionTabsPreferences();
+  const quickChat = useQuickChatStore((state) => state.quickChat);
+  const visible = enabled && available && Boolean(project) && !quickChat;
+  const [state, setState] = useState(initial);
+  const getStatus = useSessionStatusResolver(processing, activeId);
+  const lookup = new Map<string, SessionTab>();
+  for (const item of projects) for (const entry of item.sessions ?? []) lookup.set(entry.id, describe(entry, item));
+  if (project && session && (!activeId || session.id === activeId)) lookup.set(session.id, describe(session, project));
+  const selected = activeId ? lookup.get(activeId) : undefined;
+  const selectedTitle = selected?.title;
+  const selectedProject = selected?.project;
+  // Only navigation to a different route opens a closed tab again. Closing
+  // the active tab must not reopen it while the old route is still committed.
+  useEffect(() => {
+    if (!visible || !activeId) return;
+    setState((current) => openTab(current, { id: activeId, title: selectedTitle || activeId, project: selectedProject || '', pinned: false }));
+    // Metadata is refreshed from the live projects when rendering below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, activeId]);
+  useEffect(() => {
+    if (!visible) return;
+    setState((current) => {
+      let next = current;
+      for (const id of processing.keys()) {
+        if (next.closed.includes(id) || next.tabs.some((tab) => tab.id === id)) continue;
+        next = openTab(next, lookup.get(id) ?? { id, title: id, project: '', pinned: false });
+      }
+      return next;
+    });
+    // The registry, not title updates, determines when a new background run opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [processing, visible]);
+  useEffect(() => {
+    try { sessionStorage.setItem(key, JSON.stringify(state)); } catch { /* optional persistence */ }
+  }, [state]);
+  const decorate = (tab: SessionTab): VisibleTab => ({ ...tab, ...lookup.get(tab.id), pinned: tab.pinned, status: getStatus(tab.id) });
+  const tabs = state.tabs.map(decorate);
+  const background = [...processing.keys()].filter((id) => !state.tabs.some((tab) => tab.id === id))
+    .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false }));
+  const select = (id: string) => {
+    setState((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
+    navigate(id);
+  };
+  const close = (ids: string[]) => {
+    const remaining = state.tabs.filter((tab) => !ids.includes(tab.id));
+    setState((current) => closeTabs(current, ids));
+    // The only side effect is changing the viewed route; there is deliberately
+    // no stop, archive, delete, queue mutation, or WebSocket command.
+    if (activeId && ids.includes(activeId)) {
+      const oldIndex = state.tabs.findIndex((tab) => tab.id === activeId);
+      const next = remaining[Math.min(Math.max(0, oldIndex), remaining.length - 1)];
+      if (next) navigate(next.id);
+      else newSession();
+    }
+  };
+  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession,
+    pin: (id) => setState((current) => togglePin(current, id)),
+    move: (from, to) => setState((current) => moveTab(current, from, to)),
+  }}>{children}</Context.Provider>;
+}
