@@ -23,6 +23,7 @@ import { orderedListContinuation } from '../utils/orderedListContinuation';
 import type { ComposerAttachmentRejection } from '../utils/composerAttachmentIntake';
 import { MAX_COMPOSER_IMAGES, MAX_COMPOSER_IMAGE_BYTES, chooseComposerAttachments, composerFilesFromEvent, partitionComposerAttachments } from '../utils/composerAttachmentIntake';
 import { formatShellRun, type ShellRunOutput } from '../utils/shellRunFormat';
+import { decodePastedTextDraft, encodePastedTextDraft, fullPastedText, shouldCollapsePaste } from '../utils/pastedTextDraft';
 
 import { useFileMentions } from './useFileMentions';
 import { useMoveFolderSuggestions } from './useMoveFolderSuggestions';
@@ -70,7 +71,30 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const draftConversation = conversation ?? args.draftTabId ?? null;
   const drafts = useDurableComposerDraft(projectId, draftConversation, args.draftRepository);
   const composerFrozen = useSyncExternalStore(subscribeComposerFreeze, isComposerFrozen, () => false);
-  const { input, setInput, images: attachedImages, setImages: setAttachedImages, queue: queuedDrafts, setQueue: setQueuedDrafts, getQueue: restoreQueue, updateQueue, persistence: draftPersistence, ready: draftReady, retryPersistence: retryDraftPersistence } = drafts;
+  const { input: storedInput, setInput: setStoredInput, images: attachedImages, setImages: setAttachedImages, queue: queuedDrafts, setQueue: setQueuedDrafts, getQueue: restoreQueue, updateQueue, persistence: draftPersistence, ready: draftReady, retryPersistence: retryDraftPersistence } = drafts;
+  const { input, blocks: pastedTextBlocks } = decodePastedTextDraft(storedInput);
+  const storedInputRef = useRef(storedInput);
+  storedInputRef.current = storedInput;
+  const updatePastedDraft = useCallback((action: (draft: ReturnType<typeof decodePastedTextDraft>) => ReturnType<typeof decodePastedTextDraft>) => {
+    if (isComposerSealed()) return;
+    setStoredInput((raw) => {
+      const next = encodePastedTextDraft(action(decodePastedTextDraft(raw)));
+      storedInputRef.current = next;
+      return next;
+    });
+  }, [setStoredInput]);
+  const setInput = useCallback((value: SetStateAction<string>) => {
+    updatePastedDraft((draft) => ({ ...draft, input: typeof value === 'function' ? value(draft.input) : value }));
+  }, [updatePastedDraft]);
+  const replaceInput = useCallback((value: string) => {
+    updatePastedDraft(() => ({ input: value, blocks: [] }));
+  }, [updatePastedDraft]);
+  const updatePastedText = useCallback((id: string, text: string) => {
+    updatePastedDraft((draft) => ({ ...draft, blocks: draft.blocks.map((block) => block.id === id ? { ...block, text } : block) }));
+  }, [updatePastedDraft]);
+  const removePastedText = useCallback((id: string) => {
+    updatePastedDraft((draft) => ({ ...draft, blocks: draft.blocks.filter((block) => block.id !== id) }));
+  }, [updatePastedDraft]);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [isTextareaExpanded, setExpanded] = useState(false);
   const [isInputFocused, setFocused] = useState(false);
@@ -148,7 +172,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     setAttachmentNotice(null);
     setModal(null);
   }, [draftConversation, projectId]);
-  const login = useCallback((provider?: string) => { if (isComposerSealed()) return; resetBox(setInput, inputRef, setAttachedImages, () => undefined, setExpanded, textareaRef); eraseDraft(); onLogin?.(provider); }, [eraseDraft, onLogin, setAttachedImages, setInput]);
+  const login = useCallback((provider?: string) => { if (isComposerSealed()) return; resetBox(replaceInput, inputRef, setAttachedImages, () => undefined, setExpanded, textareaRef); eraseDraft(); onLogin?.(provider); }, [eraseDraft, onLogin, setAttachedImages, replaceInput]);
   const palette = usePaletteOps();
   const showCostModal = useCallback(() => { const parts = tokenBudget?.breakdown && typeof tokenBudget.breakdown === 'object' ? tokenBudget.breakdown as Record<string, unknown> : {}; const inTokens = Number(tokenBudget?.inputTokens ?? parts.input); const outTokens = Number(tokenBudget?.outputTokens ?? parts.output); const used = Number(tokenBudget?.used); const total = Number(tokenBudget?.total); const sessionModel = typeof telemetryModel === 'string' ? telemetryModel.trim() : ''; setModal({ kind: 'cost', data: { tokenUsage: { used: Number.isFinite(used) ? used : (Number.isFinite(inTokens) ? inTokens : 0) + (Number.isFinite(outTokens) ? outTokens : 0), total: Number.isFinite(total) ? total : 0 }, ...(Number.isFinite(inTokens) || Number.isFinite(outTokens) ? { tokenBreakdown: { input: Number.isFinite(inTokens) ? inTokens : 0, output: Number.isFinite(outTokens) ? outTokens : 0 } } : {}), provider: typeof tokenBudget?.provider === 'string' ? tokenBudget.provider : 'gjc', model: sessionModel || (typeof tokenBudget?.model === 'string' ? tokenBudget.model : gjcModel) } }); }, [gjcModel, telemetryModel, tokenBudget]);
   // Forking is the SDK's own fork: the server hands back the app session it
@@ -249,7 +273,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { showFileDropdown, filteredFiles, selectedFileIndex, renderInputWithMentions, selectFile, setCursorPosition, handleFileMentionsKeyDown } = useFileMentions({ selectedProject, executionCwd, sessionId: conversation, input, setInput, textareaRef });
   // `/move` takes a folder, so typing it lists the folders the argument can be.
   const { showSuggestions: showMoveDropdown, suggestions: moveSuggestions, selectedIndex: selectedMoveIndex, selectSuggestion: selectMoveFolder, handleMoveSuggestionsKeyDown } = useMoveFolderSuggestions({ input, setInput, basePath: executionCwd ?? selectedProject?.fullPath ?? null });
-  const clearComposer = useCallback(() => { setAttachmentNotice(null); resetBox(setInput, inputRef, setAttachedImages, resetCommandMenuState, setExpanded, textareaRef); }, [resetCommandMenuState, setAttachedImages, setInput]);
+  const clearComposer = useCallback(() => { setAttachmentNotice(null); resetBox(replaceInput, inputRef, setAttachedImages, resetCommandMenuState, setExpanded, textareaRef); }, [resetCommandMenuState, setAttachedImages, replaceInput]);
 
   // Permissions are deliberately absent here: the policy is the project's, read
   // by the server when the run starts, so nothing the browser sends can widen it.
@@ -306,7 +330,8 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [currentSessionId, descend, resolveForSend, selectedProject, selectedSession, useWorktree]);
 
   const handleSubmit = useCallback(async (event: FormEvent<HTMLFormElement> | MouseEvent | TouchEvent | KeyboardEvent<HTMLTextAreaElement>, queued?: QueuedDraft) => {
-    event.preventDefault(); const text = queued?.content ?? inputRef.current; if (!text.trim() || !selectedProject) return;
+    event.preventDefault(); const submittedDraft = storedInputRef.current;
+    const text = queued?.content ?? fullPastedText({ ...decodePastedTextDraft(submittedDraft), input: inputRef.current }); if (!text.trim() || !selectedProject) return;
     if (isComposerFrozen()) return;
     if (!draftReady) {
       if (draftPersistence.phase === 'error') {
@@ -394,7 +419,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       setIsUserScrolledUp(false);
       setTimeout(() => { if (isCurrent()) scrollToBottom(); }, 100);
       // Typing during an upload belongs to the next draft, even in this session.
-      if (inputRef.current === text && liveImages.current === files) { clearComposer(); eraseDraft(id); }
+      if (storedInputRef.current === submittedDraft && inputRef.current === decodePastedTextDraft(submittedDraft).input && liveImages.current === files) { clearComposer(); eraseDraft(id); }
     } finally {
       if (submissionInFlight.current === owner) submissionInFlight.current = null;
       finishOperation();
@@ -412,7 +437,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
 
   const handleSteer = useCallback((event: FormEvent<HTMLFormElement> | MouseEvent | TouchEvent | KeyboardEvent<HTMLTextAreaElement>) => {
     event.preventDefault();
-    const text = inputRef.current;
+    const text = fullPastedText({ ...decodePastedTextDraft(storedInputRef.current), input: inputRef.current });
     const id = selectedSession?.id || currentSessionId || null;
     if (!draftReady || !isLoading || !text.trim() || !selectedProject || !id || attachedImages.length || !isAutoSendable(classifyCommandInput(text))) return;
     const draft: QueuedDraft = { id: `steer_${randomUUID()}`, content: text, images: [], options: optionsFor(text), pendingSteer: true };
@@ -483,7 +508,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     priorLoading.current = isLoading;
     if (isLoading || switched) { queueInFlight.current = false; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }
     const head = queuedDrafts[0];
-    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
+    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
     if (composerFrozen || !draftReady || draftPersistence.phase === 'error' || verdict.action !== 'flush' || !head) return;
     const timer = setTimeout(() => {
       if (isComposerFrozen()) return;
@@ -500,7 +525,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       if (dispatchTimer.current) clearTimeout(dispatchTimer.current);
       dispatchTimer.current = setTimeout(() => { queueInFlight.current = false; setQueuePulse((n) => n + 1); }, TURN_START_GRACE);
       setQueuedDrafts((q) => q.slice(1));
-      setInput(head.content);
+      replaceInput(head.content);
       inputRef.current = head.content;
       setAttachedImages(head.images);
       setTimeout(() => {
@@ -509,7 +534,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       }, 0);
     }, verdict.delayMs);
     return () => clearTimeout(timer);
-  }, [attachedImages.length, composerFrozen, composerOwner, conversation, draftPersistence.phase, draftReady, input, isLoading, queuePulse, queuedDrafts, setAttachedImages, setInput, setQueuedDrafts]);
+  }, [attachedImages.length, composerFrozen, composerOwner, conversation, draftPersistence.phase, draftReady, input, isLoading, pastedTextBlocks.length, queuePulse, queuedDrafts, setAttachedImages, replaceInput, setQueuedDrafts]);
   useEffect(() => () => { queueOwner.current = ''; submitRef.current = null; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }, []);
 
   const resize = useCallback((target: HTMLTextAreaElement) => { target.style.height = 'auto'; const height = Math.max(22, target.scrollHeight); target.style.height = `${height}px`; if (!lineHeight.current) { const parsed = parseInt(window.getComputedStyle(target).lineHeight); lineHeight.current = Number.isFinite(parsed) ? parsed : 24; } setExpanded(height > lineHeight.current * 2); resized.current = target.value; }, []);
@@ -559,7 +584,12 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const pasted = items.map((item) => item.getAsFile?.()).filter((file): file is File => file instanceof File);
     const files = items.length ? pasted : Array.from(event.clipboardData.files);
     if (files.length) handleImageFiles(files);
-  }, [handleImageFiles]);
+    const text = event.clipboardData.getData?.('text/plain') ?? '';
+    if (text.trim() && shouldCollapsePaste(text)) {
+      event.preventDefault();
+      updatePastedDraft((draft) => ({ ...draft, blocks: [...draft.blocks, { id: randomUUID(), text }] }));
+    }
+  }, [handleImageFiles, updatePastedDraft]);
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
   const handleTextareaInput = useCallback((event: FormEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.currentTarget.value = inputRef.current; return; } resize(event.currentTarget); setCursorPosition(event.currentTarget.selectionStart); syncInputOverlayScroll(event.currentTarget); }, [resize, setCursorPosition, syncInputOverlayScroll]);
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -626,9 +656,10 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const item = queuedDrafts[index];
     if (!item) return;
     // Keep an unrelated active draft instead of replacing it during queue edit.
-    setQueuedDrafts((q) => [...q.filter((_, position) => position !== index), ...(inputRef.current || attachedImages.length ? [{ id: newQueuedDraftId(), content: inputRef.current, images: attachedImages, requiresReview: true }] : [])]);
-    setInput(item.content); inputRef.current = item.content; setAttachedImages(item.images); textareaRef.current?.focus();
-  }, [attachedImages, draftReady, queuedDrafts, setAttachedImages, setInput, setQueuedDrafts]);
+    const currentText = fullPastedText({ ...decodePastedTextDraft(storedInputRef.current), input: inputRef.current });
+    setQueuedDrafts((q) => [...q.filter((_, position) => position !== index), ...(currentText || attachedImages.length ? [{ id: newQueuedDraftId(), content: currentText, images: attachedImages, requiresReview: true }] : [])]);
+    replaceInput(item.content); inputRef.current = item.content; setAttachedImages(item.images); textareaRef.current?.focus();
+  }, [attachedImages, draftReady, queuedDrafts, setAttachedImages, replaceInput, setQueuedDrafts]);
   const deleteQueuedDraft = useCallback((index: number) => { if (draftReady && !isComposerSealed()) setQueuedDrafts((q) => q.filter((_, position) => position !== index)); }, [draftReady, setQueuedDrafts]);
   const moveQueuedDraft = useCallback((from: number, to: number) => { if (draftReady && !isComposerSealed()) setQueuedDrafts((q) => reorderQueue(q, from, to)); }, [draftReady, setQueuedDrafts]);
   const handleClearInput = useCallback(() => { clearComposer(); textareaRef.current?.focus(); }, [clearComposer]);
@@ -648,5 +679,5 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     } finally { finishOperation(); }
   }, [sendMessage, setPendingPermissionRequests]);
   const handleInputFocusChange = useCallback((focused: boolean) => { setFocused(focused); onInputFocusChange?.(focused); }, [onInputFocusChange]);
-  return { useWorktree, setUseWorktree: setWorktreeChoice, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => setCursorPosition(event.currentTarget.selectionStart), handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
+  return { useWorktree, setUseWorktree: setWorktreeChoice, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => setCursorPosition(event.currentTarget.selectionStart), handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
 }

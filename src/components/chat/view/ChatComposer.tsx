@@ -17,6 +17,7 @@ import { classifyCommandInput, isAutoSendable } from '../commandDispatchPolicy';
 import { isComposerSealed, registerComposerInputValue, subscribeComposerFreeze } from '../../../shared/composerFreeze';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import { useVoiceAvailable } from '../hooks/useVoiceAvailable';
+import type { PastedTextBlock } from '../utils/pastedTextDraft';
 import type { QueuedDraft } from '../hooks/useChatComposerState';
 import type { DraftPersistenceStatus } from '../hooks/useDurableComposerDraft';
 import type { WorkspaceCandidate } from '../hooks/useWorkspaceTarget';
@@ -94,6 +95,9 @@ interface ChatComposerProps {
   onEditQueuedDraft: (index: number) => void;
   onDeleteQueuedDraft: (index: number) => void;
   onMoveQueuedDraft: (from: number, to: number) => void;
+  pastedTextBlocks?: PastedTextBlock[];
+  onUpdatePastedText?: (id: string, text: string) => void;
+  onRemovePastedText?: (id: string) => void;
   attachedImages: File[];
   onRemoveImage: (index: number) => void;
   attachmentNotice: string | null;
@@ -177,6 +181,9 @@ export default function ChatComposer({
   onEditQueuedDraft,
   onDeleteQueuedDraft,
   onMoveQueuedDraft,
+  pastedTextBlocks = [],
+  onUpdatePastedText,
+  onRemovePastedText,
   attachedImages,
   onRemoveImage,
   attachmentNotice,
@@ -237,7 +244,7 @@ export default function ChatComposer({
   const { t } = useTranslation('chat');
   const sealed = useSyncExternalStore(subscribeComposerFreeze, isComposerSealed, () => false);
   const [editorExpanded, setEditorExpanded] = useState(false);
-  const hasDraftText = Boolean(input.trim());
+  const hasDraftText = Boolean(input.trim()) || pastedTextBlocks.some((block) => Boolean(block.text.trim()));
   const largeEditor = editorExpanded && hasDraftText;
   useEffect(() => { if (!hasDraftText) setEditorExpanded(false); }, [hasDraftText]);
   const toggleEditorSize = () => {
@@ -302,7 +309,7 @@ export default function ChatComposer({
 
   const disposition = classifyCommandInput(input);
   const canSubmitSideQuestion = isLoading && disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat';
-  const canQueueDraft = isLoading && Boolean(input.trim()) && !canSubmitSideQuestion;
+  const canQueueDraft = isLoading && hasDraftText && !canSubmitSideQuestion;
   const canSteer = canQueueDraft
     && attachedImages.length === 0
     && isAutoSendable(disposition);
@@ -478,6 +485,24 @@ export default function ChatComposer({
                     <ImageAttachment key={index} file={file} onRemove={() => onRemoveImage(index)} />
                   ))}
                 </div>
+              </div>
+            </PromptInputHeader>
+          )}
+
+          {pastedTextBlocks.length > 0 && (
+            <PromptInputHeader className="shrink-0">
+              <div className="flex flex-col gap-1">
+                {pastedTextBlocks.map((block) => (
+                  <div key={block.id} className="flex min-w-0 items-start gap-1 rounded-lg border border-border/60 bg-muted/30 px-2 py-1.5">
+                    <details className="min-w-0 flex-1">
+                      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                        {t('input.pastedText', { defaultValue: 'Pasted text' })} · {t('input.pastedLines', { count: block.text.split('\n').length, defaultValue: '{{count}} lines' })} · {block.text.length.toLocaleString()} {t('input.pastedChars', { defaultValue: 'characters' })}
+                      </summary>
+                      <textarea value={block.text} readOnly={sealed} onChange={(event) => onUpdatePastedText?.(block.id, event.target.value)} aria-label={t('input.editPastedText', { defaultValue: 'Edit pasted text' })} className="mt-2 block h-32 w-full resize-y rounded-md border border-border bg-background p-2 font-mono text-xs" spellCheck={false} />
+                    </details>
+                    <button type="button" disabled={sealed} onClick={() => onRemovePastedText?.(block.id)} aria-label={t('input.removePastedText', { defaultValue: 'Remove pasted text' })} className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"><XIcon className="size-3.5" aria-hidden="true" /></button>
+                  </div>
+                ))}
               </div>
             </PromptInputHeader>
           )}
@@ -658,7 +683,7 @@ export default function ChatComposer({
                       }
                     : undefined
                 }
-                disabled={composerFrozen || (isRecording ? false : isVoiceBusy ? true : !input.trim())}
+                disabled={composerFrozen || (isRecording ? false : isVoiceBusy ? true : !hasDraftText)}
                 aria-label={t('input.send')}
                 title={t('input.send')}
                 data-run-control="send"

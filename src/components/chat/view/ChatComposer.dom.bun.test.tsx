@@ -279,3 +279,18 @@ test('long drafts can expand and collapse the same scrolling textarea without su
   assert.equal(view.queryByRole('button', { name: 'Expand editor' }), null);
   assert.equal(view.queryByRole('button', { name: 'Collapse editor' }), null);
 });
+
+
+test('pasted text blocks keep the textarea compact and enable paste-only sending', async () => {
+  const removed: string[] = [];
+  const view = render(composer(composerProps({
+    input: '',
+    pastedTextBlocks: [{ id: 'paste-1', text: 'log\n'.repeat(20) }],
+    onRemovePastedText: (id) => { removed.push(id); },
+  })));
+  assert.ok(view.getByText(/Pasted text/));
+  const editor = view.getByRole('button', { name: english.input.send });
+  assert.equal(editor.hasAttribute('disabled'), false);
+  fireEvent.click(view.getByRole('button', { name: 'Remove pasted text' }));
+  assert.deepEqual(removed, ['paste-1']);
+});

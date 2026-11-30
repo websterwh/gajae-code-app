@@ -507,6 +507,9 @@ function ChatInterface({
       onEditQueuedDraft={composer.editQueuedDraft}
       onDeleteQueuedDraft={composer.deleteQueuedDraft}
       onMoveQueuedDraft={composer.moveQueuedDraft}
+      pastedTextBlocks={composer.pastedTextBlocks}
+      onUpdatePastedText={composer.updatePastedText}
+      onRemovePastedText={composer.removePastedText}
       attachedImages={composer.attachedImages}
       onRemoveImage={(index) => composer.setAttachedImages((images) => images.filter((_, imageIndex) => imageIndex !== index))}
       attachmentNotice={composer.attachmentNotice}
