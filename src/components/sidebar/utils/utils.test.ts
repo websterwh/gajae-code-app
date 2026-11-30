@@ -25,7 +25,7 @@ test('a workspace without sessions sorts by when it was added, not always last',
   );
 });
 
-test('a workspace with history keeps sorting by its activity, not by when it was added', () => {
+test('a workspace with history sorts by its newest session when that is newer than registration', () => {
   const active = project('active', {
     createdAt: '2020-01-01T00:00:00.000Z',
     sessions: [{ id: 's1', lastActivity: '2026-11-24T00:00:00.000Z' }],
@@ -36,6 +36,20 @@ test('a workspace with history keeps sorting by its activity, not by when it was
     sortProjects([active, recentEmpty], 'date').map((entry) => entry.projectId),
     ['recent-empty', 'active'],
   );
+});
+
+test('newly added workspace with old sessions sorts above recently active workspaces', () => {
+  const imported = project('imported', {
+    createdAt: '2026-11-29T16:00:00.000Z',
+    sessions: [{ id: 'old', lastActivity: '2026-01-01T00:00:00.000Z' }],
+  });
+  const recent = project('recent', {
+    createdAt: '2026-11-01T00:00:00.000Z',
+    sessions: [{ id: 'recent', lastActivity: '2026-11-28T00:00:00.000Z' }],
+  });
+  assert.deepEqual(sortProjects([recent, imported], 'date').map((entry) => entry.projectId), ['imported', 'recent']);
+  assert.equal(imported.sessions?.[0].lastActivity, '2026-01-01T00:00:00.000Z');
+  assert.deepEqual(sortProjects([recent, { ...imported, createdAt: 'invalid' }], 'date').map((entry) => entry.projectId), ['recent', 'imported']);
 });
 
 test('starred workspaces stay above the date order', () => {
