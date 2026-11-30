@@ -18,8 +18,10 @@ const PROVIDER_QUOTA_STALE_MS = 2 * 60_000;
  * TanStack does not run it while the tab is hidden.
  */
 const PROVIDER_QUOTA_REFETCH_MS = 5 * 60_000;
-// A single return to the page can emit both visibilitychange and focus.
-const FOCUS_COALESCE_MS = 1000;
+// Brief app/tab switches do not warrant a forced provider API request.
+const MIN_FOCUS_AWAY_MS = 60_000;
+// Coalesce foreground refreshes across mounted consumers and paired events.
+const FOCUS_REFRESH_COOLDOWN_MS = 60_000;
 const lastFocusRefresh = new WeakMap<QueryClient, number>();
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -62,8 +64,8 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
  * Reads the normalized provider quota snapshot.
  *
  * Refresh triggers: mount, five-minute polling, and an explicit fresh provider
- * read whenever the browser window regains focus or the tab becomes visible.
- * Concurrent readers share one query and duplicate focus events are coalesced.
+ * read on returning after at least one minute hidden or unfocused.
+ * Concurrent readers share one query and foreground refreshes are rate limited.
  */
 export function useProviderQuota() {
   const client = useQueryClient();
@@ -83,21 +85,35 @@ export function useProviderQuota() {
   const refresh = useCallback(() => refreshProviderQuota(client), [client]);
 
   useEffect(() => {
+    let awaySince: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
+    const onAway = () => {
+      // Blur and visibilitychange can describe the same departure. Keep the
+      // earliest timestamp rather than restarting the clock on each event.
+      awaySince ??= Date.now();
+    };
     const onRefocus = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden' || awaySince === null) return;
       const now = Date.now();
+      const elapsed = now - awaySince;
+      awaySince = null;
+      if (elapsed < MIN_FOCUS_AWAY_MS) return;
       const previous = lastFocusRefresh.get(client);
-      if (previous !== undefined && now - previous < FOCUS_COALESCE_MS) return;
+      if (previous !== undefined && now - previous < FOCUS_REFRESH_COOLDOWN_MS) return;
       lastFocusRefresh.set(client, now);
-      // Keep the existing snapshot if the foreground refresh fails. An ambient
-      // event must never produce an unhandled rejection or a UI error toast.
+      // An ambient event must never produce an unhandled rejection or toast.
       void refreshProviderQuota(client).catch(() => undefined);
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onAway();
+      else onRefocus();
+    };
+    window.addEventListener('blur', onAway);
     window.addEventListener('focus', onRefocus);
-    document.addEventListener('visibilitychange', onRefocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('blur', onAway);
       window.removeEventListener('focus', onRefocus);
-      document.removeEventListener('visibilitychange', onRefocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [client]);
 
