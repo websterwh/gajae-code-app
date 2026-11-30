@@ -118,7 +118,7 @@ export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosi
             r={RADIUS}
             fill="none"
             strokeWidth={STROKE}
-            className="stroke-border"
+            className={remaining === 0 ? 'stroke-red-500/40' : 'stroke-border'}
             data-testid={`quota-track-${entry.provider}`}
             {...(hasReading ? {} : { strokeDasharray: TRACK_DASH })}
           />

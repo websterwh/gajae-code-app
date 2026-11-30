@@ -129,7 +129,7 @@ export default function AppContent() {
   const showSidebar = useCallback(() => setSidebarOpen(true), [setSidebarOpen]);
   const hideSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
   const startNewChat = useCallback(
-    () => selectedProject && handleNewSession(selectedProject, null),
+    () => selectedProject && handleNewSession(selectedProject),
     [handleNewSession, selectedProject],
   );
   const navigateToSession = useCallback(
@@ -169,7 +169,7 @@ export default function AppContent() {
   return (
     <SessionTabsProvider projects={projects} project={selectedProject} session={selectedSession}
       activeId={draftTabId ?? activeSessionId} draftId={draftTabId} promotedDraft={promotedDraft} openDraft={handleNewSession} processing={processingSessions} available={!showingStats && !isLoadingProjects}
-      navigate={navigateToSession} newSession={startNewChat}>
+      navigate={navigateToSession} newSession={() => { if (selectedProject) handleNewSession(selectedProject, null); }}>
     <div className="fixed inset-0 flex bg-background">
       <SidebarLayer
         isMobile={isMobile}

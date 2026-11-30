@@ -536,3 +536,21 @@ test('Enter continues numbered drafts instead of sending and a blank item exits 
   assert.equal(view.result.current.input, '1. First\n2. Second\n');
   assert.deepEqual(sent, []);
 });
+
+test('unsent tabs keep independent composer text and attachments before a session exists', () => {
+  const view = composer({ draftTabId: 'draft-tab:first' });
+  const attachment = new File(['image'], 'draft.png', { type: 'image/png' });
+  act(() => { view.result.current.setInput('first unsent prompt'); view.result.current.setAttachedImages([attachment]); });
+  view.rerender({ draftTabId: 'draft-tab:second' });
+  assert.equal(view.result.current.input, '');
+  assert.deepEqual(view.result.current.attachedImages, []);
+  act(() => { view.result.current.setInput('second unsent prompt'); });
+  view.rerender({ selectedSession: session('running-session') });
+  assert.equal(view.result.current.input, '');
+  view.rerender({ draftTabId: 'draft-tab:first' });
+  assert.equal(view.result.current.input, 'first unsent prompt');
+  assert.equal(view.result.current.attachedImages[0]?.name, 'draft.png');
+  view.rerender({ draftTabId: 'draft-tab:second' });
+  assert.equal(view.result.current.input, 'second unsent prompt');
+  assert.equal(localStorage.getItem(draftInputKey('proj-1')), null);
+});
