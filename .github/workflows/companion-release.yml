@@ -129,6 +129,7 @@ jobs:
         shell: bash
         env:
           TARGETS: ${{ matrix.targets }}
+          GAJAE_COMPANION_RELEASE_TAG: ${{ inputs.tag || '' }}
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: |
           set -euo pipefail

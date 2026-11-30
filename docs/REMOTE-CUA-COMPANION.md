@@ -4,6 +4,24 @@ The companion lets a Gajae server use the existing reviewed `computer` tool on a
 
 The one exception is deliberate and opt-in: `--shell` (see below) additionally exposes a small, bounded shell/file tool set for the machine the companion runs on. A companion started without that flag refuses every shell and filesystem request, whatever the server asks for.
 
+## Update the companion
+
+Stop any running companion process, then run its existing executable with
+`--update` (or `-u`). `--version` displays the installed version.
+
+```sh
+./gajae-agent-desktop-companion-darwin-x64 --update
+```
+
+The updater selects the latest stable companion-tagged GitHub release for the
+repository that built it (not the latest application release), downloads the
+matching bare executable, verifies its published SHA-256, and replaces the
+executable in place. It refuses downgrades. It does not change the stored device
+credential, server configuration, or installed/bundled agent-desktop driver.
+Restart the companion normally after updating. If macOS requests accessibility
+or screen recording permissions again, grant them to the updated binary.
+Older binaries without this flag need a one-time manual download.
+
 ## Pair and run
 
 1. In **Settings → Automation → Computer use**, keep the master switch off until native application automation is intended. Create a pairing code under **Remote devices**.
