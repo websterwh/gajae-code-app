@@ -55,6 +55,8 @@ export function applyGjcToolSettingsPolicy(settings: Settings): void {
  * overwrites an explicit choice.
  */
 export function applyGjcCompactionPolicy(settings: Settings): void {
+  if (!settings.has('compaction.enabled')) settings.override('compaction.enabled', true);
+  if (!settings.has('compaction.strategy')) settings.override('compaction.strategy', 'context-full');
   if (!settings.has('compaction.adaptive.enabled')) {
     settings.override('compaction.adaptive.enabled', true);
   }
