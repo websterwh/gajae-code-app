@@ -66,11 +66,12 @@ export default function AgentSidebar({
   const resize = useAgentSidebarResize(isMobile);
   const git = useProjectGitSummary(projectId, Boolean(projectId), sessionId, projectPath);
 
+  const { refresh: refreshGit } = git;
   useEffect(() => {
-    const onChanged = () => { void git.refresh(); };
+    const onChanged = () => { void refreshGit(); };
     window.addEventListener('gajae:git-changed', onChanged);
     return () => window.removeEventListener('gajae:git-changed', onChanged);
-  }, [git.refresh]);
+  }, [refreshGit]);
 
   const sections: Record<AgentSidebarBlock, ReactNode> = {
     environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} gitSummary={git} />,
