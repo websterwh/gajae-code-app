@@ -53,7 +53,7 @@ function overview() {
     generatedAt: new Date().toISOString(),
     root: '/tmp/gjc',
     scanned: { files: 3, bytes: 1024, truncated: false },
-    totals: { sessions: 2, turns: 4, input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: BUSY + QUIET, cost: 1.5 },
+    totals: { sessions: 2, turns: 4, input: 198_620_341, output: 2, cacheRead: 3, cacheWrite: 4, total: 198_620_350, cost: 1.5 },
     models: [],
     projects: [],
     // Sparse on purpose: the API only reports days that saw traffic.
@@ -135,4 +135,13 @@ test('hovering shows that day’s tokens at once, and the next day replaces them
 
   fireEvent.mouseEnter(cell('bars', 0)!);
   assert.ok(screen.getByText(new RegExp(`${integer.format(BUSY)} tokens`)), 'the bars share the same hover readout');
+});
+
+test('the output card groups the input token count and the chart headings have no redundant descriptions', async () => {
+  await mount();
+  assert.ok(screen.getByText('198,620,341 input tokens'));
+  assert.ok(screen.getByRole('heading', { name: 'Last 6 months' }));
+  assert.ok(screen.getByRole('heading', { name: 'Last 30 days' }));
+  assert.equal(screen.queryByText('One square per day; darker squares mean more tokens.'), null);
+  assert.equal(screen.queryByText('Tokens per day, newest on the right.'), null);
 });

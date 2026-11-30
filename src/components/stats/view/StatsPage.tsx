@@ -269,13 +269,13 @@ export default function StatsPage() {
                 icon={MessageSquareText}
                 label={t('stats.turns', 'Turns')}
                 value={compact.format(totals.turns)}
-                hint={t('stats.sessionsHint', '{{count}} sessions', { count: totals.sessions })}
+                hint={t('stats.sessionsHint', '{{count, number}} sessions', { count: totals.sessions })}
               />
               <MetricCard
                 icon={Boxes}
                 label={t('stats.output', 'Output tokens')}
                 value={compact.format(totals.output)}
-                hint={t('stats.inputHint', '{{count}} input tokens', { count: totals.input })}
+                hint={t('stats.inputHint', '{{count, number}} input tokens', { count: totals.input })}
               />
               <MetricCard
                 icon={Coins}
@@ -299,10 +299,7 @@ export default function StatsPage() {
 
             {overview.daily.length > 0 && (
               <>
-                <Section
-                  title={t('stats.activityCalendar', 'Last 6 months')}
-                  subtitle={t('stats.activityGridHint', 'One square per day; darker squares mean more tokens.')}
-                >
+                <Section title={t('stats.activityCalendar', 'Last 6 months')}>
                   <div
                     role="img"
                     aria-label={t('stats.activityAria', 'Daily token usage')}
@@ -340,10 +337,7 @@ export default function StatsPage() {
                   </div>
                 </Section>
 
-                <Section
-                  title={t('stats.activity', 'Last 30 days')}
-                  subtitle={t('stats.activityHint', 'Tokens per day, newest on the right.')}
-                >
+                <Section title={t('stats.activity', 'Last 30 days')}>
                   <div
                     className="flex h-28 items-end gap-1"
                     role="img"
@@ -376,7 +370,7 @@ export default function StatsPage() {
                       <div className="min-w-0">
                         <div className="truncate text-foreground">{row.model}</div>
                         <div className="truncate text-[11px] text-muted-foreground">
-                          {row.provider} · {t('stats.modelSessions', '{{count}} sessions', { count: row.sessions })}
+                          {row.provider} · {t('stats.modelSessions', '{{count, number}} sessions', { count: row.sessions })}
                         </div>
                       </div>
                       <div className="shrink-0 text-right">
@@ -411,7 +405,7 @@ export default function StatsPage() {
             )}
 
             <p className="mt-4 text-[11px] leading-relaxed text-muted-foreground">
-              {t('stats.footnote', 'Read from {{files}} transcripts on this machine.', { files: overview.scanned.files })}
+              {t('stats.footnote', 'Read from {{files, number}} transcripts on this machine.', { files: overview.scanned.files })}
               {overview.scanned.truncated && ` ${t('stats.truncated', 'The scan stopped at its size limit, so these totals are partial.')}`}
               {overview.lastActivityAt && ` ${t('stats.lastActivity', 'Last activity {{date}}.', { date: dateLabel(overview.lastActivityAt) })}`}
             </p>

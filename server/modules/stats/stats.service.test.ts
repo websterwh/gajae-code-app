@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { collectUsageOverview } from '@/modules/stats/stats.service.js';
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost?: number };
@@ -77,4 +78,38 @@ test('a missing sessions root is an empty history rather than an error', async (
   assert.equal(overview.scanned.files, 0);
   assert.equal(overview.totals.total, 0);
   assert.equal(overview.firstActivityAt, null);
+});
+
+test('archiving and restoring a session never removes its historical usage', async () => {
+  const { root, project } = await workspace();
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(path.dirname(root), 'auth.db');
+  try {
+    await initializeDatabase();
+    const transcript = path.join(project, 'historical.jsonl');
+    await writeFile(transcript, assistant({ input: 100, output: 20, cacheRead: 5, cacheWrite: 1, totalTokens: 126 }));
+    sessionsDb.createSession('historical', 'gjc', '/workspace/alpha', 'Historical', ACTIVITY, ACTIVITY, transcript);
+
+    const before = await collectUsageOverview({ root, refresh: true });
+    assert.equal(before.totals.total, 126);
+    assert.deepEqual(before.daily, [{ date: ACTIVITY_DAY, total: 126, cost: 0 }]);
+
+    // Both single and bulk archive use this database flag without moving the file.
+    sessionsDb.updateSessionIsArchived('historical', true);
+    assert.equal(Boolean(sessionsDb.getSessionById('historical')?.isArchived), true);
+    const archived = await collectUsageOverview({ root, refresh: true });
+    assert.deepEqual(archived.totals, before.totals);
+    assert.deepEqual(archived.daily, before.daily);
+
+    sessionsDb.updateSessionIsArchived('historical', false);
+    const restored = await collectUsageOverview({ root, refresh: true });
+    assert.deepEqual(restored.totals, before.totals);
+    assert.deepEqual(restored.daily, before.daily);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDatabasePath;
+    await rm(path.dirname(root), { recursive: true, force: true });
+  }
 });
