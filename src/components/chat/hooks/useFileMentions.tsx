@@ -7,21 +7,14 @@ import { rankFiles, type MentionableFile } from '../utils/fileMentionRanking';
 export type { MentionableFile } from '../utils/fileMentionRanking';
 import type { Project } from '../../../types/app';
 
-interface ProjectFileNode { name: string; type: 'file' | 'directory'; path?: string; children?: ProjectFileNode[]; }
 interface UseFileMentionsOptions { selectedProject: Project | null; sessionId?: string | null; executionCwd?: string | null; input: string; setInput: Dispatch<SetStateAction<string>>; textareaRef: RefObject<HTMLTextAreaElement | null>; }
-
-const collectFiles = (nodes: ProjectFileNode[], parent = ''): MentionableFile[] => nodes.flatMap((node) => {
-  const path = parent ? `${parent}/${node.name}` : node.name;
-  if (node.type === 'directory') return node.children ? collectFiles(node.children, path) : [];
-  return node.type === 'file' ? [{ name: node.name, path, relativePath: node.path }] : [];
-});
 
 const findMention = (text: string, position: number) => {
   const beforeCaret = text.slice(0, position);
   const marker = beforeCaret.lastIndexOf('@');
   if (marker < 0) return null;
   const query = beforeCaret.slice(marker + 1);
-  return query.includes(' ') ? null : { marker, query };
+  return /\s/u.test(query) ? null : { marker, query };
 };
 
 const EMPTY_FILES: MentionableFile[] = [];
@@ -35,8 +28,9 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
   const [atSymbolPosition, setAtSymbolPosition] = useState(-1);
 
   const projectId = selectedProject?.projectId;
-  const scope = JSON.stringify([projectId, sessionId, executionCwd]);
   const mention = useMemo(() => findMention(input, cursorPosition), [input, cursorPosition]);
+  const query = mention?.query ?? '';
+  const scope = JSON.stringify([projectId, sessionId, executionCwd, query]);
   const wantsFiles = mention !== null;
   const loaded = listing?.scope === scope;
   const fresh = loaded && Date.now() - listing.at < 30_000;
@@ -49,9 +43,10 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
 
     const load = async () => {
       try {
-        const response = await api.filePaths(projectId, { signal: request.signal }, sessionId ?? undefined);
+        const response = await api.mentionFiles(projectId, query, { signal: request.signal }, sessionId ?? undefined);
         if (response.ok) {
-          const files = collectFiles((await response.json()) as ProjectFileNode[]);
+          const payload = await response.json() as { files?: MentionableFile[] };
+          const files = Array.isArray(payload.files) ? payload.files : [];
           if (!request.signal.aborted) setListing({ scope, files, at: Date.now() });
         }
       } catch (error) {
@@ -59,9 +54,9 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
       }
     };
 
-    void load();
-    return () => request.abort();
-  }, [projectId, sessionId, scope, wantsFiles, fresh]);
+    const timer = window.setTimeout(() => void load(), query ? 150 : 0);
+    return () => { window.clearTimeout(timer); request.abort(); };
+  }, [projectId, sessionId, scope, wantsFiles, fresh, query]);
 
   useEffect(() => {
     if (!mention) {
@@ -113,7 +108,13 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
   }, [atSymbolPosition, input, setInput, textareaRef]);
 
   const handleFileMentionsKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!showFileDropdown || !filteredFiles.length) return false;
+    if (!showFileDropdown) return false;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setShowFileDropdown(false);
+      return true;
+    }
+    if (!filteredFiles.length) return false;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setSelectedFileIndex((index) => index < filteredFiles.length - 1 ? index + 1 : 0);
@@ -127,11 +128,6 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
     if (event.key === 'Tab' || event.key === 'Enter') {
       event.preventDefault();
       selectFile(filteredFiles[selectedFileIndex >= 0 ? selectedFileIndex : 0]);
-      return true;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setShowFileDropdown(false);
       return true;
     }
     return false;
