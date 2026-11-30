@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -40,6 +42,26 @@ test('binary installer rejects checksum mismatch before extraction', async (t) =
   const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-binary-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await assert.rejects(installBinary({ id: 'test', name: 'Test', version: '1.0.0' }, { package: 'https://example.com/test.zip', sha256: 'a'.repeat(64), archiveType: 'zip', cmd: './agent', args: [] }, directory, async () => new Response('not an archive')), /checksum mismatch/);
+});
+
+test('verified ZIP installs executable and rejects traversal members', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-zip-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const zip = path.join(directory, 'fixture.zip');
+  const makeZip = (member) => {
+    const result = spawnSync('python3', ['-I', '-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr(sys.argv[2],"hello"); z.close()', zip, member]);
+    assert.equal(result.status, 0);
+  };
+  const install = async () => {
+    const bytes = await readFile(zip);
+    const choice = { package: 'https://example.com/test.zip', sha256: createHash('sha256').update(bytes).digest('hex'), archiveType: 'zip', cmd: './agent', args: [] };
+    return installBinary({ id: 'test', name: 'Test', version: '1.0.0' }, choice, path.join(directory, 'installed'), async () => new Response(bytes));
+  };
+  makeZip('agent');
+  const agent = await install();
+  assert.equal(await readFile(agent.command, 'utf8'), 'hello');
+  makeZip('../escaped');
+  await assert.rejects(install(), /extraction failed/);
 });
 
 const mockV2 = String.raw`
