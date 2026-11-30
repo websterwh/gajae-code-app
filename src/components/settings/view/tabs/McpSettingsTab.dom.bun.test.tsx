@@ -427,9 +427,9 @@ test('every row opens with its switch instead of ending with it', async () => {
   for (const bar of bars) assert.equal(bar?.querySelector('[role="switch"]'), null, 'the buttons no longer hold the switch');
 });
 
-// Remove follows the available actions on both remote and package rows,
-// wrapping at the start of the next line instead of being stranded at the right.
-test('every row keeps a wrapping action bar with remove in the normal flow', async () => {
+// Remove follows the available actions on both remote and package rows.
+// Narrow panes scroll the bar instead of putting any button on a second line.
+test('every row keeps all actions inline, including remove', async () => {
   fakeApi([
     installedServer(),
     installedServer({
@@ -459,9 +459,10 @@ test('every row keeps a wrapping action bar with remove in the normal flow', asy
     );
     assert.equal(leading?.getAttribute('aria-haspopup'), 'menu', 'the scope control is the tick menu');
     const remove = bar?.lastElementChild as HTMLElement | null;
-    assert.ok(bar?.className.includes('flex-wrap'), 'the actions can wrap on narrow screens');
+    assert.ok(bar?.className.includes('flex-nowrap'), 'all actions stay on a single line');
+    assert.ok(bar?.className.includes('overflow-x-auto'), 'narrow panes scroll rather than wrapping');
     assert.ok(remove?.className.includes('shrink-0'), 'the remove control stays readable');
-    assert.ok(!remove?.className.includes('ml-auto'), 'a wrapped remove control is not stranded at the right edge');
+    assert.ok(!remove?.className.includes('ml-auto'), 'the remove control stays next to the other actions');
     assert.equal(remove?.textContent, english.mcp.remove);
   }
   // Only a row with a package version to lock carries the pin controls.

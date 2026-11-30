@@ -722,7 +722,7 @@ export default function McpSettingsTab() {
                       <p className="mt-1 text-xs text-muted-foreground">{t('mcp.failed')}</p>
                     )}
                   </div>
-                  <div className="flex w-full flex-wrap items-center gap-2">
+                  <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 whitespace-nowrap [&>*]:shrink-0">
                     {/* Scope belongs to the server, not to the page filter:
                         this is how one moves between the global config and a
                         project's instead of having to be added again. */}
@@ -797,9 +797,8 @@ export default function McpSettingsTab() {
                         </button>
                       </div>
                     )}
-                    {/* Keep Remove in the same wrapping flow as the other actions.
-                        An automatic left margin stranded it at the far right
-                        whenever the controls needed a second line. */}
+                    {/* Keep all actions on one line. On very narrow panes the
+                        whole bar scrolls instead of wrapping Remove. */}
                     <div className="flex shrink-0 items-center gap-2">
                       {confirmRemove === removeKey ? (
                         <button type="button" className={`${buttonClass} border-destructive text-destructive`}
