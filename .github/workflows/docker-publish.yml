@@ -7,7 +7,7 @@ name: Build and Publish Docker Image
 # only the repository that produces it moved.
 on:
   push:
-    branches: [ "main", "feat/remote-cua-companion", "feat/agent-desktop-companion" ]
+    branches: [main]
     # A doc, website or desktop-lane change cannot alter the image. Nine minutes
     # of build per README edit is a waste; the lanes that own those files still
     # run on their own paths.
@@ -33,6 +33,7 @@ env:
 
 jobs:
   build-and-push:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -101,11 +102,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            # The companion branch is the deployment line right now: the compose
-            # file tracks :latest, so this branch publishes it until it merges.
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/agent-desktop-companion' }}
-            type=raw,value=remote-cua-companion,enable=${{ github.ref == 'refs/heads/feat/remote-cua-companion' }}
-            type=raw,value=agent-desktop-companion,enable=${{ github.ref == 'refs/heads/feat/agent-desktop-companion' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6

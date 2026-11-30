@@ -76,7 +76,10 @@ for (const { name, destName } of built) {
   await cp(join(output, destName), join(bundleDir, destName));
   for (const entry of staged) await cp(join(stagedDir, entry), join(bundleDir, entry), { recursive: true });
   const archive = join(output, `gajae-agent-desktop-companion-${name}.tar.gz`);
-  const packed = spawnSync('tar', ['-czf', archive, '-C', bundleDir, '.'], { stdio: 'inherit' });
+  // Avoid passing native Windows directory separators to Git's tar.
+  const packed = spawnSync('tar', ['-czf', '../gajae-agent-desktop-companion-' + name + '.tar.gz', '.'], {
+    cwd: bundleDir, stdio: 'inherit',
+  });
   if (packed.status !== 0) throw new Error(`failed to package ${archive} (exit ${packed.status})`);
   await rm(bundleDir, { recursive: true, force: true });
   console.log(`Bundled: ${archive} (companion + ${staged.join(', ')})`);

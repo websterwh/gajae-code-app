@@ -74,7 +74,9 @@ for (const name of requested) {
   await mkdir(target, { recursive: true });
   const archive = join(target, assetName);
   await writeFile(archive, tarball);
-  const extracted = spawnSync('tar', ['-xzf', archive, '-C', target], { stdio: 'inherit' });
+  // Use cwd and a plain basename: Git for Windows tar misinterprets native
+  // backslash paths passed by Node, even though the directory exists.
+  const extracted = spawnSync('tar', ['-xzf', assetName], { cwd: target, stdio: 'inherit' });
   await rm(archive, { force: true });
   if (extracted.status !== 0) throw new Error(`failed to extract ${assetName} (exit ${extracted.status})`);
   console.log(`Staged agent-desktop ${version} (${triple}) into ${target}`);

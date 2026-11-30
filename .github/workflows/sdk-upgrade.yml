@@ -7,6 +7,8 @@ on:
       - '.github/workflows/sdk-upgrade.yml'
       - 'scripts/rebase-sdk-lifecycle.mjs'
       - 'scripts/sdk-event-surface.mjs'
+      - 'scripts/generate-builtin-model-profiles.mjs'
+      - 'server/modules/providers/list/gjc/gjc-builtin-model-profiles.ts'
       - 'patches/gjc-sdk-lifecycle/ports/**'
       - 'server/gjc-bun-sdk-adapter.ts'
       - 'server/gjc-sdk-contract.bun.test.ts'
@@ -84,6 +86,7 @@ jobs:
           node scripts/fetch-bun.mjs
           npm run fill:runtime-manifest -- --update --all-platforms
           npm run generate:command-surface -- --update
+          node scripts/generate-builtin-model-profiles.mjs --update
           npm run generate:notices
       - name: Full application verification
         if: steps.release.outputs.version != ''
@@ -131,7 +134,7 @@ jobs:
           git apply --index "$RUNNER_TEMP/verified-sdk/sdk-upgrade.patch"
           while IFS= read -r file; do
             case "$file" in
-              package.json|package-lock.json|patches/gjc-sdk-lifecycle/manifest.json|server/gjc-runtime-manifest.json|server/gjc-command-surface.generated.ts|THIRD-PARTY-NOTICES.md) ;;
+              package.json|package-lock.json|patches/gjc-sdk-lifecycle/manifest.json|server/gjc-runtime-manifest.json|server/gjc-command-surface.generated.ts|server/modules/providers/list/gjc/gjc-builtin-model-profiles.ts|THIRD-PARTY-NOTICES.md) ;;
               *) echo "::error::Unexpected candidate file: $file"; exit 1 ;;
             esac
           done < <(git diff --cached --name-only)
