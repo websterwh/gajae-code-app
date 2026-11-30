@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 
 import { AcpClient } from './acp-client.js';
+import { createRegistry, registryAgent } from './acp-registry.js';
 
 const MAX_SESSIONS = 8;
 const MAX_EVENTS = 2000;
@@ -29,9 +30,11 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', history = null, createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, registry = createRegistry(), createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
+  const registryAgents = new Map(registryEnabled ? (history?.listAgents() ?? []).map((agent) => [agent.id, agent]) : []);
+  const available = () => [...agents, ...registryAgents.values()];
   let closing = false;
   const archived = new Map((history?.list() ?? []).map((record) => [record.id, { ...record, busy: false, client: null, permissions: new Map(), info: null, configuration: null }]));
   const dirty = new Set();
@@ -89,7 +92,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     }
   }
 
-  const timer = agents.length ? setInterval(reap, 60_000) : null;
+  const timer = (agents.length || registryEnabled) ? setInterval(reap, 60_000) : null;
   const flushTimer = history ? setInterval(flush, 1000) : null;
   flushTimer?.unref();
   timer?.unref();
@@ -118,11 +121,41 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
-  router.get('/agents', (_req, res) => res.json({ agents: agents.map(({ id, name }) => ({ id, name })), root }));
+  router.get('/agents', (_req, res) => res.json({ agents: available().map(({ id, name, version, source }) => ({ id, name, version, source })), root, registryEnabled }));
+  router.get('/registry', async (_req, res) => {
+    if (!registryEnabled) return res.status(403).json({ error: 'Registry installation is disabled by the operator' });
+    try { return res.json({ agents: await registry.list() }); }
+    catch { return res.status(502).json({ error: 'ACP registry unavailable' }); }
+  });
+  router.post('/registry/install', async (req, res) => {
+    if (!registryEnabled || !history) return res.status(403).json({ error: 'Registry installation is disabled by the operator' });
+    if (req.body?.confirmed !== true) return res.status(400).json({ error: 'Explicit installation confirmation required' });
+    const { id, version, kind } = req.body;
+    if (agents.some((agent) => agent.id === id) || [...sessions.values()].some((session) => session.agentId === id)) return res.status(409).json({ error: 'Agent is operator-configured or has an active session' });
+    try {
+      const entry = (await registry.list()).find((agent) => agent.id === id && agent.version === version);
+      if (!entry) return res.status(409).json({ error: 'Registry version changed; refresh and review' });
+      const agent = registryAgent(entry, kind);
+      const next = new Map(registryAgents);
+      next.set(id, agent);
+      history.saveAgents([...next.values()]);
+      registryAgents.set(id, agent);
+      return res.json({ id: agent.id, name: agent.name, version: agent.version, source: agent.source });
+    } catch { return res.status(400).json({ error: 'Unsupported distribution or registry unavailable' }); }
+  });
+  router.delete('/registry/:id', (req, res) => {
+    if (!registryEnabled || !history) return res.status(403).json({ error: 'Registry installation is disabled' });
+    if ([...sessions.values()].some((session) => session.agentId === req.params.id)) return res.status(409).json({ error: 'Close active sessions first' });
+    const next = new Map(registryAgents);
+    if (!next.delete(req.params.id)) return res.status(404).json({ error: 'Registry agent not installed' });
+    history.saveAgents([...next.values()]);
+    registryAgents.delete(req.params.id);
+    return res.json({ ok: true });
+  });
   router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map(snapshot) }));
 
   router.post('/sessions', async (req, res) => {
-    const agent = agents.find((entry) => entry.id === req.body?.agentId);
+    const agent = available().find((entry) => entry.id === req.body?.agentId);
     if (!agent) return res.status(400).json({ error: 'Unknown or disabled ACP agent' });
     if (closing || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
     let cwd;
