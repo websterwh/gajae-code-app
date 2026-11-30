@@ -41,6 +41,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     // Telegram ingress is not what this fixture orders; shutdown still calls it,
     // so the names it reaches for have to exist.
     telegramInbound: { stop() {} },
+    chatSchedules: { stop() {} },
     acp: { shutdown() {} },
     unsubscribeTelegramTurnStream: () => {},
     removeLocalServerMarker: async () => {},

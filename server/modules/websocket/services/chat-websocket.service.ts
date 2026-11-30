@@ -129,7 +129,7 @@ async function resolveRequestedModel(dependencies: ChatWebSocketDependencies, pr
   }
 }
 
-async function sendChat(ws: WebSocket, userId: string | number | null, data: AnyRecord, dependencies: ChatWebSocketDependencies, goalCommand?: GjcGoalCommand): Promise<void> {
+async function sendChat(ws: WebSocket, userId: string | number | null, data: AnyRecord, dependencies: ChatWebSocketDependencies, goalCommand?: GjcGoalCommand, expectedModel?: string): Promise<void> {
   const content = typeof data.content === 'string' ? data.content : '';
   if (/^\/(?:login|logout)(?:\s|$)/i.test(content.trim())) {
     protocolFailure(ws, 'LOGIN_UI_REQUIRED', 'Account authentication commands must be completed in the app login dialog.', typeof data.sessionId === 'string' ? data.sessionId : undefined);
@@ -174,6 +174,12 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   if (model === MODEL_UNRESOLVED) {
     protocolFailure(ws, 'MODEL_UNAVAILABLE', 'The session model could not be resolved.', sessionId);
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    return;
+  }
+  if (expectedModel && model !== expectedModel) {
+    protocolFailure(ws, 'SCHEDULE_MODEL_CHANGED', 'The session model changed after the message was scheduled.', sessionId);
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    worktreeRun?.dispose();
     return;
   }
   // Everything else about the run - the permission policy, the session root,
@@ -410,6 +416,23 @@ export function createHeadlessChatTurn(
 ): (sessionId: string, content: string, userId: string | number | null) => Promise<void> {
   const connection = { readyState: WS_OPEN_STATE, send() {} } as unknown as WebSocket;
   return (sessionId, content, userId) => sendChat(connection, userId, { sessionId, content }, dependencies);
+}
+
+/** Run a scheduled turn through the same admission and server policy as a user turn. */
+export function createScheduledChatTurn(dependencies: ChatWebSocketDependencies) {
+  return async (sessionId: string, content: string, userId: number, model: string, effort: string): Promise<'completed' | 'failed' | 'uncertain' | 'busy'> => {
+    let outcome: 'completed' | 'failed' | 'uncertain' | 'busy' = 'uncertain';
+    const connection = { readyState: WS_OPEN_STATE, send(raw: string) {
+      const frame = JSON.parse(raw) as AnyRecord;
+      if (frame.kind === 'protocol_error') outcome = frame.code === 'RUN_IN_PROGRESS' ? 'busy' : 'failed';
+      else if (frame.kind === 'complete' && outcome === 'uncertain') outcome = frame.exitCode === 0 && !frame.aborted ? 'completed' : 'failed';
+    } } as unknown as WebSocket;
+    const release = dependencies.desktopRestartAdmission?.enter('schedule:dispatch');
+    try {
+      await sendChat(connection, userId, { sessionId, content, options: { model, effort } }, dependencies, undefined, model);
+      return outcome;
+    } finally { release?.(); }
+  };
 }
 
 export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSocketRequest, dependencies: ChatWebSocketDependencies): void {

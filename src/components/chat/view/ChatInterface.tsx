@@ -543,6 +543,7 @@ function ChatInterface({
       sessionState={projectedSessionState}
       onShowTokenUsage={composer.showCostModal}
       onSubmit={composer.handleSubmit}
+      scheduleSessionId={selectedSession?.id ?? session.currentSessionId ?? undefined}
       onSteer={composer.handleSteer}
       isDragActive={composer.isDragActive}
       sessionPinnedModel={sessionPinnedModel}
