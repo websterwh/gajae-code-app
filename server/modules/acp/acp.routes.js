@@ -26,7 +26,7 @@ export function parseAcpAgents(raw) {
       throw new Error('Invalid ACP agent configuration');
     }
     seen.add(entry.id);
-    return { id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id, command: entry.command, args: entry.args };
+    return { id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id, command: entry.command, args: entry.args, protocolVersion: entry.protocolVersion === 2 ? 2 : 1 };
   });
 }
 
@@ -134,8 +134,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     if (agents.some((agent) => agent.id === id) || [...sessions.values()].some((session) => session.agentId === id)) return res.status(409).json({ error: 'Agent is operator-configured or has an active session' });
     try {
       const entry = (await registry.list()).find((agent) => agent.id === id && agent.version === version);
+      if ([...sessions.values()].some((session) => session.agentId === id)) return res.status(409).json({ error: 'Close active sessions first' });
       if (!entry) return res.status(409).json({ error: 'Registry version changed; refresh and review' });
-      const agent = registryAgent(entry, kind);
+      const agent = { ...registryAgent(entry, kind), protocolVersion: req.body.protocolVersion === 2 ? 2 : 1 };
       const next = new Map(registryAgents);
       next.set(id, agent);
       history.saveAgents([...next.values()]);
@@ -174,7 +175,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     sessions.set(session.id, session);
     try {
       session.client = createClient({
-        command: agent.command, args: agent.args, cwd,
+        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion,
         onUpdate: (update) => {
           if (update?.update?.sessionUpdate === 'config_option_update' && Array.isArray(update.update.configOptions)) {
             session.configuration = { ...session.configuration, configOptions: update.update.configOptions };
@@ -256,7 +257,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     if (!session) return;
     if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
     const { configId, value } = req.body ?? {};
-    if (typeof configId !== 'string' || typeof value !== 'string' || !session.configuration?.configOptions?.some((option) => option.id === configId)) {
+    if (typeof configId !== 'string' || typeof value !== 'string' || !session.configuration?.configOptions?.some((option) => (option.id ?? option.configId) === configId)) {
       return res.status(400).json({ error: 'Unknown ACP configuration option' });
     }
     session.busy = true;
@@ -278,7 +279,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     const text = req.body?.text;
     if (typeof text !== 'string' || !text.trim() || text.length > 200_000) return res.status(400).json({ error: 'Invalid prompt' });
     session.busy = true;
-    append(session, 'user', { text });
+    if (session.info?.protocolVersion !== 2) append(session, 'user', { text });
     res.status(202).json({ accepted: true });
     void (async () => {
       try {
