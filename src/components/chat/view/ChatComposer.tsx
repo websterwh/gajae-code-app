@@ -69,6 +69,7 @@ interface SlashCommand {
 interface ChatComposerProps {
   /** Page freeze is reversible; typing revokes its receipt instead of losing input. */
   composerFrozen?: boolean;
+  chatMode?: boolean;
   voiceOwnerKey?: string;
   draftPersistence?: DraftPersistenceStatus;
   onRetryDraftPersistence?: () => Promise<boolean>;
@@ -164,6 +165,7 @@ interface ChatComposerProps {
 
 export default function ChatComposer({
   composerFrozen = false,
+  chatMode = false,
   voiceOwnerKey,
   draftPersistence,
   onRetryDraftPersistence,
@@ -594,7 +596,7 @@ export default function ChatComposer({
               onSelectReasoningEffort={onSelectReasoningEffort}
             />
 
-            <AgentConfigurationPicker
+            {!chatMode && <AgentConfigurationPicker
               value={modelPreset}
               options={modelPresetOptions}
               modelOptions={modelOptions}
@@ -603,21 +605,21 @@ export default function ChatComposer({
               openTrigger={modelPickerOpenTrigger}
               iconOnly
               onSelect={onSelectModelPreset}
-            />
+            />}
 
-            {permissions ? (
+            {!chatMode && (permissions ? (
               <PermissionModePicker
                 permissions={permissions}
                 onSelectMode={onSelectPermissionMode}
                 busy={permissionsBusy}
                 className="w-28 shrink-0"
               />
-            ) : <div className="h-8 w-28 shrink-0" aria-hidden />}
+            ) : <div className="h-8 w-28 shrink-0" aria-hidden />)}
 
-            <SkillPicker
+            {!chatMode && <SkillPicker
               skills={skillCommands}
               onSelect={(skill, index) => onCommandSelect(skill, index, false)}
-            />
+            />}
 
           </PromptInputTools>
 

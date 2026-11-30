@@ -43,6 +43,8 @@ export function resolveSessionCommandWorkspace(projectId: string | undefined, se
 
 export async function createWorktreeSession(projectPath: string) {
   const canonical = await resolveSessionProjectPath(projectPath);
+  const { isChatWorkspace } = await import('./chat-workspace.service.js');
+  if (isChatWorkspace(canonical)) throw new AppError('Chat conversations cannot create code worktrees.', { code: 'CHAT_MODE_WORKTREE_DISABLED', statusCode: 400 });
   await requireServices().validateRepository(canonical);
   const sessionId = randomUUID();
   const jobId = `job-session-${sessionId}`;

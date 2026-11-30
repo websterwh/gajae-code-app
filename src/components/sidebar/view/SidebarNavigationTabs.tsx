@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 
 type SidebarNavigationTabsProps = {
   readonly onCreateSession: () => void;
+  readonly mode?: 'chat' | 'code';
   /** Disposable chat: it deletes itself when the next chat starts. */
   readonly onCreateQuickChat?: () => void;
   readonly t: TFunction;
@@ -16,10 +17,11 @@ type SidebarNavigationTabsProps = {
  */
 export default function SidebarNavigationTabs({
   onCreateSession,
+  mode = 'code',
   onCreateQuickChat,
   t,
 }: SidebarNavigationTabsProps) {
-  const label = t('sessions.newTask');
+  const label = mode === 'chat' ? 'New chat' : t('sessions.newTask');
 
   return (
     <nav className="shrink-0 px-2 pb-2" aria-label={t('navigation.primary')}>

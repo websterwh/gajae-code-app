@@ -402,6 +402,8 @@ export async function enrichGjcSdkRunOptions(
   const sessionRoot = requestedSessionId && resumable
     ? await resolveGjcResumeSessionRoot(requestedSessionId, liveSessionRoot) ?? liveSessionRoot
     : liveSessionRoot;
+  const { isChatWorkspace } = await import('./modules/providers/services/chat-workspace.service.js');
+  const chatMode = isChatWorkspace(typeof options.projectPath === 'string' ? options.projectPath : typeof options.cwd === 'string' ? options.cwd : undefined);
   const base: GjcWorkerOptions = { ...options };
   if (requestedSessionId && !resumable) delete base.sessionId;
   return {
@@ -413,15 +415,16 @@ export async function enrichGjcSdkRunOptions(
     modelId,
     ...(modelProfile ? { modelProfile } : {}),
     effort: typeof options.effort === 'string' && options.effort ? options.effort : 'default',
-    toolNames: options.toolNames ?? [...GJC_AGENT_TOOL_NAMES],
-    spawns: options.spawns ?? '*',
+    toolNames: chatMode ? ['ask', 'web_search', 'browser', 'calc', 'render_mermaid'] : options.toolNames ?? [...GJC_AGENT_TOOL_NAMES],
+    chatMode,
+    spawns: chatMode ? 'deny' : options.spawns ?? '*',
     bashPolicy: options.bashPolicy ?? { allowedPrefixes: [] },
     browserBackend,
     // Always overwrite any untrusted request field.
     builtinBrowserAvailable,
-    computerAvailable,
+    computerAvailable: !chatMode && computerAvailable,
     // Always overwrite any untrusted request field.
-    hostControl,
+    hostControl: chatMode ? undefined : hostControl,
   };
 }
 

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import { isChatProject } from '../../../../shared/conversationMode';
 import { useTranslation } from 'react-i18next';
 
 import type { MainContentProps } from '../types/types';
@@ -51,6 +52,7 @@ function MainContent({
   // Where the selected session runs (its worktree, once known) or, with no
   // session, the project itself. The sidebar's Environment block reads git
   // from here.
+  const chatMode = isChatProject(selectedProject);
   const executionPath = selectedSession ? sessionLocation.data?.cwd ?? undefined : selectedProject?.fullPath;
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
   const automationSessionIdRef = useRef(automationSessionId);
@@ -125,7 +127,8 @@ function MainContent({
         selectedSession={selectedSession}
         isMobile={isMobile}
         onMenuClick={onMenuClick}
-        sidebarOpen={agentSidebar.isOpen}
+        sidebarOpen={!chatMode && agentSidebar.isOpen}
+        chatMode={chatMode}
         onToggleSidebar={agentSidebar.toggle}
       />
       {browserFailureNotice}
@@ -168,7 +171,7 @@ function MainContent({
           </div>
         </div>
 
-        {agentSidebar.isOpen && (
+        {!chatMode && agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar
               isMobile={isMobile}

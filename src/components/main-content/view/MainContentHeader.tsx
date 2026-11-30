@@ -16,6 +16,7 @@ export default function MainContentHeader({
   onMenuClick,
   sidebarOpen,
   onToggleSidebar,
+  chatMode = false,
 }: MainContentHeaderProps) {
   const { t } = useTranslation();
   const tabs = useSessionTabs();
@@ -39,7 +40,7 @@ export default function MainContentHeader({
             segmented control read as a mode the user could leave. */}
         <div className="flex shrink-0 items-center gap-1.5">
           <ToolOutputDensityToggle />
-          <button
+          {!chatMode && <button
             type="button"
             onClick={onToggleSidebar}
             aria-expanded={sidebarOpen}
@@ -52,7 +53,7 @@ export default function MainContentHeader({
             }`}
           >
             <PanelRight className="h-4 w-4" />
-          </button>
+          </button>}
         </div>
       </div>
     </div>

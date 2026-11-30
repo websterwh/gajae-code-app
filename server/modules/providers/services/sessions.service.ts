@@ -10,13 +10,14 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { GjcSessionsProvider } from '@/modules/providers/list/gjc/gjc-sessions.provider.js';
 import { resolveSessionProjectPath } from '@/modules/providers/services/session-project-path.service.js';
 import { releaseWorktreeSession, sessionTranscriptWorkspace } from '@/modules/providers/services/session-worktrees.service.js';
+import { ensureChatWorkspace, isChatWorkspace } from './chat-workspace.service.js';
 import { createQuickChatWorkspace, removeQuickChatWorkspace } from '@/modules/providers/services/quick-chat-workspace.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { FetchHistoryOptions, FetchHistoryResult, LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { boundToolResultDetails, prepareMessagesForTransport } from '@/shared/tool-output-transport.js';
 import { AppError } from '@/shared/utils.js';
 
-type SessionProjectResult = { projectId: string; path: string; fullPath: string; displayName: string; isStarred: boolean; origin: 'legacy' | 'explicit' | 'auto' };
+type SessionProjectResult = { projectId: string; path: string; fullPath: string; displayName: string; isStarred: boolean; origin: 'legacy' | 'explicit' | 'auto'; conversationMode?: 'chat' | 'code' };
 type CreateAppSessionResult = { sessionId: string; provider: LLMProvider; projectPath: string; project?: SessionProjectResult };
 type ArchivedSessionListItem = { sessionId: string; provider: LLMProvider; projectId: string | null; projectPath: string | null; projectDisplayName: string; sessionTitle: string; createdAt: string | null; updatedAt: string | null; lastActivity: string | null; isStarred: boolean; isProjectArchived: boolean };
 
@@ -138,6 +139,15 @@ export const sessionsService = {
     return providerRegistry.resolveProvider(providerName).sessions.normalizeMessage(raw, sessionId);
   },
 
+  async createConversationSession(): Promise<CreateAppSessionResult> {
+    const projectPath = await ensureChatWorkspace();
+    const sessionId = randomUUID();
+    sessionsDb.createAppSession(sessionId, 'gjc', projectPath);
+    const stored = projectsDb.getProjectPath(projectPath);
+    if (!stored) throw new Error('Chat project registration failed.');
+    return { sessionId, provider: 'gjc', projectPath, project: { projectId: stored.project_id, path: projectPath, fullPath: projectPath, displayName: 'Chat', isStarred: Boolean(stored.isStarred), origin: stored.origin ?? 'auto', conversationMode: 'chat' } };
+  },
+
   async createAppSession(provider: LLMProvider, projectPath: string): Promise<CreateAppSessionResult> {
     await restoreKnownProjectDirectory(projectPath);
     const project = await resolveSessionProjectPath(projectPath);
@@ -219,6 +229,7 @@ export const sessionsService = {
     if (!requested) throw new AppError('A destination folder is required.', { code: 'INVALID_MOVE_TARGET', statusCode: 400 });
     const expanded = requested.startsWith('~') ? path.join(os.homedir(), requested.slice(1)) : requested;
     const target = path.resolve(row.project_path?.trim() || process.cwd(), expanded);
+    if (isChatWorkspace(row.project_path) || isChatWorkspace(target)) throw new AppError('Chat conversations cannot be moved into or out of code workspaces.', { code: 'CHAT_MODE_MOVE_DISABLED', statusCode: 400 });
     let metadata;
     try {
       metadata = await fsp.stat(target);
