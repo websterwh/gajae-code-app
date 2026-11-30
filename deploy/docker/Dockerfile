@@ -175,6 +175,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     openssh-server \
     openssh-client \
+    chromium \
     libnss3 \
     libatk1.0-0t64 \
     libatk-bridge2.0-0t64 \

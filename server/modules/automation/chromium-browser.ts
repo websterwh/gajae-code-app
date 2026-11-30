@@ -1,0 +1,273 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
+
+import { getDatabasePath } from '@/modules/database/index.js';
+
+import type { BuiltinBrowserBinding, BuiltinBrowserCommand, BuiltinBrowserState } from '../../../shared/builtinBrowserProtocol.js';
+import { automationOrigin, normalizeAutomationUrl } from './automation-url.js';
+
+type Data = Record<string, unknown>;
+type Reply = { id?: number; result?: Data; error?: { message?: string }; method?: string; sessionId?: string; params?: Data };
+type Page = { target: string; cdp: string; epoch: string; document: number; root?: string; url: string };
+const WIDTH = 1280;
+const HEIGHT = 800;
+const MAX_PAGES = 16;
+const MAX_FRAME = 12 * 1024 * 1024;
+
+function executable(): string | undefined {
+  return [process.env.GJC_CHROMIUM_PATH, '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'), process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, 'Google/Chrome/Application/chrome.exe')]
+    .find((candidate): candidate is string => Boolean(candidate && existsSync(candidate)));
+}
+
+function url(raw: string) {
+  if (raw.length > 4096) throw new Error('invalid_url');
+  const value = normalizeAutomationUrl(raw);
+  if (value !== 'about:blank' && (new URL(value).username || new URL(value).password)) throw new Error('invalid_url');
+  return value;
+}
+function binding(page: Page): BuiltinBrowserBinding {
+  return { windowEpoch: page.epoch, documentEpoch: page.document, origin: automationOrigin(page.url) };
+}
+function check(page: Page, expected: BuiltinBrowserBinding) {
+  const current = binding(page);
+  if (current.windowEpoch !== expected.windowEpoch || current.documentEpoch !== expected.documentEpoch || current.origin !== expected.origin) throw new Error('browser_document_changed');
+}
+
+/** Private Chromium DevTools pipe (no listening TCP port). One browser profile,
+ * one target per app session. Calls serialize so stale observations cannot
+ * retarget input from another tab. Only mounted clients request screenshots. */
+export class ChromiumBrowser {
+  private child?: ChildProcess;
+  private pipe?: Writable;
+  private incoming = Buffer.alloc(0);
+  private next = 0;
+  private pending = new Map<number, { resolve: (value: Data) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private pages = new Map<string, Page>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private queued = 0;
+  private stopping = false;
+  available(): boolean { return process.env.GJC_DESKTOP !== '1' && Boolean(executable()); }
+  isOpen(id: string): boolean { return this.pages.has(id); }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.stopping || this.queued >= 32) return Promise.reject(new Error('browser_busy'));
+    this.queued++;
+    const result = this.queue.catch(() => {}).then(fn);
+    this.queue = result.finally(() => { this.queued--; }).catch(() => {});
+    return result;
+  }
+  private fail(child: ChildProcess, reason: Error) {
+    if (this.child !== child) return;
+    this.child = undefined;
+    this.pipe = undefined;
+    this.incoming = Buffer.alloc(0);
+    this.pages.clear();
+    for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(reason); }
+    this.pending.clear();
+  }
+  private read(child: ChildProcess, chunk: Buffer) {
+    if (this.child !== child) return;
+    this.incoming = Buffer.concat([this.incoming, chunk]);
+    if (this.incoming.length > MAX_FRAME) { child.kill(); this.fail(child, new Error('browser_frame_too_large')); return; }
+    let end: number;
+    while ((end = this.incoming.indexOf(0)) >= 0) {
+      const raw = this.incoming.subarray(0, end);
+      this.incoming = this.incoming.subarray(end + 1);
+      let reply: Reply;
+      try { reply = JSON.parse(raw.toString('utf8')) as Reply; }
+      catch { child.kill(); this.fail(child, new Error('browser_protocol_error')); return; }
+      if (reply.id !== undefined) {
+        const pending = this.pending.get(reply.id);
+        if (!pending) continue;
+        this.pending.delete(reply.id); clearTimeout(pending.timer);
+        if (reply.error) pending.reject(new Error('Chromium: ' + (reply.error.message ?? 'command failed')));
+        else pending.resolve(reply.result ?? {});
+      } else if (reply.method === 'Page.frameNavigated' || reply.method === 'Page.navigatedWithinDocument') {
+        const page = [...this.pages.values()].find(item => item.cdp === reply.sessionId);
+        if (!page) continue;
+        const frame = reply.params?.frame as Data | undefined;
+        if (frame && !frame.parentId) { page.root = String(frame.id); page.url = String(frame.url ?? 'about:blank'); page.document++; }
+        else if (reply.params?.frameId === page.root && typeof reply.params?.url === 'string') { page.url = reply.params.url; page.document++; }
+      } else if (reply.method === 'Target.detachedFromTarget' || reply.method === 'Target.targetDestroyed') {
+        for (const [id, page] of this.pages) {
+          if (page.cdp === reply.params?.sessionId || page.target === reply.params?.targetId) this.pages.delete(id);
+        }
+      }
+    }
+  }
+  private send(method: string, params: Data = {}, sessionId?: string): Promise<Data> {
+    const pipe = this.pipe;
+    if (!pipe || pipe.destroyed) return Promise.reject(new Error('builtin_browser_unavailable'));
+    const id = ++this.next;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('browser_command_timeout')); }, 15_000);
+      timer.unref();
+      this.pending.set(id, { resolve, reject, timer });
+      pipe.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0', error => {
+        if (!error) return;
+        clearTimeout(timer); this.pending.delete(id); reject(error);
+      });
+    });
+  }
+  private async start() {
+    if (this.child) return;
+    const binary = executable();
+    if (!binary || !this.available()) throw new Error('builtin_browser_unavailable: install Chromium or set GJC_CHROMIUM_PATH');
+    if (process.getuid?.() === 0 && process.env.GJC_CHROMIUM_NO_SANDBOX !== '1') throw new Error('builtin_browser_unavailable: run as an unprivileged user with Chromium sandbox support; GJC_CHROMIUM_NO_SANDBOX=1 is an explicit isolated-container-only opt-in');
+    const profile = process.env.GJC_CHROMIUM_PROFILE || join(dirname(getDatabasePath()), 'chromium-profile');
+    await mkdir(profile, { recursive: true, mode: 0o700 });
+    const args = ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-popup-blocking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
+    if (process.env.GJC_CHROMIUM_NO_SANDBOX === '1') args.unshift('--no-sandbox');
+    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    this.child = child;
+    this.pipe = child.stdio[3] as Writable;
+    this.pipe.on('error', error => this.fail(child, error));
+    (child.stdio[4] as Readable).on('data', (data: Buffer) => this.read(child, data)).on('error', error => this.fail(child, error));
+    child.once('error', error => this.fail(child, error));
+    child.once('exit', () => this.fail(child, new Error('browser_process_exited')));
+    try {
+      await this.send('Browser.getVersion');
+      await this.send('Browser.setDownloadBehavior', { behavior: 'deny' });
+      await this.send('Target.setDiscoverTargets', { discover: true });
+    } catch (error) { child.kill(); this.fail(child, new Error('builtin_browser_unavailable')); throw error; }
+  }
+  private async stateFor(id: string): Promise<BuiltinBrowserState> {
+    const page = this.pages.get(id);
+    if (!page) return { sessionId: id, activeTabId: null, tabs: [], binding: null, profileMode: 'persistent' };
+    const history = await this.send('Page.getNavigationHistory', {}, page.cdp);
+    const entries = history.entries as Data[];
+    const index = Number(history.currentIndex);
+    const current = entries[index];
+    return { sessionId: id, activeTabId: page.target, tabs: [{ id: page.target, title: String(current?.title ?? ''), url: page.url, loading: false, canGoBack: index > 0, canGoForward: index < entries.length - 1 }], binding: binding(page), profileMode: 'persistent' };
+  }
+  state(id: string) { return this.serial(() => this.stateFor(id)); }
+  open(id: string, payload: { url?: string }, signal?: AbortSignal) {
+    return this.serial(async () => {
+      signal?.throwIfAborted();
+      const destination = payload.url ? url(payload.url) : undefined;
+      await this.start();
+      let page = this.pages.get(id);
+      if (!page) {
+        if (this.pages.size >= MAX_PAGES) throw new Error('browser_in_use: close another session browser');
+        const target = String((await this.send('Target.createTarget', { url: 'about:blank' })).targetId);
+        try {
+          const cdp = String((await this.send('Target.attachToTarget', { targetId: target, flatten: true })).sessionId);
+          page = { target, cdp, epoch: randomUUID(), document: 0, url: 'about:blank' };
+          this.pages.set(id, page);
+          await this.send('Page.enable', {}, cdp);
+          await this.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false }, cdp);
+          const tree = (await this.send('Page.getFrameTree', {}, cdp)).frameTree as { frame: { id: string; url: string } };
+          page.root = tree.frame.id; page.url = tree.frame.url;
+        } catch (error) { this.pages.delete(id); await this.send('Target.closeTarget', { targetId: target }).catch(() => {}); throw error; }
+      }
+      if (destination) { page.document++; await this.navigate(page, destination); }
+      return this.stateFor(id);
+    });
+  }
+  private async navigate(page: Page, destination: string) {
+    const result = await this.send('Page.navigate', { url: destination }, page.cdp);
+    if (result.errorText) throw new Error(String(result.errorText));
+  }
+  private async evaluate(page: Page, expression: string): Promise<unknown> {
+    const response = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: false, userGesture: true }, page.cdp);
+    if (response.exceptionDetails) throw new Error('Browser action failed in page.');
+    return (response.result as Data | undefined)?.value;
+  }
+  command(id: string, command: BuiltinBrowserCommand, expected: BuiltinBrowserBinding, signal?: AbortSignal) {
+    return this.serial(async () => {
+      signal?.throwIfAborted();
+      const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      check(page, expected);
+      if (!command || typeof command.action !== 'string') throw new Error('invalid_browser_command');
+      switch (command.action) {
+        case 'navigate': page.document++; await this.navigate(page, url(command.url)); break;
+        case 'reload': page.document++; await this.send('Page.reload', {}, page.cdp); break;
+        case 'back': case 'forward': {
+          const history = await this.send('Page.getNavigationHistory', {}, page.cdp);
+          const entries = history.entries as Data[];
+          const entry = entries[Number(history.currentIndex) + (command.action === 'back' ? -1 : 1)];
+          if (entry) { page.document++; await this.send('Page.navigateToHistoryEntry', { entryId: entry.id }, page.cdp); }
+          break;
+        }
+        case 'observe': return { state: await this.stateFor(id), text: await this.evaluate(page, 'document.body?.innerText?.slice(0,24000) ?? ""') };
+        case 'extract': {
+          const selector = command.selector ?? 'body';
+          if (typeof selector !== 'string' || selector.length > 4096) throw new Error('invalid_selector');
+          const field = command.format === 'html' ? 'outerHTML' : 'innerText';
+          return { text: await this.evaluate(page, 'document.querySelector(' + JSON.stringify(selector) + ')?.' + field + '?.slice(0,24000) ?? ""') };
+        }
+        case 'click': case 'fill': {
+          if (typeof command.selector !== 'string' || !command.selector || command.selector.length > 4096) throw new Error('invalid_selector');
+          const selector = JSON.stringify(command.selector);
+          if (command.action === 'click') {
+            await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.click();return true})()');
+          } else {
+            if (typeof command.text !== 'string' || Buffer.byteLength(command.text) > 65536) throw new Error('invalid_text');
+            await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.focus();return true})()');
+            await this.send('Input.insertText', { text: command.text }, page.cdp);
+          }
+          break;
+        }
+        default: throw new Error('invalid_browser_command');
+      }
+      return this.stateFor(id);
+    });
+  }
+  frame(id: string) {
+    return this.serial(async () => {
+      const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      const before = binding(page);
+      const result = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 65, fromSurface: true }, page.cdp);
+      check(page, before);
+      return { state: await this.stateFor(id), image: result.data, width: WIDTH, height: HEIGHT };
+    });
+  }
+  input(id: string, input: Data, expected: BuiltinBrowserBinding) {
+    return this.serial(async () => {
+      const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      check(page, expected);
+      if (input.kind === 'text' && typeof input.text === 'string' && Buffer.byteLength(input.text) <= 8192) {
+        await this.send('Input.insertText', { text: input.text }, page.cdp);
+      } else if (input.kind === 'key' && typeof input.key === 'string' && ['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Delete','Home','End'].includes(input.key)) {
+        const key = input.key;
+        await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, ...(key === 'Enter' ? { text: '\r' } : {}) }, page.cdp);
+        await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key }, page.cdp);
+      } else if ((input.kind === 'click' || input.kind === 'scroll') && typeof input.x === 'number' && typeof input.y === 'number' && input.x >= 0 && input.x < WIDTH && input.y >= 0 && input.y < HEIGHT) {
+        const { x, y } = input;
+        if (input.kind === 'click') {
+          await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, page.cdp);
+          await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, page.cdp);
+        } else {
+          if (typeof input.deltaY !== 'number' || !Number.isFinite(input.deltaY)) throw new Error('invalid_scroll');
+          await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: Math.max(-1000, Math.min(1000, input.deltaY)) }, page.cdp);
+        }
+      } else throw new Error('invalid_browser_input');
+      return this.stateFor(id);
+    });
+  }
+  close(id: string) {
+    return this.serial(async () => {
+      const page = this.pages.get(id); if (!page) return { closed: false };
+      await this.send('Target.closeTarget', { targetId: page.target });
+      this.pages.delete(id);
+      return { closed: true };
+    });
+  }
+  async shutdown() {
+    this.stopping = true;
+    await this.queue.catch(() => {});
+    const child = this.child;
+    if (!child) return;
+    const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+    await this.send('Browser.close').catch(() => {});
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([exited, new Promise<void>(resolve => { timeout = setTimeout(resolve, 3000); })]);
+    if (timeout) clearTimeout(timeout);
+    if (this.child === child) child.kill();
+    this.fail(child, new Error('browser_shutdown'));
+  }
+}

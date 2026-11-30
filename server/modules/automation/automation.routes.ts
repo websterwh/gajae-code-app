@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { isBuiltinBrowserBinding } from '../../../shared/builtinBrowserProtocol.js';
 
 import { GJC_BROWSER_BACKENDS } from '@/gjc-engine.js';
 import { asyncHandler, routeParam } from '@/shared/utils.js';
@@ -35,7 +36,7 @@ function registerBrowserRoutes(router: Router, prefix: string, service: Automati
   router.get(`${prefix}/:sessionId`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;
-    try { response.json(await service.browser.state(id)); }
+    try { response.json(await service.browserState(id)); }
     catch (error) { errorResponse(response, error); }
   }));
   router.post(`${prefix}/:sessionId/open`, asyncHandler(async (request, response) => {
@@ -60,6 +61,19 @@ function registerBrowserRoutes(router: Router, prefix: string, service: Automati
     }
   }));
 
+  router.get(`${prefix}/:sessionId/frame`, asyncHandler(async (request, response) => {
+    const id = sessionId(request, response);
+    if (!id) return;
+    try { response.setHeader('Cache-Control', 'no-store'); response.json(await service.chromium.frame(id)); }
+    catch (error) { errorResponse(response, error); }
+  }));
+  router.post(`${prefix}/:sessionId/input`, asyncHandler(async (request, response) => {
+    const id = sessionId(request, response);
+    if (!id) return;
+    if (!isBuiltinBrowserBinding(request.body?.expected)) { response.status(400).json({ error: 'browser_observation_required' }); return; }
+    try { response.json(await service.chromium.input(id, request.body?.input ?? {}, request.body.expected)); }
+    catch (error) { errorResponse(response, error); }
+  }));
   router.delete(`${prefix}/:sessionId`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;

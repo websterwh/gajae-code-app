@@ -15,6 +15,8 @@ import { builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as req
 import { useSessionLocation } from '../../chat/hooks/useSessionLocation';
 
 import MainContentHeader from './MainContentHeader';
+import InteractiveBrowser from './InteractiveBrowser';
+import { hasBuiltinBrowserBridge } from '../../../utils/builtinBrowser';
 import MainContentStateView from './MainContentStateView';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -55,6 +57,7 @@ function MainContent({
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
   const automationSessionIdRef = useRef(automationSessionId);
   automationSessionIdRef.current = automationSessionId;
+  const [browserView, setBrowserView] = useState<{ id: string; url?: string } | null>(null);
   const [browserFailure, setBrowserFailure] = useState<{ kind: BuiltinBrowserFailure; sessionId: string } | null>(null);
 
   const revealFile = useCallback((path: string) => {
@@ -74,6 +77,7 @@ function MainContent({
       }
       const requestSessionId = automationSessionId;
       setBrowserFailure(null);
+      if (!hasBuiltinBrowserBridge()) { setBrowserView({ id: requestSessionId, url: address }); return; }
       void requestBuiltinBrowser(requestSessionId, address).catch((error) => {
         console.error('Failed to open the built-in browser:', error);
         if (automationSessionIdRef.current === requestSessionId) {
@@ -127,6 +131,7 @@ function MainContent({
         onMenuClick={onMenuClick}
         sidebarOpen={agentSidebar.isOpen}
         onToggleSidebar={agentSidebar.toggle}
+        onOpenBrowser={!hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView({ id: selectedSession.id }) : undefined}
       />
       {browserFailureNotice}
 
@@ -168,6 +173,7 @@ function MainContent({
           </div>
         </div>
 
+        {browserView && browserView.id === automationSessionId && <div style={{ width: 'min(50%, 800px)', minWidth: 260 }}><InteractiveBrowser key={browserView.id + (browserView.url ?? '')} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} /></div>}
         {agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar

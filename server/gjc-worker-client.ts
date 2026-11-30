@@ -80,7 +80,7 @@ export type GjcWorkerOptions = Record<string, unknown> & {
   sessionSummary?: string;
   notificationOwner?: 'terminal-adapter';
 };
-type GjcOptionsEnricher = (options: GjcWorkerOptions) => Promise<GjcWorkerOptions>;
+type GjcOptionsEnricher = (options: GjcWorkerOptions, appSessionId?: string) => Promise<GjcWorkerOptions>;
 /** Optional application-owned ingress accounting; the engine owns no app authority. */
 export type GjcWorkerDesktopAdmission = { acquire(source: string): { release(): void } };
 type WorkerActivityObservation = Extract<Extract<GjcWorkerResponseFrame, { method: 'worker.activity' }>['payload'], { ok: true }>['result'];
@@ -303,6 +303,7 @@ type GjcRunOptionAuthorities = {
 export async function enrichGjcSdkRunOptions(
   options: GjcWorkerOptions,
   injectedAuthorities?: GjcRunOptionAuthorities,
+  appSessionId?: string,
 ): Promise<GjcWorkerOptions> {
   let modelId = options.modelId ?? options.model;
   let modelProfile = typeof options.modelProfile === 'string' ? options.modelProfile.trim() : '';
@@ -334,7 +335,7 @@ export async function enrichGjcSdkRunOptions(
       ]);
       authorities = {
         resolveBrowserBackend: resolveGjcBrowserBackend,
-        browserStatus: () => automationService.browser.status(),
+        browserStatus: () => automationService.browserStatusForSession(appSessionId),
         computerUsable: () => automationService.computerUsable(),
         hostControlPolicy: () => hostControl.readHostControlRunPolicy(),
       };
@@ -351,7 +352,8 @@ export async function enrichGjcSdkRunOptions(
     const status = object(await authorities.browserStatus());
     builtinBrowserAvailable = status?.state === 'ready'
       && status.ready === true
-      && status.engine === 'webview';
+      && (status.engine === 'webview' || status.engine === 'chromium');
+    if (status?.engine === 'chromium' && builtinBrowserAvailable) browserBackend = 'builtin';
   } catch {
     builtinBrowserAvailable = false;
   }
@@ -973,7 +975,7 @@ export class GjcWorkerSupervisor {
 
       const enriched: GjcWorkerOptions = run.liveBtw
         ? { liveBtw: run.liveBtw }
-        : await this.runtime.enrichOptions(run.options);
+        : await this.runtime.enrichOptions(run.options, run.appScope);
       // Only the server's dedicated side-question entry point may set this
       // worker option; ordinary chat.send options are not an authority.
       if (!run.liveBtw) delete enriched.liveBtw;
@@ -1862,7 +1864,7 @@ export class GjcWorkerSupervisor {
   }
 }
 
-const supervisor = new GjcWorkerSupervisor({ enrichOptions: enrichGjcSdkRunOptions, diagnostic: reportWorkerDiagnostic });
+const supervisor = new GjcWorkerSupervisor({ enrichOptions: (options, sessionId) => enrichGjcSdkRunOptions(options, undefined, sessionId), diagnostic: reportWorkerDiagnostic });
 registerGjcRuntimeModelCatalogLoader(() => supervisor.modelCatalog());
 registerGjcRuntimeProviderQuotaLoader((refresh) => supervisor.providerQuota(refresh));
 
