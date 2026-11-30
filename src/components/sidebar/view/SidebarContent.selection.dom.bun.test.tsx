@@ -149,3 +149,28 @@ test('workspace picker supports path matching, empty results and Escape', async 
   fireEvent.keyDown(picker, { key: 'Escape' });
   assert.equal(screen.queryByRole('combobox', { name: 'Choose workspace for new chat' }), null);
 });
+
+
+test('dragging the sidebar divider updates width and saves it on release', async () => {
+  const t = await makeSidebarT();
+  render(<Harness t={t} initial={null} />);
+  const handle = screen.getByRole('separator', { name: 'Resize sidebar' });
+  // A synthetic pointer does not own a real browser capture. Exercise the
+  // same pointer event handlers without asking the test DOM to capture it.
+  Object.defineProperty(handle, 'setPointerCapture', { value: () => {} });
+  fireEvent.pointerDown(handle, { pointerId: 7, button: 0, clientX: 288 });
+  fireEvent.pointerMove(handle, { pointerId: 7, clientX: 338 });
+  assert.equal(handle.getAttribute('aria-valuenow'), '338');
+  fireEvent.pointerUp(handle, { pointerId: 7, clientX: 338 });
+  assert.equal(localStorage.getItem('sidebar-width'), '338');
+  fireEvent.pointerMove(handle, { pointerId: 7, clientX: 400 });
+  assert.equal(handle.getAttribute('aria-valuenow'), '338');
+});
+
+test('mobile sidebar keeps its drawer width and has no desktop resize handle', async () => {
+  const t = await makeSidebarT();
+  const base = sidebarContentPropsFixture(t);
+  render(<MemoryRouter><SidebarContent {...base} isMobile projectListProps={{ ...base.projectListProps, isMobile: true }} /></MemoryRouter>);
+  assert.equal(screen.queryByRole('separator', { name: 'Resize sidebar' }), null);
+  assert.equal(screen.getByTestId('sidebar-resizable-frame').style.width, '');
+});
