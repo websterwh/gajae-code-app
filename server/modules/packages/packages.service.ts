@@ -1,5 +1,3 @@
-import { shellInstallerSpec } from '../mcp/shell-installer.js';
-
 import {
   desiredPackagesPath,
   envSeeds,
@@ -15,6 +13,7 @@ import {
   readProvisionState,
   recordFailure,
   removeDesired,
+  shellInstallerSpec,
   spawnCommandRunner,
   uninstallPackage,
   upgradePackage,

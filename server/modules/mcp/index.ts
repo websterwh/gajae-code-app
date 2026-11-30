@@ -66,3 +66,5 @@ export {
 } from './desired.js';
 
 export { PackageLockBusyError, withPackageLock } from './package-lock.js';
+
+export { shellInstallerSpec } from './shell-installer.js';
