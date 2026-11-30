@@ -813,13 +813,16 @@ export function useChatSessionState({
       setTotalMessages(window.total);
       ignoredOffsetRef.current = window.total;
       setVisibleMessageCount(Infinity);
+      loadedAllRef.current = !window.hasMore;
       setAllMessagesLoaded(!window.hasMore);
-      setLoadAllJustFinished(true);
+      setLoadAllJustFinished(!window.hasMore);
       clearTimer(finishedTimerRef);
-      finishedTimerRef.current = setTimeout(() => {
-        setLoadAllJustFinished(false);
-        finishedTimerRef.current = null;
-      }, 2500);
+      if (!window.hasMore) {
+        finishedTimerRef.current = setTimeout(() => {
+          setLoadAllJustFinished(false);
+          finishedTimerRef.current = null;
+        }, 2500);
+      }
     } catch (error) {
       if (requestViewRef.current !== requestView) return;
       console.error('Error loading all messages:', error);
