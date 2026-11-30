@@ -8,6 +8,12 @@ on:
       - 'scripts/build-agent-desktop-companion.mjs'
       - 'scripts/stage-agent-desktop-bundle.mjs'
       - '.github/workflows/companion-release.yml'
+  pull_request:
+    paths:
+      - 'companion-rs/**'
+      - 'scripts/build-agent-desktop-companion.mjs'
+      - 'scripts/stage-agent-desktop-bundle.mjs'
+      - '.github/workflows/companion-release.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -25,7 +31,7 @@ concurrency:
 jobs:
   resolve:
     name: Resolve one driver release for every platform
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
@@ -53,6 +59,8 @@ jobs:
     needs: resolve
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +96,23 @@ jobs:
         env:
           RUST_TARGETS: ${{ matrix.rust-targets }}
         run: rustup target add ${RUST_TARGETS//,/ }
+      - name: Record exact Rust compiler for cache key
+        id: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "fingerprint=$(rustc -vV | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore companion Rust cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            companion-rs/target
+          key: companion-v1-${{ matrix.runner }}-${{ runner.arch }}-${{ steps.rust.outputs.fingerprint }}-${{ hashFiles('companion-rs/Cargo.toml', 'companion-rs/Cargo.lock') }}-${{ hashFiles('companion-rs/src/**') }}
+          restore-keys: |
+            companion-v1-${{ matrix.runner }}-${{ runner.arch }}-${{ steps.rust.outputs.fingerprint }}-${{ hashFiles('companion-rs/Cargo.toml', 'companion-rs/Cargo.lock') }}-
       - name: Install Linux ARM64 cross linker
         if: matrix.artifact == 'linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
@@ -96,6 +121,7 @@ jobs:
       - name: Stage checksum-verified agent-desktop driver
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           AGENT_DESKTOP_RELEASE_TAG: ${{ needs.resolve.outputs.driver_tag }}
           TARGETS: ${{ matrix.targets }}
         run: node scripts/stage-agent-desktop-bundle.mjs $TARGETS
@@ -125,7 +151,7 @@ jobs:
   publish:
     name: Publish one verified multi-platform companion release
     needs: [resolve, build]
-    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.tag != ''
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
