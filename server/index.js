@@ -127,6 +127,7 @@ import {
 } from './modules/notifications/index.js';
 import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
+import { createAcpRouter, parseAcpAgents } from './modules/acp/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';
@@ -456,6 +457,19 @@ app.use('/api/system', authenticateToken, systemRoutes);
 
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, providerRoutes);
+
+// Experimental ACP is explicitly enabled by a server operator. It is not
+// admitted to desktop restart fencing or native GJC job orchestration.
+let acpAgents = [];
+try {
+    if (process.env.GAJAE_ACP_AGENTS && !process.env.GAJAE_DESKTOP_MODE) {
+        acpAgents = parseAcpAgents(process.env.GAJAE_ACP_AGENTS);
+    }
+} catch {
+    console.warn('[ACP] Invalid agent configuration; ACP disabled');
+}
+const acp = createAcpRouter({ agents: acpAgents, root: process.env.GAJAE_ACP_WORKSPACE || '/workspace' });
+app.use('/api/acp', authenticateToken, acp.router);
 
 // Chromium/CDP and remote-companion automation. Beyond the sign-in gate these
 // routes require a session or a live paired-device credential, because they
@@ -1657,6 +1671,7 @@ async function startServer() {
             return;
         }
         shutdownStarted = true;
+        acp.shutdown();
         // Normal quit is not a restart-idle observation. Once this path
         // starts, no reversible preparation may certify an idle runtime.
         markInternalActivityUncertain('runtime_shutdown_started');
