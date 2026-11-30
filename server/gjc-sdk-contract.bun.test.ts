@@ -4543,6 +4543,7 @@ test('move opens the exact managed transcript and preserves its conversation id'
     await mkdir(destination);
     const manager = SessionManager.create(original, SessionManager.managedDestination(original, join(cwd, 'agent')));
     manager.appendMessage({ role: 'user', content: 'Preserve this prompt across move', timestamp: Date.now() });
+    manager.appendMessage(identityAnswer('Preserve this reply across move'));
     await manager.flush();
     const file = manager.getSessionFile()!;
     const id = manager.getSessionId();

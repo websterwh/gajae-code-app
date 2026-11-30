@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
-import { authenticatedFetch } from '../../../utils/api';
-import type { NormalizedMessage } from '../../../stores/useSessionStore';
-import { normalizedToChatMessages } from '../hooks/useChatMessages';
 import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import PermissionContext from '../../../contexts/PermissionContext';
+import { authenticatedFetch } from '../../../utils/api';
+import type { NormalizedMessage } from '../../../stores/useSessionStore';
+import { normalizedToChatMessages } from '../hooks/useChatMessages';
 import { displayModelId, readSessionFacts, readTokenTotals, type SessionStatusSnapshot } from '../../../contexts/sessionStatusSnapshot';
 import { usePublishSessionStatus } from '../../../contexts/SessionStatusContext';
 import { useWebSocket } from '../../../contexts/WebSocketContext';
