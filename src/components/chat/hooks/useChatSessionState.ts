@@ -373,18 +373,29 @@ export function useChatSessionState({
       return !scrolledUp;
     });
   }, [setFollowing]);
-  // The floating pill is the only explicit history control: it appears while
-  // the reader is up in history with rows still unfetched or locally hidden,
-  // and never beside the paged-loading spinner or a history failure banner.
+  const hasOlderHistory = hasMoreMessages || chatMessages.length > visibleMessageCount;
+  // A folded page may fit completely inside the viewport. The history control
+  // must remain reachable even though the reader cannot leave the tail yet.
   useEffect(() => {
-    setShowLoadAllOverlay(
-      isUserScrolledUp
-      && !allMessagesLoaded
-      && !historyLoadError
-      && !isLoadingMoreMessages
-      && (hasMoreMessages || chatMessages.length > visibleMessageCount),
-    );
-  }, [allMessagesLoaded, chatMessages.length, hasMoreMessages, historyLoadError, isLoadingMoreMessages, isUserScrolledUp, visibleMessageCount]);
+    const update = () => {
+      const fits = scrollContainer !== null
+        && scrollContainer.clientHeight > 0
+        && scrollContainer.scrollHeight - scrollContainer.clientHeight <= 2;
+      setShowLoadAllOverlay(
+        (isUserScrolledUp || fits)
+        && !allMessagesLoaded
+        && !historyLoadError
+        && !isLoadingMoreMessages
+        && hasOlderHistory,
+      );
+    };
+    update();
+    if (!scrollContainer || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(scrollContainer);
+    if (scrollContainer.firstElementChild) observer.observe(scrollContainer.firstElementChild);
+    return () => observer.disconnect();
+  }, [allMessagesLoaded, density, hasOlderHistory, historyLoadError, isLoadingMoreMessages, isUserScrolledUp, scrollContainer, visibleMessageCount]);
   const isNearBottom = useCallback(() => {
     const node = scrollContainerRef.current;
     return Boolean(node && node.scrollHeight - node.scrollTop - node.clientHeight < 50);
@@ -441,18 +452,17 @@ export function useChatSessionState({
     void loadOlderMessages();
   }, [loadOlderMessages]);
 
-  const handleScroll = useCallback(async () => {
+  const handleScroll = useCallback(async (requestOlderAtTail = false) => {
     const node = scrollContainerRef.current;
     if (!node) return;
     const bottom = isNearBottom();
     if (bottom) {
       setHasNewMessagesBelow(false);
-      // At the tail there is nothing above to fetch, and a folded transcript
-      // (compact and balanced) can sit at scrollTop 0 while it is also at the
-      // bottom: the fold leaves too little height to scroll. Paging from there
-      // loaded history nobody asked for, turned following off, and parked the
-      // pane while the turn kept appending below it.
-      return;
+      // Layout and downward gestures must not page at the tail. An explicit
+      // upward gesture on a page with no scroll range can request older rows.
+      if (requestOlderAtTail !== true || node.clientHeight <= 0
+        || node.scrollHeight - node.clientHeight > 2 || !hasOlderHistory
+        || historyLoadErrorRef.current || loadingMoreRef.current) return;
     }
     initialScrollRef.current = false;
     openingSessionRef.current = false;
@@ -466,7 +476,35 @@ export function useChatSessionState({
       return;
     }
     await loadOlderMessages();
-  }, [chatMessages.length, endLandingAtTail, isNearBottom, loadOlderMessages, setFollowing, visibleMessageCount]);
+  }, [chatMessages.length, endLandingAtTail, hasOlderHistory, isNearBottom, loadOlderMessages, setFollowing, visibleMessageCount]);
+
+  useEffect(() => {
+    const node = scrollContainer;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && node.scrollHeight - node.clientHeight <= 2) void handleScroll(true);
+    };
+    let touchStartY: number | null = null;
+    const onTouchStart = (event: TouchEvent) => {
+      touchStartY = event.touches[0]?.clientY ?? null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (touchStartY !== null && y !== undefined && y > touchStartY
+        && node.scrollHeight - node.clientHeight <= 2) {
+        touchStartY = y;
+        void handleScroll(true);
+      }
+    };
+    node.addEventListener('wheel', onWheel, { passive: true });
+    node.addEventListener('touchstart', onTouchStart, { passive: true });
+    node.addEventListener('touchmove', onTouchMove, { passive: true });
+    return () => {
+      node.removeEventListener('wheel', onWheel);
+      node.removeEventListener('touchstart', onTouchStart);
+      node.removeEventListener('touchmove', onTouchMove);
+    };
+  }, [handleScroll, scrollContainer]);
 
   useEffect(() => {
     if (!searchInProgressRef.current) {
