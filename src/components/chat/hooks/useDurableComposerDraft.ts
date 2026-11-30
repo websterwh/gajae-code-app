@@ -40,9 +40,9 @@ const retainedControllers = new Set<ComposerDraftController>();
 
 /** A steer reply may reach a replacement composer after its owner unmounted.
  * The retained draft, not the replacement viewer's project, supplies the route. */
-export function settleRetainedComposerSteer(sessionId: string, content: string, accepted: boolean): DurableQueuedDraft | undefined {
+export function settleRetainedComposerSteer(sessionId: string, content: string, accepted: boolean, requestId?: string): DurableQueuedDraft | undefined {
   for (const controller of retainedControllers) {
-    const draft = controller.settleSteer(sessionId, content, accepted);
+    const draft = controller.settleSteer(sessionId, content, accepted, requestId);
     if (draft) return draft;
   }
 }
@@ -146,11 +146,11 @@ class ComposerDraftController {
     entry.loadFailed = true;
     this.status(entry, { phase: 'error', reason: composerStorageReason(error) });
   }
-  settleSteer(sessionId: string, content: string, accepted: boolean): DurableQueuedDraft | undefined {
+  settleSteer(sessionId: string, content: string, accepted: boolean, requestId?: string): DurableQueuedDraft | undefined {
     if (isComposerSealed()) return;
     for (const entry of this.entries.values()) {
       if (entry.snapshot.conversation !== sessionId) continue;
-      const draft = entry.snapshot.queue.find((item) => item.pendingSteer && item.content === content);
+      const draft = entry.snapshot.queue.find((item) => item.pendingSteer && item.content === content && (requestId === undefined || item.id === requestId));
       if (!draft) continue;
       this.change(entry.snapshot, 'queue', (queue) => accepted
         ? queue.filter((item) => draft.id ? item.id !== draft.id : item !== draft)
