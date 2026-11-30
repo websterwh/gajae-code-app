@@ -538,9 +538,20 @@ export default function McpSettingsTab() {
     .sort()
     .at(-1);
   const selectedProject = projects.find((project) => project.path === projectPath);
-  // The catalog is for finding something new; a server already in the config
-  // is configured from the list above, so it is left out here.
-  const uninstalled = catalog.filter((entry) => !servers.some((server) => server.name === entry.name));
+  // A catalog can describe the same service under different transports
+  // (Context7 vs context7-http). Show configured entries rather than hiding
+  // them, and distinguish an alternate transport from the installed variant.
+  const serviceName = (name: string) => name.toLowerCase().replace(/[-_](http|sse|stdio)$/u, '');
+  const configuredFor = (entry: CatalogEntry) => {
+    const exact = servers.find((server) => server.name.toLowerCase() === entry.name.toLowerCase()
+      || (server.transport === entry.transport && (
+        Boolean(entry.package?.name && entry.package.name === server.packageName)
+        || Boolean(entry.url && entry.url === server.url)
+      )));
+    const alternate = exact ? undefined : servers.find((server) =>
+      serviceName(server.name) === serviceName(entry.name) && server.transport !== entry.transport);
+    return { exact, alternate };
+  };
 
   return (
     <div className="space-y-6">
@@ -914,10 +925,8 @@ export default function McpSettingsTab() {
           {catalog.length === 0 && (
             <p className="border-t border-border px-4 py-3 text-sm text-muted-foreground">{t('mcp.noResults')}</p>
           )}
-          {catalog.length > 0 && uninstalled.length === 0 && (
-            <p className="border-t border-border px-4 py-3 text-sm text-muted-foreground">{t('mcp.allInstalled')}</p>
-          )}
-          {uninstalled.map((entry) => {
+          {catalog.map((entry) => {
+            const { exact, alternate } = configuredFor(entry);
             const isBusy = busy === `install:${entry.name}`;
             return (
               <div key={`${entry.source}:${entry.name}`}
@@ -926,6 +935,12 @@ export default function McpSettingsTab() {
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
                       {entry.title ?? entry.name}
+                      {(exact || alternate) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
+                          <CheckCircle2 className="size-3" aria-hidden />
+                          {t('mcp.installedBadge')}{alternate ? ` · ${alternate.transport.toUpperCase()}` : ''}
+                        </span>
+                      )}
                       {entry.stars !== undefined && (
                         <span className="text-[11px] font-normal text-muted-foreground">{formatStars(entry.stars)}</span>
                       )}
@@ -937,11 +952,13 @@ export default function McpSettingsTab() {
                     </p>
                   </div>
                   <div className="flex w-full flex-wrap items-center gap-2">
-                    <button type="button" className={primaryButtonClass} disabled={isBusy || !projectReady}
-                      onClick={() => void installEntry(entry)}>
-                      {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
-                      {isBusy ? t('mcp.installing') : t('mcp.install')}
-                    </button>
+                    {!exact && (
+                      <button type="button" className={primaryButtonClass} disabled={isBusy || !projectReady}
+                        onClick={() => void installEntry(entry)}>
+                        {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
+                        {isBusy ? t('mcp.installing') : alternate ? `${t('mcp.install')} ${entry.transport.toUpperCase()}` : t('mcp.install')}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

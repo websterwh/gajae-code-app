@@ -10,7 +10,7 @@ import english from '../../../../i18n/locales/en/settings.json';
 import { resetAppShellStore, useAppShellStore } from '../../../../stores/useAppShellStore';
 import type { Project } from '../../../../types/app';
 
-import AutomationSettingsTab from './AutomationSettingsTab';
+import AutomationSettingsTab, { buildCompanionPairCommand, detectCompanionPlatform } from './AutomationSettingsTab';
 
 type Call = { path: string; method: string; body?: unknown };
 type ApiOptions = {
@@ -382,7 +382,9 @@ test('pairing shows an open-in-companion link, the ready-to-run command, and cop
 
   fireEvent.click(await screen.findByRole('button', { name: 'Pair this computer' }));
   const command = await screen.findByText(/--pair=fake-pairing-token/u);
-  assert.ok(command.textContent?.startsWith('./gajae-agent-desktop-companion --server='));
+  assert.match(command.textContent ?? '', /gajae-agent-desktop-companion-(?:darwin|linux|windows)-/u);
+  fireEvent.change(screen.getByLabelText('Companion platform'), { target: { value: 'darwin-x64' } });
+  assert.ok(command.textContent?.startsWith('./gajae-agent-desktop-companion-darwin-x64 --server='));
   assert.ok(screen.getByRole('link', { name: /Open in companion/u }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Copy token' }));
@@ -394,6 +396,7 @@ test('pairing shows an open-in-companion link, the ready-to-run command, and cop
   await waitFor(() => assert.equal(writeTextCalls.length, 2));
   assert.ok(writeTextCalls[1].includes('--pair=fake-pairing-token'));
   assert.ok(screen.getByRole('button', { name: 'Command copied' }));
+  await waitFor(() => assert.ok(screen.getByRole('button', { name: 'Copy command' })), { timeout: 4000 });
 });
 
 test('browser routing wording keys have parity across all ten settings locales', () => {
@@ -552,4 +555,13 @@ test('a stored detection renders its OS on load instead of waiting for the butto
 
   assert.ok(await screen.findByText('Debian GNU/Linux 12 (bookworm)'));
   assert.equal(calls.some((call) => call.path === '/api/host/discovery'), false, 'opening Settings never runs a detection');
+});
+
+test('pairing commands use the selected release binary and preserve the server endpoint', () => {
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15)'), 'darwin-x64');
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (Macintosh; ARM64 Mac OS X)'), 'darwin-arm64');
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (X11; Linux aarch64)'), 'linux-arm64');
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows-x64.exe');
+  assert.equal(buildCompanionPairCommand('darwin-x64', 'wss://gjc.example:8443/remote', 'token'), './gajae-agent-desktop-companion-darwin-x64 --server=wss://gjc.example:8443/remote --pair=token');
+  assert.equal(buildCompanionPairCommand('windows-x64.exe', 'wss://gjc.example/remote', 'token'), '.\\\\gajae-agent-desktop-companion-windows-x64.exe --server=wss://gjc.example/remote --pair=token');
 });

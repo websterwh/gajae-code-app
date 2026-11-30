@@ -259,7 +259,14 @@ async fn connect_once(
     let url = normalize_server_url(&args.server)?;
     let (socket, response) = tokio_tungstenite::connect_async(url.as_str())
         .await
-        .map_err(|cause| format!("connect failed: {cause}"))?;
+        .map_err(|cause| match cause {
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if matches!(response.status().as_u16(), 401 | 403) =>
+            {
+                format!("rejected:WebSocket handshake returned HTTP {} before device authentication. Check that /remote bypasses browser SSO and that the server trusts its TLS-terminating proxy.", response.status())
+            }
+            cause => format!("connect failed: {cause}"),
+        })?;
     if response.status().as_u16() >= 400 {
         return Err(format!("rejected:server rejected the connection (HTTP {})", response.status()));
     }

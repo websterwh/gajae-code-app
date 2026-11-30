@@ -52,7 +52,7 @@ function installedServer(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlight: boolean } = { inFlight: false }) {
+function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlight: boolean } = { inFlight: false }, entries: Array<Record<string, unknown>> = [catalogEntry()]) {
   const calls: Call[] = [];
   let installed = seed;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -99,10 +99,9 @@ function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlig
       }));
     }
     if (path.startsWith('/api/mcp/catalog')) {
-      const entry = catalogEntry();
       return new Response(JSON.stringify({
         success: true,
-        data: { entries: [entry], counts: { bundled: 1, overlay: 0, registry: 0 } },
+        data: { entries, counts: { bundled: entries.length, overlay: 0, registry: 0 } },
       }));
     }
     if (path === '/api/mcp/servers' && method === 'POST') {
@@ -211,11 +210,13 @@ test('save stays disabled while the block has nothing to run', async () => {
   assert.ok(screen.getByText(english.mcp.blockInvalid), 'the block says why it cannot be used');
 });
 
-test('the catalog leaves configured servers out instead of listing them twice', async () => {
+test('the catalog marks configured servers and does not offer duplicate installs', async () => {
   fakeApi([installedServer({ name: 'github', packageName: '@modelcontextprotocol/server-github' })]);
   await mount();
 
-  await screen.findByText(english.mcp.allInstalled);
+  await screen.findByText('GitHub');
+  assert.ok(screen.getAllByText(english.mcp.installedBadge).length > 0);
+  assert.equal(screen.queryByRole('button', { name: english.mcp.install }), null);
   const removeButtons = screen.getAllByRole('button', { name: english.mcp.remove });
   assert.equal(removeButtons.length, 1, 'only the installed list carries the server');
 
@@ -467,4 +468,15 @@ test('every row keeps all actions inline, including remove', async () => {
   }
   // Only a row with a package version to lock carries the pin controls.
   assert.equal(bars[1]?.querySelector(`[aria-label^="${english.mcp.pin}"]`), null);
+});
+
+test('a Context7 HTTP catalog entry acknowledges an installed stdio variant', async () => {
+  fakeApi([installedServer()], { inFlight: false }, [{
+    name: 'context7-http', title: 'Context7', description: 'Hosted endpoint',
+    transport: 'http', url: 'https://mcp.context7.com/mcp', source: 'bundled',
+  }]);
+  await mount();
+  assert.ok(await screen.findByText(`${english.mcp.installedBadge} · STDIO`));
+  assert.ok(screen.getByRole('button', { name: `${english.mcp.install} HTTP` }));
+  assert.equal(screen.queryByRole('button', { name: english.mcp.install }), null);
 });

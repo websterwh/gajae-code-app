@@ -134,17 +134,26 @@ function describeSavedHost(host: NonNullable<HostControl['host']>): string {
 }
 
 const selectClass = 'touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary';
-function companionPlatform(): string {
-  const platform = navigator.userAgent.includes('Windows') ? 'windows-x64.exe'
-    : navigator.userAgent.includes('Mac') ? 'macos-universal.dmg' : 'linux-x64';
-  return platform;
+const COMPANION_PLATFORMS = [
+  ['darwin-x64', 'macOS (Intel / x64)'],
+  ['darwin-arm64', 'macOS (Apple Silicon)'],
+  ['linux-x64', 'Linux (x64)'],
+  ['linux-arm64', 'Linux (ARM64)'],
+  ['windows-x64.exe', 'Windows (x64)'],
+] as const;
+type CompanionPlatform = typeof COMPANION_PLATFORMS[number][0];
+
+export function detectCompanionPlatform(userAgent: string): CompanionPlatform {
+  const arm = /arm64|aarch64|\barm\b/iu.test(userAgent);
+  if (/Windows/iu.test(userAgent)) return 'windows-x64.exe';
+  if (/Macintosh|Mac OS X/iu.test(userAgent)) return arm ? 'darwin-arm64' : 'darwin-x64';
+  return arm ? 'linux-arm64' : 'linux-x64';
 }
 
-// The macOS .app bundle has no pairing/settings UI yet; it only wraps the
-// same CLI binary below, so offer the raw binary explicitly for terminal use
-// until a real GUI ships.
-function companionMacCliPlatform(): string {
-  return navigator.userAgent.includes('Mac') && navigator.userAgent.includes('ARM') ? 'darwin-arm64' : 'darwin-x64';
+export function buildCompanionPairCommand(platform: CompanionPlatform, server: string, token: string): string {
+  const executable = `gajae-agent-desktop-companion-${platform}`;
+  const prefix = platform === 'windows-x64.exe' ? '.\\\\' : './';
+  return `${prefix}${executable} --server=${server} --pair=${token}`;
 }
 
 export default function AutomationSettingsTab() {
@@ -179,6 +188,19 @@ export default function AutomationSettingsTab() {
   const [pairingDeepLink, setPairingDeepLink] = useState<string | null>(null);
   const [tokenCopied, setTokenCopied] = useState(false);
   const [commandCopied, setCommandCopied] = useState(false);
+  // Browsers on Apple Silicon often advertise Intel in their user agent.
+  // Default to the detected binary, but let the user select the actual download.
+  const [companionCliPlatform, setCompanionCliPlatform] = useState(() => detectCompanionPlatform(navigator.userAgent));
+  const isMacCompanion = companionCliPlatform.startsWith('darwin-');
+
+  useEffect(() => {
+    if (!commandCopied && !tokenCopied) return undefined;
+    const timer = window.setTimeout(() => {
+      setCommandCopied(false);
+      setTokenCopied(false);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [commandCopied, tokenCopied]);
   const [companionDownloadTemplate, setCompanionDownloadTemplate] = useState<string | null>(null);
   const [testingEgoConnection, setTestingEgoConnection] = useState(false);
   const [builtinBrowserStatus, setBuiltinBrowserStatus] = useState<string | null>(null);
@@ -438,7 +460,7 @@ export default function AutomationSettingsTab() {
   };
 
   const companionPairCommand = (token: string) =>
-    `./gajae-agent-desktop-companion --server=${window.location.hostname} --pair=${token}`;
+    buildCompanionPairCommand(companionCliPlatform, `${window.location.origin.replace(/^http/u, 'ws')}/remote`, token);
 
   const copyPairingToken = async () => {
     if (!pairingToken) return;
@@ -687,10 +709,19 @@ export default function AutomationSettingsTab() {
       <SettingsSection title={t('automation.title')}>
         <SettingsCard divided>
           <div className="flex items-center justify-end gap-4 p-4">
-            <div className="flex items-center gap-2">
-              {companionDownloadTemplate ? <a href={companionDownloadTemplate.replace('{platform}', companionPlatform())} className="rounded-lg border border-input px-3 py-2 text-xs text-foreground hover:bg-muted">Download companion</a> : null}
-              {companionDownloadTemplate && navigator.userAgent.includes('Mac')
-                ? <a href={companionDownloadTemplate.replace('{platform}', companionMacCliPlatform())} className="rounded-lg border border-input px-3 py-2 text-xs text-foreground hover:bg-muted">Download CLI</a>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <select aria-label="Companion platform" className={selectClass} value={companionCliPlatform} onChange={(event) => {
+                const selected = COMPANION_PLATFORMS.find(([value]) => value === event.target.value);
+                if (selected) {
+                  setCompanionCliPlatform(selected[0]);
+                  setCommandCopied(false);
+                }
+              }}>
+                {COMPANION_PLATFORMS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              {companionDownloadTemplate ? <a href={companionDownloadTemplate.replace('{platform}', isMacCompanion ? 'macos-universal.dmg' : companionCliPlatform)} className="rounded-lg border border-input px-3 py-2 text-xs text-foreground hover:bg-muted">Download companion</a> : null}
+              {companionDownloadTemplate && isMacCompanion
+                ? <a href={companionDownloadTemplate.replace('{platform}', companionCliPlatform)} className="rounded-lg border border-input px-3 py-2 text-xs text-foreground hover:bg-muted">Download CLI</a>
                 : null}
               <button type="button" onClick={() => void pairRemoteComputer()} className="rounded-lg border border-input px-3 py-2 text-xs text-foreground hover:bg-muted">Pair this computer</button>
             </div>
