@@ -402,8 +402,9 @@ export default function ChatComposer({
           </div>
         )}
 
-        {showFileDropdown && filteredFiles.length > 0 && (
+        {showFileDropdown && (
           <div className="absolute right-0 bottom-full left-0 z-50 mb-2 max-h-48 overflow-y-auto rounded-xl border border-border bg-card shadow-lg">
+            {filteredFiles.length === 0 && <div className="px-3 py-2 text-xs text-muted-foreground">{t('input.fileMentionHint', { defaultValue: 'Searching files… Type a filename or path to narrow results.' })}</div>}
             {filteredFiles.map((file, index) => (
               <div
                 key={file.path}
