@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { resolveToolImageAssetFile } from './shared/image-attachments.js';
-
 import { forwardPromptTerminal, forwardSdkEvent, type SdkRunState } from './gjc-bun-sdk-events.js';
 
 type Sent = Record<string, unknown>;
