@@ -19,6 +19,7 @@ import { useQueuedMessageAutoSend } from '../../hooks/useQueuedMessageAutoSend';
 import { useSessionAttentionSync } from '../../hooks/useSessionAttentionSync';
 import { authenticatedFetch } from '../../utils/api';
 
+import AcpPage from './AcpPage';
 import { hiddenKeyboardHeight } from './appContentUtils';
 import { useRunningSessionsSync } from './useRunningSessionsSync';
 import { useAppMessageSender } from './useAppMessageSender';
@@ -80,14 +81,16 @@ export default function AppContent() {
       const response = await authenticatedFetch('/api/acp/agents');
       if (!response.ok) return false;
       const data = await response.json();
-      return Array.isArray(data.agents) && data.agents.length > 0;
+      return data.registryEnabled === true || (Array.isArray(data.agents) && data.agents.length > 0);
     },
     staleTime: 60_000,
     retry: false,
   }).data === true;
   // The usage dashboard is a route of the same shell, so the sidebar and the
   // socket survive the visit instead of the page reloading around it.
-  const showingStats = useLocation().pathname.replace(/\/+$/, '') === '/stats';
+  const pathname = useLocation().pathname.replace(/\/+$/, '');
+  const showingStats = pathname === '/stats';
+  const showingAcp = pathname === '/acp';
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { t } = useTranslation('common');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
@@ -181,7 +184,7 @@ export default function AppContent() {
 
   return (
     <SessionTabsProvider projects={projects} project={selectedProject} session={selectedSession}
-      activeId={draftTabId ?? activeSessionId} draftId={draftTabId} promotedDraft={promotedDraft} openDraft={handleNewSession} processing={processingSessions} available={!showingStats && !isLoadingProjects}
+      activeId={draftTabId ?? activeSessionId} draftId={draftTabId} promotedDraft={promotedDraft} openDraft={handleNewSession} processing={processingSessions} available={!showingStats && !showingAcp && !isLoadingProjects}
       navigate={navigateToSession} newSession={() => { if (selectedProject) handleNewSession(selectedProject, null); }}>
     <div className="fixed inset-0 flex bg-background">
       <SidebarLayer
@@ -201,8 +204,8 @@ export default function AppContent() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {acpEnabled && <Link to="/acp" className="self-end px-3 py-1 text-xs underline">ACP agents (experimental)</Link>}
-        {showingStats ? <StatsPage /> : <MainContent
+        {acpEnabled && !showingAcp && <Link to="/acp" className="self-end px-3 py-1 text-xs underline">ACP agents (experimental)</Link>}
+        {showingAcp ? <AcpPage workspace={selectedProject?.fullPath} onMenuClick={showSidebar} /> : showingStats ? <StatsPage /> : <MainContent
           selectedProject={selectedProject}
           selectedSession={selectedSession}
           ws={ws}
