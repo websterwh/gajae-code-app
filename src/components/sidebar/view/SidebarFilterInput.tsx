@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import type { KeyboardEvent, RefObject } from 'react';
 import type { TFunction } from 'i18next';
 
@@ -8,6 +8,7 @@ type SidebarFilterInputProps = {
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly inputRef: RefObject<HTMLInputElement | null>;
+  readonly onCreateProject?: () => void;
   readonly t: TFunction;
 };
 
@@ -19,7 +20,7 @@ type SidebarFilterInputProps = {
  * to the page. Only a click or a tab stop enters this field: typing while
  * nothing is focused belongs in the conversation, not here.
  */
-export default function SidebarFilterInput({ value, onChange, inputRef, t }: SidebarFilterInputProps) {
+export default function SidebarFilterInput({ value, onChange, inputRef, onCreateProject, t }: SidebarFilterInputProps) {
   const placeholder = t('filter.placeholder');
   const clearLabel = t('filter.clear');
 
@@ -32,8 +33,8 @@ export default function SidebarFilterInput({ value, onChange, inputRef, t }: Sid
   };
 
   return (
-    <div className="shrink-0 px-2 pb-2">
-      <div className="relative">
+    <div className="flex shrink-0 items-center gap-1 px-2 pb-2">
+      <div className="relative min-w-0 flex-1">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <input
           ref={inputRef}
@@ -69,6 +70,17 @@ export default function SidebarFilterInput({ value, onChange, inputRef, t }: Sid
           </button>
         )}
       </div>
+      {onCreateProject && (
+        <button
+          type="button"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          onClick={onCreateProject}
+          aria-label={t('tooltips.createProject')}
+          title={t('tooltips.createProject')}
+        >
+          <Plus className="size-4" aria-hidden />
+        </button>
+      )}
     </div>
   );
 }

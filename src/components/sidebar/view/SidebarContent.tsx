@@ -77,7 +77,6 @@ export default function SidebarContent({
   projectListProps,
   t,
 }: SidebarContentProps) {
-  const [projectsOpen, setProjectsOpen] = useState(true);
   const [workOpen, setWorkOpen] = useState(true);
   const [sessionsOnly, setSessionsOnly] = useState(() => {
     try { return localStorage.getItem('sidebar-view-mode') === 'sessions'; } catch { return false; }
@@ -334,7 +333,15 @@ export default function SidebarContent({
               </button>
             </div>
           ) : null}
-          {hasProjects && <SidebarFilterInput value={filterQuery} onChange={setFilterQuery} inputRef={filterInputRef} t={t} />}
+          {hasProjects && (
+            <SidebarFilterInput
+              value={filterQuery}
+              onChange={setFilterQuery}
+              inputRef={filterInputRef}
+              onCreateProject={sessionsOnly ? undefined : onCreateProject}
+              t={t}
+            />
+          )}
         </>
       )}
 
@@ -377,16 +384,9 @@ export default function SidebarContent({
                 <SidebarWorkList projectListProps={workProps} hideRunning={hideRunning} />
               </SidebarSection>
             )}
-            <SidebarSection
-              id="sidebar-projects"
-              title={t('projects.title')}
-              open={projectsOpen}
-              onOpenChange={setProjectsOpen}
-              actionLabel={t('tooltips.createProject')}
-              onAction={onCreateProject}
-            >
+            <section id="sidebar-projects-content" aria-label={t('projects.title')}>
               <SidebarProjectList {...treeProps} onCreateProject={onCreateProject} showSessions />
-            </SidebarSection>
+            </section>
             </>}
           </div>
         )}

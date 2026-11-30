@@ -98,6 +98,26 @@ test('the sessions view lists each conversation once and can choose a new chat w
   assert.equal(screen.getAllByRole('link', { name: TITLE }).length, 2);
 });
 
+test('workspace list stays visible and the create button sits beside the conversation filter', async () => {
+  const t = await makeSidebarT();
+  const base = sidebarContentPropsFixture(t);
+  let created = 0;
+  render(<MemoryRouter><SidebarContent {...base} onCreateProject={() => { created += 1; }} /></MemoryRouter>);
+  const filter = screen.getByRole('searchbox', { name: 'Filter conversations' });
+  const add = screen.getByRole('button', { name: 'Create project' });
+  assert.equal(filter.parentElement?.parentElement, add.parentElement);
+  assert.equal(filter.parentElement?.nextElementSibling, add);
+  assert.equal(document.querySelector('[aria-controls="sidebar-projects-content"]'), null);
+  assert.ok(screen.getByRole('region', { name: 'Workspaces' }));
+  fireEvent.click(add);
+  assert.equal(created, 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+  assert.equal(screen.queryByRole('button', { name: 'Create project' }), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace view' }));
+  assert.ok(screen.getByRole('region', { name: 'Workspaces' }));
+  assert.ok(screen.getByRole('button', { name: 'Create project' }));
+});
+
 test('renaming a duplicated session opens only the editor in the clicked list', async () => {
   const t = await makeSidebarT();
   render(<Harness t={t} initial={null} />);

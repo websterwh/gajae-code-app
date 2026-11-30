@@ -53,9 +53,8 @@ export default function SidebarProjectsState({
     );
   }
 
-  // One line, and the line is the action: a first-time user does not know
-  // the small "+" in the section header, and an explanation paragraph is
-  // longer than just doing the thing.
+  // One line, and the line is the action: with no projects there is no
+  // filter row, and an explanation paragraph is longer than just doing it.
   if (projectsCount === 0) {
     return (
       <button
