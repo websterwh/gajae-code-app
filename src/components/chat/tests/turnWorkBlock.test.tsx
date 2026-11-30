@@ -15,8 +15,7 @@ import TurnWorkBlock from '../view/TurnWorkBlock';
 
 /*
  * The block's first paint: what the header says while running, once finished
- * and when something failed, and that the body starts folded at every level
- * that renders a block at all.
+ * and when something failed, including each density's initial disclosure state.
  */
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 8, 2, 0, 0, seconds)).toISOString();
@@ -50,17 +49,21 @@ const finishedTurn = [
   { type: 'assistant', content: 'All done.', timestamp: at(42) } as ChatMessage,
 ];
 
-test('finished: "Worked for 42s · 5 files read · 3 commands · 2 edits", folded, at both folding levels', () => {
+test('finished: compact folds the summary and balanced reveals its grouped tool rows', () => {
   for (const density of ['compact', 'balanced'] as const) {
     const html = render(blockFor(finishedTurn, density), density);
 
     assert.match(html, /Worked for 42s/, density);
     assert.match(html, /5 files read · 3 commands · 2 edits/, density);
-    assert.match(html, /aria-expanded="false"/, density);
+    assert.match(html, new RegExp(`aria-expanded="${density === 'balanced'}"`), density);
     assert.match(html, /data-work-block="finished"/, density);
-    // Folded means none of the rows inside are in the markup yet.
-    assert.doesNotMatch(html, /src\/read-1\.ts/, density);
-    assert.doesNotMatch(html, /cmd-10/, density);
+    if (density === 'compact') {
+      assert.doesNotMatch(html, /src\/read-1\.ts/, density);
+      assert.doesNotMatch(html, /cmd-10/, density);
+    } else {
+      assert.match(html, /×5/, density);
+      assert.match(html, /×3/, density);
+    }
     assert.doesNotMatch(html, new RegExp(enChat.tools.error), density);
     assert.doesNotMatch(html, /animate-pulse/, density);
   }
@@ -75,7 +78,7 @@ test('detailed has no block at all: the rule is off and the pane list is the mes
 
 test('running: "Thinking… · <latest call> · <elapsed>" on one row, the call in flight with an ellipsis', () => {
   const live = [user(0), call('read', 1), call('bash', 2, { toolResult: null })];
-  const html = render(blockFor(live, 'balanced'), 'balanced', {
+  const html = render(blockFor(live, 'compact'), 'compact', {
     running: true,
     liveActivity: { kind: 'tool', category: 'command', toolName: 'bash', subject: 'cmd-2', moreCount: 0 },
     runStartedAt: Date.now(),
@@ -112,7 +115,7 @@ test('running with nothing derived says Thinking; without a start time the elaps
   assert.doesNotMatch(html, /\d+s</);
 });
 
-test('a failure is on the row - the error label and the failed count - and the body still stays folded', () => {
+test('failure count stays visible at both levels; balanced also shows the failed command output', () => {
   const failing = [
     user(0),
     call('bash', 1, { toolResult: { content: 'exit 1: missing module', isError: true, timestamp: at(2) } }),
@@ -126,10 +129,9 @@ test('a failure is on the row - the error label and the failed count - and the b
     assert.ok(html.includes(enChat.tools.error), density);
     assert.match(html, /2 failed/, density);
     assert.match(html, /text-destructive/, density);
-    // Balanced unfolds a failed *card* (failureOpens), but never the turn's
-    // whole block: that row is what the reader gets, until they open it.
-    assert.match(html, /aria-expanded="false"/, density);
-    assert.doesNotMatch(html, /exit 1: missing module/, density);
+    assert.match(html, new RegExp(`aria-expanded="${density === 'balanced'}"`), density);
+    if (density === 'compact') assert.doesNotMatch(html, /exit 1: missing module/, density);
+    else assert.match(html, /exit 1: missing module/, density);
     assert.match(html, /Worked for 5s/, density);
     assert.match(html, /1 file read · 1 command · 1 edit/, density);
   }
@@ -154,6 +156,6 @@ test('no usable timestamps: "Worked" without a duration rather than a made-up on
 test('the toggle is a labelled disclosure button that controls the body', () => {
   const html = render(blockFor(finishedTurn, 'balanced'), 'balanced');
 
-  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*aria-controls="[^"]+"/);
+  assert.match(html, /<button[^>]*aria-expanded="true"[^>]*aria-controls="[^"]+"/);
   assert.ok(html.includes(enChat.workBlock.toggle.replace("'", '&#x27;')));
 });

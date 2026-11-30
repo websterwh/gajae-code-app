@@ -87,10 +87,14 @@ test('the stopped-turn retry control disappears once the turn is no longer stopp
   assert.equal(screen.queryByText('Turn stopped.'), null);
 });
 
-test('the block opens on a click to the rows the pane would have shown, and closes again', () => {
+test('balanced reveals tool rows initially and supports closing and reopening the activity block', () => {
   render(createElement(ChatMessagesPane, paneProps('balanced')));
 
   const button = toggle();
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  assert.ok(screen.getByText(/npm test/));
+  assert.ok(screen.getByText(/exit 1: missing module/));
+  fireEvent.click(button);
   assert.equal(button.getAttribute('aria-expanded'), 'false');
   assert.match(button.textContent ?? '', /Worked for 10s/);
   assert.match(button.textContent ?? '', /2 files read · 1 command/);
@@ -122,7 +126,25 @@ test('the block opens on a click to the rows the pane would have shown, and clos
   assert.equal(screen.queryByText('alpha.ts'), null);
 });
 
-test('compact folds the block too, and its failure stays folded inside once opened', () => {
+test('balanced leaves successful command output collapsed; detailed opens it', () => {
+  const messages = [
+    { type: 'user', content: 'go', timestamp: at(0) } as ChatMessage,
+    call('bash', 1, { command: 'npm run check' }),
+    { type: 'assistant', content: 'Done.', timestamp: at(3) } as ChatMessage,
+  ];
+  const view = render(createElement(ChatMessagesPane, paneProps('compact', messages)));
+  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+  assert.equal(screen.queryByText(/npm run check/), null);
+  view.rerender(createElement(ChatMessagesPane, paneProps('balanced', messages)));
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+  assert.ok(screen.getByText(/npm run check/));
+  assert.equal(screen.queryByText('fine'), null);
+  view.rerender(createElement(ChatMessagesPane, paneProps('detailed', messages)));
+  assert.ok(screen.getByText('fine'));
+  assert.equal(screen.queryByRole('button', { name: enChat.workBlock.toggle }), null);
+});
+
+test('compact folds the block, and its failure stays folded inside once opened', () => {
   render(createElement(ChatMessagesPane, paneProps('compact')));
 
   const button = toggle();
@@ -142,7 +164,8 @@ for (const density of ['balanced', 'compact'] as const) {
     const messages = [call('read', 2, { path: 'src/beta.ts' }), call('read', 3, { path: 'src/gamma.ts' })];
     const view = render(createElement(ChatMessagesPane, paneProps(density, messages)));
     const button = toggle();
-    fireEvent.click(button);
+    if (density === 'compact') fireEvent.click(button);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
     const block = button.closest('[data-work-block]');
     const anchor = button.closest('[data-scroll-anchor]');
     const key = anchor?.getAttribute('data-scroll-anchor');
@@ -190,7 +213,7 @@ for (const density of ['balanced', 'compact'] as const) {
 
 test('a disjoint older work block receives its own anchor without stealing the expanded block DOM', () => {
   const messages = [call('read', 4, { path: 'src/current.ts' })];
-  const view = render(createElement(ChatMessagesPane, paneProps('balanced', messages)));
+  const view = render(createElement(ChatMessagesPane, paneProps('compact', messages)));
   const button = toggle();
   fireEvent.click(button);
   const anchor = button.closest('[data-scroll-anchor]');
@@ -200,7 +223,7 @@ test('a disjoint older work block receives its own anchor without stealing the e
     { id: 'separator', type: 'assistant', content: 'Now inspect the file.', timestamp: at(2) },
     ...messages.map((message) => ({ ...message })),
   ];
-  view.rerender(createElement(ChatMessagesPane, paneProps('balanced', olderMessages)));
+  view.rerender(createElement(ChatMessagesPane, paneProps('compact', olderMessages)));
   const blocks = screen.getAllByRole('button', { name: enChat.workBlock.toggle });
   assert.equal(blocks.length, 2);
   assert.equal(blocks[0].getAttribute('aria-expanded'), 'false');
@@ -217,7 +240,6 @@ test('a disjoint older work block receives its own anchor without stealing the e
 test('switching to detailed removes the block and puts the cards back at the top level; switching back restores it', () => {
   const view = render(createElement(ChatMessagesPane, paneProps('balanced')));
   const initialButton = toggle();
-  fireEvent.click(initialButton);
   assert.equal(initialButton.getAttribute('aria-expanded'), 'true');
   const initialAnchor = initialButton.closest('[data-scroll-anchor]');
 
@@ -244,7 +266,8 @@ test('switching to detailed removes the block and puts the cards back at the top
   fireEvent.click(compactButton);
   assert.equal(compactButton.getAttribute('aria-expanded'), 'true');
   view.rerender(createElement(ChatMessagesPane, paneProps('balanced')));
-  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+  assert.ok(screen.getByText(/exit 1: missing module/));
   assert.notEqual(toggle(), compactButton);
   assert.notEqual(toggle().closest('[data-scroll-anchor]')?.getAttribute('data-scroll-anchor'), compactAnchor?.getAttribute('data-scroll-anchor'));
 });
@@ -405,7 +428,7 @@ test('a live run: the last turn\'s block says what is happening, earlier turns s
   assert.doesNotMatch(blocks[1].textContent ?? '', /Working/);
   assert.match(blocks[1].textContent ?? '', /Thinking…/);
   assert.match(blocks[1].textContent ?? '', /12s/);
-  assert.equal(blocks[1].getAttribute('aria-expanded'), 'false');
+  assert.equal(blocks[1].getAttribute('aria-expanded'), 'true');
   // The latest call beside the phase, one at a time; the finished block has none.
   assert.match(blocks[1].textContent ?? '', /Thinking… · Running npm run lint… · 12s/);
   assert.doesNotMatch(blocks[1].textContent ?? '', /Editing src\/alpha\.ts/);

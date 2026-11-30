@@ -10,6 +10,7 @@ import { formatElapsed } from '../utils/elapsed';
 import { formatLiveActivity, isToolCallRunning, phaseActivity, toolCallActivity } from '../utils/toolActivity';
 import type { LiveActivity } from '../utils/toolActivity';
 import { groupConsecutiveTools } from '../utils/toolGrouping';
+import { toolOutputDensityRules } from '../utils/toolOutputDensity';
 import { formatTurnWorkCounts, isPendingWorkBlock, summarizeTurnWork } from '../utils/turnWork';
 import type { TurnWorkBlockItem } from '../utils/turnWork';
 
@@ -46,8 +47,8 @@ const SEPARATOR = ' · ';
  * for 42s · 5 files read · 3 commands · 2 edits`, counts by category, the
  * duration omitted when the transcript's timestamps cannot support one. A
  * failure is never hidden: the row carries the error label and how many calls
- * failed, but the body stays folded at every level that has a block -
- * unfolding a turn's whole work for one non-zero exit would undo the fold.
+ * failed. Compact starts folded; balanced starts open. A failure does not
+ * change that state, so a manually collapsed block stays collapsed.
  *
  * Open, the body is exactly what the pane would have rendered - same-tool
  * groups, cards, subagent containers - so nothing is lost, and every card
@@ -83,7 +84,7 @@ export default memo(TurnWorkBlock, sameProps);
 
 function FoldedTurnWork({ block, prevMessage, running = false, liveActivity, runStartedAt = null, ...renderProps }: TurnWorkBlockProps) {
   const { t } = useTranslation('chat');
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(() => toolOutputDensityRules(renderProps.density).workBlockOpen);
   const bodyId = useId();
   const elapsedSeconds = useElapsedSeconds(running ? runStartedAt : null);
   const runningLabel = useSteadyLabel(formatLiveActivity(phaseActivity(liveActivity), t));

@@ -110,6 +110,7 @@ test('the level table: what each level folds and what it opens', () => {
   // A turn's tool calls fold into one work block at the two folding levels;
   // detailed shows the cards at the top level as before.
   assert.deepEqual([compact.workBlock, balanced.workBlock, detailed.workBlock], [true, true, false]);
+  assert.deepEqual([compact.workBlockOpen, balanced.workBlockOpen, detailed.workBlockOpen], [false, true, false]);
   // Balanced defers to each tool's own default for the remaining cards; the
   // outer levels override it in their direction.
   assert.equal(collapsibleStartsOpen(balanced, true), true);
