@@ -205,7 +205,7 @@ export default function AppContent() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {acpEnabled && !showingAcp && <Link to="/acp" className="self-end px-3 py-1 text-xs underline">ACP agents (experimental)</Link>}
-        {showingAcp ? <AcpPage workspace={selectedProject?.fullPath} onMenuClick={showSidebar} /> : showingStats ? <StatsPage /> : <MainContent
+        {showingAcp ? <AcpPage workspace={selectedProject?.fullPath} onMenuClick={showSidebar} onSettings={() => openSettings('acp')} /> : showingStats ? <StatsPage /> : <MainContent
           selectedProject={selectedProject}
           selectedSession={selectedSession}
           ws={ws}
