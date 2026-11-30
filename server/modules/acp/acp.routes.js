@@ -115,7 +115,12 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
     try {
       session.client = createClient({
         command: agent.command, args: agent.args, cwd,
-        onUpdate: (update) => append(session, 'update', update),
+        onUpdate: (update) => {
+          if (update?.update?.sessionUpdate === 'config_option_update' && Array.isArray(update.update.configOptions)) {
+            session.configuration = { ...session.configuration, configOptions: update.update.configOptions };
+          }
+          append(session, 'update', update);
+        },
         onPermission: (request) => new Promise((resolve) => {
           if (session.permissions.size >= 32) { resolve(undefined); return; }
           const id = randomUUID();
@@ -128,8 +133,16 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
       // Authentication may be required before session/new; allow the user
       // to choose an advertised method first.
       if (!session.info.authMethods?.length) {
-        session.configuration = await session.client.newSession(cwd);
-        session.remoteId = session.configuration.sessionId;
+        const resumeId = req.body?.resumeId;
+        if (typeof resumeId === 'string' && resumeId && session.info.agentCapabilities?.loadSession) {
+          session.configuration = await session.client.loadSession(resumeId, cwd);
+          session.remoteId = resumeId;
+        } else if (resumeId) {
+          throw new Error('Agent does not support loading sessions');
+        } else {
+          session.configuration = await session.client.newSession(cwd);
+          session.remoteId = session.configuration.sessionId;
+        }
       }
       session.busy = false;
       return res.status(201).json(snapshot(session));
@@ -158,14 +171,42 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
     void (async () => {
       try {
         if (methodId !== undefined) await session.client.authenticate(methodId);
-        session.configuration = await session.client.newSession(session.cwd);
-        session.remoteId = session.configuration.sessionId;
+        const resumeId = req.body?.resumeId;
+        if (typeof resumeId === 'string' && resumeId && session.info.agentCapabilities?.loadSession) {
+          session.configuration = await session.client.loadSession(resumeId, session.cwd);
+          session.remoteId = resumeId;
+        } else if (resumeId) {
+          throw new Error('Agent does not support loading sessions');
+        } else {
+          session.configuration = await session.client.newSession(session.cwd);
+          session.remoteId = session.configuration.sessionId;
+        }
       } catch (error) {
         append(session, 'error', { message: String(error.message || 'ACP authentication or session start failed') });
       } finally {
         session.busy = false;
       }
     })();
+  });
+
+  router.post('/sessions/:id/config', async (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
+    const { configId, value } = req.body ?? {};
+    if (typeof configId !== 'string' || typeof value !== 'string' || !session.configuration?.configOptions?.some((option) => option.id === configId)) {
+      return res.status(400).json({ error: 'Unknown ACP configuration option' });
+    }
+    session.busy = true;
+    try {
+      const result = await session.client.setConfigOption(session.remoteId, configId, value);
+      session.configuration = { ...session.configuration, configOptions: result.configOptions };
+      return res.json(snapshot(session));
+    } catch (error) {
+      return res.status(502).json({ error: String(error.message || 'ACP configuration failed') });
+    } finally {
+      session.busy = false;
+    }
   });
 
   router.post('/sessions/:id/prompt', (req, res) => {
