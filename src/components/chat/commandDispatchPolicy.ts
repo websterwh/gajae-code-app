@@ -11,7 +11,7 @@ import {
  * There are two producers of `chat.send`: the composer (`useChatComposerState`)
  * and the app-level auto-send for sessions that finish while the user is
  * looking elsewhere (`useQueuedMessageAutoSend`). Only the composer used to
- * classify slash commands, and it does so AFTER the in-flight-turn stash — so a
+ * classify slash commands, and it used to do so AFTER the in-flight-turn stash — so a
  * slash command typed during a run was persisted as a plain draft and later
  * dispatched by the auto-send hook as raw text, skipping interception entirely.
  *

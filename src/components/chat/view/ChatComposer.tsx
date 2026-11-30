@@ -302,7 +302,8 @@ export default function ChatComposer({
 
   const disposition = classifyCommandInput(input);
   const canSubmitSideQuestion = isLoading && disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat';
-  const canQueueDraft = isLoading && Boolean(input.trim()) && !canSubmitSideQuestion;
+  const canSubmitCommand = isLoading && disposition.kind !== 'allow' && !canSubmitSideQuestion;
+  const canQueueDraft = isLoading && Boolean(input.trim()) && disposition.kind === 'allow';
   const canSteer = canQueueDraft
     && attachedImages.length === 0
     && isAutoSendable(disposition);
@@ -611,6 +612,18 @@ export default function ChatComposer({
                 tooltip={{ content: t('btw.title', { defaultValue: 'Side chat' }) }}
                 aria-label={t('btw.title', { defaultValue: 'Side chat' })}
                 data-run-control="side-chat"
+                className="shrink-0 rounded-full border border-border/70 bg-background/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"
+              >
+                <ArrowUpIcon />
+              </PromptInputButton>
+            )}
+            {canSubmitCommand && (
+              <PromptInputButton
+                onClick={queueDraft}
+                disabled={composerFrozen}
+                tooltip={{ content: t('input.runCommand', { defaultValue: 'Run command' }) }}
+                aria-label={t('input.runCommand', { defaultValue: 'Run command' })}
+                data-run-control="command"
                 className="shrink-0 rounded-full border border-border/70 bg-background/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"
               >
                 <ArrowUpIcon />
