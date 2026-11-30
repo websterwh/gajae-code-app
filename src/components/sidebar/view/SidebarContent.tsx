@@ -19,6 +19,8 @@ import SidebarHeader from './SidebarHeader';
 import SidebarNavigationTabs from './SidebarNavigationTabs';
 import SidebarProjectList, { type SidebarProjectListProps } from './SidebarProjectList';
 import SidebarSection from './SidebarSection';
+import SidebarResizableFrame from './SidebarResizableFrame';
+import SidebarWorkspacePicker from './SidebarWorkspacePicker';
 import SidebarWorkCounts from './SidebarWorkCounts';
 import SidebarWorkList from './SidebarWorkList';
 
@@ -271,10 +273,7 @@ export default function SidebarContent({
   };
 
   return (
-    <div
-      className="flex h-full flex-col bg-sidebar md:w-72 md:select-none"
-      style={{}}
-    >
+    <SidebarResizableFrame isMobile={isMobile} t={t}>
       <SidebarHeader
         isPWA={isPWA}
         isMobile={isMobile}
@@ -300,19 +299,18 @@ export default function SidebarContent({
             </div>
           )}
           {sessionsOnly && chooseWorkspace && (
-            <div className="mx-2 mb-2 space-y-2">
-              <select aria-label={t('sessions.chooseWorkspace', { defaultValue: 'Choose workspace for new chat' })} value="" className="w-full rounded-md border border-border bg-background p-2 text-xs" onChange={(event) => {
-                const project = availableProjects.find((entry) => entry.projectId === event.target.value);
-                if (!project) return;
+            <SidebarWorkspacePicker
+              projects={availableProjects}
+              isMobile={isMobile}
+              t={t}
+              onClose={() => setChooseWorkspace(false)}
+              onSelect={(project) => {
                 setChooseWorkspace(false);
                 discardQuickChat();
                 projectListProps.onNewSession(project);
-              }}>
-                <option value="" disabled>{t('sessions.chooseWorkspace', { defaultValue: 'Choose workspace for new chat' })}</option>
-                {availableProjects.map((project) => <option key={project.projectId} value={project.projectId}>{project.displayName}</option>)}
-              </select>
-              <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={onCreateProject}>{t('tooltips.createProject')}</button>
-            </div>
+              }}
+              onCreateProject={() => { setChooseWorkspace(false); onCreateProject(); }}
+            />
           )}
           {quickChatRow ? (
             <div className="mx-2 mb-2 flex items-center gap-1 rounded-lg border border-border bg-card/60 pl-2.5">
@@ -402,6 +400,6 @@ export default function SidebarContent({
         onShowSettings={onShowSettings}
         t={t}
       />
-    </div>
+    </SidebarResizableFrame>
   );
 }

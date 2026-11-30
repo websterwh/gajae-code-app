@@ -27,6 +27,7 @@ export default function SidebarNavigationTabs({
         <button
           type="button"
           className="group flex h-10 min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 text-left text-[0.9375rem] font-medium text-foreground outline-hidden transition-colors hover:bg-accent/70 focus-visible:ring-1 focus-visible:ring-ring"
+          data-sidebar-new-session
           onClick={onCreateSession}
           aria-label={label}
           title={label}
