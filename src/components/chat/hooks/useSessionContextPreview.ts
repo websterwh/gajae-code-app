@@ -5,7 +5,10 @@ import { authenticatedFetch } from '../../../utils/api';
 export function useSessionContextPreview(sessionId: string | null, running: boolean): number | undefined {
   const [result, setResult] = useState<{ sessionId: string; tokens?: number } | null>(null);
   useEffect(() => {
-    if (!sessionId || running) return;
+    if (!sessionId || running) {
+      setResult(null);
+      return;
+    }
     let cancelled = false;
     const load = async () => {
       try {
