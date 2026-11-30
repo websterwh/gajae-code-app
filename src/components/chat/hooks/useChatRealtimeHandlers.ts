@@ -9,6 +9,7 @@ import type { PendingPermissionRequest } from '../types/types';
 import type { ProjectSession, LLMProvider } from '../../../types/app';
 import type { SessionStore, NormalizedMessage } from '../../../stores/useSessionStore';
 import { useAppShellStore } from '../../../stores/useAppShellStore';
+import { mergeSessionContextFacts } from '../utils/contextSnapshotCache';
 
 const requiresDecision = (request: { toolName?: unknown } | null | undefined) => request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
 const hasDecision = (requests: Array<{ toolName?: unknown }> | null | undefined) => Array.isArray(requests) && requests.some(requiresDecision);
@@ -341,7 +342,7 @@ export function useChatRealtimeHandlers({
         if (event.text === 'token_budget' && event.tokenBudget) {
           if (sessionId === visible) setTokenBudget(event.tokenBudget as Record<string, unknown>);
         } else if (event.text === 'session_state' && event.sessionState) {
-          if (sessionId === visible) setSessionState?.((previous) => ({ ...(previous ?? {}), ...(event.sessionState as Record<string, unknown>) }));
+          if (sessionId === visible) setSessionState?.((previous) => mergeSessionContextFacts(previous, event.sessionState as Record<string, unknown>));
         } else if (typeof event.text === 'string' && sessionId) {
           onSessionProcessing?.(sessionId, { statusText: event.text || null, canInterrupt: event.canInterrupt !== false });
         }
