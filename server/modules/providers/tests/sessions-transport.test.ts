@@ -264,3 +264,9 @@ test('transport keeps small folded details', () => {
   assert.deepEqual(prepared.toolResult?.toolUseResult, { resolvedPath: '/repo/x' });
   assert.equal(prepared.toolDetailsOmitted, undefined);
 });
+
+test('image preference also strips nested tool result image references', () => {
+  const message = baseMessage({ kind: 'tool_use', toolResult: { content: 'screenshot', images: [{ path: 'tool-preview.png' }] } });
+  assert.deepEqual(prepareHistoryMessagesForTransport([message])[0].toolResult?.images, message.toolResult?.images);
+  assert.equal(prepareHistoryMessagesForTransport([message], false)[0].toolResult?.images, undefined);
+});
