@@ -97,7 +97,7 @@ export default function SidebarProjectSessions({
   const hasSessions = sessions.length > 0;
 
   return (
-    <div className="ml-4 space-y-0.5 border-l border-border/70 pl-2">
+    <div className="ml-2 space-y-0.5 border-l border-border/70 pl-1">
       {!initialSessionsLoaded ? (
         <SessionListSkeleton />
       ) : !hasSessions ? (

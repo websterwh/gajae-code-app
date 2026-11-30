@@ -11,6 +11,9 @@ import path from 'node:path';
  * `usage` block per assistant message in `~/.gjc/agent/sessions`. Reading all of
  * them is expensive, which is why the result is cached, capped and streamed -
  * a single multi-hundred-megabyte tool result must not be buffered or parsed.
+ * Archiving a conversation or workspace only changes database visibility flags.
+ * Keep this scan independent of the active-session list so historical usage
+ * remains attributed to the original day even after archiving.
  */
 export type UsageTotals = {
   sessions: number;

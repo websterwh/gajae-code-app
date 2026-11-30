@@ -376,10 +376,10 @@ export default function SidebarArchiveContent({
           </div>
           <div className="divide-y divide-border/50">
             {group.sessions.map((session) => (
-              <div key={session.sessionId} className="flex items-center gap-2 px-3 py-2.5">
+              <div key={session.sessionId} className="flex items-center gap-1.5 px-2 py-2.5">
                 <button className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-foreground" onClick={() => onArchivedSessionClick(session)}>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1">
                       <span className="truncate text-xs font-normal text-foreground">{session.sessionTitle}</span>
                       {session.lastActivity && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{formatCompactArchivedAge(session.lastActivity)}</span>}
                     </div>
