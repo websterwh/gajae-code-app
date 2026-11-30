@@ -139,6 +139,7 @@ async function streamGjcSessionMessages(
   sessionFilePath: string,
   turns: ReturnType<typeof assignTranscriptTurns>,
   onMessage: (message: AnyRecord) => void,
+  promptsOnly = false,
 ): Promise<void> {
   try {
 
@@ -156,7 +157,7 @@ async function streamGjcSessionMessages(
         // A delegation receipt is a custom entry, not a message, so the
         // message reader above returns null for it and the skip below would
         // drop the only durable record of the delegation's state.
-        const delegation = readGjcDelegationReceipt(entry);
+        const delegation = promptsOnly ? null : readGjcDelegationReceipt(entry);
         if (delegation) {
           const receiptId = typeof entry.id === 'string' ? entry.id : generateMessageId(PROVIDER);
           const receiptTurn = typeof entry.id === 'string' ? turns.get(entry.id) : undefined;
@@ -176,6 +177,7 @@ async function streamGjcSessionMessages(
         }
 
         const role = typeof message.role === 'string' ? message.role : '';
+        if (promptsOnly && role !== 'user') continue;
         if (role !== 'user' && role !== 'assistant' && role !== 'toolResult') {
           continue;
         }
@@ -485,6 +487,30 @@ export class GjcSessionsProvider implements IProviderSessions {
     }
 
     return this.normalizeHistoryEntry(raw, sessionId);
+  }
+
+  /** A prompt index does not need turn lineage, tools, images, or the chat history cache. */
+  async fetchUserPrompts(sessionId: string): Promise<NormalizedMessage[]> {
+    const file = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+    if (!file) return [];
+    const prompts: NormalizedMessage[] = [];
+    let bytes = 0;
+    try {
+      await streamGjcSessionMessages(file, new Map(), raw => {
+        if (raw.message?.role !== 'user' || raw.type === 'thinking') return;
+        for (const message of this.normalizeHistoryEntry(raw, sessionId)) {
+          if (message.kind !== 'text' || message.role !== 'user') continue;
+          bytes += Buffer.byteLength(JSON.stringify(message));
+          if (bytes > MAX_BUFFERED_HISTORY_BYTES) return;
+          prompts.push(message);
+        }
+      }, true);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+      throw error;
+    }
+    if (bytes > MAX_BUFFERED_HISTORY_BYTES) throw new AppError('Prompt index exceeds the payload limit.', { code: 'HISTORY_PAGE_TOO_LARGE', statusCode: 413 });
+    return prompts;
   }
 
   /**

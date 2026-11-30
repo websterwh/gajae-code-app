@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 import { createAgentSession, discoverAuthStorage } from '@gajae-code/coding-agent/sdk/session';
 import type { BtwConversationScope } from '@gajae-code/coding-agent/sdk/btw';
@@ -1194,14 +1195,19 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
    * managed store still lives under the app's own root; the SDK cannot publish
    * it into managed storage in place, so report that instead of half-moving.
    */
-  async moveGjcSession(providerSessionId: string, sessionRoot: string, cwd: string): Promise<GjcMovedSession> {
+  async moveGjcSession(providerSessionId: string, sessionRoot: string, cwd: string, sourcePath?: string): Promise<GjcMovedSession> {
     this.#assertHealthy();
     return this.#withOperation(async () => {
-      const manager = await resumeManager(providerSessionId, sessionRoot);
+      // Opening the authoritative row directly avoids scanning every session in
+      // a large workspace and relying on picker metadata to find its id.
+      const source = sourcePath ? await realpath(sourcePath) : undefined;
+      if (source && dirname(source) !== await realpath(sessionRoot)) throw new Error('The session transcript is outside its session directory.');
+      const manager = source ? await SessionManager.open(source, sessionRoot) : await resumeManager(providerSessionId, sessionRoot);
+      if (manager.getSessionId() !== providerSessionId) throw new Error('The session transcript id does not match the conversation.');
       await manager.flush();
       await manager.moveTo(cwd);
       const transcriptPath = manager.getSessionFile();
-      if (!transcriptPath) throw new Error(FAILURE);
+      if (!transcriptPath) throw new Error('The SDK did not return a relocated transcript.');
       return { cwd: manager.getCwd(), transcriptPath };
     });
   }

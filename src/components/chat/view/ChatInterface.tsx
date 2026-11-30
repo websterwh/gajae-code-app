@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
+import { authenticatedFetch } from '../../../utils/api';
+import type { NormalizedMessage } from '../../../stores/useSessionStore';
+import { normalizedToChatMessages } from '../hooks/useChatMessages';
 import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -32,7 +35,7 @@ import ChatComposer from './ChatComposer';
 import ChatMessagesPane from './ChatMessagesPane';
 import CommandResultModal from './CommandResultModal';
 import BtwPanel, { type BtwExchange } from './BtwPanel';
-import SessionTreeDialog, { sessionTreePrompts } from './SessionTreeDialog';
+import SessionTreeDialog, { sessionTreePrompts, type SessionTreePrompt } from './SessionTreeDialog';
 import { isReasoningEffort, readReasoningEffort, rememberReasoningEffort, type ReasoningEffort } from './reasoningEffort';
 
 function ComposerSurface(props: ComponentProps<typeof ChatComposer>) {
@@ -261,19 +264,41 @@ function ChatInterface({
     onOpenSideChat: openSideChat,
     onOpenSessionTree: (query) => {
       setSessionTreeQuery(query);
-      if (!session.allMessagesLoaded && !session.isLoadingAllMessages && selectedSession) void session.loadAllMessages(false);
     },
   });
 
   const { allMessagesLoaded, loadAllMessages, revealLoadedMessages } = session;
 
-  // The prompts the `/tree` browser lists. Anchors are the same attribute the
-  // transcript already renders on every message, so a choice has one obvious
-  // destination.
-  const treePrompts = useMemo(
-    () => sessionTreeQuery === null ? [] : sessionTreePrompts(session.chatMessages, getIntrinsicMessageKey),
-    [session.chatMessages, sessionTreeQuery],
-  );
+  // Fetch only user prompts into dialog-local state. Never replace the active
+  // chat cache with thousands of unrelated tool and assistant rows on open.
+  const treeSessionId = selectedSession?.id ?? session.currentSessionId;
+  const treeOpen = sessionTreeQuery !== null;
+  const [treeAttempt, setTreeAttempt] = useState(0);
+  const [treeIndex, setTreeIndex] = useState<{ id: string; prompts: SessionTreePrompt[]; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!treeOpen || !treeSessionId) return;
+    const controller = new AbortController();
+    setTreeIndex(null);
+    void authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(treeSessionId)}/prompts`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const body = await response.json() as { data?: NormalizedMessage[] };
+        if (!Array.isArray(body.data)) throw new Error('Invalid prompt index');
+        if (!controller.signal.aborted) setTreeIndex({ id: treeSessionId, prompts: sessionTreePrompts(normalizedToChatMessages(body.data), getIntrinsicMessageKey), failed: false });
+      })
+      .catch(() => { if (!controller.signal.aborted) setTreeIndex({ id: treeSessionId, prompts: [], failed: true }); });
+    return () => controller.abort();
+  }, [treeOpen, treeSessionId, treeAttempt]);
+  const currentTreeIndex = treeIndex?.id === treeSessionId ? treeIndex : null;
+  const treePrompts = useMemo(() => {
+    if (!treeOpen) return [];
+    const prompts = [...(currentTreeIndex?.prompts ?? [])];
+    const seen = new Set(prompts.map(prompt => prompt.anchor));
+    for (const prompt of sessionTreePrompts(session.chatMessages, getIntrinsicMessageKey)) {
+      if (!seen.has(prompt.anchor)) { seen.add(prompt.anchor); prompts.push({ ...prompt, position: prompts.length + 1 }); }
+    }
+    return prompts;
+  }, [treeOpen, currentTreeIndex, session.chatMessages]);
 
   /**
    * Scroll a chosen prompt into view, loading the rest of a long transcript
@@ -674,9 +699,9 @@ function ChatInterface({
         open={sessionTreeQuery !== null}
         initialQuery={sessionTreeQuery ?? ''}
         prompts={treePrompts}
-        loading={session.isLoadingAllMessages}
-        incomplete={Boolean(selectedSession) && !session.allMessagesLoaded && !session.isLoadingAllMessages}
-        onRetry={() => void loadAllMessages(false)}
+        loading={Boolean(treeSessionId) && !currentTreeIndex}
+        incomplete={currentTreeIndex?.failed === true}
+        onRetry={() => setTreeAttempt(value => value + 1)}
         onClose={() => setSessionTreeQuery(null)}
         onSelect={(prompt) => jumpToPrompt(prompt.anchor)}
       />

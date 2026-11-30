@@ -114,11 +114,11 @@ export async function resumableGjcTranscript(providerSessionId: string): Promise
   }
 }
 
-export async function resolveGjcResumeSessionRoot(
+export async function resolveGjcResumeSessionLocation(
   sessionId: string,
   liveSessionRoot: string,
   lookup: GjcSessionPathLookup = sessionJsonlPath,
-): Promise<string | undefined> {
+): Promise<{ sessionRoot: string; transcriptPath: string } | undefined> {
   try {
     const sessionPath = await realpath(await lookup(sessionId) ?? '');
     const sessionDirectory = dirname(sessionPath);
@@ -132,7 +132,7 @@ export async function resolveGjcResumeSessionRoot(
         // SessionManager.list() scans only the supplied directory. Managed
         // sessions live one level below the global sessions root, so returning
         // that global root makes every historical resume look missing.
-        if (containedBy(canonicalRoot, sessionPath)) return sessionDirectory;
+        if (containedBy(canonicalRoot, sessionPath)) return { sessionRoot: sessionDirectory, transcriptPath: sessionPath };
       } catch {
         // A missing or inaccessible allowlist root cannot contain a resumable session.
       }
@@ -141,4 +141,13 @@ export async function resolveGjcResumeSessionRoot(
     // Session metadata is advisory; preserve the live-root fallback.
   }
   return undefined;
+}
+
+
+export async function resolveGjcResumeSessionRoot(
+  sessionId: string,
+  liveSessionRoot: string,
+  lookup: GjcSessionPathLookup = sessionJsonlPath,
+): Promise<string | undefined> {
+  return (await resolveGjcResumeSessionLocation(sessionId, liveSessionRoot, lookup))?.sessionRoot;
 }

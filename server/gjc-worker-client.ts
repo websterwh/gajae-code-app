@@ -9,7 +9,7 @@ import type { DesktopOwnerActivity } from '../shared/desktopUpdateProtocol.js';
 import type { GjcGoalCommand, GjcGoalSnapshot, GjcGoalScope } from '../shared/gjc-goal.js';
 
 import { relocateLiveGjcTranscript } from './gjc-transcript-store.js';
-import { resolveGjcResumeSessionRoot, resumableGjcTranscript } from './gjc-worker-transcripts.js';
+import { resolveGjcResumeSessionLocation, resolveGjcResumeSessionRoot, resumableGjcTranscript } from './gjc-worker-transcripts.js';
 import { killWorkerTree, type Child } from './gjc-worker-process.js';
 import { reportWorkerDiagnostic } from './gjc-worker-diagnostics.js';
 import {
@@ -749,9 +749,11 @@ export class GjcWorkerSupervisor {
     const release = this.beginActivity('settling');
     try {
       const liveRoot = getGjcLiveSessionRoot();
-      const sessionRoot = await resolveGjcResumeSessionRoot(providerSessionId, liveRoot) ?? liveRoot;
+      if (!await resumableGjcTranscript(providerSessionId)) throw new Error('The session transcript is missing or inaccessible.');
+      const location = await resolveGjcResumeSessionLocation(providerSessionId, liveRoot);
+      if (!location) throw new Error('The session transcript is outside the configured session store or is inaccessible.');
       await this.ensureWorker();
-      const response = await this.request('session.move', scope.appSessionId, { providerSessionId, sessionRoot, cwd });
+      const response = await this.request('session.move', scope.appSessionId, { providerSessionId, ...location, cwd });
       if (!response.ok) throw new Error(response.error.message);
       const result = response.result as { cwd?: unknown; transcriptPath?: unknown } | undefined;
       if (!result || typeof result.cwd !== 'string' || typeof result.transcriptPath !== 'string') {
