@@ -499,8 +499,35 @@ test('a folded transcript at its tail does not page history or stop following', 
     await act(async () => { await harness.state().handleScroll(); });
     assert.equal(harness.pageRequests(), 0, 'the tail is not a request for older history');
     assert.equal(harness.state().isUserScrolledUp, false, 'and it does not turn following off');
+    assert.equal(harness.state().showLoadAllOverlay, true, 'history is accessible even when the pane cannot scroll');
   } finally { harness.close(); }
 });
+
+for (const density of ['compact', 'balanced'] as const) {
+  test(`${density} upward wheel intent loads older messages when the initial page fits`, async () => {
+    const harness = await setup({ density });
+    try {
+      const pane = harness.state().scrollContainerRef.current!;
+      Object.defineProperties(pane, {
+        scrollTop: { configurable: true, get: () => 0, set: () => {} },
+        scrollHeight: { configurable: true, get: () => 300 },
+        clientHeight: { configurable: true, get: () => 400 },
+      });
+      act(() => harness.state().setIsUserScrolledUp(false));
+      assert.equal(harness.state().showLoadAllOverlay, true);
+      act(() => { pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 })); });
+      assert.equal(harness.pageRequests(), 0);
+      act(() => { pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })); });
+      assert.equal(harness.pageRequests(), 1);
+      assert.equal(harness.state().isUserScrolledUp, true);
+      act(() => { pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })); });
+      assert.equal(harness.pageRequests(), 1, 'no duplicate in-flight request');
+      await harness.page([message('older', 10), ...harness.rows()]);
+      assert.equal(harness.state().allMessagesLoaded, true);
+      assert.equal(harness.state().showLoadAllOverlay, false);
+    } finally { harness.close(); }
+  });
+}
 
 test('loading an older page does not announce existing messages below as new', async () => {
   const harness = await setup();
