@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
@@ -66,8 +67,9 @@ async function setup() {
     interpolation: { escapeValue: false },
     resources: { en: { sidebar: enSidebar } },
   });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderHook(() => Harness(), {
-    wrapper: ({ children }) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>,
+    wrapper: ({ children }) => <QueryClientProvider client={client}><I18nextProvider i18n={i18n}>{children}</I18nextProvider></QueryClientProvider>,
   });
 }
 

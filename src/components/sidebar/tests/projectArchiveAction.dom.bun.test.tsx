@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
@@ -115,10 +116,11 @@ async function setup(): Promise<{ requests: string[]; archived: string[] }> {
   });
   const requests = installFetch();
   const archived: string[] = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <I18nextProvider i18n={i18n}>
+    <QueryClientProvider client={client}><I18nextProvider i18n={i18n}>
       <Harness onArchived={(projectId) => archived.push(projectId)} />
-    </I18nextProvider>,
+    </I18nextProvider></QueryClientProvider>,
   );
   return { requests, archived };
 }
