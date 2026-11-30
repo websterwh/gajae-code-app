@@ -121,7 +121,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
 
   const snapshot = (session) => ({
     id: session.id, agentId: session.agentId, cwd: session.cwd,
-    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info, configuration: session.configuration,
+    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info, configuration: session.configuration, usage: session.usage ?? null,
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
@@ -189,6 +189,10 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       session.client = createClient({
         command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
         onUpdate: (update) => {
+          if (update?.update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.update.availableCommands)) {
+            session.configuration = { ...session.configuration, availableCommands: update.update.availableCommands };
+          }
+          if (update?.update?.sessionUpdate === 'usage_update') session.usage = update.update;
           if (update?.update?.sessionUpdate === 'config_option_update' && Array.isArray(update.update.configOptions)) {
             session.configuration = { ...session.configuration, configOptions: update.update.configOptions };
           }
@@ -262,6 +266,22 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
         if (sessions.has(session.id) && session.remoteId) persist(session);
       }
     })();
+  });
+
+  router.post('/sessions/:id/model', async (req, res) => {
+    const session = lookup(req, res);
+    if (!session) return;
+    if (session.busy || !session.remoteId) return res.status(409).json({ error: 'ACP session not ready' });
+    const modelId = req.body?.modelId;
+    if (session.info?.protocolVersion === 2 || typeof modelId !== 'string' || !session.configuration?.models?.availableModels?.some((model) => model.modelId === modelId)) return res.status(400).json({ error: 'Unknown ACP model' });
+    session.busy = true;
+    try {
+      await session.client.setModel(session.remoteId, modelId);
+      session.configuration.models.currentModelId = modelId;
+      return res.json({ ok: true });
+    } catch (error) {
+      return res.status(502).json({ error: String(error.message || 'ACP model selection failed') });
+    } finally { session.busy = false; }
   });
 
   router.post('/sessions/:id/config', async (req, res) => {
