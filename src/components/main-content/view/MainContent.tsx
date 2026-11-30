@@ -11,12 +11,11 @@ import { useAgentSidebar } from '../../agent-sidebar/hooks/useAgentSidebar';
 import { MIN_AGENT_SIDEBAR_CHAT_WIDTH } from '../../agent-sidebar/agentSidebarState';
 import { api } from '../../../utils/api';
 import { openBrowserUrl } from '../../../utils/externalLink';
-import { builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as requestBuiltinBrowser, type BuiltinBrowserFailure } from '../../../utils/builtinBrowser';
+import { hasBuiltinBrowserBridge, builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as requestBuiltinBrowser, type BuiltinBrowserFailure } from '../../../utils/builtinBrowser';
 import { useSessionLocation } from '../../chat/hooks/useSessionLocation';
 
 import MainContentHeader from './MainContentHeader';
 import InteractiveBrowser from './InteractiveBrowser';
-import { hasBuiltinBrowserBridge } from '../../../utils/builtinBrowser';
 import MainContentStateView from './MainContentStateView';
 import ErrorBoundary from './ErrorBoundary';
 

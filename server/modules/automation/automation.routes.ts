@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from 'express';
-import { isBuiltinBrowserBinding } from '../../../shared/builtinBrowserProtocol.js';
 
 import { GJC_BROWSER_BACKENDS } from '@/gjc-engine.js';
 import { asyncHandler, routeParam } from '@/shared/utils.js';
+
+import { isBuiltinBrowserBinding } from '../../../shared/builtinBrowserProtocol.js';
 
 import { safeSessionId, type BrowserCommand } from './browser-protocol.js';
 import { isAgentDesktopSafeTool } from './agent-desktop-tools.js';
@@ -36,7 +37,7 @@ function registerBrowserRoutes(router: Router, prefix: string, service: Automati
   router.get(`${prefix}/:sessionId`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;
-    try { response.json(await service.browserState(id)); }
+    try { response.setHeader('Cache-Control', 'no-store'); response.json(await service.browserState(id)); }
     catch (error) { errorResponse(response, error); }
   }));
   router.post(`${prefix}/:sessionId/open`, asyncHandler(async (request, response) => {

@@ -1,13 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { chmod, chown, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 import { getDatabasePath } from '@/modules/database/index.js';
 
 import type { BuiltinBrowserBinding, BuiltinBrowserCommand, BuiltinBrowserState } from '../../../shared/builtinBrowserProtocol.js';
+
 import { automationOrigin, normalizeAutomationUrl } from './automation-url.js';
 
 type Data = Record<string, unknown>;
@@ -30,7 +31,9 @@ function url(raw: string) {
   return value;
 }
 function binding(page: Page): BuiltinBrowserBinding {
-  return { windowEpoch: page.epoch, documentEpoch: page.document, origin: automationOrigin(page.url) };
+  let origin: string | null = null;
+  try { origin = automationOrigin(page.url); } catch { /* browser error and internal pages have no web origin */ }
+  return { windowEpoch: page.epoch, documentEpoch: page.document, origin };
 }
 function check(page: Page, expected: BuiltinBrowserBinding) {
   const current = binding(page);
@@ -117,12 +120,18 @@ export class ChromiumBrowser {
     if (this.child) return;
     const binary = executable();
     if (!binary || !this.available()) throw new Error('builtin_browser_unavailable: install Chromium or set GJC_CHROMIUM_PATH');
-    if (process.getuid?.() === 0 && process.env.GJC_CHROMIUM_NO_SANDBOX !== '1') throw new Error('builtin_browser_unavailable: run as an unprivileged user with Chromium sandbox support; GJC_CHROMIUM_NO_SANDBOX=1 is an explicit isolated-container-only opt-in');
+    const root = process.getuid?.() === 0;
+    const uid = Number(process.env.GJC_CHROMIUM_UID);
+    const gid = Number(process.env.GJC_CHROMIUM_GID);
+    if (root && (!Number.isSafeInteger(uid) || uid <= 0 || !Number.isSafeInteger(gid) || gid <= 0)) throw new Error('builtin_browser_unavailable: configure an unprivileged Chromium user (GJC_CHROMIUM_UID and GJC_CHROMIUM_GID) or run the server unprivileged');
     const profile = process.env.GJC_CHROMIUM_PROFILE || join(dirname(getDatabasePath()), 'chromium-profile');
     await mkdir(profile, { recursive: true, mode: 0o700 });
+    await chmod(profile, 0o700);
+    if (root) await chown(profile, uid, gid);
     const args = ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
     if (process.env.GJC_CHROMIUM_NO_SANDBOX === '1') args.unshift('--no-sandbox');
-    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true,
+      ...(root ? { uid, gid, env: { HOME: profile, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8', XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: join(profile, 'cache') } } : {}) });
     this.child = child;
     this.pipe = child.stdio[3] as Writable;
     this.pipe.on('error', error => this.fail(child, error));
@@ -207,7 +216,7 @@ export class ChromiumBrowser {
             await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.click();return true})()');
           } else {
             if (typeof command.text !== 'string' || Buffer.byteLength(command.text) > 65536) throw new Error('invalid_text');
-            await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.focus();return true})()');
+            await this.evaluate(page, '(()=>{const e=document.querySelector(' + selector + ');if(!e)throw Error("missing element");e.focus();if(typeof e.select==='function')e.select();return true})()');
             await this.send('Input.insertText', { text: command.text }, page.cdp);
           }
           break;
@@ -234,8 +243,10 @@ export class ChromiumBrowser {
         await this.send('Input.insertText', { text: input.text }, page.cdp);
       } else if (input.kind === 'key' && typeof input.key === 'string' && ['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Delete','Home','End'].includes(input.key)) {
         const key = input.key;
-        await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, ...(key === 'Enter' ? { text: '\r' } : {}) }, page.cdp);
-        await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key }, page.cdp);
+        const codes: Record<string, number> = { Enter: 13, Tab: 9, Backspace: 8, Escape: 27, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Delete: 46, Home: 36, End: 35 };
+        const params = { key, code: key, windowsVirtualKeyCode: codes[key], nativeVirtualKeyCode: codes[key] };
+        await this.send('Input.dispatchKeyEvent', { type: 'keyDown', ...params, ...(key === 'Enter' ? { text: '\r' } : {}) }, page.cdp);
+        await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params }, page.cdp);
       } else if ((input.kind === 'click' || input.kind === 'scroll') && typeof input.x === 'number' && typeof input.y === 'number' && input.x >= 0 && input.x < WIDTH && input.y >= 0 && input.y < HEIGHT) {
         const { x, y } = input;
         if (input.kind === 'click') {
