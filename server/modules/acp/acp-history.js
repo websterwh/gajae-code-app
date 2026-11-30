@@ -23,6 +23,15 @@ export function createAcpHistory(directory) {
   }
   const agentsFile = path.join(directory, 'registry-agents.json');
   return {
+    readSettings() {
+      try {
+        const value = JSON.parse(readFileSync(path.join(directory, 'settings.json'), 'utf8'));
+        return { enabled: value.enabled === true };
+      } catch { return { enabled: false }; }
+    },
+    saveSettings(settings) {
+      atomicWrite(path.join(directory, 'settings.json'), settings);
+    },
     binariesDirectory: path.join(directory, 'binaries'),
     listAgents() {
       try {
