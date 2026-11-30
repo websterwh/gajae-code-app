@@ -383,7 +383,6 @@ export function useChatSessionState({
         && scrollContainer.scrollHeight - scrollContainer.clientHeight <= 2;
       setShowLoadAllOverlay(
         (isUserScrolledUp || fits)
-        && !allMessagesLoaded
         && !historyLoadError
         && !isLoadingMoreMessages
         && hasOlderHistory,
@@ -395,7 +394,7 @@ export function useChatSessionState({
     observer.observe(scrollContainer);
     if (scrollContainer.firstElementChild) observer.observe(scrollContainer.firstElementChild);
     return () => observer.disconnect();
-  }, [allMessagesLoaded, density, hasOlderHistory, historyLoadError, isLoadingMoreMessages, isUserScrolledUp, scrollContainer, visibleMessageCount]);
+  }, [density, hasOlderHistory, historyLoadError, isLoadingMoreMessages, isUserScrolledUp, scrollContainer, visibleMessageCount]);
   const isNearBottom = useCallback(() => {
     const node = scrollContainerRef.current;
     return Boolean(node && node.scrollHeight - node.scrollTop - node.clientHeight < 50);
@@ -790,14 +789,23 @@ export function useChatSessionState({
     return () => node.removeEventListener('scroll', handlePaneScroll);
   }, [handlePaneScroll, scrollContainer]);
 
-  const loadAllMessages = useCallback(async () => {
-    if (!selectedProject || !selectedSession || isLoadingAllMessages) return;
+  const revealLoadedMessages = useCallback(() => {
+    setFollowing(false);
+    setVisibleMessageCount(Infinity);
+  }, [setFollowing]);
+
+  const loadAllMessages = useCallback(async (reveal = true) => {
+    if (!selectedProject || !selectedSession || loadingMoreRef.current || isLoadingAllMessages) return;
+    if (loadedAllRef.current) {
+      if (reveal) revealLoadedMessages();
+      return;
+    }
     const requestId = selectedSession.id;
     const requestView = requestViewRef.current;
     loadedAllRef.current = true;
     loadingMoreRef.current = true;
     setIsLoadingAllMessages(true);
-    setFollowing(false);
+    if (reveal) setFollowing(false);
     try {
       const window = await sessionStore.fetchFromServer(requestId, { limit: LOAD_ALL_LIMIT, offset: 0, includeImages: showImagePreviews });
       if (requestViewRef.current !== requestView) return;
@@ -812,12 +820,12 @@ export function useChatSessionState({
       setHasMoreMessages(Boolean(window.hasMore));
       setTotalMessages(window.total);
       ignoredOffsetRef.current = window.total;
-      setVisibleMessageCount(Infinity);
+      if (reveal) setVisibleMessageCount(Infinity);
       loadedAllRef.current = !window.hasMore;
       setAllMessagesLoaded(!window.hasMore);
-      setLoadAllJustFinished(!window.hasMore);
+      setLoadAllJustFinished(reveal && !window.hasMore);
       clearTimer(finishedTimerRef);
-      if (!window.hasMore) {
+      if (reveal && !window.hasMore) {
         finishedTimerRef.current = setTimeout(() => {
           setLoadAllJustFinished(false);
           finishedTimerRef.current = null;
@@ -835,7 +843,7 @@ export function useChatSessionState({
         setIsLoadingAllMessages(false);
       }
     }
-  }, [isLoadingAllMessages, selectedProject, selectedSession, sessionStore, setFollowing, showImagePreviews]);
+  }, [isLoadingAllMessages, revealLoadedMessages, selectedProject, selectedSession, sessionStore, setFollowing, showImagePreviews]);
 
   return {
     chatMessages,
@@ -865,6 +873,7 @@ export function useChatSessionState({
     visibleMessageCount,
     visibleMessages,
     loadAllMessages,
+    revealLoadedMessages,
     allMessagesLoaded,
     isLoadingAllMessages,
     loadAllJustFinished,
