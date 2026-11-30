@@ -7,7 +7,7 @@ type Agent = { id: string; name: string; version?: string; source?: string };
 type RegistryAgent = Agent & { description: string; choices: { kind: string; package: string }[]; binary: boolean };
 type Permission = { id: string; request: { title?: string; description?: string; toolCall?: { title?: string }; options: { optionId: string; name: string }[] } };
 type ConfigOption = { id?: string; configId?: string; name: string; type: string; currentValue: string; options?: { value?: string; name: string; options?: { value: string; name: string }[] }[] };
-type Session = { id: string; agentId: string; cwd: string; busy: boolean; archived?: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string }[] }; permissions: Permission[]; configuration?: { configOptions?: ConfigOption[] } };
+type Session = { id: string; agentId: string; cwd: string; busy: boolean; archived?: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string }[] }; permissions: Permission[]; usage?: { used?: number; size?: number; cost?: { amount?: number; currency?: string } }; configuration?: { configOptions?: ConfigOption[]; availableCommands?: { name: string; description?: string }[]; models?: { currentModelId: string; availableModels: { modelId: string; name: string }[] } } };
 type Event = { seq: number; kind: string; payload: { text?: string; message?: string; stopReason?: string; update?: { sessionUpdate?: string; title?: string; status?: string; messageId?: string; content?: { type?: string; text?: string } | { type?: string; text?: string }[] } } };
 type SessionView = Session & { events: Event[]; firstSeq: number };
 
@@ -22,6 +22,7 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
   const [registryEnabled, setRegistryEnabled] = useState(false);
   const [catalog, setCatalog] = useState<RegistryAgent[]>([]);
   const [showRegistry, setShowRegistry] = useState(false);
+  const [preferV2, setPreferV2] = useState(false);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agent, setAgent] = useState('');
   const [cwd, setCwd] = useState(workspace ?? '');
@@ -117,12 +118,13 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
       {!agents.length && !registryEnabled && <p>No ACP agents configured. Set GAJAE_ACP_AGENTS on the server and restart it.</p>}
       {registryEnabled && <button type="button" className="self-start rounded border px-3 py-2" disabled={sending} onClick={() => { void action(async () => { const data = await request<{ agents: RegistryAgent[] }>('/registry'); setCatalog(data.agents); setShowRegistry((previous) => !previous); }); }}>Browse agent registry</button>}
       {showRegistry && <section className="max-h-80 overflow-auto rounded border p-3">
+        <label><input type="checkbox" checked={preferV2} onChange={(event) => setPreferV2(event.target.checked)} /> Try ACP v2 (preview)</label>
         {catalog.map((entry) => <article key={entry.id} className="border-b py-2">
           <p className="font-medium">{entry.name} · {entry.version}</p><p>{entry.description}</p>
           <div className="flex flex-wrap gap-2">
             {entry.choices.map((choice) => <button key={choice.kind} type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => {
               if (!window.confirm('Trust and enable ' + choice.package + '? It executes with server privileges when launched.')) return;
-              void action(async () => { const installed = await request<Agent>('/registry/install', 'POST', { id: entry.id, version: entry.version, kind: choice.kind, confirmed: true }); setAgents((previous) => [...previous.filter((item) => item.id !== installed.id), installed]); setAgent(installed.id); });
+              void action(async () => { const installed = await request<Agent>('/registry/install', 'POST', { id: entry.id, version: entry.version, kind: choice.kind, confirmed: true, protocolVersion: preferV2 ? 2 : 1 }); setAgents((previous) => [...previous.filter((item) => item.id !== installed.id), installed]); setAgent(installed.id); });
             }}>{agents.some((item) => item.id === entry.id) ? 'Update' : 'Enable'} {choice.kind}: {choice.package}</button>)}
             {!entry.choices.length && entry.binary && <span>Binary installation requires server setup.</span>}
           </div>
@@ -154,12 +156,22 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
         <div className="flex flex-wrap gap-2">
           {current.archived && current.remoteId && <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(async () => { const resumed = await request<Session>('/sessions', 'POST', { agentId: current.agentId, cwd: current.cwd, resumeId: current.remoteId }); setResumeId(current.remoteId ?? ''); setView(null); setSelected(resumed.id); }); }}>Resume archived session</button>}
           <button type="button" className="rounded border px-2 py-1" disabled={current.archived || !current.busy || sending} onClick={() => { void action(() => request(route + '/cancel', 'POST')); }}>Stop</button>
-          <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(async () => { await request(route, 'DELETE'); setSelected(''); setView(null); }); }}>{current.archived ? 'Delete history' : 'Close and delete session'}</button>
+          {!current.archived && current.remoteId && <button type="button" className="rounded border px-2 py-1" disabled={sending || current.busy} onClick={() => { void action(() => request(route + '/archive', 'POST')); }}>Archive session</button>}
+          <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { if (!window.confirm('Delete this app conversation history?')) return; void action(async () => { await request(route, 'DELETE'); setSelected(''); setView(null); }); }}>{current.archived ? 'Delete history' : 'Close and delete session'}</button>
           {!current.archived && !current.remoteId && !current.busy && <>
             <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>Use existing login</button>
             {current.info?.authMethods?.map((method) => <button key={method.id} type="button" title={method.description} className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/start', 'POST', { methodId: method.id, ...(resumeId.trim() ? { resumeId: resumeId.trim() } : {}) })); }}>{method.name}</button>)}
           </>}
         </div>
+        {current.usage && <p className="text-muted-foreground">Context: {current.usage.used ?? '—'} / {current.usage.size ?? '—'} tokens {current.usage.cost?.amount !== undefined ? ' · ' + current.usage.cost.amount + ' ' + (current.usage.cost.currency ?? '') : ''}</p>}
+        {current.configuration?.models && <label>Model{' '}
+          <select className="rounded border bg-background p-1" disabled={sending || current.busy || current.archived} value={current.configuration.models.currentModelId} onChange={(event) => {
+            const modelId = event.target.value;
+            void action(() => request(route + '/model', 'POST', { modelId }));
+          }}>
+            {current.configuration.models.availableModels.map((model) => <option key={model.modelId} value={model.modelId}>{model.name}</option>)}
+          </select>
+        </label>}
         {current.remoteId && <p className="text-muted-foreground">Agent session ID: {current.remoteId}</p>}
         <div className="flex flex-wrap gap-2">
           {current.configuration?.configOptions?.filter((option) => option.type === 'select').map((option) => <label key={option.id ?? option.configId}>
@@ -188,6 +200,10 @@ export default function AcpPage({ workspace, onMenuClick }: { workspace?: string
             <button type="button" className="rounded border px-2 py-1" disabled={sending} onClick={() => { void action(() => request(route + '/permission', 'POST', { id: permission.id, optionId: null })); }}>Cancel request</button>
           </div>
         </section>)}
+        {!!current.configuration?.availableCommands?.length && <select aria-label="Agent slash commands" className="self-start rounded border bg-background p-1" value="" disabled={current.archived || current.busy} onChange={(event) => setPrompt('/' + event.target.value + ' ')}>
+          <option value="">Agent commands</option>
+          {current.configuration.availableCommands.map((command) => <option key={command.name} value={command.name}>{command.name} — {command.description}</option>)}
+        </select>}
         <form className="flex gap-2" onSubmit={(event) => {
           event.preventDefault();
           void action(async () => {
