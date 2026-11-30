@@ -251,6 +251,7 @@ function ChatInterface({
     onShowSettings,
     scrollToBottom: session.scrollToBottom,
     onLogin: oauthLogin.openLogin,
+    onLogout: oauthLogin.openLogout,
     addMessage: session.addMessage,
     setIsUserScrolledUp: session.setIsUserScrolledUp,
     setPendingPermissionRequests,
@@ -676,6 +677,11 @@ function ChatInterface({
       )}
       <OAuthLoginDialog
         open={oauthLogin.isOpen}
+        logoutMode={oauthLogin.logoutMode}
+        logoutProvider={oauthLogin.logoutProvider}
+        loggedOut={oauthLogin.loggedOut}
+        onSelectLogoutProvider={oauthLogin.setLogoutProvider}
+        onConfirmLogout={oauthLogin.confirmLogout}
         providers={oauthLogin.providers}
         isLoadingProviders={oauthLogin.isLoadingProviders}
         isStarting={oauthLogin.isStarting}

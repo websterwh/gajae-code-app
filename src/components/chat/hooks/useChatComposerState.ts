@@ -38,7 +38,7 @@ interface UseChatComposerStateArgs { draftTabId?: string | null; draftRepository
    * this session on?" - the telemetry panel read it and named a model from a
    * different conversation.
    */
-  telemetryModel?: string | null; reasoningEffort?: string; isLoading: boolean; canAbortSession: boolean; tokenBudget: Record<string, unknown> | null; sendMessage: (message: unknown) => boolean | void; sendByCtrlEnter?: boolean; onSessionProcessing?: MarkSessionProcessing; onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void; onInputFocusChange?: (focused: boolean) => void; onShowSettings?: () => void; onLogin?: (providerId?: string) => void; onRetryLastTurn?: () => void; onOpenSideChat?: (question: string) => void; onOpenSessionTree?: (query: string) => void;
+  telemetryModel?: string | null; reasoningEffort?: string; isLoading: boolean; canAbortSession: boolean; tokenBudget: Record<string, unknown> | null; sendMessage: (message: unknown) => boolean | void; sendByCtrlEnter?: boolean; onSessionProcessing?: MarkSessionProcessing; onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void; onInputFocusChange?: (focused: boolean) => void; onShowSettings?: () => void; onLogin?: (providerId?: string) => void; onLogout?: (providerId?: string) => void; onRetryLastTurn?: () => void; onOpenSideChat?: (question: string) => void; onOpenSessionTree?: (query: string) => void;
   /**
    * What the run-location picker shows before the user touches it.
    *
@@ -65,7 +65,7 @@ const resetBox = (setInput: (value: string) => void, value: MutableRefObject<str
 
 export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
-  const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false } = args;
+  const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false } = args;
   const projectId = selectedProject?.projectId;
   const conversation = selectedSession?.id || currentSessionId || null;
   const draftConversation = conversation ?? args.draftTabId ?? null;
@@ -344,6 +344,8 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const sendOptions = queued?.options ?? optionsFor(text);
     const files = queued?.images ?? attachedImages;
     const signIn = /^\/login(?:\s+(.*))?$/.exec(text.trim()); if (signIn) { login(signIn[1]?.trim() || undefined); resetCommandMenuState(); return; }
+    const signOut = /^\/logout(?:\s+(.*))?$/i.exec(text.trim());
+    if (signOut) { clearComposer(); eraseDraft(); onLogout?.(signOut[1]?.trim() || undefined); return; }
     const disposition = classifyCommandInput(text);
     if (disposition.kind === 'app-action') {
       const commandArgs = parseCommandName(text)?.args ?? '';
@@ -428,7 +430,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       if (submissionInFlight.current === owner) submissionInFlight.current = null;
       finishOperation();
     }
-  }, [addMessage, allocate, applyAppCommand, attachedImages, clearComposer, composerOwner, conversation, draftPersistence.phase, draftReady, eraseDraft, isLoading, login, onSessionEstablished, onSessionProcessing, optionsFor, projectId, resetCommandMenuState, retryDraftPersistence, scrollToBottom, selectedProject, selectedSession, sendMessage, setIsUserScrolledUp, setQueuedDrafts, t, upload]);
+  }, [addMessage, allocate, applyAppCommand, attachedImages, clearComposer, composerOwner, conversation, draftPersistence.phase, draftReady, eraseDraft, isLoading, login, onLogout, onSessionEstablished, onSessionProcessing, optionsFor, projectId, resetCommandMenuState, retryDraftPersistence, scrollToBottom, selectedProject, selectedSession, sendMessage, setIsUserScrolledUp, setQueuedDrafts, t, upload]);
   useEffect(() => { submitRef.current = handleSubmit; }, [handleSubmit]);
   // The stopped turn has ended: the /retry typed while it was still stopping
   // runs now, exactly as it would have if it had been typed a second later.

@@ -13,6 +13,11 @@ import {
 
 type OAuthLoginDialogProps = {
   open: boolean;
+  logoutMode?: boolean;
+  logoutProvider?: string | null;
+  loggedOut?: boolean;
+  onSelectLogoutProvider?: (id: string | null) => void;
+  onConfirmLogout?: () => void;
   providers: OAuthProvider[];
   isLoadingProviders: boolean;
   isStarting: boolean;
@@ -119,6 +124,11 @@ const copyText = async (text: string): Promise<boolean> => {
 
 function OAuthLoginDialog({
   open,
+  logoutMode = false,
+  logoutProvider = null,
+  loggedOut = false,
+  onSelectLogoutProvider,
+  onConfirmLogout,
   providers,
   isLoadingProviders,
   isStarting,
@@ -153,7 +163,8 @@ function OAuthLoginDialog({
       : promptPlaceholder || (promptMessage ? 'Enter value' : 'Paste the authorization code');
   const showAuthorizationLink = shouldDisplayOAuthAuthorizationLink(attempt);
   const showProviderPicker = !attempt || (isTerminal && attempt.phase !== 'completed');
-  const filteredProviders = useMemo(() => filterOAuthProviders(providers, providerQuery), [providers, providerQuery]);
+  const filteredProviders = useMemo(() => filterOAuthProviders(logoutMode ? providers.filter((provider) => provider.authenticated) : providers, providerQuery), [logoutMode, providers, providerQuery]);
+  const selectedLogout = providers.find((provider) => provider.id === logoutProvider && provider.authenticated);
   const queryHasNoMatches = providers.length > 0 && filteredProviders.length === 0;
 
   const clearValue = useCallback(() => {
@@ -212,15 +223,15 @@ function OAuthLoginDialog({
         aria-labelledby="oauth-login-dialog-title"
         className="w-[calc(100vw-2rem)] max-w-lg overflow-hidden rounded-2xl border-border/80 bg-popover p-0 shadow-2xl"
       >
-        <DialogTitle id="oauth-login-dialog-title">Sign in to a provider</DialogTitle>
+        <DialogTitle id="oauth-login-dialog-title">{logoutMode ? 'Sign out of a provider' : 'Sign in to a provider'}</DialogTitle>
         <div className="flex items-start justify-between gap-4 border-b border-border/70 px-5 py-4">
           <div>
             <div className="flex items-center gap-2 text-base font-semibold text-foreground">
               <ShieldCheck className="h-5 w-5 text-primary" aria-hidden />
-              Sign in to a provider
+              {logoutMode ? 'Sign out of a provider' : 'Sign in to a provider'}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              Credentials stay in the provider sign-in flow and are not added to chat.
+              {logoutMode ? 'Remove stored credentials for a selected AI provider. This does not sign you out of Gajae.' : 'Credentials stay in the provider sign-in flow and are not added to chat.'}
             </p>
           </div>
           <Button
@@ -333,7 +344,17 @@ function OAuthLoginDialog({
             </form>
           )}
 
-          {showProviderPicker && (
+          {logoutMode && loggedOut && <p role="status" className="text-sm text-foreground">Provider signed out. Choose another provider or close this dialog.</p>}
+          {logoutMode && selectedLogout && (
+            <div className="rounded-xl border border-border p-3 text-sm">
+              <p>Remove all stored credentials for {selectedLogout.name}? This affects other sessions using this provider.</p>
+              <div className="mt-3 flex justify-end gap-2">
+                <Button type="button" variant="outline" disabled={isBusy} onClick={() => onSelectLogoutProvider?.(null)}>Back</Button>
+                <Button type="button" variant="destructive" disabled={isBusy} onClick={onConfirmLogout}>{isStarting ? 'Signing out…' : 'Sign out'}</Button>
+              </div>
+            </div>
+          )}
+          {showProviderPicker && (!logoutMode || !selectedLogout) && (
             <section aria-label="Sign-in providers">
               <div className="mb-2 flex items-center justify-between gap-3">
                 <h3 className="text-sm font-medium text-foreground">Choose a provider</h3>
@@ -361,7 +382,8 @@ function OAuthLoginDialog({
                   />
                 </div>
               )}
-              {queryHasNoMatches && (
+              {logoutMode && !isLoadingProviders && !providers.some((provider) => provider.authenticated) && <p className="text-sm text-muted-foreground">No providers are signed in.</p>}
+              {queryHasNoMatches && (!logoutMode || providers.some((provider) => provider.authenticated)) && (
                 <p role="status" className="rounded-xl border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
                   No providers match “{providerQuery.trim()}”.
                 </p>
@@ -371,15 +393,15 @@ function OAuthLoginDialog({
                   <button
                     key={provider.id}
                     type="button"
-                    disabled={!provider.available || isBusy}
-                    onClick={() => onSelectProvider(provider.id)}
+                    disabled={(!logoutMode && !provider.available) || isBusy}
+                    onClick={() => logoutMode ? onSelectLogoutProvider?.(provider.id) : onSelectProvider(provider.id)}
                     className="flex w-full items-center justify-between rounded-xl border border-border/70 bg-background px-3 py-3 text-left transition-colors hover:border-primary/35 hover:bg-muted/30 disabled:cursor-not-allowed disabled:opacity-50"
-                    aria-label={`Sign in with ${provider.name}${provider.authenticated ? ', already signed in' : ''}`}
+                    aria-label={logoutMode ? `Sign out of ${provider.name}` : `Sign in with ${provider.name}${provider.authenticated ? ', already signed in' : ''}`}
                   >
                     <span>
                       <span className="block text-sm font-medium text-foreground">{provider.name}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">
-                        {!provider.available ? 'Unavailable' : provider.authenticated ? 'Already signed in' : 'Sign in'}
+                        {logoutMode ? 'Sign out' : !provider.available ? 'Unavailable' : provider.authenticated ? 'Already signed in' : 'Sign in'}
                       </span>
                     </span>
                     {provider.authenticated && <CheckCircle2 className="h-4 w-4 text-success" aria-label="Already signed in" />}

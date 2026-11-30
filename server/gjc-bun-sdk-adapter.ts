@@ -922,6 +922,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       start: (providerId) => { this.#assertAdmission(); return oauth.start(providerId); },
       submit: (attemptId, value) => oauth.submit(attemptId, value),
       cancel: (attemptId) => oauth.cancel(attemptId),
+      logout: (providerId) => { this.#assertAdmission(); return this.#withOperation(() => oauth.logout(providerId)); },
       subscribe: (listener) => oauth.subscribe(listener),
       close: () => oauth.close(),
       snapshotActivity: () => oauth.snapshotActivity(),

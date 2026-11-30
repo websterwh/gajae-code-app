@@ -27,6 +27,7 @@ export const GJC_WORKER_REQUEST_METHODS = [
   'oauth.start',
   'oauth.submit',
   'oauth.cancel',
+  'oauth.logout',
   'worker.shutdown',
 ] as const;
 
@@ -178,7 +179,7 @@ export class GjcWorkerProtocolError extends Error {
 
 const requestMethods = new Set<string>(GJC_WORKER_REQUEST_METHODS);
 const eventMethods = new Set<string>(GJC_WORKER_EVENT_METHODS);
-const globalMethods = new Set<string>(['worker.initialize', 'worker.shutdown', 'worker.activity', 'worker.admission', 'models.catalog', 'quota.providers', 'oauth.providers', 'oauth.status', 'oauth.start', 'oauth.submit', 'oauth.cancel']);
+const globalMethods = new Set<string>(['worker.initialize', 'worker.shutdown', 'worker.activity', 'worker.admission', 'models.catalog', 'quota.providers', 'oauth.providers', 'oauth.status', 'oauth.start', 'oauth.submit', 'oauth.cancel', 'oauth.logout']);
 const globalEventMethods = new Set<string>(['oauth.phase', 'oauth.providers.updated', 'provider.auth.updated']);
 const safeIdentifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const redacted = '[redacted]';

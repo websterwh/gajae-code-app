@@ -245,6 +245,10 @@ export function useOAuthLogin() {
   const { sendMessage, subscribe, isConnected } = useWebSocket();
   const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
+  const [logoutMode, setLogoutMode] = useState(false);
+  const [logoutProvider, setLogoutProvider] = useState<string | null>(null);
+  const [loggedOut, setLoggedOut] = useState(false);
+  const logoutModeRef = useRef(false);
   const [providers, setProviders] = useState<OAuthProvider[]>([]);
   const [isLoadingProviders, setIsLoadingProviders] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -311,6 +315,10 @@ export function useOAuthLogin() {
   }, [providers, startProviderFromList]);
 
   const openLogin = useCallback((providerId?: string) => {
+    logoutModeRef.current = false;
+    setLogoutMode(false);
+    setLogoutProvider(null);
+    setLoggedOut(false);
     const requestedProviderId = typeof providerId === 'string' ? providerId.trim() : '';
     pendingProviderIdRef.current = requestedProviderId || null;
     openedAuthorizationRef.current = null;
@@ -321,6 +329,28 @@ export function useOAuthLogin() {
     isOpenRef.current = true;
     requestProviders();
   }, [requestProviders]);
+
+  const openLogout = useCallback((providerId?: string) => {
+    logoutModeRef.current = true;
+    setLogoutMode(true);
+    setLogoutProvider(providerId?.trim() || null);
+    setLoggedOut(false);
+    pendingProviderIdRef.current = null;
+    setAttempt(null);
+    setFailure(null);
+    setIsStarting(false);
+    setIsOpen(true);
+    isOpenRef.current = true;
+    requestProviders();
+  }, [requestProviders]);
+
+  const confirmLogout = useCallback(() => {
+    if (!logoutProvider || isStarting || !providers.some((provider) => provider.id === logoutProvider && provider.authenticated)) return;
+    if (!isConnected) { setFailure(safeFailure('oauth_disconnected')); return; }
+    setFailure(null);
+    setIsStarting(true);
+    sendMessage({ type: 'oauth.logout', providerId: logoutProvider });
+  }, [isConnected, isStarting, logoutProvider, providers, sendMessage]);
 
   const applyAttempt = useCallback((nextAttempt: OAuthAttempt) => {
     if (!isOpenRef.current) {
@@ -371,7 +401,13 @@ export function useOAuthLogin() {
       return;
     }
 
-    const isProviderUpdate = names.includes('oauthproviders') || names.includes('oauthprovidersupdated') || names.includes('oauthstatus') || names.includes('oauthresponse');
+    if (names.includes('oauthlogout')) {
+      setIsStarting(false);
+      setLoggedOut(true);
+      setLogoutProvider(null);
+      void refreshProviderQuota(queryClient).catch(() => undefined);
+    }
+    const isProviderUpdate = names.includes('oauthproviders') || names.includes('oauthprovidersupdated') || names.includes('oauthstatus') || names.includes('oauthlogout') || names.includes('oauthresponse');
     for (const candidate of candidates) {
       const parsedProviders = parseProviders(candidate);
       if (!parsedProviders) {
@@ -394,10 +430,12 @@ export function useOAuthLogin() {
           continue;
         }
         setProviders((current) => current.map((entry) => entry.id === provider.id ? provider : entry));
+        void refreshProviderQuota(queryClient).catch(() => undefined);
         break;
       }
     }
 
+    if (logoutModeRef.current) return;
     if (names.includes('oauthphase') || names.includes('oauthstart') || names.includes('oauthsubmit') || names.includes('oauthstatus') || names.includes('oauthresponse') || isProviderUpdate) {
       for (const candidate of candidates) {
         const parsedAttempt = parseAttempt(candidate)
@@ -410,7 +448,7 @@ export function useOAuthLogin() {
         break;
       }
     }
-  }, [applyAttempt, startProviderFromList]);
+  }, [applyAttempt, queryClient, startProviderFromList]);
 
   useEffect(() => subscribe(consumeFrame), [consumeFrame, subscribe]);
 
@@ -510,6 +548,12 @@ export function useOAuthLogin() {
     attempt,
     failure,
     openLogin,
+    openLogout,
+    logoutMode,
+    logoutProvider,
+    setLogoutProvider,
+    loggedOut,
+    confirmLogout,
     startProvider,
     submitValue,
     cancelLogin,
