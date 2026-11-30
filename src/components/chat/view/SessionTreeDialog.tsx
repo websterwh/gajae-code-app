@@ -63,7 +63,10 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
   const visible = useMemo(() => {
     if (!open) return [];
     const needle = query.trim().toLowerCase();
-    const ordered = [...prompts].reverse();
+    const ordered = [...prompts].sort((left, right) => {
+      const difference = new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime();
+      return (Number.isFinite(difference) ? difference : 0) || right.position - left.position;
+    });
     if (!needle) return ordered;
     return ordered.filter((prompt) => prompt.content.toLowerCase().includes(needle));
   }, [open, prompts, query]);
