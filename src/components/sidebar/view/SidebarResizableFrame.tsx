@@ -50,7 +50,7 @@ export default function SidebarResizableFrame({ isMobile, t, children }: { isMob
   };
 
   return (
-    <div className="relative flex h-full min-w-0 w-full flex-col bg-sidebar md:select-none" style={isMobile ? undefined : { width }} data-testid="sidebar-resizable-frame">
+    <div className="relative flex h-full w-full min-w-0 flex-col bg-sidebar md:select-none" style={isMobile ? undefined : { width }} data-testid="sidebar-resizable-frame">
       {children}
       {!isMobile && <div
         role="separator"
