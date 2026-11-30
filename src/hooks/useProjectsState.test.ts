@@ -23,6 +23,13 @@ test('projectsHaveChanges detects a user-visible origin promotion', () => {
   ), true);
 });
 
+test('projectsHaveChanges detects a registration timestamp change even with unchanged sessions', () => {
+  assert.equal(projectsHaveChanges(
+    [{ ...autoProject, createdAt: '2020-01-01T00:00:00.000Z' }],
+    [{ ...autoProject, createdAt: '2026-11-29T16:00:00.000Z' }],
+  ), true);
+});
+
 test('projectsHaveChanges keeps identical project snapshots stable', () => {
   assert.equal(projectsHaveChanges([autoProject], [{ ...autoProject }]), false);
 });

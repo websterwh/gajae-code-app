@@ -61,7 +61,7 @@ function createProjectPath(projectPath: string, customProjectName: string | null
   const result = getConnection().prepare(`
     INSERT INTO projects (project_id, project_path, custom_project_name, isArchived, origin, created_at)
     VALUES (?, ?, ?, 0, 'explicit', ?)
-    ON CONFLICT(project_path) DO UPDATE SET isArchived = 0, origin = 'explicit'
+    ON CONFLICT(project_path) DO UPDATE SET isArchived = 0, origin = 'explicit', created_at = excluded.created_at
     WHERE projects.isArchived = 1
     RETURNING ${PROJECT_COLUMNS}
   `).get(generatedId, normalizedPath, defaultNameFor(normalizedPath, customProjectName), nowIso()) as ProjectRepositoryRow | undefined;
@@ -117,10 +117,10 @@ function removeProjectById(projectId: string): boolean {
 
 function promoteProjectOriginById(projectId: string): ProjectRepositoryRow | null {
   const row = getConnection().prepare(`
-    UPDATE projects SET origin = 'explicit'
+    UPDATE projects SET origin = 'explicit', created_at = ?
     WHERE project_id = ? AND origin IN ('auto', 'legacy')
     RETURNING ${PROJECT_COLUMNS}
-  `).get(projectId) as ProjectRepositoryRow | undefined;
+  `).get(nowIso(), projectId) as ProjectRepositoryRow | undefined;
   return row ?? null;
 }
 
