@@ -1,3 +1,5 @@
+import { binaryChoice } from './acp-binary.js';
+
 const URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json';
 const MAX_BYTES = 2 * 1024 * 1024;
 // Exact versions only; no git URLs, local paths, tags, ranges or executable flags.
@@ -16,6 +18,8 @@ export function registryCatalog(data) {
       if (entry.args !== undefined && (!Array.isArray(entry.args) || entry.args.some((arg) => typeof arg !== 'string'))) continue;
       choices.push({ kind, package: entry.package, args: entry.args ?? [] });
     }
+    const binary = binaryChoice(agent.distribution?.binary);
+    if (binary) choices.push(binary);
     return { id: agent.id, name: agent.name, version: agent.version, description: String(agent.description ?? '').slice(0, 500), choices, binary: Boolean(agent.distribution?.binary) };
   });
 }
