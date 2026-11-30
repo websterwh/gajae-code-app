@@ -2,7 +2,6 @@
   "name": "gajae-app",
   "private": true,
   "version": "2.0.0-beta.20",
-  "desktopVersion": "0.2.14",
   "productName": "Gajae Code App",
   "description": "A self-hosted Docker web interface for GJC",
   "type": "module",
@@ -76,34 +75,6 @@
     "check:notices": "node scripts/generate-third-party-notices.mjs --check",
     "measure:derivation": "node scripts/measure-upstream-derivation.mjs"
   },
-  "build": {
-    "appId": "app.gajae.desktop",
-    "productName": "Gajae Code App",
-    "executableName": "gajae-app",
-    "artifactName": "gajae-app-desktop-${version}-${os}-${arch}.${ext}",
-    "protocols": [
-      {
-        "name": "Gajae Code App",
-        "schemes": [
-          "gajae-app"
-        ]
-      }
-    ],
-    "mac": {
-      "extendInfo": {
-        "CFBundleName": "Gajae Code App",
-        "CFBundleDisplayName": "Gajae Code App",
-        "CFBundleURLTypes": [
-          {
-            "CFBundleURLName": "Gajae Code App",
-            "CFBundleURLSchemes": [
-              "gajae-app"
-            ]
-          }
-        ]
-      }
-    }
-  },
   "keywords": [
     "gajae-app",
     "gajae-code",
@@ -111,7 +82,7 @@
     "self-hosted",
     "gjc",
     "desktop-agent",
-    "tauri-app"
+    "docker"
   ],
   "author": "devswha and Gajae Code App contributors",
   "license": "MIT",
@@ -180,7 +151,6 @@
     "@happy-dom/global-registrator": "^21.0.4",
     "@release-it/conventional-changelog": "^12.0.2",
     "@tailwindcss/postcss": "^4.3.5",
-    "@tauri-apps/cli": "^2.12.4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/better-sqlite3": "^9.6.0",
