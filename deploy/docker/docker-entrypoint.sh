@@ -615,48 +615,6 @@ EOF
 }
 
 # ==============================================================================
-# Run Startup Provisioners
-# ==============================================================================
-# The web application must be available promptly. Optional packages and tools
-# can finish installing after the server begins accepting connections; required
-# audio transcoding is baked into the image instead.
-export GJC_PACKAGE_LOCK_FILE=/data/share/package-mutations.lock
-if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
-    echo "==> [Provisioning] Optional packages continue in the background."
-    (
-        # Package installs are background work, but they share this container's
-        # CPU and the mounted /data volume with an interactive SSH shell. A
-        # dpkg unpack or a download at normal priority can leave a login, or a
-        # command inside one, waiting behind it; at the lowest CPU and I/O
-        # priority the interactive session wins instead.
-        renice -n 19 -p "${BASHPID}" >/dev/null 2>&1 || true
-        ionice -c 3 -p "${BASHPID}" >/dev/null 2>&1 || true
-        # Hold the same kernel lock as Settings and the update UI. The lock
-        # is released automatically when the provisioning process exits.
-        exec 9>"${GJC_PACKAGE_LOCK_FILE}"
-        flock -x 9
-        setup_apt_cache
-        provision_apt
-        refresh_apt_index
-        provision_packages
-        provision_gjc_cli
-    ) &
-    # Custom commands must not wait for optional package upgrades.
-    # Commands needing newly installed tools should wait for them explicitly.
-    run_post_commands &
-else
-    (
-        exec 9>"${GJC_PACKAGE_LOCK_FILE}"
-        flock -x 9
-        setup_apt_cache
-        provision_apt
-        refresh_apt_index
-        provision_packages
-        provision_gjc_cli
-    )
-    run_post_commands
-fi
-# ==============================================================================
 # Persistent Shell Profile
 # ==============================================================================
 # The shell profiles used to live in the image's writable layer, so an alias, a
@@ -750,6 +708,49 @@ for profile in /data/shell/.bashrc /data/shell/.bash_profile; do
 done
 
 setup_ssh
+
+# ==============================================================================
+# Run Startup Provisioners
+# ==============================================================================
+# The web application must be available promptly. Optional packages and tools
+# can finish installing after the server begins accepting connections; required
+# audio transcoding is baked into the image instead.
+export GJC_PACKAGE_LOCK_FILE=/data/share/package-mutations.lock
+if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
+    echo "==> [Provisioning] Optional packages continue in the background."
+    (
+        # Package installs are background work, but they share this container's
+        # CPU and the mounted /data volume with an interactive SSH shell. A
+        # dpkg unpack or a download at normal priority can leave a login, or a
+        # command inside one, waiting behind it; at the lowest CPU and I/O
+        # priority the interactive session wins instead.
+        renice -n 19 -p "${BASHPID}" >/dev/null 2>&1 || true
+        ionice -c 3 -p "${BASHPID}" >/dev/null 2>&1 || true
+        # Hold the same kernel lock as Settings and the update UI. The lock
+        # is released automatically when the provisioning process exits.
+        exec 9>"${GJC_PACKAGE_LOCK_FILE}"
+        flock -x 9
+        provision_gjc_cli
+        setup_apt_cache
+        provision_apt
+        refresh_apt_index
+        provision_packages
+    ) &
+    # Custom commands must not wait for optional package upgrades.
+    # Commands needing newly installed tools should wait for them explicitly.
+    run_post_commands &
+else
+    (
+        exec 9>"${GJC_PACKAGE_LOCK_FILE}"
+        flock -x 9
+        provision_gjc_cli
+        setup_apt_cache
+        provision_apt
+        refresh_apt_index
+        provision_packages
+    )
+    run_post_commands
+fi
 
 # ==============================================================================
 # Startup Banner

@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import {
   createRegistryClient,
+  PackageLockBusyError,
   ledgerFilePath,
   normalizePin,
   parsePackageSpec,
@@ -50,6 +51,8 @@ export type UpdateCheck = {
   gjc: { installed: string | null; latest: string | null } | null;
   /** Sources that could not answer, so "no updates" is not claimed on their behalf. */
   warnings: string[];
+  /** The boot provisioner or another package operation owns the mutation lock. */
+  busy?: boolean;
 };
 
 export type UpdateJobItem = UpdateCandidate & {
@@ -189,15 +192,20 @@ export class UpdatesService {
   }
 
   async check(force = false): Promise<UpdateCheck> {
-    if (!force && this.cached && this.now() - this.cachedAt < this.ttlMs) return this.cached;
     if (this.checking) return this.checking;
-    this.checking = this.runCheck()
-      .then((check) => {
-        this.cached = check;
-        this.cachedAt = this.now();
-        return check;
-      })
-      .finally(() => { this.checking = null; });
+    this.checking = withPackageLock(async () => {
+      if (!force && this.cached && this.now() - this.cachedAt < this.ttlMs) return this.cached;
+      const check = await this.runCheck();
+      this.cached = check;
+      this.cachedAt = this.now();
+      return check;
+    }, 0).catch((error: unknown) => {
+      if (!(error instanceof PackageLockBusyError)) throw error;
+      // Never advertise or cache versions from a ledger being changed at boot.
+      this.cached = null;
+      this.cachedAt = 0;
+      return { checkedAt: this.nowIso(), candidates: [], gjc: null, warnings: [], busy: true };
+    }).finally(() => { this.checking = null; });
     return this.checking;
   }
 
@@ -292,7 +300,10 @@ export class UpdatesService {
       warnings.push('apt — the upgrade check timed out');
       return upgradable;
     }
-    if (result.code !== 0) return upgradable;
+    if (result.code !== 0) {
+      warnings.push('apt — the upgrade check failed');
+      return upgradable;
+    }
     for (const line of String(result.stdout ?? '').split(/\r?\n/u)) {
       // `Inst jq [1.6-2] (1.7-1 Debian:12.5/stable [amd64])`
       const match = /^Inst\s+(\S+)\s+\[[^\]]*\]\s+\((\S+)/u.exec(line);
@@ -346,9 +357,12 @@ export class UpdatesService {
     if (this.job.status === 'running') throw new Error('An update is already running.');
     // Do not hold an HTTP request open behind a long boot install. A retry
     // after provisioning gets a fresh candidate list under the same lock.
-    const check = await withPackageLock(() => this.check(true), 0);
+    const check = await this.check(true);
+    if (check.busy) throw new PackageLockBusyError();
     if (this.jobView().status === 'running') throw new Error('An update is already running.');
-    if (check.candidates.length === 0) throw new Error('There is nothing to update.');
+    if (check.candidates.length === 0) {
+      throw new Error(check.warnings.length ? 'No updates could be confirmed; some update checks failed. Try again.' : 'There is nothing to update.');
+    }
     const job: UpdateJob = {
       id: randomUUID(),
       status: 'running',

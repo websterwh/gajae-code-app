@@ -1,5 +1,12 @@
 import { spawn } from 'node:child_process';
 
+export class PackageLockBusyError extends Error {
+  constructor() {
+    super('Package provisioning is still running; try again when it finishes.');
+    this.name = 'PackageLockBusyError';
+  }
+}
+
 /**
  * The Docker entrypoint exports an internal lock path before it launches
  * either the boot provisioner or the app. flock is released by the kernel on
@@ -21,7 +28,7 @@ export async function withPackageLock<T>(task: () => Promise<T>, waitSeconds = 1
     await new Promise<void>((resolve, reject) => {
       child.stdout.once('data', () => resolve());
       child.once('error', reject);
-      child.once('close', () => reject(new Error('Package provisioning is still running; try again when it finishes.')));
+      child.once('close', () => reject(new PackageLockBusyError()));
     });
     return await task();
   } finally {

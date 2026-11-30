@@ -257,3 +257,29 @@ test('the route module mounts without touching the network', () => {
   assert.match(source, /router\.post\('\/apply'/u);
   assert.match(source, /router\.post\('\/restart'/u);
 });
+
+
+test('a busy package lock suppresses stale candidates until provisioning releases it', async (t) => {
+  if (process.platform !== 'linux') return;
+  const root = await workspace(t);
+  const previous = process.env.GJC_PACKAGE_LOCK_FILE;
+  process.env.GJC_PACKAGE_LOCK_FILE = join(root, 'package.lock');
+  t.after(() => {
+    if (previous === undefined) delete process.env.GJC_PACKAGE_LOCK_FILE;
+    else process.env.GJC_PACKAGE_LOCK_FILE = previous;
+  });
+  const { withPackageLock } = await import('../mcp/index.js');
+  await writeVersion(root, 'v0.16.4');
+  const service = new UpdatesService(baseOptions(root, {
+    fetchImpl: fetcher({ [GJC_RELEASE]: json({ tag_name: 'v0.17.0' }) }),
+  }));
+  await withPackageLock(async () => {
+    const check = await service.check();
+    assert.equal(check.busy, true);
+    assert.deepEqual(check.candidates, []);
+    await assert.rejects(service.apply(), /provisioning is still running/u);
+  });
+  const check = await service.check();
+  assert.equal(check.busy, undefined);
+  assert.equal(check.candidates[0]?.key, 'gjc');
+});
