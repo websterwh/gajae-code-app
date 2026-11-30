@@ -29,6 +29,7 @@ import { probeAsideCli, type AsideCliProbe } from '@gajae-code/coding-agent/slas
 import { initTheme, theme } from '@gajae-code/coding-agent/modes/theme/theme';
 import { generateSessionTitle } from '@gajae-code/coding-agent/utils/title-generator';
 import { getSupportedEfforts } from '@gajae-code/ai/model-thinking';
+import { collapseUsageLimitsForDisplay, type UsageReport } from '@gajae-code/ai/usage';
 
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
 import type { ProviderQuotaSnapshot } from '../shared/providerQuota.js';
@@ -47,7 +48,8 @@ import { createGjcPermissionProvider, type GjcPermissionProvider } from './gjc-b
 import { forwardPromptTerminal, forwardSdkEvent, normalizeBuiltinCommandStdout, type SdkRunState } from './gjc-bun-sdk-events.js';
 import { parseGjcRunPermissions, type GjcRunPermissions } from './gjc-permission-policy.js';
 import { GjcModelResolutionError } from './gjc-model-resolution.js';
-import { buildProviderQuotaSnapshot, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
+import { buildProviderQuotaSnapshot } from './gjc-provider-quota.js';
+import { prepareQuotaDisplayReport } from './gjc-quota-display.js';
 import {
   isGjcBrowserBackend,
   probeEgoBrowserCli,
@@ -1002,13 +1004,14 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
   #providerQuotaInFlight: { promise: Promise<JsonObject>; refresh: boolean } | undefined;
 
   async #providerQuota(refresh: boolean): Promise<JsonObject> {
+    const displayReport = (report: UsageReport) => prepareQuotaDisplayReport(report, collapseUsageLimitsForDisplay);
     const inventory = () => buildAccountInventorySnapshot({
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
     });
     let snapshot = inventory();
     const baseUrlResolver = (provider: string) => this.modelRegistry.getProviderBaseUrl(provider);
-    const checked = new Map<string, { reports: readonly ProviderUsageReportLike[]; failed: boolean }>();
+    const checked = new Map<string, { reports: readonly UsageReport[]; failed: boolean }>();
     if (refresh) {
       // checkCredentials performs a real usage probe and records the fresh
       // report/health in the SDK cache; fetchUsageReports alone honors its TTL.
@@ -1017,7 +1020,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled).map((row) => row.provider))];
       await Promise.all(providers.map(async (provider) => {
         try {
-          const results: Array<{ ok: boolean | null; report?: ProviderUsageReportLike }> = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
+          const results = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
           const reports = results.flatMap((result) => result.ok === true && result.report ? [result.report] : []);
           checked.set(provider, { reports, failed: reports.length === 0 && results.some((result) => result.ok === false) });
         } catch {
@@ -1030,18 +1033,19 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // holds no `undefined` member and is genuinely JSON; only its static type
     // carries the optionality the protocol's JsonObject cannot express.
     const quota: ProviderQuotaSnapshot = await buildProviderQuotaSnapshot({
-      rows: snapshot.rows as readonly ProviderQuotaInventoryRow[],
+      rows: snapshot.rows.map(row => row.usage ? { ...row, usage: { ...row.usage, report: displayReport(row.usage.report) } } : row),
       fetchProviderUsage: async (provider) => {
         const result = checked.get(provider);
         if (result?.failed) throw new Error('Provider usage check failed.');
-        if (result && result.reports.length > 0) return result.reports;
-        return await this.authStorage.fetchUsageReports({
+        if (result && result.reports.length > 0) return result.reports.map(displayReport);
+        const reports = await this.authStorage.fetchUsageReports({
           provider,
           baseUrlResolver,
           // Provider and account labels must not reach the worker's log sink on
           // behalf of a passive status widget.
           logDetails: false,
-        }) as readonly ProviderUsageReportLike[] | null;
+        });
+        return reports?.map(displayReport) ?? null;
       },
     });
     return quota as unknown as JsonObject;
