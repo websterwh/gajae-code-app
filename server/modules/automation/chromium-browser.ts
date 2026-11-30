@@ -48,7 +48,7 @@ export class ChromiumBrowser {
   private pipe?: Writable;
   private incoming = Buffer.alloc(0);
   private next = 0;
-  private pending = new Map<number, { resolve: (value: Data) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private pending = new Map<number, { method: string; resolve: (value: Data) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private pages = new Map<string, Page>();
   private queue: Promise<unknown> = Promise.resolve();
   private queued = 0;
@@ -87,7 +87,7 @@ export class ChromiumBrowser {
         const pending = this.pending.get(reply.id);
         if (!pending) continue;
         this.pending.delete(reply.id); clearTimeout(pending.timer);
-        if (reply.error) pending.reject(new Error('Chromium: ' + (reply.error.message ?? 'command failed')));
+        if (reply.error) pending.reject(new Error('Chromium '+ pending.method + ': ' + (reply.error.message ?? 'command failed')));
         else pending.resolve(reply.result ?? {});
       } else if (reply.method === 'Page.frameNavigated' || reply.method === 'Page.navigatedWithinDocument') {
         const page = [...this.pages.values()].find(item => item.cdp === reply.sessionId);
@@ -109,7 +109,7 @@ export class ChromiumBrowser {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('browser_command_timeout')); }, 15_000);
       timer.unref();
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { method, resolve, reject, timer });
       pipe.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0', error => {
         if (!error) return;
         clearTimeout(timer); this.pending.delete(id); reject(error);
@@ -143,6 +143,10 @@ export class ChromiumBrowser {
       await this.send('Browser.setDownloadBehavior', { behavior: 'deny' });
       await this.send('Target.setDiscoverTargets', { discover: true });
     } catch (error) { child.kill(); this.fail(child, new Error('builtin_browser_unavailable')); throw error; }
+  }
+  private async activate(page: Page) {
+    await this.send('Target.activateTarget', { targetId: page.target });
+    await this.send('Page.bringToFront', {}, page.cdp);
   }
   private async stateFor(id: string): Promise<BuiltinBrowserState> {
     const page = this.pages.get(id);
@@ -191,6 +195,8 @@ export class ChromiumBrowser {
       signal?.throwIfAborted();
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
       check(page, expected);
+      if (command.action === 'click' || command.action === 'fill') await this.activate(page);
+      check(page, expected);
       if (!command || typeof command.action !== 'string') throw new Error('invalid_browser_command');
       switch (command.action) {
         case 'navigate': page.document++; await this.navigate(page, url(command.url)); break;
@@ -229,6 +235,7 @@ export class ChromiumBrowser {
   frame(id: string) {
     return this.serial(async () => {
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      await this.activate(page);
       const before = binding(page);
       const result = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 65, fromSurface: true }, page.cdp);
       check(page, before);
@@ -238,6 +245,8 @@ export class ChromiumBrowser {
   input(id: string, input: Data, expected: BuiltinBrowserBinding) {
     return this.serial(async () => {
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      check(page, expected);
+      await this.activate(page);
       check(page, expected);
       if (input.kind === 'text' && typeof input.text === 'string' && Buffer.byteLength(input.text) <= 8192) {
         await this.send('Input.insertText', { text: input.text }, page.cdp);
