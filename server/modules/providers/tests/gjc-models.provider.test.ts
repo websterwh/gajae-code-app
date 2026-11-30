@@ -175,6 +175,7 @@ test('runtime model metadata carries each model supported reasoning efforts', as
           value: 'openai-codex/gpt-test',
           label: 'GPT Test',
           group: 'openai-codex',
+          contextWindow: 200_000,
           effort: { default: 'high', values: [{ value: 'low' }, { value: 'high' }, { value: 'unsupported' }] },
         },
         {
@@ -192,6 +193,7 @@ test('runtime model metadata carries each model supported reasoning efforts', as
       value: 'openai-codex/gpt-test',
       label: 'GPT Test',
       group: 'openai-codex',
+      contextWindow: 200_000,
       effort: { default: 'high', values: [{ value: 'low' }, { value: 'high' }] },
     },
     {
