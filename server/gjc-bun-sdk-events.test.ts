@@ -499,3 +499,22 @@ test('valid screenshot blocks become temporary image references without inline b
   assert.deepEqual(readFileSync(resolveToolImageAssetFile(images[0].path)!), Buffer.from(data, 'base64'));
   assert.doesNotMatch(JSON.stringify(frame), /iVBORw0KGgo/);
 });
+
+
+test('a successful assistant reply after context recovery clears the failed attempt', () => {
+  const { messages, writer, state } = collector();
+  forwardSdkEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'context_length_exceeded' } }, writer, state);
+  forwardSdkEvent({ type: 'auto_compaction_end', action: 'context-full', result: {}, aborted: false }, writer, state);
+  forwardSdkEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Recovered' }] } }, writer, state);
+  forwardPromptTerminal(writer, state);
+  assert.equal(first(messages, 'complete')?.exitCode, 0);
+  assert.equal(state.failureKind, undefined);
+});
+
+test('a thrown context error reaches the web app as a fixed actionable failure', () => {
+  const { messages, writer, state } = collector();
+  forwardPromptTerminal(writer, state, new Error('context_length_exceeded: private diagnostics'));
+  assert.equal(first(messages, 'complete')?.failureKind, 'context_overflow');
+  assert.match(String(first(messages, 'error')?.content), /context window/);
+  assert.doesNotMatch(JSON.stringify(messages), /private diagnostics/);
+});
