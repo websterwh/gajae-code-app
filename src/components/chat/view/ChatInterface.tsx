@@ -259,18 +259,18 @@ function ChatInterface({
     onOpenSideChat: openSideChat,
     onOpenSessionTree: (query) => {
       setSessionTreeQuery(query);
-      if (!session.allMessagesLoaded && !session.isLoadingAllMessages && selectedSession) void session.loadAllMessages();
+      if (!session.allMessagesLoaded && !session.isLoadingAllMessages && selectedSession) void session.loadAllMessages(false);
     },
   });
 
-  const { allMessagesLoaded, loadAllMessages } = session;
+  const { allMessagesLoaded, loadAllMessages, revealLoadedMessages } = session;
 
   // The prompts the `/tree` browser lists. Anchors are the same attribute the
   // transcript already renders on every message, so a choice has one obvious
   // destination.
   const treePrompts = useMemo(
-    () => sessionTreePrompts(session.chatMessages, getIntrinsicMessageKey),
-    [session.chatMessages],
+    () => sessionTreeQuery === null ? [] : sessionTreePrompts(session.chatMessages, getIntrinsicMessageKey),
+    [session.chatMessages, sessionTreeQuery],
   );
 
   /**
@@ -281,7 +281,8 @@ function ChatInterface({
    */
   const jumpToPrompt = useCallback((anchor: string) => {
     const selector = `[data-message-anchor="${anchor.replace(/["\\]/gu, '\\$&')}"]`;
-    if (!allMessagesLoaded) loadAllMessages();
+    revealLoadedMessages();
+    if (!allMessagesLoaded) void loadAllMessages();
     let remaining = 25;
     const scroll = () => {
       const element = document.querySelector<HTMLElement>(selector);
@@ -298,7 +299,7 @@ function ChatInterface({
     // One frame for the dialog's overlay to leave, so the scroll is what the
     // user sees rather than something that happens behind it.
     window.setTimeout(scroll, 40);
-  }, [allMessagesLoaded, loadAllMessages]);
+  }, [allMessagesLoaded, loadAllMessages, revealLoadedMessages]);
 
   // Stop is offered by the composer's button and by Escape; both are routed
   // through here so the transcript can offer the retry control for the turn
@@ -658,7 +659,7 @@ function ChatInterface({
         prompts={treePrompts}
         loading={session.isLoadingAllMessages}
         incomplete={Boolean(selectedSession) && !session.allMessagesLoaded && !session.isLoadingAllMessages}
-        onRetry={() => void loadAllMessages()}
+        onRetry={() => void loadAllMessages(false)}
         onClose={() => setSessionTreeQuery(null)}
         onSelect={(prompt) => jumpToPrompt(prompt.anchor)}
       />
