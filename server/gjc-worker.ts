@@ -84,7 +84,7 @@ export type GjcWorkerRuntime = {
   resolveGjcToolApproval(requestId: string, decision: unknown): boolean;
   modelCatalog?(): Promise<JsonObject>;
   /** Normalized, credential-free provider quota for ambient status surfaces. */
-  providerQuota?(): Promise<JsonObject>;
+  providerQuota?(refresh?: boolean): Promise<JsonObject>;
   oauth?: GjcWorkerOAuthRuntime;
 };
 export type GjcWorkerHostOptions = {
@@ -458,11 +458,14 @@ export class GjcWorkerHost {
     }
   }
   async #providerQuota(request: GjcWorkerRequestFrame): Promise<void> {
-    if (!payload(request, [])) return this.#response(request, failure('invalid_payload', 'Request payload is invalid.'));
+    const data = payload(request, ['refresh']);
+    if (!data || (data.refresh !== undefined && typeof data.refresh !== 'boolean')) {
+      return this.#response(request, failure('invalid_payload', 'Request payload is invalid.'));
+    }
     const runtime = this.#runtime;
     if (!runtime?.providerQuota) return this.#response(request, failure('provider_quota_unavailable', 'Provider quota is not available in this worker.'));
     try {
-      this.#response(request, success(await runtime.providerQuota()));
+      this.#response(request, success(await runtime.providerQuota(data.refresh === true)));
     } catch (error) {
       this.#poisonOnCleanupFailure(error);
       this.#diagnose('provider quota failed', error);

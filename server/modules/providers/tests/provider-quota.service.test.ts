@@ -77,6 +77,25 @@ test('an explicit refresh bypasses the memo', async () => {
   assert.equal(calls, 2, 'connecting an account must be able to force a fresh read');
 });
 
+test('manual refresh behind a passive read reaches the worker once with refresh=true', async () => {
+  const flags: Array<boolean | undefined> = [];
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => { release = resolve; });
+  registerGjcRuntimeProviderQuotaLoader(async (refresh) => {
+    flags.push(refresh);
+    if (!refresh) await first;
+    return { ok: true, result: snapshot(refresh ? 12 : 72) };
+  });
+  const passive = providerQuotaService.getProviderQuota();
+  const forced = providerQuotaService.getProviderQuota({ refresh: true });
+  const duplicate = providerQuotaService.getProviderQuota({ refresh: true });
+  release();
+  assert.equal(remainingOf(await passive), 72);
+  assert.equal(remainingOf(await forced), 12);
+  assert.equal(remainingOf(await duplicate), 12);
+  assert.deepEqual(flags, [false, true]);
+});
+
 test('an unavailable worker degrades to an empty snapshot, not an error', async () => {
   registerGjcRuntimeProviderQuotaLoader(async () => { throw new Error('GJC worker is not running'); });
   providerQuotaService.resetProviderQuotaCache();

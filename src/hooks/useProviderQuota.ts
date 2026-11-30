@@ -38,8 +38,21 @@ export async function fetchProviderQuota(refresh = false): Promise<ProviderQuota
  * and the cached reports, and no window-focus event accompanies an in-app
  * dialog closing, so the surface that completes a sign-in says so explicitly.
  */
+const manualRefreshes = new WeakMap<QueryClient, Promise<ProviderQuotaSnapshot>>();
+
 export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuotaSnapshot> {
-  return client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(true) });
+  const existing = manualRefreshes.get(client);
+  if (existing) return existing;
+  // A fresh TanStack cache entry or an already-running passive fetch must not
+  // satisfy an explicit refresh. Keep the previous snapshot visible until the
+  // forced request completes; the server coalesces any overlapping probes.
+  const request = client.cancelQueries({ queryKey: PROVIDER_QUOTA_QUERY_KEY, exact: true })
+    .then(() => client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(true), staleTime: 0 }))
+    .finally(() => {
+      if (manualRefreshes.get(client) === request) manualRefreshes.delete(client);
+    });
+  manualRefreshes.set(client, request);
+  return request;
 }
 
 /**

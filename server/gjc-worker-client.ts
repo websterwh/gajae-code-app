@@ -931,12 +931,12 @@ export class GjcWorkerSupervisor {
   }
 
   /** Reads normalized, credential-free provider quota from the owned worker. */
-  async providerQuota(): Promise<GjcWorkerResponsePayload> {
+  async providerQuota(refresh = false): Promise<GjcWorkerResponsePayload> {
     const releaseAdmission = this.acquireRoot('quota.providers');
     const release = this.beginActivity('settling');
     try {
       await this.ensureWorker();
-      return await this.request('quota.providers', undefined, {});
+      return await this.request('quota.providers', undefined, { refresh });
     } finally {
       release();
       releaseAdmission();
@@ -2101,7 +2101,7 @@ function reportWorkerDiagnostic(message: string): void {
 
 const supervisor = new GjcWorkerSupervisor({ enrichOptions: enrichGjcSdkRunOptions, diagnostic: reportWorkerDiagnostic });
 registerGjcRuntimeModelCatalogLoader(() => supervisor.modelCatalog());
-registerGjcRuntimeProviderQuotaLoader(() => supervisor.providerQuota());
+registerGjcRuntimeProviderQuotaLoader((refresh) => supervisor.providerQuota(refresh));
 
 /** No lazy spawn, shutdown or admission mutation. A live idle proof needs an explicit fence. */
 export function createGjcWorkerDesktopRestartReader(worker: GjcWorkerSupervisor = supervisor): {

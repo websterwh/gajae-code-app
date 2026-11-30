@@ -16,12 +16,12 @@ const QUOTA_MEMO_MS = 30_000;
 type Memo = { snapshot: ProviderQuotaSnapshot; storedAt: number };
 
 let memo: Memo | null = null;
-let inFlight: Promise<ProviderQuotaSnapshot> | null = null;
+let inFlight: { promise: Promise<ProviderQuotaSnapshot>; refresh: boolean } | null = null;
 
 const emptySnapshot = (): ProviderQuotaSnapshot => ({ providers: [], fetchedAt: new Date().toISOString() });
 
-async function readSnapshot(): Promise<ProviderQuotaSnapshot> {
-  const payload = await loadGjcRuntimeProviderQuota();
+async function readSnapshot(refresh: boolean): Promise<ProviderQuotaSnapshot> {
+  const payload = await loadGjcRuntimeProviderQuota(refresh);
   const response = payload as { ok?: boolean; result?: unknown; error?: { message?: string } } | null;
   if (response && response.ok === false) {
     throw new Error(response.error?.message ?? 'Provider quota is unavailable.');
@@ -39,9 +39,15 @@ export const providerQuotaService = {
   async getProviderQuota(options: { refresh?: boolean } = {}): Promise<ProviderQuotaSnapshot> {
     const now = Date.now();
     if (!options.refresh && memo && now - memo.storedAt < QUOTA_MEMO_MS) return memo.snapshot;
-    if (inFlight) return inFlight;
+    const refresh = options.refresh === true;
+    if (inFlight) {
+      if (!refresh || inFlight.refresh) return inFlight.promise;
+      // A manual reload arriving during a passive read must still probe live.
+      await inFlight.promise;
+      return providerQuotaService.getProviderQuota({ refresh: true });
+    }
 
-    const request = readSnapshot()
+    const request = readSnapshot(refresh)
       .then((snapshot) => {
         memo = { snapshot, storedAt: Date.now() };
         return snapshot;
@@ -54,10 +60,10 @@ export const providerQuotaService = {
         return memo?.snapshot ?? emptySnapshot();
       })
       .finally(() => {
-        if (inFlight === request) inFlight = null;
+        if (inFlight?.promise === request) inFlight = null;
       });
 
-    inFlight = request;
+    inFlight = { promise: request, refresh };
     return request;
   },
 

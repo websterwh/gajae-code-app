@@ -1,5 +1,9 @@
 import { Archive, Bug, RefreshCw, Settings } from 'lucide-react';
 import type { TFunction } from 'i18next';
+import { QueryClientContext } from '@tanstack/react-query';
+import { useContext, useRef, useState } from 'react';
+
+import { refreshProviderQuota } from '../../../hooks/useProviderQuota';
 
 import { GITHUB_ISSUES_URL, GITHUB_REPOSITORY_URL } from '../../../constants/branding';
 
@@ -25,6 +29,24 @@ export default function SidebarFooter({
   onShowSettings,
   t,
 }: SidebarFooterProps) {
+  const queryClient = useContext(QueryClientContext);
+  const quotaRefreshInFlight = useRef(false);
+  const [isQuotaRefreshing, setIsQuotaRefreshing] = useState(false);
+  const refreshing = isRefreshing || isQuotaRefreshing;
+  const refresh = () => {
+    if (isRefreshing || quotaRefreshInFlight.current) return;
+    if (queryClient) {
+      quotaRefreshInFlight.current = true;
+      setIsQuotaRefreshing(true);
+      void refreshProviderQuota(queryClient).catch(() => {
+        // Preserve the last good quota; a quota outage must not break workspace reload.
+      }).finally(() => {
+        quotaRefreshInFlight.current = false;
+        setIsQuotaRefreshing(false);
+      });
+    }
+    onRefresh();
+  };
   const utilityClassName = 'flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring';
 
   return (
@@ -47,8 +69,8 @@ export default function SidebarFooter({
           <button className={utilityClassName} onClick={onOpenArchive} aria-label={t('archived.openArchive', 'Open archive')} title={t('archived.openArchive', 'Open archive')}>
             <Archive className="size-4" />
           </button>
-          <button className={utilityClassName} onClick={onRefresh} disabled={isRefreshing} aria-label={t('tooltips.refresh')} title={t('tooltips.refresh')}>
-            <RefreshCw className={`size-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+          <button className={utilityClassName} onClick={refresh} disabled={refreshing} aria-label={t('tooltips.refresh')} title={t('tooltips.refresh')}>
+            <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
           <a className={utilityClassName} href={GITHUB_ISSUES_URL} target="_blank" rel="noopener noreferrer" aria-label={t('actions.reportIssue')} title={t('actions.reportIssue')}>
             <Bug className="size-4" />
