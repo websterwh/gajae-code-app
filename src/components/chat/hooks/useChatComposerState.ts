@@ -19,6 +19,7 @@ import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
 import type { ComposerDraftRepository, ComposerRoute, DurableQueuedDraft } from '../utils/composerDraftStorage';
 import { decideQueueFlush } from '../utils/queueFlush';
+import { orderedListContinuation } from '../utils/orderedListContinuation';
 import type { ComposerAttachmentRejection } from '../utils/composerAttachmentIntake';
 import { MAX_COMPOSER_IMAGES, MAX_COMPOSER_IMAGE_BYTES, chooseComposerAttachments, composerFilesFromEvent, partitionComposerAttachments } from '../utils/composerAttachmentIntake';
 import { formatShellRun, type ShellRunOutput } from '../utils/shellRunFormat';
@@ -260,16 +261,15 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   // caller (ChatInterface's `establishSession`) registers into the sidebar.
   const descend = useCallback(async (target: WorkspaceCandidate): Promise<Project> => { const response = await authenticatedFetch(`/api/projects/${encodeURIComponent(selectedProject!.projectId)}/descend`, { method: 'POST', body: JSON.stringify({ path: target.path }) }); if (!response.ok) { const body = await response.json().catch(() => ({})) as { error?: string | { message?: string } }; const error = body.error; throw new Error(typeof error === 'string' ? error : error?.message ?? `Failed to switch to ${target.name} (${response.status})`); } return (await response.json())?.data as Project; }, [selectedProject]);
   const allocate = useCallback(async (summary: string | null, text: string, isCurrent: () => boolean): Promise<{ id: string; context?: SessionEstablishedContext } | null> => {
-    let id = selectedSession ? (selectedSession.__provider === 'gjc' ? selectedSession.id : null) : currentSessionId;
-    if (id) return { id };
-    // A quick chat starts in its own throwaway folder, never in the project
-    // the sidebar happens to show and never in a managed worktree of it. Its
-    // folder is allocated and deleted on the server, with the session.
+    // A pending quick chat takes precedence over the previous run's retained
+    // currentSessionId while the new-chat navigation settles.
     const activeQuickChat = useQuickChatStore.getState().quickChat;
     const startsQuickChat = Boolean(activeQuickChat
       && !activeQuickChat.sessionId
-      && !currentSessionId
+      && !selectedSession
       && activeQuickChat.projectId === selectedProject?.projectId);
+    let id = startsQuickChat ? null : selectedSession ? (selectedSession.__provider === 'gjc' ? selectedSession.id : null) : currentSessionId;
+    if (id) return { id };
     const target = startsQuickChat ? null : await resolveForSend(text);
     if (!isCurrent()) return null;
     const project = target ? await descend(target) : selectedProject;
@@ -296,7 +296,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     // A quick chat is filed under the disposable folder the server just made.
     // Filing it under `selectedProject` is what made it reappear in the last
     // workspace when the user reopened it.
-    const establishedProject = startsQuickChat && body.data?.project?.projectId ? body.data.project : project;
+    const establishedProject = startsQuickChat ? body.data?.project : project;
     if (!establishedProject) throw new Error('no project returned.');
     return {
       id,
@@ -561,7 +561,32 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [handleImageFiles]);
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
   const handleTextareaInput = useCallback((event: FormEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.currentTarget.value = inputRef.current; return; } resize(event.currentTarget); setCursorPosition(event.currentTarget.selectionStart); syncInputOverlayScroll(event.currentTarget); }, [resize, setCursorPosition, syncInputOverlayScroll]);
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault(); return; } if (handleMoveSuggestionsKeyDown(event) || handleCommandMenuKeyDown(event) || handleFileMentionsKeyDown(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return; if ((event.ctrlKey || event.metaKey) && !event.shiftKey || (!event.shiftKey && !event.ctrlKey && !event.metaKey && !sendByCtrlEnter)) { event.preventDefault(); void handleSubmit(event); }   }, [handleCommandMenuKeyDown, handleFileMentionsKeyDown, handleMoveSuggestionsKeyDown, handleSubmit, sendByCtrlEnter]);
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposerSealed()) { event.preventDefault(); return; }
+    if (handleMoveSuggestionsKeyDown(event) || handleCommandMenuKeyDown(event) || handleFileMentionsKeyDown(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    // Enter and Shift+Enter continue a numbered list; Ctrl/Cmd+Enter still sends.
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      const target = event.currentTarget;
+      const edit = orderedListContinuation(target.value, target.selectionStart, target.selectionEnd);
+      if (edit) {
+        event.preventDefault();
+        target.setRangeText(edit.text, edit.start, edit.end, 'end');
+        const next = target.value;
+        const position = target.selectionStart;
+        setInput(next);
+        inputRef.current = next;
+        setCursorPosition(position);
+        handleCommandInputChange(next, position);
+        resize(target);
+        syncInputOverlayScroll(target);
+        return;
+      }
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey || (!event.shiftKey && !event.ctrlKey && !event.metaKey && !sendByCtrlEnter)) {
+      event.preventDefault();
+      void handleSubmit(event);
+    }
+  }, [handleCommandInputChange, handleCommandMenuKeyDown, handleFileMentionsKeyDown, handleMoveSuggestionsKeyDown, handleSubmit, resize, sendByCtrlEnter, setCursorPosition, setInput, syncInputOverlayScroll]);
   // Live streaming replaces one phrase at a time. The baseline is what the
   // composer held when speech started, so partials never stack up and the final
   // transcript replaces the last partial rather than repeating it.

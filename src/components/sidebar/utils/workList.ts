@@ -34,6 +34,12 @@ export function collectWorkRows({ filteredProjects, getProjectSessions, getSessi
     ));
 }
 
+/** Flat session browser: pins first, then latest activity, including idle chats. */
+export function collectSessionRows({ filteredProjects, getProjectSessions, getSessionStatus }: WorkListSource): WorkRow[] {
+  return filteredProjects.flatMap((project) => getProjectSessions(project).map((session) => ({ project, session, status: getSessionStatus(session.id) })))
+    .sort((a, b) => Number(Boolean(b.session.isStarred)) - Number(Boolean(a.session.isStarred)) || sessionTimestamp(b.session) - sessionTimestamp(a.session));
+}
+
 export type WorkCounts = Record<Exclude<SessionStatus, 'idle'>, number>;
 
 export function countWorkRows(rows: readonly WorkRow[]): WorkCounts {

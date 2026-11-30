@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -22,6 +22,7 @@ type Skill = {
   updatedAt: string | null;
 };
 
+type BundledSkill = { name: string; description: string };
 type ProjectSummary = { projectId: string; path: string; displayName: string };
 type ApiEnvelope<T> = { success?: boolean; data?: T; error?: { message?: string } };
 
@@ -32,7 +33,7 @@ const primaryButtonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-prima
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await authenticatedFetch(path, init);
   const body = await response.json().catch(() => ({})) as ApiEnvelope<T>;
-  if (!response.ok || body.success === false) throw new Error(body.error?.message ?? `Request failed (${response.status}).`);
+  if (!response.ok || body.success !== true || body.data === undefined) throw new Error(body.error?.message ?? `Request failed (${response.status}).`);
   return body.data as T;
 }
 
@@ -52,6 +53,9 @@ export default function SkillsSettingsTab() {
   const { t } = useTranslation('settings');
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [bundledSkills, setBundledSkills] = useState<BundledSkill[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
+  const reloadId = useRef(0);
   const [error, setError] = useState('');
   const [scope, setScope] = useState<SkillPageScope>('global');
   const [projectPath, setProjectPath] = useState('');
@@ -73,21 +77,31 @@ export default function SkillsSettingsTab() {
   const canInstall = projectReady && (source === 'text' ? Boolean(content.trim()) : Boolean(url.trim()));
 
   const reload = useCallback(async (): Promise<Skill[]> => {
+    const id = ++reloadId.current;
     setLoading(true);
+    setError('');
+    setSkills([]);
+    setBundledSkills([]);
     try {
-      const result = await request<{ skills: Skill[] }>(listPath);
+      if (!projectReady) return [];
+      const result = await request<{ skills: Skill[]; bundledSkills?: BundledSkill[] }>(listPath);
+      if (!Array.isArray(result.skills)) throw new Error('Invalid skills response.');
+      if (id !== reloadId.current) return [];
       setSkills(result.skills);
-      setError('');
+      setBundledSkills(result.bundledSkills ?? []);
       return result.skills;
     } catch (loadError) {
-      setError(messageOf(loadError));
+      if (id === reloadId.current) setError(messageOf(loadError));
       return [];
     } finally {
-      setLoading(false);
+      if (id === reloadId.current) setLoading(false);
     }
-  }, [listPath]);
+  }, [listPath, projectReady]);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    void reload();
+    return () => { reloadId.current += 1; };
+  }, [reload]);
 
   useEffect(() => {
     if (projects.length > 0) return;
@@ -187,6 +201,7 @@ export default function SkillsSettingsTab() {
       setTrigger('');
       setUrl('');
       setContent(SKILL_TEMPLATE);
+      setAddOpen(false);
       await reload();
     } catch (installError) {
       setError(`${t('mcp.installFailed')} ${messageOf(installError)}`);
@@ -208,6 +223,7 @@ export default function SkillsSettingsTab() {
               <select
                 aria-label={t('mcp.scope')}
                 value={scope}
+                disabled={busy !== null}
                 onChange={(event) => {
                   const next = event.target.value;
                   setScope(next === 'project' || next === 'all' ? next : 'global');
@@ -227,7 +243,7 @@ export default function SkillsSettingsTab() {
                   aria-label={t('mcp.projectPath')}
                   className={`mt-1 ${inputClass}`}
                   value={projectPath}
-                  disabled={projectsLoading}
+                  disabled={projectsLoading || busy !== null}
                   onChange={(event) => setProjectPath(event.target.value)}
                 >
                   <option value="">{t('mcp.selectProject')}</option>
@@ -255,7 +271,9 @@ export default function SkillsSettingsTab() {
 
       <SettingsSection title={t('skills.installed')}>
         <SettingsCard divided>
-          {!loading && skills.length === 0 && (
+          {loading && <p role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{t('skills.loading', { defaultValue: 'Loading skills…' })}</p>}
+          {!loading && !projectReady && <p className="px-4 py-3 text-sm text-muted-foreground">{t('mcp.projectRequired')}</p>}
+          {!loading && projectReady && !error && skills.length === 0 && (
             <p className="px-4 py-3 text-sm text-muted-foreground">{t('skills.installedEmpty')}</p>
           )}
           {skills.map((skill) => {
@@ -313,9 +331,34 @@ export default function SkillsSettingsTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title={t('skills.addTitle')} description={t('skills.addDescription')}>
+      {bundledSkills.length > 0 && (
+        <SettingsSection title={t('skills.bundledTitle', { defaultValue: 'Built-in skills' })} description={t('skills.bundledDescription', { defaultValue: 'Included with GJC. Custom skills can override these; built-in files cannot be edited or removed here.' })}>
+          <SettingsCard divided>
+            {bundledSkills.map((skill) => (
+              <div key={skill.name} className="p-4">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  {skill.name}
+                  <span className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">/skill:{skill.name}</span>
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">{skill.description}</p>
+              </div>
+            ))}
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
+      <SettingsSection title={t('skills.addTitle')}>
         <SettingsCard>
-          <div className="grid gap-3 p-4">
+          <div className="flex items-center justify-between gap-3 p-4">
+            <p className="text-xs text-muted-foreground">{t('skills.addDescription')}</p>
+            <button type="button" className={addOpen ? buttonClass : primaryButtonClass}
+              aria-expanded={addOpen} disabled={busy === 'install'} onClick={() => setAddOpen((open) => !open)}>
+              {!addOpen && <Plus className="h-3.5 w-3.5" aria-hidden />}
+              {addOpen ? t('mcp.cancel') : t('skills.addTitle')}
+            </button>
+          </div>
+          {addOpen && <div className="grid gap-3 border-t border-border p-4">
             <div className="flex flex-wrap gap-2" role="group" aria-label={t('skills.source')}>
               <button type="button" className={source === 'text' ? primaryButtonClass : buttonClass}
                 aria-pressed={source === 'text'} onClick={() => setSource('text')}>
@@ -380,7 +423,7 @@ export default function SkillsSettingsTab() {
             <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />{t('skills.installedHint')}
             </p>
-          </div>
+          </div>}
         </SettingsCard>
       </SettingsSection>
     </div>

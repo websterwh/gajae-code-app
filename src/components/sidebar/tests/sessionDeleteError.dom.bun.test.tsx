@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { I18nextProvider, useTranslation } from 'react-i18next';
@@ -66,8 +67,9 @@ async function setup() {
     interpolation: { escapeValue: false },
     resources: { en: { sidebar: enSidebar } },
   });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderHook(() => Harness(), {
-    wrapper: ({ children }) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>,
+    wrapper: ({ children }) => <QueryClientProvider client={client}><I18nextProvider i18n={i18n}>{children}</I18nextProvider></QueryClientProvider>,
   });
 }
 

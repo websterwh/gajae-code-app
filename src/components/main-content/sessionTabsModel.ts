@@ -1,0 +1,36 @@
+/** Browser navigation only: these helpers never send a runtime command. */
+export type SessionTab = { id: string; title: string; project: string; pinned: boolean };
+export type TabState = { tabs: SessionTab[]; closed: string[] };
+export const emptyTabs: TabState = { tabs: [], closed: [] };
+export function openTab(state: TabState, tab: SessionTab): TabState {
+  const old = state.tabs.find((entry) => entry.id === tab.id);
+  const closed = state.closed.filter((id) => id !== tab.id);
+  if (old && old.title === tab.title && old.project === tab.project && closed.length === state.closed.length) return state;
+  return { tabs: old ? state.tabs.map((entry) => entry.id === tab.id ? { ...tab, pinned: old.pinned } : entry) : [...state.tabs, tab], closed };
+}
+export function closeTabs(state: TabState, ids: readonly string[]): TabState {
+  return { tabs: state.tabs.filter((tab) => !ids.includes(tab.id)), closed: [...new Set([...state.closed, ...ids])].slice(-300) };
+}
+export function moveTab(state: TabState, from: string, to: string): TabState {
+  const a = state.tabs.findIndex((tab) => tab.id === from);
+  const b = state.tabs.findIndex((tab) => tab.id === to);
+  if (a < 0 || b < 0 || a === b) return state;
+  const tabs = [...state.tabs];
+  const [entry] = tabs.splice(a, 1);
+  tabs.splice(b, 0, entry);
+  return { ...state, tabs };
+}
+export function togglePin(state: TabState, id: string): TabState {
+  return { ...state, tabs: state.tabs.map((tab) => tab.id === id ? { ...tab, pinned: !tab.pinned } : tab) };
+}
+export function restoreTabs(raw: string | null): TabState {
+  try {
+    const parsed = JSON.parse(raw ?? '{}');
+    const tabs: SessionTab[] = [];
+    if (Array.isArray(parsed.tabs)) for (const value of parsed.tabs) {
+      if (typeof value?.id !== 'string' || !value.id || tabs.some((tab) => tab.id === value.id)) continue;
+      tabs.push({ id: value.id, title: typeof value.title === 'string' ? value.title : value.id, project: typeof value.project === 'string' ? value.project : '', pinned: value.pinned === true });
+    }
+    return { tabs, closed: Array.isArray(parsed.closed) ? parsed.closed.filter((id: unknown): id is string => typeof id === 'string').slice(-300) : [] };
+  } catch { return emptyTabs; }
+}

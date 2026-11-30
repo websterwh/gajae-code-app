@@ -434,6 +434,7 @@ test('a quick chat is established under its disposable project, not the selected
     const sent: Array<{ sessionId?: string }> = [];
     useQuickChatStore.getState().start('proj-1', 'session-a');
     const view = composer({
+      currentSessionId: 'session-a',
       onSessionEstablished: (id, context) => { established.push({ id, projectId: context.project.projectId, quickChat: context.quickChat }); },
       sendMessage: (message) => { sent.push(message as { sessionId?: string }); },
     });
@@ -508,4 +509,30 @@ test('out-of-order and duplicate steering replies settle only the matching reque
   act(() => { view.result.current.resolveSteerResult('same steer', false, 'a', first.id); });
   assert.equal(view.result.current.queuedDrafts[0]?.id, first.id);
   assert.equal(view.result.current.queuedDrafts[0]?.pendingSteer, false);
+});
+
+test('Enter continues numbered drafts instead of sending and a blank item exits the list', () => {
+  const sent: unknown[] = [];
+  const view = composer({ selectedSession: session('numbered'), sendMessage: (message) => { sent.push(message); } });
+  const textarea = document.createElement('textarea');
+  const enter = (shiftKey = false) => {
+    textarea.value = view.result.current.input;
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    let prevented = false;
+    act(() => view.result.current.handleKeyDown({
+      key: 'Enter', shiftKey, ctrlKey: false, metaKey: false, altKey: false,
+      currentTarget: textarea, nativeEvent: { isComposing: false },
+      preventDefault: () => { prevented = true; },
+    } as never));
+    assert.equal(prevented, true);
+  };
+  typeText(view, '1. First');
+  enter();
+  assert.equal(view.result.current.input, '1. First\n2. ');
+  typeText(view, '1. First\n2. Second');
+  enter(true);
+  assert.equal(view.result.current.input, '1. First\n2. Second\n3. ');
+  enter();
+  assert.equal(view.result.current.input, '1. First\n2. Second\n');
+  assert.deepEqual(sent, []);
 });

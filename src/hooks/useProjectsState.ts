@@ -172,11 +172,9 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     const activeQuickChat = useQuickChatStore.getState().quickChat;
     if (quickChat && activeQuickChat) {
       useQuickChatStore.getState().attachSession(activeQuickChat.projectId, id, project.projectId);
-    } else {
-      useQuickChatStore.getState().attachSession(project.projectId, id);
     }
     client.setQueryData<Project[]>(PROJECTS_QUERY_KEY, (cached) => updateProjectCache(cached ?? [], event));
-    setSelectedProject((current) => current?.projectId === project.projectId ? applySessionUpsert(current, event) : current);
+    setSelectedProject((current) => quickChat ? applySessionUpsert(project, event) : current?.projectId === project.projectId ? applySessionUpsert(current, event) : current);
     setSelectedSession((current) => current?.id === id ? { ...current, ...session } : session);
   }, [client, setSelectedProject, setSelectedSession]);
 

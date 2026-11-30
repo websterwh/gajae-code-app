@@ -467,7 +467,7 @@ app.use('/api/browser', authenticateAutomation, authenticateToken, createBrowser
 // reads and writes the agent's own mcp.json; it is deliberately not exempt.
 app.use('/api/memory', authenticateToken, memoryRoutes);
 app.use('/api/mcp', authenticateToken, mcpRoutes);
-app.use('/api/skills', authenticateToken, skillsRoutes);
+app.use('/api/skills', authenticateToken, skillsRoutes());
 app.use('/api/packages', authenticateToken, packagesRoutes);
 
 // Update checks and in-place package/CLI upgrades. The boot's own AUTO_UPDATE
