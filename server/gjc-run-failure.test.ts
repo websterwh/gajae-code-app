@@ -71,3 +71,12 @@ test('each classified cause maps to a fixed sentence and code', () => {
   assert.equal(gjcRunFailure('auth').code, GJC_AUTH_FAILED_CODE);
   assert.match(gjcRunFailure('auth').message, /sign-in/i);
 });
+
+
+test('context overflow and compaction errors have actionable fixed messages', () => {
+  assert.equal(classifyGjcRunFailure('context_length_exceeded'), 'context_overflow');
+  assert.equal(classifyGjcRunFailure('SessionContextTooLargeError: context exceeds cap'), 'context_overflow');
+  assert.equal(classifyGjcRunFailure('Compaction failed: no available model'), 'compaction_failed');
+  assert.match(gjcRunFailure('context_overflow').message, /larger-context model/);
+  assert.equal(isGjcRunFailureKind('compaction_failed'), true);
+});
