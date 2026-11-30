@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { TFunction } from 'i18next';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -16,12 +16,14 @@ import { makeSidebarT, sidebarContentPropsFixture, sidebarProjectsFixture } from
  * Exactly one row may look selected, and it is the one the user clicked.
  */
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.removeItem('sidebar-view-mode'); });
 
 function Harness({ t, initial }: { t: TFunction; initial: ProjectSession | null }) {
   const base = sidebarContentPropsFixture(t);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(initial);
   const [selectedProject, setSelectedProject] = useState<Project | null>(initial ? sidebarProjectsFixture[0] : null);
+  const [editingSession, setEditingSession] = useState<string | null>(null);
+  const [editingSessionName, setEditingSessionName] = useState('');
   return (
     <MemoryRouter>
       <SidebarContent
@@ -30,6 +32,12 @@ function Harness({ t, initial }: { t: TFunction; initial: ProjectSession | null 
           ...base.projectListProps,
           selectedSession,
           selectedProject,
+          editingSession, editingSessionName,
+          onStartEditingSession: (id, name) => { setEditingSession(id); setEditingSessionName(name); },
+          onEditingSessionNameChange: setEditingSessionName,
+          onCancelEditingSession: () => setEditingSession(null),
+          onSaveEditingSession: () => setEditingSession(null),
+          onNewSession: (project) => { setSelectedProject(project); setSelectedSession(null); },
           onSessionSelect: (session) => setSelectedSession(session),
           onProjectSelect: (project) => setSelectedProject(project),
         }}
@@ -70,4 +78,33 @@ test('a selection from elsewhere belongs to the tree, and the workspace row stay
   assert.deepEqual(highlighted(), ['tree']);
   const workspaceRow = screen.getByRole('button', { name: /Alpha Workspace/ });
   assert.equal(workspaceRow.classList.contains('bg-accent'), false, 'a folder is not a second selection');
+});
+
+test('the sessions view lists each conversation once and can choose a new chat workspace', async () => {
+  const t = await makeSidebarT();
+  render(<Harness t={t} initial={null} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+  assert.equal(screen.getAllByRole('link', { name: TITLE }).length, 1);
+  assert.equal(document.getElementById('sidebar-projects-content'), null);
+  assert.ok(document.querySelector('[data-slot="session-project"]'));
+  fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+  const chooser = screen.getByRole('combobox', { name: 'Choose workspace for new chat' });
+  fireEvent.change(chooser, { target: { value: 'project-beta' } });
+  assert.equal(screen.queryByRole('combobox', { name: 'Choose workspace for new chat' }), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace view' }));
+  assert.equal(screen.getAllByRole('link', { name: TITLE }).length, 2);
+});
+
+test('renaming a duplicated session opens only the editor in the clicked list', async () => {
+  const t = await makeSidebarT();
+  render(<Harness t={t} initial={null} />);
+  const row = rowLink('work').closest('[data-session-status]') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: 'Conversation actions' }));
+  fireEvent.click(screen.getByText('Rename conversation'));
+  const editors = document.querySelectorAll('[data-session-status] input');
+  assert.equal(editors.length, 1);
+  assert.ok(editors[0].closest('#sidebar-work-content'));
+  fireEvent.change(editors[0], { target: { value: 'Renamed' } });
+  fireEvent.keyDown(editors[0], { key: 'Enter' });
+  assert.equal(document.querySelectorAll('[data-session-status] input').length, 0);
 });

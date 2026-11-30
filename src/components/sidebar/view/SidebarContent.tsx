@@ -4,7 +4,9 @@ import { Trash2, Zap } from 'lucide-react';
 
 import { ScrollArea } from '../../../shared/view/ui';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';
-import { api } from '../../../utils/api';
+import { api, authenticatedFetch } from '../../../utils/api';
+import { showErrorToast } from '../../../stores/useToastStore';
+import type { Project } from '../../../types/app';
 import { useSidebarFilter } from '../hooks/useSidebarFilter';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, SessionWithProvider } from '../types/types';
 import { collectWorkRows, countWorkRows } from '../utils/workList';
@@ -78,6 +80,10 @@ export default function SidebarContent({
     try { return localStorage.getItem('sidebar-view-mode') === 'sessions'; } catch { return false; }
   });
   const [chooseWorkspace, setChooseWorkspace] = useState(false);
+  const [creatingQuickChat, setCreatingQuickChat] = useState(false);
+  const quickCreation = useRef(false);
+  const selectionRef = useRef('');
+  selectionRef.current = JSON.stringify([projectListProps.selectedProject?.projectId, projectListProps.selectedSession?.id]);
   const [editOrigin, setEditOrigin] = useState<'tree' | 'work' | 'sessions'>('tree');
   const changeView = (next: boolean) => {
     listProps.onCancelEditingSession();
@@ -226,19 +232,40 @@ export default function SidebarContent({
     projectListProps.onNewSession(project);
   };
 
-  const createQuickChat = () => {
-    // While a quick chat is open, its disposable project is selected but not a
-    // workspace in the tree. Start the next one in the workspace that launched
-    // it, never in whichever workspace happens to be first.
-    const launchProject = quickChat && availableProjects.find((project) => project.projectId === quickChat.projectId);
-    const project = selectedProjectIsAvailable ? selectedProject : launchProject ?? availableProjects[0];
-    if (!project) {
-      return;
+  const createQuickChat = async () => {
+    if (quickCreation.current) return;
+    quickCreation.current = true;
+    setCreatingQuickChat(true);
+    const selection = selectionRef.current;
+    const previous = useQuickChatStore.getState().quickChat;
+    try {
+      // Allocate the disposable workspace and session BEFORE showing the chat,
+      // so the header, shell, tools and first message all use its actual cwd.
+      const response = await authenticatedFetch('/api/providers/quick-chat-sessions', {
+        method: 'POST', body: JSON.stringify({ provider: 'gjc' }),
+      });
+      if (!response.ok) throw new Error(`Quick chat failed (${response.status}).`);
+      const payload = await response.json() as { data?: { sessionId?: string; project?: Project } };
+      const id = payload.data?.sessionId;
+      const project = payload.data?.project;
+      if (!id || !project?.projectId) throw new Error('No disposable workspace returned.');
+      if (selectionRef.current !== selection || useQuickChatStore.getState().quickChat !== previous) {
+        await api.deleteSession(id, true, { discardWorktree: true });
+        return;
+      }
+      discardQuickChat(previous);
+      const store = useQuickChatStore.getState();
+      store.start(project.projectId, projectListProps.selectedSession?.id ?? null);
+      store.attachSession(project.projectId, id, project.projectId);
+      projectListProps.onProjectSelect(project);
+      projectListProps.onSessionSelect({ id, summary: '', __provider: 'gjc', __projectId: project.projectId }, project.projectId);
+      void onRefresh();
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Could not start Quick chat.');
+    } finally {
+      quickCreation.current = false;
+      setCreatingQuickChat(false);
     }
-    // One temporary chat at a time: starting another discards the last.
-    discardQuickChat();
-    useQuickChatStore.getState().start(project.projectId, projectListProps.selectedSession?.id ?? null);
-    projectListProps.onNewSession(project);
   };
 
   return (
@@ -260,14 +287,14 @@ export default function SidebarContent({
           {canCreateSession && (
             <SidebarNavigationTabs
               onCreateSession={createSession}
-              onCreateQuickChat={createQuickChat}
+              onCreateQuickChat={creatingQuickChat ? undefined : () => { void createQuickChat(); }}
               t={t}
             />
           )}
           {hasProjects && (
             <div className="mx-2 mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1 text-xs">
-              <button type="button" aria-pressed={!sessionsOnly} className={`rounded-md px-2 py-1.5 ${!sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(false)}>{t('projects.title')}</button>
-              <button type="button" aria-pressed={sessionsOnly} className={`rounded-md px-2 py-1.5 ${sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(true)}>{t('sessions.flatView', { defaultValue: 'Sessions' })}</button>
+              <button type="button" aria-label={t('projects.workspaceView', { defaultValue: 'Workspace view' })} aria-pressed={!sessionsOnly} className={`rounded-md px-2 py-1.5 ${!sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(false)}>{t('projects.title')}</button>
+              <button type="button" aria-label={t('sessions.flatView', { defaultValue: 'Sessions' })} aria-pressed={sessionsOnly} className={`rounded-md px-2 py-1.5 ${sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(true)}>{t('sessions.flatView', { defaultValue: 'Sessions' })}</button>
             </div>
           )}
           {sessionsOnly && chooseWorkspace && (
