@@ -23,7 +23,7 @@ export interface ProviderChangeActiveModelInput { model: string; sessionId: stri
 export interface ProviderSessionActiveModelChange { changed: boolean; model: string | null; provider: LLMProvider; sessionId: string; supported: boolean; }
 
 type MessageKind = 'text' | 'tool_use' | 'tool_result' | 'thinking' | 'thinking_delta' | 'stream_delta' | 'stream_end' | 'error' | 'complete' | 'status' | 'permission_request' | 'permission_cancelled' | 'session_created' | 'session_title' | 'interactive_prompt' | 'task_notification' | 'system_notice' | 'delegation_updated';
-interface NormalizedToolResult { content?: string; isError?: boolean; toolUseResult?: unknown; }
+interface NormalizedToolResult { content?: string; isError?: boolean; toolUseResult?: unknown; images?: unknown; }
 export interface NormalizedMessage {
   id: string; sessionId: string; timestamp: string; provider: LLMProvider; kind: MessageKind;
   seq?: number; replayGeneration?: string; turnId?: string; turnStatus?: 'running' | 'completed' | 'failed' | 'aborted'; role?: 'user' | 'assistant';
