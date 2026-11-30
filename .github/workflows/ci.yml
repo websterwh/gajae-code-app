@@ -25,7 +25,7 @@ jobs:
         node-version:
           - 22
           - 24
-        lane: [checks, server, client]
+        lane: [checks, build, server-node, server-bun, client-node, client-bun]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +39,7 @@ jobs:
           cache: npm
 
       - name: Restore Rust core cache
+        if: matrix.lane != 'checks'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
@@ -46,9 +47,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             native/gajae-core/target
-          key: core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-${{ matrix.lane == 'checks' && 'full' || 'tests' }}-${{ hashFiles('native/gajae-core/src/**') }}
+          key: core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-${{ matrix.lane == 'build' && 'full' || 'tests' }}-${{ hashFiles('native/gajae-core/src/**') }}
           restore-keys: |
-            core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-${{ matrix.lane == 'checks' && 'full' || 'tests' }}-
+            core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-${{ matrix.lane == 'build' && 'full' || 'tests' }}-
 
       - name: Seed verified ripgrep install cache
         run: node scripts/release/prime-ripgrep-cache.mjs
@@ -68,7 +69,7 @@ jobs:
         run: node scripts/verify-ci.mjs ${{ matrix.lane }}
 
       - name: Verify standalone website
-        if: matrix.lane == 'client'
+        if: matrix.lane == 'client-node'
         run: |
           npm ci --prefix website
           npm test --prefix website

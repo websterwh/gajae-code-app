@@ -13,8 +13,8 @@ process.umask(0o022);
 
 const args = process.argv.slice(2);
 const group = args.length === 0 ? 'all' : args[0]?.split('=')[1];
-if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client'].includes(group)) {
-  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client]');
+if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client', 'server-node', 'server-bun', 'client-node', 'client-bun'].includes(group)) {
+  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client|server-node|server-bun|client-node|client-bun]');
 }
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.(?:js|mjs|ts|tsx)$/;
@@ -151,13 +151,19 @@ const serverTests = serverTestsAll.filter((file) => !BUN_TEST_FILE_PATTERN.test(
 const clientBunTests = clientTests.filter((file) => BUN_TEST_FILE_PATTERN.test(file));
 const clientNodeTests = clientTests.filter((file) => !BUN_TEST_FILE_PATTERN.test(file));
 
-if (group === 'all' || group === 'server') {
+if (['all', 'server', 'server-node'].includes(group)) {
   runTests('server', serverTests, { tsconfig: 'server/tsconfig.json' });
+}
+if (['all', 'server', 'server-bun'].includes(group)) {
   runBunTests('server-bun', serverBunTests);
 }
-if (group === 'all' || group === 'client') {
+if (['all', 'client', 'client-node'].includes(group)) {
   runTests('client', clientNodeTests, { tsconfig: 'tsconfig.json' });
+}
+if (['all', 'client', 'client-bun'].includes(group)) {
   runBunTests('client-bun', clientBunTests);
+}
+if (['all', 'client', 'client-node'].includes(group)) {
   runTests('scripts', scriptTests);
   runTests('deploy', deployTests);
 }

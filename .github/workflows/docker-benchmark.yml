@@ -14,6 +14,7 @@ on:
       - 'native/gajae-core/**'
       - 'rust-toolchain.toml'
       - '.github/workflows/docker-publish.yml'
+      - '.github/workflows/docker-build.yml'
       - '.github/workflows/docker-benchmark.yml'
   workflow_dispatch:
 
@@ -25,6 +26,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cache-only:
+    # Exercise the exact production preparation path with no registry writes.
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/docker-build.yml
+    with:
+      publish: false
+      write_cache: false
+
   benchmark:
     runs-on: ubuntu-latest
     timeout-minutes: 40

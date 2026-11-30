@@ -24,12 +24,6 @@ concurrency:
   group: docker-publish-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  REGISTRY: ghcr.io
-  # Deliberately not ${{ github.repository }}: the package name is part of the
-  # deployment contract for anyone already pulling this image.
-  IMAGE_NAME: websterwh/gajae-app-docker
-
 jobs:
   verify:
     if: github.ref == 'refs/heads/main'
@@ -37,106 +31,27 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
 
-  build-and-push:
-    needs: verify
+  prepare-cache:
+    # BuildKit cache records are not a deployable image. Prepare only the
+    # existing cache tag in parallel with CI; never push latest here.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    uses: ./.github/workflows/docker-build.yml
+    with:
+      publish: false
+      write_cache: true
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The image bundles the GJC runtime SDK (`@gajae-code/*`) from the
-      # lockfile, and the app owns a source patch pinned to those exact
-      # versions (`patches/gjc-sdk-lifecycle`). Report when npm publishes
-      # something newer so the pin is never silently stale. This does not move
-      # the pin: a bump only applies when that patch is re-ported against the
-      # new sources, which is a code change, not a version edit.
-      - name: Report newer bundled GJC packages
-        run: |
-          set -euo pipefail
-          {
-            echo "### Bundled GJC runtime packages"
-            echo ""
-            echo "| Package | Bundled | npm latest |"
-            echo "| --- | --- | --- |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          stale=""
-          for name in @gajae-code/coding-agent @gajae-code/agent-core @gajae-code/ai; do
-            bundled="$(node -p "require('./server/gjc-runtime-manifest.json').sdkLifecycle.packages['$name'] ?? 'unknown'")"
-            latest="$(npm view "$name" version 2>/dev/null || echo unavailable)"
-            echo "| \`$name\` | $bundled | $latest |" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$latest" != "unavailable" ] && [ "$latest" != "$bundled" ]; then
-              stale="$stale $name ($bundled -> $latest)"
-            fi
-          done
-          if [ -n "$stale" ]; then
-            echo "::warning title=Newer GJC runtime packages published::${stale}"
-            {
-              echo ""
-              echo "Newer than the bundled pin:${stale}."
-              echo "Moving the pin needs \`patches/gjc-sdk-lifecycle\` re-ported against the new"
-              echo "sources (its manifest is keyed to exact file digests), then a regenerated"
-              echo "\`server/gjc-runtime-manifest.json\` and refreshed third-party notices."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::notice title=Bundled GJC runtime packages::up to date with npm"
-          fi
-
-      - name: Prepare exact source context
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          mkdir -p "$RUNNER_TEMP/gajae-source/src"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/gajae-source/src"
-          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-        with:
-          # The builder container inherits the host network so its resolver is the
-          # runner's own. On the default bridge the build containers got a resolver
-          # that could not resolve anything, which broke the very first apt step
-          # while registry pulls kept working.
-          driver-opts: network=host
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: deploy/docker
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-contexts: |
-            appsource=${{ runner.temp }}/gajae-source
-          build-args: |
-            APP_REPOSITORY=${{ github.server_url }}/${{ github.repository }}.git
-            APP_REF=${{ github.sha }}
-          # `npm ci` runs @vscode/ripgrep's postinstall, which downloads its
-          # release binary through the GitHub API. Unauthenticated calls are rate
-          # limited per build IP, so the token authenticates that request without
-          # being baked into the image.
-          secrets: |
-            github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
+  build-and-push:
+    needs: [verify, prepare-cache]
+    # An optional cache warmup may fail; the original full build remains the
+    # fallback. No image can be published unless every verification lane passed.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.verify.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-build.yml
+    with:
+      publish: true
+      write_cache: true
