@@ -543,7 +543,7 @@ test('unsent tabs keep independent composer text and attachments before a sessio
   act(() => { view.result.current.setInput('first unsent prompt'); view.result.current.setAttachedImages([attachment]); });
   view.rerender({ draftTabId: 'draft-tab:second' });
   assert.equal(view.result.current.input, '');
-  assert.deepEqual(view.result.current.attachedImages, []);
+  assert.equal(view.result.current.attachedImages.length, 0);
   act(() => { view.result.current.setInput('second unsent prompt'); });
   view.rerender({ selectedSession: session('running-session') });
   assert.equal(view.result.current.input, '');
