@@ -209,7 +209,7 @@ async function streamGjcSessionMessages(
                 return '';
               }
               const text = (rawPart as AnyRecord).text;
-              return typeof text === 'string' ? text : '';
+              return typeof text === 'string' ? text : (rawPart as AnyRecord).type === 'image' ? '[image]' : '';
             })
             .join('');
           // The runtime persists its typed per-tool `details` alongside the
