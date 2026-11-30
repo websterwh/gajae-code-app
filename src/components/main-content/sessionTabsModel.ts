@@ -1,11 +1,11 @@
 /** Browser navigation only: these helpers never send a runtime command. */
-export type SessionTab = { id: string; title: string; project: string; pinned: boolean };
+export type SessionTab = { id: string; title: string; project: string; pinned: boolean; draftProjectId?: string };
 export type TabState = { tabs: SessionTab[]; closed: string[] };
 export const emptyTabs: TabState = { tabs: [], closed: [] };
 export function openTab(state: TabState, tab: SessionTab): TabState {
   const old = state.tabs.find((entry) => entry.id === tab.id);
   const closed = state.closed.filter((id) => id !== tab.id);
-  if (old && old.title === tab.title && old.project === tab.project && closed.length === state.closed.length) return state;
+  if (old && old.title === tab.title && old.project === tab.project && old.draftProjectId === tab.draftProjectId && closed.length === state.closed.length) return state;
   return { tabs: old ? state.tabs.map((entry) => entry.id === tab.id ? { ...tab, pinned: old.pinned } : entry) : [...state.tabs, tab], closed };
 }
 /** Update the cached label without reopening a tab the user has closed. */
@@ -47,8 +47,18 @@ export function restoreTabs(raw: string | null): TabState {
     const tabs: SessionTab[] = [];
     if (Array.isArray(parsed.tabs)) for (const value of parsed.tabs) {
       if (typeof value?.id !== 'string' || !value.id || tabs.some((tab) => tab.id === value.id)) continue;
-      tabs.push({ id: value.id, title: typeof value.title === 'string' ? value.title : value.id, project: typeof value.project === 'string' ? value.project : '', pinned: value.pinned === true });
+      tabs.push({ id: value.id, title: typeof value.title === 'string' ? value.title : value.id, project: typeof value.project === 'string' ? value.project : '', pinned: value.pinned === true, ...(typeof value.draftProjectId === 'string' ? { draftProjectId: value.draftProjectId } : {}) });
     }
     return { tabs, closed: Array.isArray(parsed.closed) ? parsed.closed.filter((id: unknown): id is string => typeof id === 'string').slice(-300) : [] };
   } catch { return emptyTabs; }
+}
+
+/** A draft is navigation and composer storage only, not a backend session. */
+export function promoteDraftTab(state: TabState, draftId: string, session: SessionTab): TabState {
+  const draft = state.tabs.find((tab) => tab.id === draftId);
+  if (!draft) return openTab(state, session);
+  return {
+    tabs: state.tabs.filter((tab) => tab.id !== session.id).map((tab) => tab.id === draftId ? { ...session, pinned: draft.pinned } : tab),
+    closed: state.closed.filter((id) => id !== session.id),
+  };
 }

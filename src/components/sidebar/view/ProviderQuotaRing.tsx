@@ -55,14 +55,18 @@ function StatusNote({ entry, t }: { entry: ProviderQuotaEntry; t: TFunction }) {
  * One provider's ambient quota indicator: the provider mark inside a thin ring
  * whose arc is the remaining share of the window that runs out first.
  *
- * The arc length carries the meaning; colour only emphasises an almost-spent
- * quota. Loading, re-auth and error all render at the same size
+ * The arc length carries the meaning; green, yellow and red show available
+ * headroom at a glance. Loading, re-auth and error all render at the same size
  * with no arc, so the footer never shifts and no percentage is invented.
  */
 export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosition = 'top', t }: ProviderQuotaRingProps) {
   const remaining = quotaRingPercent(entry);
   const windows = quotaWindowViews(entry, now);
-  const isLow = remaining !== undefined && remaining <= QUOTA_LOW_REMAINING_PERCENT;
+  const ringColor = remaining !== undefined && remaining <= QUOTA_LOW_REMAINING_PERCENT
+    ? 'stroke-red-500'
+    : remaining !== undefined && remaining <= 50
+      ? 'stroke-yellow-500'
+      : 'stroke-green-500';
   const hasReading = entry.status === 'ok';
   const center = SIZE / 2;
 
@@ -114,7 +118,7 @@ export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosi
             r={RADIUS}
             fill="none"
             strokeWidth={STROKE}
-            className="stroke-border"
+            className={remaining === 0 ? 'stroke-red-500/40' : 'stroke-border'}
             data-testid={`quota-track-${entry.provider}`}
             {...(hasReading ? {} : { strokeDasharray: TRACK_DASH })}
           />
@@ -127,7 +131,7 @@ export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosi
               strokeWidth={STROKE}
               strokeLinecap="round"
               strokeDasharray={`${(CIRCUMFERENCE * remaining) / 100} ${CIRCUMFERENCE}`}
-              className={cn('transition-[stroke-dasharray] duration-500', isLow ? 'stroke-destructive' : 'stroke-primary')}
+              className={cn('transition-[stroke,stroke-dasharray] duration-500', ringColor)}
               data-testid={`quota-arc-${entry.provider}`}
               data-remaining={remaining}
             />

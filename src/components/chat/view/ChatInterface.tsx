@@ -68,7 +68,7 @@ function ChatInterface({
   selectedProject, selectedSession, ws, sendMessage, onFileOpen, onInputFocusChange,
   onSessionProcessing, onSessionIdle, processingSessions, onNavigateToSession,
   onSessionEstablished, onShowSettings, toolOutputDensity,
-  showImagePreviews, sendByCtrlEnter, newSessionTrigger, sessionStore,
+  showImagePreviews, sendByCtrlEnter, newSessionTrigger, draftTabId, sessionStore,
 }: ChatInterfaceProps) {
   const { subscribe } = useWebSocket();
   const { t } = useTranslation('chat');
@@ -233,7 +233,8 @@ function ChatInterface({
     defaultUseWorktree: worktreeAvailable,
     selectedProject,
     selectedSession,
-    currentSessionId: session.currentSessionId,
+    currentSessionId: draftTabId ? null : session.currentSessionId,
+    draftTabId,
     gjcModel,
     reasoningEffort,
     isLoading: session.isProcessing,

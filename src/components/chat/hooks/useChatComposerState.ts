@@ -30,7 +30,7 @@ import { useSlashCommands } from './useSlashCommands';
 import { useWorkspaceTarget, type WorkspaceCandidate } from './useWorkspaceTarget';
 import { newQueuedDraftId, settleRetainedComposerSteer, useDurableComposerDraft } from './useDurableComposerDraft';
 
-interface UseChatComposerStateArgs { draftRepository?: ComposerDraftRepository; executionCwd?: string | null; selectedProject: Project | null; selectedSession: ProjectSession | null; currentSessionId: string | null; gjcModel: string; /**
+interface UseChatComposerStateArgs { draftTabId?: string | null; draftRepository?: ComposerDraftRepository; executionCwd?: string | null; selectedProject: Project | null; selectedSession: ProjectSession | null; currentSessionId: string | null; gjcModel: string; /**
    * The model this session is actually running (its pin, or what the runtime
    * reported). `gjcModel` is the standing choice this browser last made and
    * follows the user into another chat, so it must not answer "which model is
@@ -67,7 +67,8 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false } = args;
   const projectId = selectedProject?.projectId;
   const conversation = selectedSession?.id || currentSessionId || null;
-  const drafts = useDurableComposerDraft(projectId, conversation, args.draftRepository);
+  const draftConversation = conversation ?? args.draftTabId ?? null;
+  const drafts = useDurableComposerDraft(projectId, draftConversation, args.draftRepository);
   const composerFrozen = useSyncExternalStore(subscribeComposerFreeze, isComposerFrozen, () => false);
   const { input, setInput, images: attachedImages, setImages: setAttachedImages, queue: queuedDrafts, setQueue: setQueuedDrafts, getQueue: restoreQueue, updateQueue, persistence: draftPersistence, ready: draftReady, retryPersistence: retryDraftPersistence } = drafts;
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
@@ -89,7 +90,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const lineHeight = useRef<number | null>(null);
   const resized = useRef<string | null>(null);
   const submitRef = useRef<((event: FormEvent<HTMLFormElement> | MouseEvent | TouchEvent | KeyboardEvent<HTMLTextAreaElement>, queued?: QueuedDraft) => Promise<void>) | null>(null);
-  const composerOwner = JSON.stringify([projectId, conversation]);
+  const composerOwner = JSON.stringify([projectId, draftConversation]);
   const queueOwner = useRef(composerOwner);
   const queueInFlight = useRef(false);
   /** The session whose turn the user stopped, until they start another one. */
@@ -133,7 +134,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     return () => {
       if (submissionOwner.current === owner) submissionOwner.current = null;
     };
-  }, [conversation, projectId]);
+  }, [draftConversation, projectId]);
   // A run location is chosen per project. Carrying one project's answer into
   // the next would silently pick a location for a repository the user never
   // looked at - and for a project that is not a repository at all, the
@@ -142,11 +143,11 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   useEffect(() => { inputRef.current = input; }, [input]);
   useEffect(() => { liveImages.current = attachedImages; }, [attachedImages]);
 
-  const eraseDraft = useCallback((settled?: string | null) => { if (projectId) draftKeysToClear(projectId, conversation, settled).forEach((key) => safeLocalStorage.removeItem(key)); }, [conversation, projectId]);
+  const eraseDraft = useCallback((settled?: string | null) => { if (projectId) draftKeysToClear(projectId, draftConversation, settled).forEach((key) => safeLocalStorage.removeItem(key)); }, [draftConversation, projectId]);
   useEffect(() => {
     setAttachmentNotice(null);
     setModal(null);
-  }, [conversation, projectId]);
+  }, [draftConversation, projectId]);
   const login = useCallback((provider?: string) => { if (isComposerSealed()) return; resetBox(setInput, inputRef, setAttachedImages, () => undefined, setExpanded, textareaRef); eraseDraft(); onLogin?.(provider); }, [eraseDraft, onLogin, setAttachedImages, setInput]);
   const palette = usePaletteOps();
   const showCostModal = useCallback(() => { const parts = tokenBudget?.breakdown && typeof tokenBudget.breakdown === 'object' ? tokenBudget.breakdown as Record<string, unknown> : {}; const inTokens = Number(tokenBudget?.inputTokens ?? parts.input); const outTokens = Number(tokenBudget?.outputTokens ?? parts.output); const used = Number(tokenBudget?.used); const total = Number(tokenBudget?.total); const sessionModel = typeof telemetryModel === 'string' ? telemetryModel.trim() : ''; setModal({ kind: 'cost', data: { tokenUsage: { used: Number.isFinite(used) ? used : (Number.isFinite(inTokens) ? inTokens : 0) + (Number.isFinite(outTokens) ? outTokens : 0), total: Number.isFinite(total) ? total : 0 }, ...(Number.isFinite(inTokens) || Number.isFinite(outTokens) ? { tokenBreakdown: { input: Number.isFinite(inTokens) ? inTokens : 0, output: Number.isFinite(outTokens) ? outTokens : 0 } } : {}), provider: typeof tokenBudget?.provider === 'string' ? tokenBudget.provider : 'gjc', model: sessionModel || (typeof tokenBudget?.model === 'string' ? tokenBudget.model : gjcModel) } }); }, [gjcModel, telemetryModel, tokenBudget]);

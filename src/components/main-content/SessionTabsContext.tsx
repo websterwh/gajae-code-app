@@ -3,12 +3,13 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { Project, ProjectSession } from '../../types/app';
 import { useRenameSession } from '../../hooks/useRenameSession';
 import type { SessionActivityMap } from '../../hooks/useSessionProtection';
+import { randomUUID } from '../../utils/uuid';
 import { useSessionTabsPreferences, type SessionTabStyle } from '../../stores/useSessionTabsPreferences';
 import { useQuickChatStore } from '../../stores/useQuickChatStore';
 import { useSessionStatusResolver } from '../sidebar/hooks/useSessionStatusResolver';
 import type { SessionStatus } from '../../stores/sessionStatusModel';
 
-import { closeTabs, emptyTabs, moveTab, openTab, renameTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
+import { closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
 
 type VisibleTab = SessionTab & { status: SessionStatus };
 type TabsContext = {
@@ -30,8 +31,11 @@ type Props = {
   children: ReactNode; projects: Project[]; project: Project | null; session: ProjectSession | null;
   activeId: string | null; processing: SessionActivityMap; available: boolean;
   navigate: (id: string) => void; newSession: () => void;
+  openDraft?: (project: Project, id: string) => void;
+  draftId?: string | null;
+  promotedDraft?: { draftId: string; sessionId: string } | null;
 };
-export function SessionTabsProvider({ children, projects, project, session, activeId, processing, available, navigate, newSession }: Props) {
+export function SessionTabsProvider({ children, projects, project, session, activeId, processing, available, navigate, newSession, openDraft, draftId, promotedDraft }: Props) {
   const { enabled, style } = useSessionTabsPreferences();
   const renameSession = useRenameSession();
   const quickChat = useQuickChatStore((state) => state.quickChat);
@@ -42,16 +46,27 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   for (const item of projects) for (const entry of item.sessions ?? []) lookup.set(entry.id, describe(entry, item));
   if (project && session && (!activeId || session.id === activeId)) lookup.set(session.id, describe(session, project));
   const selected = activeId ? lookup.get(activeId) : undefined;
+  const draftProjectId = draftId === activeId ? project?.projectId : undefined;
+  const draftProjectName = draftId === activeId ? project?.displayName : undefined;
   const selectedTitle = selected?.title;
   const selectedProject = selected?.project;
   // Only navigation to a different route opens a closed tab again. Closing
   // the active tab must not reopen it while the old route is still committed.
   useEffect(() => {
     if (!visible || !activeId) return;
-    setState((current) => openTab(current, { id: activeId, title: selectedTitle || activeId, project: selectedProject || '', pinned: false }));
+    setState((current) => {
+      if (promotedDraft?.sessionId === activeId && current.tabs.some((tab) => tab.id === promotedDraft.draftId)) {
+        return promoteDraftTab(current, promotedDraft.draftId, { id: activeId, title: selectedTitle || 'New session', project: selectedProject || '', pinned: false });
+      }
+      if (draftId === activeId && draftProjectId) {
+        if (current.tabs.some((tab) => tab.id === activeId)) return current;
+        return openTab(current, { id: activeId, title: 'New session', project: draftProjectName || '', pinned: false, draftProjectId });
+      }
+      return openTab(current, { id: activeId, title: selectedTitle || activeId, project: selectedProject || '', pinned: false });
+    });
     // Metadata is refreshed from the live projects when rendering below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, activeId]);
+  }, [visible, activeId, draftId, draftProjectId, promotedDraft]);
   useEffect(() => {
     if (!visible) return;
     setState((current) => {
@@ -74,10 +89,16 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false }));
   const select = (id: string) => {
     setState((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
+    const draft = state.tabs.find((tab) => tab.id === id && tab.draftProjectId);
+    if (draft) {
+      const owner = projects.find((item) => item.projectId === draft.draftProjectId) ?? (project?.projectId === draft.draftProjectId ? project : undefined);
+      if (owner) openDraft?.(owner, id);
+      return;
+    }
     navigate(id);
   };
   const rename = async (id: string, title: string) => {
-    await renameSession(id, title);
+    if (!state.tabs.some((tab) => tab.id === id && tab.draftProjectId)) await renameSession(id, title);
     // A restored tab may refer to a session outside the currently loaded
     // project pages; update its fallback label as well as the shared cache.
     setState((current) => renameTab(current, id, title.trim()));
@@ -90,11 +111,15 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     if (activeId && ids.includes(activeId)) {
       const oldIndex = state.tabs.findIndex((tab) => tab.id === activeId);
       const next = remaining[Math.min(Math.max(0, oldIndex), remaining.length - 1)];
-      if (next) navigate(next.id);
+      if (next) select(next.id);
       else newSession();
     }
   };
-  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession, rename,
+  const createTab = () => {
+    if (!project || !openDraft) { newSession(); return; }
+    openDraft(project, 'draft-tab:' + randomUUID());
+  };
+  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename,
     pin: (id) => setState((current) => togglePin(current, id)),
     move: (from, to) => setState((current) => moveTab(current, from, to)),
   }}>{children}</Context.Provider>;

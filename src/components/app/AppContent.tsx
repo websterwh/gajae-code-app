@@ -1,4 +1,4 @@
-import { type SyntheticEvent, useCallback, useEffect } from 'react';
+import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -96,6 +96,8 @@ export default function AppContent() {
     sidebarOpen,
     isLoadingProjects,
     newSessionTrigger,
+    draftTabId,
+    setDraftTabId,
     setSidebarOpen,
     setIsInputFocused,
     openSettings,
@@ -111,7 +113,8 @@ export default function AppContent() {
     activeSessions: processingSessions,
   });
 
-  const activeSessionId = selectedSession ? selectedSession.id : (sessionId ?? null);
+  const activeSessionId = draftTabId ? null : selectedSession ? selectedSession.id : (sessionId ?? null);
+  const [promotedDraft, setPromotedDraft] = useState<{ draftId: string; sessionId: string } | null>(null);
   useQueuedMessageAutoSend({
     processingSessions,
     activeSessionId,
@@ -131,13 +134,17 @@ export default function AppContent() {
   );
   const navigateToSession = useCallback(
     (targetSessionId: string, options?: { replace?: boolean }) => {
+      setDraftTabId(null);
       navigate(`/session/${targetSessionId}`, { replace: options?.replace === true });
     },
-    [navigate],
+    [navigate, setDraftTabId],
   );
   const establishSession = useCallback<MainContentProps['onSessionEstablished']>(
-    (targetSessionId, context) => registerOptimisticSession({ ...context, sessionId: targetSessionId }),
-    [registerOptimisticSession],
+    (targetSessionId, context) => {
+      if (draftTabId) setPromotedDraft({ draftId: draftTabId, sessionId: targetSessionId });
+      registerOptimisticSession({ ...context, sessionId: targetSessionId });
+    },
+    [draftTabId, registerOptimisticSession],
   );
 
   usePaletteOpsRegister({
@@ -161,8 +168,8 @@ export default function AppContent() {
 
   return (
     <SessionTabsProvider projects={projects} project={selectedProject} session={selectedSession}
-      activeId={activeSessionId} processing={processingSessions} available={!showingStats && !isLoadingProjects}
-      navigate={navigateToSession} newSession={startNewChat}>
+      activeId={draftTabId ?? activeSessionId} draftId={draftTabId} promotedDraft={promotedDraft} openDraft={handleNewSession} processing={processingSessions} available={!showingStats && !isLoadingProjects}
+      navigate={navigateToSession} newSession={() => { if (selectedProject) handleNewSession(selectedProject, null); }}>
     <div className="fixed inset-0 flex bg-background">
       <SidebarLayer
         isMobile={isMobile}
@@ -198,6 +205,7 @@ export default function AppContent() {
           onSessionEstablished={establishSession}
           onShowSettings={openSettings}
           newSessionTrigger={newSessionTrigger}
+          draftTabId={draftTabId}
         />}
       </div>
 

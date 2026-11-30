@@ -4,7 +4,7 @@ import type { SessionEstablishedContext, SessionNavigationOptions } from '../../
 import type { SettingsMainTab } from '../../settings/types/types';
 
 export interface MainContentProps {
-  isLoading: boolean; isMobile: boolean; newSessionTrigger: number; processingSessions: SessionActivityMap; selectedProject: Project | null; selectedSession: ProjectSession | null; ws: WebSocket | null;
+  isLoading: boolean; isMobile: boolean; newSessionTrigger: number; draftTabId?: string | null; processingSessions: SessionActivityMap; selectedProject: Project | null; selectedSession: ProjectSession | null; ws: WebSocket | null;
   onInputFocusChange: (focused: boolean) => void; onMenuClick: () => void; onNavigateToSession: (targetSessionId: string, options?: SessionNavigationOptions) => void; onNewSession: (project: Project) => void; onSessionEstablished: (sessionId: string, context: SessionEstablishedContext) => void; onSessionIdle: MarkSessionIdle; onSessionProcessing: MarkSessionProcessing; onShowSettings: (tab?: SettingsMainTab) => void; sendMessage: (message: unknown) => void;
 }
 

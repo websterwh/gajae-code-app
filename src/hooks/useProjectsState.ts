@@ -5,6 +5,8 @@ import type { NavigateFunction } from 'react-router-dom';
 import type { ServerEvent } from '../contexts/WebSocketContext';
 import { api, authenticatedFetch } from '../utils/api';
 import { readPersistedProjectId, useAppShellStore } from '../stores/useAppShellStore';
+import { randomUUID } from '../utils/uuid';
+import { useSessionTabsPreferences } from '../stores/useSessionTabsPreferences';
 import { useQuickChatStore } from '../stores/useQuickChatStore';
 import { useSessionAttentionStore } from '../stores/useSessionAttentionStore';
 import type { LLMProvider, LoadingProgress, Project, ProjectSession } from '../types/app';
@@ -138,6 +140,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   const openSettings = useAppShellStore((state) => state.openSettings);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [newSessionTrigger, setNewSessionTrigger] = useState(0);
+  const [draftTabId, setDraftTabId] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewed = useRef(selectedSession);
   const active = useRef(activeSessions);
@@ -176,6 +179,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     client.setQueryData<Project[]>(PROJECTS_QUERY_KEY, (cached) => updateProjectCache(cached ?? [], event));
     setSelectedProject((current) => quickChat ? applySessionUpsert(project, event) : current?.projectId === project.projectId ? applySessionUpsert(current, event) : current);
     setSelectedSession((current) => current?.id === id ? { ...current, ...session } : session);
+    setDraftTabId(null);
   }, [client, setSelectedProject, setSelectedSession]);
 
   useEffect(() => {
@@ -279,6 +283,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     // selection for the rest of the page's life.
     if (leaving && leaving.fromSessionId === sessionId && Date.now() - leaving.at < 5_000) return;
     leavingRoute.current = null;
+    setDraftTabId(null);
     if (!projects.length) return;
     for (const project of projects) {
       const session = rowsOf(project).find((candidate) => candidate.id === sessionId);
@@ -301,6 +306,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   useEffect(() => { route.current = sessionId ?? null; }, [sessionId]);
 
   const handleProjectSelect = useCallback((project: Project) => {
+    setDraftTabId(null);
     setSelectedProject(project);
     setSelectedSession(null);
     leaveSessionRoute();
@@ -312,12 +318,15 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     // Opening a session is the opposite intent: whatever move to '/' has not
     // landed yet is cancelled, and the URL owns the context again.
     leavingRoute.current = null;
+    setDraftTabId(null);
     setSelectedSession(session);
     if (isMobile && session.__projectId !== selectedProject?.projectId) setSidebarOpen(false);
     navigate(`/session/${session.id}`);
   }, [isMobile, navigate, selectedProject?.projectId, setSelectedSession, setSidebarOpen]);
 
-  const handleNewSession = useCallback((project: Project) => {
+  const handleNewSession = useCallback((project: Project, draftId?: string | null) => {
+    const tabsEnabled = useSessionTabsPreferences.getState().enabled && !useQuickChatStore.getState().quickChat;
+    setDraftTabId(draftId === undefined ? (tabsEnabled ? 'draft-tab:' + randomUUID() : null) : draftId);
     setSelectedProject(project);
     setSelectedSession(null);
     setNewSessionTrigger((trigger) => trigger + 1);
@@ -406,5 +415,5 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
 
   const sidebarSharedProps = useMemo(() => ({ activeSessions, onProjectSelect: handleProjectSelect, onSessionSelect: handleSessionSelect, onNewSession: handleNewSession, onSessionDelete: handleSessionDelete, onLoadMoreSessions: loadMoreProjectSessions, onProjectArchive: handleProjectArchive, onProjectDelete: handleProjectDelete, onRefresh: handleSidebarRefresh, isMobile }), [activeSessions, handleNewSession, handleProjectArchive, handleProjectDelete, handleProjectSelect, handleSessionDelete, handleSessionSelect, handleSidebarRefresh, isMobile, loadMoreProjectSessions]);
 
-  return { projects, selectedProject, selectedSession, sidebarOpen, isLoadingProjects: query.isLoading, loadingProgress, isInputFocused, showSettings, settingsInitialTab, newSessionTrigger, setSidebarOpen, setIsInputFocused, setShowSettings, openSettings, fetchProjects: refetch, refreshProjectsSilently: refetch, registerOptimisticSession, sidebarSharedProps, handleProjectSelect, handleSessionSelect, handleNewSession, handleSessionDelete, loadMoreProjectSessions, handleProjectArchive, handleSidebarRefresh };
+  return { projects, selectedProject, selectedSession, sidebarOpen, isLoadingProjects: query.isLoading, loadingProgress, isInputFocused, showSettings, settingsInitialTab, newSessionTrigger, draftTabId, setDraftTabId, setSidebarOpen, setIsInputFocused, setShowSettings, openSettings, fetchProjects: refetch, refreshProjectsSilently: refetch, registerOptimisticSession, sidebarSharedProps, handleProjectSelect, handleSessionSelect, handleNewSession, handleSessionDelete, loadMoreProjectSessions, handleProjectArchive, handleSidebarRefresh };
 }

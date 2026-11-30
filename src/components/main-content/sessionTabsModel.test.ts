@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { closeTabs, emptyTabs, moveTab, openTab, renameTab, restoreTabs, tabDropTarget, togglePin } from './sessionTabsModel';
+import { closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, tabDropTarget, togglePin } from './sessionTabsModel';
 const tab = (id: string) => ({ id, title: id, project: 'test', pinned: false });
 
 test('reopening a session focuses the same entry without duplicates', () => {
@@ -41,4 +41,15 @@ test('drag targets use tab midpoints and support moving across multiple tabs in 
   assert.equal(tabDropTarget(rows, 'c', 40), 'a');
   assert.equal(tabDropTarget(rows, 'b', 100), null);
   assert.equal(tabDropTarget(rows, 'missing', 200), null);
+});
+
+test('empty draft tabs persist independently and promote in place', () => {
+  const first = { ...tab('draft-tab:a'), draftProjectId: 'p' };
+  const second = { ...tab('draft-tab:b'), draftProjectId: 'p' };
+  const state = togglePin(openTab(openTab(emptyTabs, first), second), first.id);
+  assert.deepEqual(restoreTabs(JSON.stringify(state)), state);
+  const running = openTab(state, tab('real'));
+  const promoted = promoteDraftTab(running, first.id, tab('real'));
+  assert.deepEqual(promoted.tabs, [{ ...tab('real'), pinned: true }, second]);
+  assert.deepEqual(closeTabs(promoted, ['real']).tabs, [second]);
 });

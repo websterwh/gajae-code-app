@@ -4,6 +4,7 @@ import { afterEach, test } from 'node:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createInstance } from 'i18next';
+import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 
 import { useSessionTabsPreferences } from '../../../stores/useSessionTabsPreferences';
@@ -135,5 +136,40 @@ test('drag cancelled with Escape or released outside the tab strip does not reor
   fireEvent.mouseMove(window, { clientX: 180, clientY: 16 });
   fireEvent.mouseUp(window, { clientX: 180, clientY: 100 });
   assert.equal(view.getAllByRole('tab')[0], first);
+  client.clear();
+});
+
+test('empty session tabs remain selectable, independent and promote without a duplicate', async () => {
+  useSessionTabsPreferences.setState({ enabled: true, style: 'compact' });
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { sidebar: {} } }, defaultNS: 'sidebar' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Harness() {
+    const [active, setActive] = useState('existing');
+    const [draftId, setDraft] = useState<string | null>(null);
+    const [promoted, setPromoted] = useState<{ draftId: string; sessionId: string } | null>(null);
+    return <SessionTabsProvider projects={[project]} project={project} session={null}
+      activeId={active} draftId={draftId} promotedDraft={promoted} processing={new Map()} available
+      navigate={(id) => { setDraft(null); setActive(id); }}
+      openDraft={(_project, id) => { setDraft(id); setActive(id); }}
+      newSession={() => { setDraft(null); setActive(''); }}>
+      <SessionTabStrip />
+      <button type="button" onClick={() => { if (draftId) { setPromoted({ draftId, sessionId: 'real-session' }); setDraft(null); setActive('real-session'); } }}>Establish session</button>
+    </SessionTabsProvider>;
+  }
+  const view = render(<I18nextProvider i18n={i18n}><QueryClientProvider client={client}><Harness /></QueryClientProvider></I18nextProvider>);
+  fireEvent.click(view.getByRole('button', { name: 'New session' }));
+  fireEvent.click(view.getByRole('button', { name: 'New session' }));
+  const drafts = view.getAllByRole('tab', { name: 'New session' });
+  assert.equal(drafts.length, 2);
+  fireEvent.click(view.getByRole('tab', { name: 'existing' }));
+  assert.equal(view.getAllByRole('tab', { name: 'New session' }).length, 2);
+  fireEvent.click(drafts[0]);
+  assert.equal(drafts[0].getAttribute('aria-selected'), 'true');
+  fireEvent.click(view.getByRole('button', { name: 'Establish session' }));
+  await waitFor(() => assert.equal(view.getAllByRole('tab', { name: 'New session' }).length, 2));
+  const stored = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
+  assert.equal(stored.tabs.filter((tab: { draftProjectId?: string }) => tab.draftProjectId).length, 1);
+  assert.equal(stored.tabs.filter((tab: { id: string }) => tab.id === 'real-session').length, 1);
   client.clear();
 });
