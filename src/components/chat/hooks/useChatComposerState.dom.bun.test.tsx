@@ -509,3 +509,29 @@ test('out-of-order and duplicate steering replies settle only the matching reque
   assert.equal(view.result.current.queuedDrafts[0]?.id, first.id);
   assert.equal(view.result.current.queuedDrafts[0]?.pendingSteer, false);
 });
+
+test('Enter continues numbered drafts instead of sending and a blank item exits the list', () => {
+  const sent: unknown[] = [];
+  const view = composer({ selectedSession: session('numbered'), sendMessage: (message) => { sent.push(message); } });
+  const textarea = document.createElement('textarea');
+  const enter = (shiftKey = false) => {
+    textarea.value = view.result.current.input;
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    let prevented = false;
+    act(() => view.result.current.handleKeyDown({
+      key: 'Enter', shiftKey, ctrlKey: false, metaKey: false, altKey: false,
+      currentTarget: textarea, nativeEvent: { isComposing: false },
+      preventDefault: () => { prevented = true; },
+    } as never));
+    assert.equal(prevented, true);
+  };
+  typeText(view, '1. First');
+  enter();
+  assert.equal(view.result.current.input, '1. First\n2. ');
+  typeText(view, '1. First\n2. Second');
+  enter(true);
+  assert.equal(view.result.current.input, '1. First\n2. Second\n3. ');
+  enter();
+  assert.equal(view.result.current.input, '1. First\n2. Second\n');
+  assert.deepEqual(sent, []);
+});
