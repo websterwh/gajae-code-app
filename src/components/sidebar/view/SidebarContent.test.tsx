@@ -140,7 +140,7 @@ test('project rows show an attention badge only when a session needs a look', as
   assert.match(failed, /aria-label="1 conversation needs a look"[^>]*class="[^"]*text-destructive/);
 });
 
-test('renders the New conversation action with Workspaces and Active sections', async () => {
+test('renders the New conversation action with an always-visible workspace list and Active section', async () => {
   const t = await makeT();
   const html = renderSidebarContent(t);
 
@@ -151,7 +151,8 @@ test('renders the New conversation action with Workspaces and Active sections', 
   const newTaskButton = html.match(/<button[^>]*aria-label="New conversation"[^>]*>/)?.[0];
   assert.ok(newTaskButton);
   assert.doesNotMatch(newTaskButton, /disabled/);
-  assert.match(html, /id="sidebar-projects-heading"[^>]*>Workspaces/);
+  assert.match(html, /<section id="sidebar-projects-content" aria-label="Workspaces">/);
+  assert.doesNotMatch(html, /id="sidebar-projects-heading"|aria-controls="sidebar-projects-content"/);
   assert.match(html, /id="sidebar-work-heading"[^>]*>Active/);
   assert.doesNotMatch(html, /role="tablist"/);
   assert.doesNotMatch(html, /Search projects/);
@@ -170,7 +171,7 @@ test('an inline filter sits beneath New conversation and stays out of the archiv
   assert.match(filter, /aria-label="Filter conversations"/);
   assert.match(filter, /title="Filter conversations"/);
   assert.ok(html.indexOf('aria-label="New conversation"') < html.indexOf('data-sidebar-filter'), 'it follows the primary action');
-  assert.ok(html.indexOf('data-sidebar-filter') < html.indexOf('id="sidebar-projects-heading"'), 'and precedes the sections');
+  assert.ok(html.indexOf('data-sidebar-filter') < html.indexOf('id="sidebar-projects-content"'), 'and precedes the sections');
   assert.doesNotMatch(html, /aria-label="Clear filter"/, 'no clear control while empty');
   assert.doesNotMatch(html, /data-testid="sidebar-filter-empty"/);
 
@@ -251,7 +252,7 @@ test('renders a recoverable inline error when archive loading fails', async () =
   assert.doesNotMatch(html, /type="text"/);
 });
 
-test('renders the empty workspace state under the Workspaces heading without Jobs controls', async () => {
+test('renders the empty workspace action without a redundant heading or Jobs controls', async () => {
   const t = await makeT();
   const emptyProps = sidebarContentProps(t);
   const html = renderSidebarContent(t, {
@@ -271,11 +272,10 @@ test('renders the empty workspace state under the Workspaces heading without Job
   assert.ok(emptyRow, 'the empty projects state is a single button row');
   assert.match(emptyRow, /No projects yet/);
   assert.match(emptyRow, /Add one/);
-  assert.match(html, /id="sidebar-projects-heading"[^>]*>Workspaces/);
-  // No primary button, no Work section, no filter until the first project
-  // exists. "Create project" appears once: the section header's "+", the one
-  // place the action belongs next to the empty row.
-  assert.equal(html.match(/aria-label="Create project"/g)?.length, 1);
+  assert.match(html, /id="sidebar-projects-content"/);
+  assert.doesNotMatch(html, /id="sidebar-projects-heading"|aria-controls="sidebar-projects-content"/);
+  // With no filter or workspace list header, the empty row is the sole action.
+  assert.doesNotMatch(html, /aria-label="Create project"/);
   assert.doesNotMatch(html, /aria-label="New conversation"/);
   assert.doesNotMatch(html, /id="sidebar-work-heading"/);
   assert.doesNotMatch(html, /data-sidebar-filter/);
@@ -294,7 +294,7 @@ test('with workspaces but nothing active, the Active section stays out of the wa
       getSessionStatus: () => 'idle',
     },
   });
-  assert.match(html, /id="sidebar-projects-heading"/);
+  assert.match(html, /id="sidebar-projects-content"/);
   assert.doesNotMatch(html, /id="sidebar-work-heading"/);
   assert.match(html, /data-sidebar-filter/);
   assert.match(html, /aria-label="New conversation"/);

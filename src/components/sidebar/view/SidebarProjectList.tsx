@@ -52,7 +52,7 @@ export type SidebarProjectListProps = {
     provider: LLMProvider,
   ) => void;
   onNewSession: (project: Project) => void;
-  /** The empty state's one action; the shell passes the same handler the section header's "+" uses. */
+  /** The empty state's one action; the shell passes the same handler the filter row's "+" uses. */
   onCreateProject?: () => void;
   onEditingSessionNameChange: (value: string) => void;
   onStartEditingSession: (sessionId: string, initialName: string) => void;
