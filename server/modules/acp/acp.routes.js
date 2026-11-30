@@ -4,8 +4,9 @@ import path from 'node:path';
 
 import express from 'express';
 
-import { childEnvironment } from '../../shared/child-environment.js';
 import { asyncHandler } from '@/shared/utils.js';
+
+import { childEnvironment } from '../../shared/child-environment.js';
 
 import { installBinary } from './acp-binary.js';
 import { AcpClient } from './acp-client.js';
