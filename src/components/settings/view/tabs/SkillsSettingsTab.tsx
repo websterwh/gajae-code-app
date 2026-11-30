@@ -349,17 +349,17 @@ export default function SkillsSettingsTab() {
       )}
 
       <SettingsSection title={t('skills.addTitle')}>
-        <SettingsCard>
-          <div className="flex items-center justify-between gap-3 p-4">
-            <p className="text-xs text-muted-foreground">{t('skills.addDescription')}</p>
-            <button type="button" className={addOpen ? buttonClass : primaryButtonClass}
+        <SettingsCard className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4">
+            <p className="min-w-0 flex-[1_1_16rem] text-sm leading-relaxed text-muted-foreground">{t('skills.addDescription')}</p>
+            <button type="button" className={`${addOpen ? buttonClass : primaryButtonClass} shrink-0 justify-center px-4 py-2 text-sm whitespace-nowrap`}
               aria-expanded={addOpen} disabled={busy === 'install'} onClick={() => setAddOpen((open) => !open)}>
               {!addOpen && <Plus className="h-3.5 w-3.5" aria-hidden />}
               {addOpen ? t('mcp.cancel') : t('skills.addTitle')}
             </button>
           </div>
-          {addOpen && <div className="grid gap-3 border-t border-border p-4">
-            <div className="flex flex-wrap gap-2" role="group" aria-label={t('skills.source')}>
+          {addOpen && <div className="grid min-w-0 gap-4 border-t border-border p-4">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('skills.source')}>
               <button type="button" className={source === 'text' ? primaryButtonClass : buttonClass}
                 aria-pressed={source === 'text'} onClick={() => setSource('text')}>
                 {t('skills.sourceText')}
@@ -371,10 +371,10 @@ export default function SkillsSettingsTab() {
             </div>
 
             {source === 'text' ? (
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="min-w-0 text-sm font-medium text-muted-foreground">
                 {t('skills.content')}
                 <textarea
-                  className={`mt-1 ${inputClass} font-mono leading-relaxed`}
+                  className={`mt-2 ${inputClass} min-h-48 resize-y font-mono leading-relaxed`}
                   rows={10}
                   spellCheck={false}
                   value={content}
@@ -382,10 +382,10 @@ export default function SkillsSettingsTab() {
                 />
               </label>
             ) : (
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="min-w-0 text-sm font-medium text-muted-foreground">
                 {t('mcp.url')}
                 <input
-                  className={`mt-1 ${inputClass}`}
+                  className={`mt-2 ${inputClass}`}
                   value={url}
                   placeholder={t('skills.urlPlaceholder')}
                   onChange={(event) => setUrl(event.target.value)}
@@ -393,26 +393,29 @@ export default function SkillsSettingsTab() {
               </label>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="text-xs font-medium text-muted-foreground">
+            <div className="flex flex-wrap gap-4">
+              <label className="min-w-0 flex-[1_1_14rem] text-sm font-medium text-muted-foreground">
                 {t('mcp.name')}
-                <input className={`mt-1 ${inputClass}`} value={name} placeholder="my-skill"
+                <input className={`mt-2 ${inputClass}`} value={name} placeholder="my-skill"
                   onChange={(event) => setName(event.target.value)} />
-                <span className="mt-1 block font-normal">{t('skills.commandHint')}</span>
+                <span className="mt-1.5 block text-xs leading-relaxed font-normal">{t('skills.commandHint')}</span>
               </label>
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="min-w-0 flex-[1_1_14rem] text-sm font-medium text-muted-foreground">
                 {t('skills.trigger')}
-                <input className={`mt-1 ${inputClass}`} value={trigger} placeholder={t('skills.triggerPlaceholder')}
+                <input className={`mt-2 ${inputClass}`} value={trigger} placeholder={t('skills.triggerPlaceholder')}
                   onChange={(event) => setTrigger(event.target.value)} />
-                <span className="mt-1 block font-normal">{t('skills.triggerHint')}</span>
+                <span className="mt-1.5 block text-xs leading-relaxed font-normal">{t('skills.triggerHint')}</span>
               </label>
             </div>
 
             {!projectReady && (
               <p className="text-xs text-muted-foreground">{t('mcp.projectRequired')}</p>
             )}
-            <div className="flex justify-end">
-              <button type="button" className={primaryButtonClass} disabled={!canInstall || busy === 'install'}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <p className="flex min-w-0 flex-[1_1_14rem] items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{t('skills.installedHint')}
+              </p>
+              <button type="button" className={`${primaryButtonClass} shrink-0 justify-center px-4 py-2 text-sm whitespace-nowrap`} disabled={!canInstall || busy === 'install'}
                 onClick={() => void install()}>
                 {busy === 'install'
                   ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -420,9 +423,6 @@ export default function SkillsSettingsTab() {
                 {busy === 'install' ? t('mcp.installing') : t('mcp.install')}
               </button>
             </div>
-            <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />{t('skills.installedHint')}
-            </p>
           </div>}
         </SettingsCard>
       </SettingsSection>

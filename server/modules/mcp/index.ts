@@ -65,4 +65,4 @@ export {
   type EnvSeed,
 } from './desired.js';
 
-export { withPackageLock } from './package-lock.js';
+export { PackageLockBusyError, withPackageLock } from './package-lock.js';

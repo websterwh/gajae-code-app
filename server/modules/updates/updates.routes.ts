@@ -6,7 +6,7 @@ import { updatesService, type UpdatesService } from './updates.service.js';
 
 function fail(response: Response, error: unknown): Response {
   const message = error instanceof Error ? error.message : 'The update request failed.';
-  const status = /already running|still running|nothing to update|cannot restart/iu.test(message) ? 409 : 500;
+  const status = /already running|still running|nothing to update|cannot restart|no updates could be confirmed/iu.test(message) ? 409 : 500;
   return response.status(status).json({ success: false, error: { message } });
 }
 

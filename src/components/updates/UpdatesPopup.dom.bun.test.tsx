@@ -180,3 +180,29 @@ test('nothing is shown when everything is current', async () => {
   assert.equal(view.container.querySelector('[data-updates-popup]'), null);
   assert.equal(screen.queryByRole('dialog'), null);
 });
+
+
+test('a rejected update displays the server error and never claims completion', async () => {
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    if (String(input) === '/api/updates/apply' && init?.method === 'POST') {
+      return json({ success: false, error: { message: 'Package provisioning is still running; try again when it finishes.' } }, 409);
+    }
+    return json({ success: true, data: overview([gjc]) });
+  }) as typeof fetch;
+  await mount();
+  await act(async () => { fireEvent.click(button('Update')); });
+  await flush();
+  assert.ok(screen.getAllByText('Update failed').length > 0);
+  assert.ok(screen.getByText('Package provisioning is still running; try again when it finishes.'));
+  assert.equal(screen.queryByText('Everything that was out of date is updated.'), null);
+  assert.ok(button('Try again'));
+});
+
+test('a busy package check does not advertise a stale update', async () => {
+  globalThis.fetch = (async () => json({ success: true, data: {
+    ...overview([gjc]),
+    check: { ...overview([gjc]).check, busy: true },
+  } })) as typeof fetch;
+  const view = await mount();
+  assert.equal(view.container.querySelector('[data-updates-popup]'), null);
+});
