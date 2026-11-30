@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { normalizeGjcGoal } from '../shared/gjc-goal.js';
+import { storeToolResultImages } from './shared/image-attachments.js';
 
 import { classifyGjcRunFailure, type GjcRunFailureKind } from './gjc-run-failure.js';
 import type { GjcSessionSnapshot } from './gjc-session-state.js';
@@ -292,19 +293,23 @@ export function forwardSdkEvent(
       // are keyed by `toolId`, so each update supersedes the last.
       const content = stringifyToolOutput(event.partialResult);
       const details = toolResultDetails(event.partialResult);
+      const images = storeToolResultImages(event.partialResult);
       const isError = object(event.partialResult) && event.partialResult.isError === true;
-      if (content || details !== undefined || isError) writer.send({
+      if (content || details !== undefined || isError || images.length) writer.send({
         kind: 'tool_result', toolId: str(event.toolCallId), content, isError, isFinal: false,
+        ...(images.length ? { images } : {}),
         ...(details === undefined ? {} : { toolUseResult: details }),
       });
       return;
     }
     case 'tool_execution_end': {
       const details = toolResultDetails(event.result);
+      const images = storeToolResultImages(event.result);
       writer.send({
         kind: 'tool_result',
         toolId: str(event.toolCallId),
         content: stringifyToolOutput(event.result),
+        ...(images.length ? { images } : {}),
         isError: event.isError === true,
         isFinal: true,
         // The runtime returns `{ content, details }`, where `details` is the
