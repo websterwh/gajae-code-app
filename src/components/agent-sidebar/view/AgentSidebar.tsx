@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -66,9 +66,15 @@ export default function AgentSidebar({
   const resize = useAgentSidebarResize(isMobile);
   const git = useProjectGitSummary(projectId, Boolean(projectId), sessionId, projectPath);
 
+  useEffect(() => {
+    const onChanged = () => { void git.refresh(); };
+    window.addEventListener('gajae:git-changed', onChanged);
+    return () => window.removeEventListener('gajae:git-changed', onChanged);
+  }, [git.refresh]);
+
   const sections: Record<AgentSidebarBlock, ReactNode> = {
     environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} gitSummary={git} />,
-    git: git.state.kind === 'ready' ? <AgentSidebarGit key={JSON.stringify([projectId, sessionId])} projectId={projectId} sessionId={sessionId} summary={git.state.summary} /> : null,
+    git: git.state.kind === 'ready' && !git.state.summary.projectFallback ? <AgentSidebarGit key={JSON.stringify([projectId, sessionId])} projectId={projectId} sessionId={sessionId} summary={git.state.summary} /> : null,
     stats: <AgentSidebarStats projectId={projectId} projectPath={projectPath} sessionId={sessionId} />,
     work: <AgentSidebarWork sessionId={sessionId} sessionStore={sessionStore} />,
     actionRequired: <AgentSidebarActionRequired sessionId={sessionId} onRequestShown={isMobile ? onClose : undefined} />,

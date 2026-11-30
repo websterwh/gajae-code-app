@@ -6,6 +6,8 @@ export type GitSummary = {
   branch: string | null;
   hasCommits: boolean;
   hasRemotes?: boolean;
+  /** A session's checkout was unavailable; the displayed summary is the project fallback. */
+  projectFallback?: boolean;
   /** The project directory itself is the repository root, and it has a commit. */
   worktreeEligible: boolean;
   changed: number;
@@ -49,7 +51,7 @@ export function useProjectGitSummary(projectId: string | undefined, enabled: boo
   const [state, setState] = useState<GitSummaryState>({ kind: 'idle' });
   const requestRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepReady = false) => {
     if (!projectId) {
       setState({ kind: 'idle' });
       return;
@@ -62,8 +64,9 @@ export function useProjectGitSummary(projectId: string | undefined, enabled: boo
       }
     };
 
-    publish({ kind: 'loading' });
+    if (!keepReady) publish({ kind: 'loading' });
     try {
+      let projectFallback = false;
       let response = await api.gitStatus(projectId, sessionId);
       let body = await response.json() as Record<string, unknown>;
       // The server refuses to read a session's checkout when it cannot place
@@ -72,6 +75,7 @@ export function useProjectGitSummary(projectId: string | undefined, enabled: boo
       // still readable, so ask for it plainly instead of reporting that git
       // could not be read at all.
       if (!response.ok && sessionId && (body.code === 'SESSION_PROJECT_MISMATCH' || body.code === 'SESSION_WORKTREE_UNAVAILABLE')) {
+        projectFallback = true;
         response = await api.gitStatus(projectId);
         body = await response.json() as Record<string, unknown>;
       }
@@ -85,7 +89,7 @@ export function useProjectGitSummary(projectId: string | undefined, enabled: boo
         publish(typeof body.error === 'string' && /not a git repository/i.test(body.error) ? { kind: 'not-a-repository' } : { kind: 'unavailable' });
         return;
       }
-      publish({ kind: 'ready', summary: readSummary(body) });
+      publish({ kind: 'ready', summary: { ...readSummary(body), ...(projectFallback ? { projectFallback: true } : {}) } });
     } catch {
       publish({ kind: 'unavailable' });
     }
@@ -98,5 +102,6 @@ export function useProjectGitSummary(projectId: string | undefined, enabled: boo
     void load();
   }, [enabled, load, executionCwd]);
 
-  return { state, refresh: load };
+  const refresh = useCallback(() => load(true), [load]);
+  return { state, refresh };
 }

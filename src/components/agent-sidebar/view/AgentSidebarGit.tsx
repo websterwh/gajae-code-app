@@ -112,7 +112,7 @@ export default function AgentSidebarGit({ projectId, sessionId, summary }: { pro
         <p
           title={result.text}
           role={result.ok ? 'status' : 'alert'}
-          className={`whitespace-pre-wrap break-words px-2 pt-1 text-[10px] ${result.ok ? 'text-muted-foreground' : 'text-destructive'}`}
+          className={`px-2 pt-1 text-[10px] break-words whitespace-pre-wrap ${result.ok ? 'text-muted-foreground' : 'text-destructive'}`}
         >
           {result.text}
         </p>

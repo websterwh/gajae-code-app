@@ -111,7 +111,7 @@ export default function AgentSidebarStats({ projectId, projectPath, sessionId }:
           {sessionUsage && <>
             <Row icon={BarChart3} label={t('agentSidebar.stats.sessionTokens', { defaultValue: 'Session tokens' })} value={formatTokens(sessionUsage.tokens)} title={integer.format(sessionUsage.tokens)} />
             <Row icon={MessageSquareText} label={t('agentSidebar.stats.sessionTurns', { defaultValue: 'Model responses' })} value={integer.format(sessionUsage.turns)} />
-            <Row icon={Coins} label={t('agentSidebar.stats.sessionCost', { defaultValue: 'Session cost' })} value={sessionUsage.cost === null ? '—' : sessionUsage.cost > 0 && sessionUsage.cost < 0.01 ? '< $0.01' : money.format(sessionUsage.cost)} title={sessionUsage.cost === null ? undefined : `Reported model cost: ${sessionUsage.cost.toFixed(4)} (not necessarily billed cost)`} />
+            <Row icon={Coins} label={t('agentSidebar.stats.sessionCost', { defaultValue: 'Session cost' })} value={sessionUsage.cost === null ? '—' : sessionUsage.cost > 0 && sessionUsage.cost < 0.01 ? '< $0.01' : money.format(sessionUsage.cost)} title={sessionUsage.cost === null ? undefined : `Reported model cost: USD ${sessionUsage.cost.toFixed(4)} (not necessarily billed cost)`} />
           </>}
         </>
       )}

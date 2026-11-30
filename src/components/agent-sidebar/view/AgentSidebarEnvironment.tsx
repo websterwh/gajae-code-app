@@ -48,10 +48,11 @@ export default function AgentSidebarEnvironment({ projectId, projectPath, sessio
   // this summary counts, so it re-reads rather than showing counts that were
   // true a moment before the command ran.
   useEffect(() => {
+    if (gitSummary) return;
     const onChanged = () => { void refresh(); };
     window.addEventListener('gajae:git-changed', onChanged);
     return () => window.removeEventListener('gajae:git-changed', onChanged);
-  }, [refresh]);
+  }, [gitSummary, refresh]);
 
   const directory = status.cwd ?? projectPath;
   const worktree = directory ? sessionWorktreeOf(directory) : null;
