@@ -297,3 +297,68 @@ test('quota arc changes from green to yellow to red as remaining quota falls', a
   assert.ok(arc('yellow')?.classList.contains('stroke-yellow-500'));
   assert.ok(arc('red')?.classList.contains('stroke-red-500'));
 });
+
+
+test('short browser switches skip quota refresh; a full minute away refreshes even a warm cache', async () => {
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  try {
+    stubQuota([entry()]);
+    renderRow();
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
+    stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 84 }] })]);
+    fireEvent(window, new Event('blur'));
+    offset += 5_000;
+    fireEvent(window, new Event('focus'));
+    assert.deepEqual(requestedUrls, []);
+    fireEvent(window, new Event('blur'));
+    offset += 60_000;
+    fireEvent(window, new Event('focus'));
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 84));
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+    fireEvent(window, new Event('blur'));
+    offset += 5_000;
+    fireEvent(window, new Event('focus'));
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('hidden tabs refresh after a minute away and unmount removes listeners', async () => {
+  const original = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  let visibility = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  try {
+    stubQuota([entry()]);
+    const view = renderRow();
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
+    stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 19 }] })]);
+    fireEvent(window, new Event('blur'));
+    offset += 40_000;
+    visibility = 'hidden';
+    fireEvent(document, new Event('visibilitychange'));
+    offset += 21_000;
+    fireEvent(window, new Event('focus'));
+    assert.deepEqual(requestedUrls, []);
+    visibility = 'visible';
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 19));
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+    view.unmount();
+    requestedUrls.length = 0;
+    fireEvent(window, new Event('blur'));
+    offset += 61_000;
+    fireEvent(window, new Event('focus'));
+    assert.deepEqual(requestedUrls, []);
+  } finally {
+    Date.now = realNow;
+    if (original) Object.defineProperty(document, 'visibilityState', original);
+    else Reflect.deleteProperty(document, 'visibilityState');
+  }
+});

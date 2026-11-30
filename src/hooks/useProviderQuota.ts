@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { api } from '../utils/api';
 import { parseProviderQuotaSnapshot, type ProviderQuotaSnapshot } from '../../shared/providerQuota';
@@ -18,6 +18,11 @@ const PROVIDER_QUOTA_STALE_MS = 2 * 60_000;
  * TanStack does not run it while the tab is hidden.
  */
 const PROVIDER_QUOTA_REFETCH_MS = 5 * 60_000;
+// Brief app/tab switches do not warrant a forced provider API request.
+const MIN_FOCUS_AWAY_MS = 60_000;
+// Coalesce foreground refreshes across mounted consumers and paired events.
+const FOCUS_REFRESH_COOLDOWN_MS = 60_000;
+const lastFocusRefresh = new WeakMap<QueryClient, number>();
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -58,9 +63,9 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
 /**
  * Reads the normalized provider quota snapshot.
  *
- * Refresh triggers: mount, cache staleness, window focus while stale, and the
- * mounted background cadence. Nothing here fetches per render, and concurrent
- * readers share one query.
+ * Refresh triggers: mount, five-minute polling, and an explicit fresh provider
+ * read on returning after at least one minute hidden or unfocused.
+ * Concurrent readers share one query and foreground refreshes are rate limited.
  */
 export function useProviderQuota() {
   const client = useQueryClient();
@@ -70,12 +75,47 @@ export function useProviderQuota() {
     queryFn: () => fetchProviderQuota(),
     staleTime: PROVIDER_QUOTA_STALE_MS,
     gcTime: 10 * 60_000,
-    refetchOnWindowFocus: true,
+    // TanStack's default focus handler only refetches stale data and uses the
+    // passive endpoint. The explicit listener below bypasses both caches.
+    refetchOnWindowFocus: false,
     refetchInterval: PROVIDER_QUOTA_REFETCH_MS,
     retry: 1,
   });
 
   const refresh = useCallback(() => refreshProviderQuota(client), [client]);
+
+  useEffect(() => {
+    let awaySince: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
+    const onAway = () => {
+      // Blur and visibilitychange can describe the same departure. Keep the
+      // earliest timestamp rather than restarting the clock on each event.
+      awaySince ??= Date.now();
+    };
+    const onRefocus = () => {
+      if (document.visibilityState === 'hidden' || awaySince === null) return;
+      const now = Date.now();
+      const elapsed = now - awaySince;
+      awaySince = null;
+      if (elapsed < MIN_FOCUS_AWAY_MS) return;
+      const previous = lastFocusRefresh.get(client);
+      if (previous !== undefined && now - previous < FOCUS_REFRESH_COOLDOWN_MS) return;
+      lastFocusRefresh.set(client, now);
+      // An ambient event must never produce an unhandled rejection or toast.
+      void refreshProviderQuota(client).catch(() => undefined);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onAway();
+      else onRefocus();
+    };
+    window.addEventListener('blur', onAway);
+    window.addEventListener('focus', onRefocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', onAway);
+      window.removeEventListener('focus', onRefocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [client]);
 
   return {
     providers: query.data?.providers ?? [],
