@@ -356,13 +356,13 @@ async function setup(options: { pane?: boolean; density?: 'compact' | 'balanced'
       rows = next;
       await act(async () => { pageResolve!({ failed: false, addedCount, hasMore: false, total: next.length }); });
     },
-    async all(next: NormalizedMessage[] | null) {
+    async all(next: NormalizedMessage[] | null, hasMore = false) {
       let request: Promise<void>;
       act(() => { request = state!.loadAllMessages(); });
       assert.ok(allResolve);
       await act(async () => {
         if (next) rows = next;
-        allResolve!(next ? { serverMessages: rows, hasMore: false, total: rows.length } : null);
+        allResolve!(next ? { serverMessages: rows, hasMore, total: rows.length + (hasMore ? 20 : 0) } : null);
         await request!;
       });
     },
@@ -450,6 +450,18 @@ test('the load-all pill follows the reader, not the transcript', async () => {
     await harness.all([message('oldest', 0), ...harness.rows()]);
     assert.equal(harness.state().allMessagesLoaded, true);
     assert.equal(harness.state().showLoadAllOverlay, false, 'nothing left to load');
+  } finally { harness.close(); }
+});
+
+test('a bounded load-all response leaves older pages reachable', async () => {
+  const harness = await setup();
+  try {
+    await harness.all([message('older', 10), ...harness.rows()], true);
+    assert.equal(harness.state().allMessagesLoaded, false);
+    assert.equal(harness.state().loadAllJustFinished, false);
+    await harness.page([message('oldest', 0), ...harness.rows()]);
+    assert.equal(harness.pageRequests(), 1);
+    assert.equal(harness.state().allMessagesLoaded, true);
   } finally { harness.close(); }
 });
 
