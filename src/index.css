@@ -516,6 +516,9 @@
 /* Chat rendering gets containment and touch behavior without changing message markup. */
 @layer utilities {
   .chat-messages-pane { contain: layout style paint; }
+  /* Following the tail is app-owned. Native scroll anchoring can otherwise
+     pull a resumed tab back toward the old visible row after we pin it. */
+  .chat-messages-pane[data-follow-tail="true"] { overflow-anchor: none; }
   .chat-composer-shell { contain: layout style; }
 
   /* No automatic hyphenation: it split prose ("be-fore") and, worse,

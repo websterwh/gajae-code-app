@@ -169,6 +169,7 @@ function ChatMessagesPane({
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={attachScrollContainer}
+        data-follow-tail={!preserveScrollPosition}
         onWheel={onWheel}
         onTouchMove={onTouchMove}
         className="chat-messages-pane relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-3 pb-3 sm:pt-4 sm:pb-4"
