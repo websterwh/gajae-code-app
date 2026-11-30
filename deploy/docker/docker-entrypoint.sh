@@ -166,6 +166,7 @@ fi
 for mapping in \
     "/root/.gajae-app:/data/gajae-app" \
     "/root/.claude:/data/claude" \
+    "/root/.gemini:/data/gemini" \
     "/root/.config:/data/config" \
     "/root/.ssh:/data/ssh" \
     "/root/.local:/data/local" \
