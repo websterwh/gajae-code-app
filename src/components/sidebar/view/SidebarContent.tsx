@@ -23,6 +23,7 @@ import SidebarResizableFrame from './SidebarResizableFrame';
 import SidebarWorkspacePicker from './SidebarWorkspacePicker';
 import SidebarWorkCounts from './SidebarWorkCounts';
 import SidebarWorkList from './SidebarWorkList';
+import ScheduledTasksControl from './ScheduledTasksControl';
 
 type SidebarContentProps = {
   isPWA: boolean;
@@ -291,6 +292,7 @@ export default function SidebarContent({
               t={t}
             />
           )}
+          <ScheduledTasksControl />
           {hasProjects && (
             <div className="mx-2 mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1 text-xs">
               <button type="button" aria-label={t('projects.workspaceView', { defaultValue: 'Workspace view' })} aria-pressed={!sessionsOnly} className={`rounded-md px-2 py-1.5 ${!sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(false)}>{t('projects.title')}</button>

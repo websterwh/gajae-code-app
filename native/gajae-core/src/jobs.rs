@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod migrations;
+mod schedules;
 mod validation;
 
 #[cfg(test)]
@@ -287,6 +288,7 @@ impl PersistentAuthority {
             .pragma_update(None, "busy_timeout", 5_000_i64)
             .map_err(|_| AuthorityError::Storage)?;
         migrate(&mut connection)?;
+        schedules::initialize(&connection)?;
         // WAL and shm appear once the journal mode is set, and they carry the
         // same job prompts as the main database file.
         restrict_to_owner(&path);
@@ -1566,6 +1568,9 @@ fn dispatch(
     authority: &mut PersistentAuthority,
     request: &Request,
 ) -> Result<Value, AuthorityError> {
+    if request.method.starts_with("schedule.") {
+        return schedules::dispatch(&mut authority.connection, &request.method, request.payload.as_ref());
+    }
     let id = || {
         request
             .job_id

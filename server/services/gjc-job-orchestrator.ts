@@ -609,6 +609,11 @@ export function createGjcJobOrchestratorDesktopRestartReader(orchestrator: JobOr
 } {
   return Object.freeze({ getGeneration: () => orchestrator.getGeneration(), read: () => orchestrator.snapshotActivity() });
 }
+export function requestProductionSchedule(method: string, payload: Record<string, unknown>): Promise<unknown> {
+  getProductionJobOrchestrator();
+  if (!productionAuthority) throw new Error('GJC job authority is unavailable.');
+  return productionAuthority.request(`schedule.${method}`, { payload });
+}
 export function getProductionJobAuthority(): JobAuthority { getProductionJobOrchestrator(); if (!productionAuthority) throw new Error('GJC job authority is unavailable.'); return productionAuthority; }
 export function getProductionNativeJobsDesktopRestartReader(): ReturnType<typeof createNativeJobsDesktopRestartReader> {
   getProductionJobOrchestrator();
