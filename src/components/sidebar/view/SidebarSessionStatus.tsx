@@ -28,7 +28,7 @@ export function SessionStatusDot({ status, t, className }: IndicatorProps) {
   if (status === 'idle' || status === 'running') return null;
   const label = sessionStatusLabel(status, t);
   return (
-    <div className={cn('absolute top-1/2 left-1 flex -translate-y-1/2', className)}>
+    <div className={cn('absolute top-1/2 left-0.5 flex -translate-y-1/2', className)}>
       <Tooltip content={label} position="right">
         <div
           role="status"

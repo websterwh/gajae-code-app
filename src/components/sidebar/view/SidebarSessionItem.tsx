@@ -373,7 +373,7 @@ export default function SidebarSessionItem({
   return (
     <div
       className={cn(
-        'group relative my-0.5 flex h-8 items-center gap-1 rounded-md border border-transparent pr-2 pl-3.5 transition-colors duration-150 data-context-menu-open:border-ring/60',
+        'group relative my-0.5 flex h-8 items-center gap-1 rounded-md border border-transparent pr-2 pl-2.5 transition-colors duration-150 data-context-menu-open:border-ring/60',
         // A pinned row has to read as pinned at rest, not only through its
         // filled pin: the border survives every other row state, and the tint
         // fills in wherever the background is not already speaking (selection,
@@ -408,7 +408,7 @@ export default function SidebarSessionItem({
         </span>
       )}
 
-      <div className="relative flex shrink-0 items-center gap-0.5">
+      <div className="relative flex shrink-0 items-center">
         {onToggleSessionStar && (
           <RowAction
             icon={Pin}
@@ -449,7 +449,7 @@ export default function SidebarSessionItem({
       {/* One slot on the trailing edge: the age, or the glyph that replaces it.
           It stays out of the pointer's way so the stretched link keeps the
           whole width of the row. */}
-      <span className="flex w-8 shrink-0 justify-end text-[11px] text-muted-foreground">
+      <span className="flex shrink-0 justify-end text-[11px] text-muted-foreground">
         {showsGlyph ? <SessionStatusGlyph status={status} t={t} /> : sessionAge}
       </span>
     </div>
