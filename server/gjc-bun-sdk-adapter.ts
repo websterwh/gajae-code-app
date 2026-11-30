@@ -277,6 +277,7 @@ type ActiveRun = {
   state: SdkRunState;
   /** Cancels the in-flight side question without touching a durable turn. */
   btwAbort?: AbortController;
+  liveBtw?: { controller: AbortController; completion: Promise<void> };
   abortState: 'idle' | 'aborting' | 'aborted';
   settling: boolean;
   appSessionId?: string;
@@ -810,6 +811,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       if (run.settling) settling += 1;
       else running += 1;
     }
+    running += this.#liveBtwRuns.size;
     const unknown: GjcSdkActivitySnapshot['unknown'][number][] = [];
     if (this.#sdkBackgroundOwnershipUnproven) unknown.push('sdk_background_ownership_unproven');
     if (this.#cleanupFailure) unknown.push('sdk_cleanup_unconfirmed');
@@ -876,6 +878,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // Fence every session in this shared runtime immediately. These are only
     // best-effort aborts; the Node supervisor must prove whole-worker reaping.
     for (const starting of this.#starting.values()) starting.abortRequested = true;
+    for (const side of this.#liveBtwRuns.values()) side.controller.abort();
     for (const run of this.#runs.values()) {
       run.abortState = 'aborting';
       run.state.abortPending = true;
@@ -892,6 +895,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     return failure;
   }
   readonly #runs = new Map<string, ActiveRun>();
+  readonly #liveBtwRuns = new Map<string, { controller: AbortController; completion: Promise<void> }>();
   /** Accepted roots through settlement; pre-session aborts still reach them here. */
   readonly #starting = new Map<string, { abortRequested: boolean }>();
   /**
@@ -1090,6 +1094,42 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
    * silently start a fresh turn under a run id whose terminal event the client
    * has already seen, so the caller queues the message instead.
    */
+  spawnLiveBtw(parentRunId: string, runId: string, config: unknown, writer: GjcWorkerWriter): Promise<void> & { abortHandle: string } {
+    this.#assertAdmission();
+    const parent = this.#runs.get(parentRunId);
+    if (!parent || parent.settling || parent.abortState !== 'idle' || parent.btwAbort || parent.liveBtw
+      || this.#liveBtwRuns.has(runId) || !validBtwConfig(config)) throw new Error('Side chat is unavailable or already answering.');
+    const controller = new AbortController();
+    const scope = parent.session.createBtwConversationScope(
+      'Answer the side question using the conversation as read-only context. Do not use tools or modify the main conversation.',
+    );
+    const side = { controller, completion: Promise.resolve() };
+    parent.liveBtw = side;
+    this.#liveBtwRuns.set(runId, side);
+    this.#revision += 1;
+    side.completion = Promise.resolve().then(async () => {
+      try {
+        const { replyText } = await parent.session.runEphemeralTurn({
+          purpose: 'btw', turn: { question: config.question, scope },
+          contextExchanges: config.exchanges,
+          onTextDelta: (delta) => { if (!controller.signal.aborted && !this.#cleanupFailure) writer.send({ kind: 'stream_delta', content: delta }); },
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted && !this.#cleanupFailure) writer.send({ kind: 'stream_end', content: replyText });
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      } finally {
+        try { parent.session.releaseBtwConversationScope(scope); }
+        finally {
+          if (parent.liveBtw === side) delete parent.liveBtw;
+          this.#liveBtwRuns.delete(runId);
+          this.#revision += 1;
+        }
+      }
+    });
+    return Object.assign(side.completion, { abortHandle: runId });
+  }
+
   async steerGjcSession(runHandle: string, message: string): Promise<boolean> {
     this.#assertHealthy();
     return this.#withOperation(() => this.#steerGjcSession(runHandle, message));
@@ -1174,6 +1214,12 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
   }
 
   async #abortGjcSession(sessionId: string): Promise<boolean> {
+    const side = this.#liveBtwRuns.get(sessionId);
+    if (side) {
+      side.controller.abort();
+      await side.completion.catch(() => undefined);
+      return true;
+    }
     const run = this.#runs.get(sessionId);
     if (!run) {
       // Stop pressed while the session is still being built (model and
@@ -1333,6 +1379,9 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       const run = active;
       run.settling = true;
       this.#revision += 1;
+      // Keep the shared SDK session alive until its independent question has
+      // released the captured scope. No new side questions enter settling runs.
+      await run.liveBtw?.completion.catch(() => undefined);
       const cleanups: Array<readonly [string, () => unknown]> = [
         ['goals', () => run.goals?.dispose()],
         ['subscriptions', () => run.unsubscribe()],

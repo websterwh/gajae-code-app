@@ -13,7 +13,7 @@ import type { ChatMessage, PendingPermissionRequest, PermissionDecision, Session
 import type { LLMProvider, Project, ProjectSession, ProviderModelsCacheInfo } from '../../../types/app';
 import { randomUUID } from '../../../utils/uuid';
 import { api, authenticatedFetch } from '../../../utils/api';
-import { classifyCommandInput, isAutoSendable } from '../commandDispatchPolicy';
+import { classifyCommandInput, isAutoSendable, parseCommandName } from '../commandDispatchPolicy';
 import { findAppUiCommand, getLocalCommandNotice, resolveCommandAlias, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
 import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
@@ -336,6 +336,16 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
         return;
       }
       applyAppCommand(retryCommand);
+      return;
+    }
+    const disposition = classifyCommandInput(text);
+    // A side question is ephemeral and independent of the main turn. Never
+    // persist it as a normal queued message or send it to the main model.
+    if (disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat') {
+      const question = parseCommandName(text)?.args ?? '';
+      clearComposer();
+      eraseDraft();
+      applyAppCommand(disposition.command, question);
       return;
     }
     if (isLoading) { queueOwner.current = composerOwner; setQueuedDrafts((q) => [...q, { id: newQueuedDraftId(), content: text, images: files, options: sendOptions }]); clearComposer(); eraseDraft(); return; }

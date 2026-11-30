@@ -166,6 +166,22 @@ const typeText = (view: ReturnType<typeof composer>, text: string) => act(() => 
   view.result.current.handleInputChange({ target: { value: text, selectionStart: text.length } } as never);
 });
 
+test('a /btw question opens immediately during a running turn without touching the queue', async () => {
+  const sent: unknown[] = [];
+  const questions: string[] = [];
+  const view = composer({ selectedSession: session('a'), isLoading: true,
+    sendMessage: (message) => { sent.push(message); },
+    onOpenSideChat: (question) => { questions.push(question); } });
+  typeText(view, 'normal follow-up');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  typeText(view, '/btw what is happening?');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.deepEqual(questions, ['what is happening?']);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), ['normal follow-up']);
+  assert.equal(view.result.current.input, '');
+});
+
 test('automatic queue dispatch keeps the model and effort chosen when queued', async () => {
   const sent: unknown[] = [];
   const sendMessage = (message: unknown) => { sent.push(message); };

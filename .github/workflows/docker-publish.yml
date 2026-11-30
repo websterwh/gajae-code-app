@@ -8,13 +8,12 @@ name: Build and Publish Docker Image
 on:
   push:
     branches: [main]
-    # A doc, website or desktop-lane change cannot alter the image. Nine minutes
-    # of build per README edit is a waste; the lanes that own those files still
-    # run on their own paths.
+    # Website-only changes have their own workflow. Some Markdown/docs are
+    # packaged or used to generate the command surface, so do not ignore them
+    # globally. Keep the gate conservative for any application input.
     paths-ignore:
-      - '**.md'
-      - 'docs/**'
       - 'website/**'
+      - '.github/workflows/website-pages.yml'
       - '.github/workflows/desktop-macos.yml'
       - '.github/workflows/desktop-linux.yml'
   workflow_dispatch:
@@ -89,6 +88,14 @@ jobs:
             echo "::notice title=Bundled GJC runtime packages::up to date with npm"
           fi
 
+      - name: Prepare exact source context
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/gajae-source/src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/gajae-source/src"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -120,12 +127,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # The Dockerfile still clones the app source instead of copying this
-          # checkout: the build needs a clean tree at the exact ref, and it must
-          # stay usable when the image is built from elsewhere. In this repo the
-          # ref that triggered the run is that ref.
+          build-contexts: |
+            appsource=${{ runner.temp }}/gajae-source
           build-args: |
-            APP_SOURCE_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
             APP_REPOSITORY=${{ github.server_url }}/${{ github.repository }}.git
             APP_REF=${{ github.sha }}
           # `npm ci` runs @vscode/ripgrep's postinstall, which downloads its
@@ -134,5 +138,5 @@ jobs:
           # being baked into the image.
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
