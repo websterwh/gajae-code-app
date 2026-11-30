@@ -29,10 +29,22 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
   let closing = false;
+  const archived = new Map((history?.list() ?? []).map((record) => [record.id, { ...record, busy: false, client: null, permissions: new Map(), info: null, configuration: null }]));
+  const dirty = new Set();
+  function persist(session) {
+    if (!history) return;
+    try { history.save(session); dirty.delete(session.id); } catch { console.warn('[ACP] Could not save session history'); }
+  }
+  function flush() {
+    for (const id of dirty) {
+      const session = sessions.get(id) ?? archived.get(id);
+      if (session) persist(session); else dirty.delete(id);
+    }
+  }
 
   function append(session, kind, payload) {
     const item = { seq: ++session.seq, kind, payload };
@@ -47,6 +59,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
       session.eventBytes -= session.events.shift().bytes;
     }
     session.touched = Date.now();
+    if (history && sessions.has(session.id)) dirty.add(session.id);
   }
 
   function cancelPermissions(session) {
@@ -54,10 +67,20 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
     session.permissions.clear();
   }
 
-  function dispose(session) {
+  function dispose(session, remove = false) {
     cancelPermissions(session);
     session.client?.close();
     sessions.delete(session.id);
+    if (remove || !session.remoteId) {
+      archived.delete(session.id);
+      dirty.delete(session.id);
+      try { history?.delete(session.id); } catch { console.warn('[ACP] Could not delete session history'); }
+    } else if (history) {
+      session.client = null;
+      session.busy = false;
+      archived.set(session.id, session);
+      persist(session);
+    }
   }
 
   function reap() {
@@ -67,16 +90,20 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
   }
 
   const timer = agents.length ? setInterval(reap, 60_000) : null;
+  const flushTimer = history ? setInterval(flush, 1000) : null;
+  flushTimer?.unref();
   timer?.unref();
 
   function shutdown() {
     closing = true;
     clearInterval(timer);
+    clearInterval(flushTimer);
+    flush();
     for (const session of sessions.values()) dispose(session);
   }
 
-  function lookup(req, res) {
-    const session = sessions.get(req.params.id);
+  function lookup(req, res, includeArchived = false) {
+    const session = sessions.get(req.params.id) ?? (includeArchived ? archived.get(req.params.id) : undefined);
     if (!session || session.owner !== String(req.user?.id)) {
       res.status(404).json({ error: 'ACP session not found' });
       return null;
@@ -87,12 +114,12 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
 
   const snapshot = (session) => ({
     id: session.id, agentId: session.agentId, cwd: session.cwd,
-    busy: session.busy, remoteId: session.remoteId, info: session.info, configuration: session.configuration,
+    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info, configuration: session.configuration,
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
   router.get('/agents', (_req, res) => res.json({ agents: agents.map(({ id, name }) => ({ id, name })), root }));
-  router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values()].filter((s) => s.owner === String(req.user?.id)).map(snapshot) }));
+  router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map(snapshot) }));
 
   router.post('/sessions', async (req, res) => {
     const agent = agents.find((entry) => entry.id === req.body?.agentId);
@@ -145,6 +172,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
         }
       }
       session.busy = false;
+      if (session.remoteId) persist(session);
       return res.status(201).json(snapshot(session));
     } catch (error) {
       dispose(session);
@@ -153,7 +181,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
   });
 
   router.get('/sessions/:id', (req, res) => {
-    const session = lookup(req, res);
+    const session = lookup(req, res, true);
     if (!session) return;
     const after = Number(req.query.after ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) return res.status(400).json({ error: 'Invalid event cursor' });
@@ -185,6 +213,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
         append(session, 'error', { message: String(error.message || 'ACP authentication or session start failed') });
       } finally {
         session.busy = false;
+        if (sessions.has(session.id) && session.remoteId) persist(session);
       }
     })();
   });
@@ -227,6 +256,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
       } finally {
         cancelPermissions(session);
         session.busy = false;
+        if (sessions.has(session.id) && session.remoteId) persist(session);
       }
     })();
   });
@@ -260,9 +290,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', createClient
   });
 
   router.delete('/sessions/:id', (req, res) => {
-    const session = lookup(req, res);
+    const session = lookup(req, res, true);
     if (!session) return;
-    dispose(session);
+    dispose(session, true);
     return res.json({ ok: true });
   });
 
