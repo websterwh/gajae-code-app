@@ -127,9 +127,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     return session;
   }
 
-  const snapshot = (session) => ({
+  const snapshot = (session, includeLogin = false) => ({
     id: session.id, agentId: session.agentId, cwd: session.cwd,
-    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info ? { ...session.info, authMethods: (session.info.authMethods ?? []).map(({ id, name, description, type, args, env }) => ({ id, name, description, type, args, envNames: Array.isArray(env) ? env.map((item) => item.name) : Object.keys(env ?? {}) })) } : null, login: session.login ? session.login.read() : null, configuration: session.configuration, usage: session.usage ?? null,
+    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info ? { ...session.info, authMethods: (session.info.authMethods ?? []).map(({ id, name, description, type, args, env }) => ({ id, name, description, type, args, envNames: Array.isArray(env) ? env.map((item) => item.name) : Object.keys(env ?? {}) })) } : null, login: includeLogin && session.login ? session.login.read() : null, configuration: session.configuration, usage: session.usage ?? null,
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
@@ -188,14 +188,14 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   });
   router.delete('/registry/:id', (req, res) => {
     if (!registryAvailable() || !history) return res.status(403).json({ error: 'Registry installation is disabled' });
-    if ([...sessions.values()].some((session) => session.agentId === req.params.id)) return res.status(409).json({ error: 'Close active sessions first' });
+    if (installing.has(req.params.id) || [...sessions.values()].some((session) => session.agentId === req.params.id)) return res.status(409).json({ error: 'Close active sessions first' });
     const next = new Map(registryAgents);
     if (!next.delete(req.params.id)) return res.status(404).json({ error: 'Registry agent not installed' });
     history.saveAgents([...next.values()]);
     registryAgents.delete(req.params.id);
     return res.json({ ok: true });
   });
-  router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map(snapshot) }));
+  router.get('/sessions', (req, res) => res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map((session) => snapshot(session)) }));
 
   router.post('/sessions', async (req, res) => {
     if (installing.has(req.body?.agentId)) return res.status(409).json({ error: 'Agent installation in progress' });
@@ -245,12 +245,12 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       if (!session.info.authMethods?.length) {
         const resumeId = req.body?.resumeId;
         if (typeof resumeId === 'string' && resumeId && session.info.agentCapabilities?.loadSession) {
-          session.configuration = await session.client.loadSession(resumeId, cwd);
+          session.configuration = { ...session.configuration, ...await session.client.loadSession(resumeId, cwd) };
           session.remoteId = resumeId;
         } else if (resumeId) {
           throw new Error('Agent does not support loading sessions');
         } else {
-          session.configuration = await session.client.newSession(cwd);
+          session.configuration = { ...session.configuration, ...await session.client.newSession(cwd) };
           session.remoteId = session.configuration.sessionId;
         }
       }
@@ -268,7 +268,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     if (!session) return;
     const after = Number(req.query.after ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) return res.status(400).json({ error: 'Invalid event cursor' });
-    return res.json({ ...snapshot(session), events: session.events.filter(({ item }) => item.seq > after).map(({ item }) => item), firstSeq: session.events[0]?.item.seq ?? session.seq + 1 });
+    return res.json({ ...snapshot(session, true), events: session.events.filter(({ item }) => item.seq > after).map(({ item }) => item), firstSeq: session.events[0]?.item.seq ?? session.seq + 1 });
   });
 
   router.post('/sessions/:id/start', (req, res) => {
@@ -299,12 +299,12 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
         } else if (methodId !== undefined) await session.client.authenticate(methodId);
         const resumeId = req.body?.resumeId;
         if (typeof resumeId === 'string' && resumeId && session.info.agentCapabilities?.loadSession) {
-          session.configuration = await session.client.loadSession(resumeId, session.cwd);
+          session.configuration = { ...session.configuration, ...await session.client.loadSession(resumeId, session.cwd) };
           session.remoteId = resumeId;
         } else if (resumeId) {
           throw new Error('Agent does not support loading sessions');
         } else {
-          session.configuration = await session.client.newSession(session.cwd);
+          session.configuration = { ...session.configuration, ...await session.client.newSession(session.cwd) };
           session.remoteId = session.configuration.sessionId;
         }
       } catch (error) {
@@ -370,7 +370,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     let outgoing = text;
     const workflow = req.body?.workflow;
     if (workflow !== undefined) {
-      try { outgoing = await expandAcpWorkflow(workflow, text, skillRoot); }
+      try { outgoing = await expandAcpWorkflow(workflow, text, skillRoot, session.configuration?.availableCommands); }
       catch (error) { session.busy = false; return res.status(400).json({ error: error.message }); }
       if (!sessions.has(session.id) || closing) { session.busy = false; return res.status(409).json({ error: 'Session closed' }); }
     }
