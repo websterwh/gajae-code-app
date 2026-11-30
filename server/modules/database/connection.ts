@@ -4,7 +4,7 @@ import nodePath from 'path';
 
 import SqliteDatabase from 'better-sqlite3';
 
-import { APP_CONFIG_TABLE_SCHEMA_SQL } from '@/modules/database/schema.js';
+import { APP_CONFIG_TABLE_SCHEMA_SQL, AUTH_SESSIONS_TABLE_SCHEMA_SQL } from '@/modules/database/schema.js';
 
 // Keep the process-wide handle private so callers always share SQLite's lock state.
 const connectionCache: { database: SqliteDatabase.Database | null } = { database: null };
@@ -60,6 +60,7 @@ function connect(): SqliteDatabase.Database {
     console.warn('Could not tune the SQLite connection:', error);
   }
   db.exec(APP_CONFIG_TABLE_SCHEMA_SQL);
+  db.exec(AUTH_SESSIONS_TABLE_SCHEMA_SQL);
   restrictToOwner(filename);
   return db;
 }

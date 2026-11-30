@@ -49,6 +49,9 @@ export class RemoteComputerHub {
 
   handle(socket: WebSocket): void {
     let deviceId: string | undefined;
+    // Keep automatic registration without allowing idle, unverified sockets forever.
+    const helloDeadline = setTimeout(() => socket.terminate(), 30_000);
+    helloDeadline.unref();
     const reject = (reason: string) => { socket.close(1008, reason); };
     socket.on('message', raw => {
       let message: unknown;
@@ -110,6 +113,7 @@ export class RemoteComputerHub {
           const old = this.connections.get(identity.id);
           if (old) old.socket.close(4001, 'reconnected');
           deviceId = identity.id;
+          clearTimeout(helloDeadline);
           this.connections.set(deviceId, { socket, pending: new Map(), seen: new Set() });
           socket.send(JSON.stringify({
             type: 'pong', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION,
@@ -137,6 +141,7 @@ export class RemoteComputerHub {
       }
     });
     socket.once('close', () => {
+      clearTimeout(helloDeadline);
       if (!deviceId || this.connections.get(deviceId)?.socket !== socket) return;
       const connection = this.connections.get(deviceId)!;
       this.connections.delete(deviceId);

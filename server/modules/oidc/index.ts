@@ -10,6 +10,7 @@ export {
   clientAddressAllowed,
   createOidcGate,
   isExemptPath,
+  isTrustedProxy,
   localAccessAdmits,
   noAuthEnabled,
   type OidcGateOptions,
@@ -29,8 +30,10 @@ export {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
   cookieAttributes,
+  createSession,
   hasSessionCookie,
   readSession,
+  revokeAllSessions,
   seal,
   serializeCookie,
 } from './oidc.sessions.js';

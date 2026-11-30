@@ -41,13 +41,21 @@ compose files and pulls keep working.
 2. Configure environment variables:
    ```bash
    cp .env.example .env
-   # Set API_KEY (openssl rand -hex 32) or configure OIDC sign-in first.
+   # Set API_KEY (openssl rand -hex 32), or temporarily set
+   # ALLOW_UNAUTHENTICATED_REMOTE=true for isolated first-run OIDC setup.
    # Edit .env to customize packages, SSH, or port mappings.
    ```
 
    The container must bind `0.0.0.0` to be port-mapped, so the port is reachable
    from wherever it is published. With neither `API_KEY` nor sign-in configured
-   the server refuses to start rather than serving an open shell.
+   the server refuses to start unless `NO_AUTH=true` or the explicit
+   `ALLOW_UNAUTHENTICATED_REMOTE=true` opt-out is set. The example `.env` binds
+   published ports to `127.0.0.1` by default. Set `PUBLISH_ADDRESS` to a trusted
+   LAN interface or `0.0.0.0` only after configuring access and firewall rules.
+   Existing Compose configurations without this variable keep their old port
+   bindings. For OIDC setup, use the temporary opt-out on an isolated binding,
+   configure sign-in, then remove the opt-out and recreate the container.
+   The Authentication settings' local-network allow-list is unchanged.
 
 3. Build and start the container:
    ```bash
@@ -99,13 +107,16 @@ revision is required.
 | Variable | Default | Description |
 |---|---|---|
 | `HOST` | `0.0.0.0` | Bind address, and the only knob for it. `0.0.0.0` is required for container port mapping; `127.0.0.1` keeps the app unreachable from outside the container. A non-loopback bind with no `API_KEY` and no sign-in is refused at startup. |
-| `SERVER_PORT` | `3001` | Port the internal WebUI server listens on. |
+| `SERVER_PORT` | `3001` | Published WebUI port. |
+| `PUBLISH_ADDRESS` | `127.0.0.1` in example `.env`; `0.0.0.0` for existing configurations without it | Host interface for published WebUI and SSH ports. |
+| `ALLOW_UNAUTHENTICATED_REMOTE` | `false` | Explicitly allow a non-loopback bind without configured sign-in or API key. Use only for isolated setup or intentional private-network access. |
+| `GAJAE_SESSION_MAX_HOURS` | `168` | Absolute session lifetime in hours (1–8760), with 12-hour idle expiry. Logout revokes the session; identity policy or local password changes revoke existing sessions. Upgrading from legacy cookies requires signing in once. LAN access and NO_AUTH are unaffected. |
 | `NO_AUTH` | `false` | Set to `true` to disable sign-in entirely as a break-glass. Saved OIDC settings are kept and apply again once it is unset. |
 | `API_KEY` | *(empty)* | Shared key for non-desktop deployments. Required for a non-loopback bind unless OIDC sign-in is configured. Send it as `x-api-key`; per-user `ck_...` keys from Settings are also accepted. |
 | `GAJAE_LOCAL_PASSWORD` | *(empty)* | Password for the sign-in page's username-and-password form, for a deployment that signs in with OIDC but also wants a local way in. Can also be set from Settings -> Authentication (stored hashed). With neither set, `API_KEY` and per-user `ck_...` keys are accepted as that password. |
 | `GAJAE_LOCAL_USERNAME` | `owner` | Username that goes with `GAJAE_LOCAL_PASSWORD`. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Extra DNS names admitted by the host/origin check, comma separated. Literal IPs and localhost are always admitted; `*` disables the check. |
-| `TRUSTED_PROXIES` | *(empty)* | Peers whose `X-Forwarded-For` is believed, comma separated IPs or CIDRs. Loopback is always trusted; another container or a proxy on another machine has to be listed, or the app judges the proxy's address instead of the browser's. Never list a client subnet. The older name `GAJAE_TRUSTED_PROXIES` is still read. |
+| `TRUSTED_PROXIES` | *(empty)* | Peers whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, comma separated IPs or CIDRs. Loopback is always trusted; another container or a proxy on another machine has to be listed, or the app judges the proxy's address instead of the browser's. Required for non-loopback TLS-terminating reverse proxies, including the companion. Configure proxies to overwrite untrusted forwarded headers. Never list a client subnet. The older name `GAJAE_TRUSTED_PROXIES` is still read. |
 | `DATABASE_PATH` | `/data/auth.db` | Path to persistent SQLite database. |
 | `WORKSPACES_ROOT` | `/workspace` | Default directory root for GJC agent projects. |
 | `GJC_WORKER_AGENT_DIR` | `/root/.gjc/agent` | Storage directory for agent sessions and custom skills. |

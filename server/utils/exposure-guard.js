@@ -2,9 +2,9 @@
 //
 // HOST is the single knob. Loopback keeps everything local; anything else is
 // reachable from wherever that address routes. The bind itself is not refused -
-// a container has to listen on 0.0.0.0 to be port-mapped, and with sign-in
-// available there is no longer a "no authentication" mode to guard against - so
-// the policy returns a warning that names what the address exposes.
+// a container has to listen on 0.0.0.0 to be port-mapped. This helper reports
+// exposure; the startup admission guard in index.js separately refuses an
+// unauthenticated non-loopback bind without an explicit opt-out.
 import { isLoopbackHost, isWildcardHost } from '../../shared/networkHosts.js';
 
 /**

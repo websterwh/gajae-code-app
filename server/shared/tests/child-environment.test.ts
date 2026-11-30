@@ -17,10 +17,16 @@ test('the desktop key, the bootstrap nonce and API_KEY never reach a child', () 
     GJC_DESKTOP_API_KEY: 'a'.repeat(64),
     GJC_DESKTOP_BOOTSTRAP_NONCE: 'b'.repeat(64),
     API_KEY: 'self-hosted-key',
+    GAJAE_LOCAL_PASSWORD: 'local-password',
+    GAJAE_HOST_CONTROL_KEY: 'host-control-key',
+    OPENAI_API_KEY: 'provider-key',
   });
   assert.equal(child.GJC_DESKTOP_API_KEY, undefined);
   assert.equal(child.GJC_DESKTOP_BOOTSTRAP_NONCE, undefined);
   assert.equal(child.API_KEY, undefined);
+  assert.equal(child.GAJAE_LOCAL_PASSWORD, undefined);
+  assert.equal(child.GAJAE_HOST_CONTROL_KEY, undefined);
+  assert.equal(child.OPENAI_API_KEY, 'provider-key');
   assert.equal(Object.hasOwn(child, 'GJC_DESKTOP_API_KEY'), false, 'deleted, not set to undefined');
 });
 
@@ -36,5 +42,5 @@ test('the source environment is not mutated', () => {
 });
 
 test('the stripped names are the credentials this server accepts', () => {
-  assert.deepEqual([...SERVER_ONLY_ENVIRONMENT_NAMES].sort(), ['API_KEY', 'GJC_DESKTOP_API_KEY', 'GJC_DESKTOP_BOOTSTRAP_NONCE']);
+  assert.deepEqual([...SERVER_ONLY_ENVIRONMENT_NAMES].sort(), ['API_KEY', 'GAJAE_HOST_CONTROL_KEY', 'GAJAE_LOCAL_PASSWORD', 'GJC_DESKTOP_API_KEY', 'GJC_DESKTOP_BOOTSTRAP_NONCE']);
 });

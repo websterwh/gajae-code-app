@@ -7,7 +7,7 @@ import { parseAllowedHosts } from '../shared/networkHosts.js';
 import { isDesktopNativeCommand } from '../shared/desktopRestartProtocol.js';
 
 import { createDesktopAuth, DESKTOP_BOOTSTRAP_PATH } from './middleware/desktop-auth.js';
-import { admitsWithoutSession, hasSessionCookie } from './modules/oidc/index.js';
+import { admitsWithoutSession, hasSessionCookie, isTrustedProxy } from './modules/oidc/index.js';
 import { createWebSocketServer } from './modules/websocket/index.js';
 import { createGjcJobsRouter } from './routes/gjc-jobs.js';
 import { isAllowedRequestOrigin } from './shared/request-origin.js';
@@ -26,6 +26,7 @@ export function createGjcAppFactory({
   authenticateWebSocket,
   authenticateGjcRoute,
   validateApiKey,
+  authenticateApiBeforeBody = undefined,
   chat,
   shell,
   voice = undefined,
@@ -42,7 +43,8 @@ export function createGjcAppFactory({
   // One server-owned object is shared by routes mounted here and later by
   // index.js, and by every message on already-connected chat/terminal sockets.
   app.locals.desktopRestartAdmission = desktopRestartAdmission;
-  app.set('trust proxy', 1);
+  // Trust only the immediate, explicitly configured forwarding peer (or loopback).
+  app.set('trust proxy', (address, hop) => hop === 0 && isTrustedProxy(address));
   // Baseline headers for every response, including API errors and files. The
   // SPA shell adds its own frame-ancestors CSP on top of these.
   app.use((_request, response, next) => {
@@ -107,13 +109,27 @@ export function createGjcAppFactory({
         : desktopAuth.authenticatePage(request, response, next);
     });
   }
-  app.use(express.json({
-    limit: '50mb',
-    type: (req) => {
-      const contentType = req.headers['content-type'] || '';
-      return !contentType.includes('multipart/form-data') && contentType.includes('json');
-    },
-  }));
+  // The sign-in form authenticates itself with the local password or the key
+  // it is asking for, so the deployment-key middleware cannot run before it:
+  // a password that is not the key would be refused before the form could
+  // check it. Every other /api route keeps the key check.
+  app.use('/api', (request, response, next) => (
+    request.path === '/auth/local/login' ? next() : validateApiKey(request, response, next)
+  ));
+  // Reject unauthorized API calls before allocating their body. The same
+  // production gate is still applied later to pages and route dispatch.
+  if (authenticateApiBeforeBody) {
+    app.use((request, response, next) => /^\/api(?:\/|$)/iu.test(request.path)
+      ? authenticateApiBeforeBody(request, response, next) : next());
+  }
+  const jsonType = (req) => {
+    const contentType = req.headers['content-type'] || '';
+    return !contentType.includes('multipart/form-data') && contentType.includes('json');
+  };
+  // Sign-in and authentication settings use small strings, not attachments.
+  app.use('/api/auth', express.json({ limit: '64kb', type: jsonType }));
+  app.use('/api/auth', express.urlencoded({ limit: '64kb', extended: true }));
+  app.use(express.json({ limit: '50mb', type: jsonType }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
   app.post('/api/desktop/update', (request, response) => {
     response.set('Cache-Control', 'no-store');
@@ -125,13 +141,6 @@ export function createGjcAppFactory({
       .then((snapshot) => { if (!response.destroyed) response.json(snapshot); })
       .catch((error) => { if (!response.destroyed) response.status(error.message === 'updater_unauthorized' ? 403 : 503).json({ error: /^[a-z_]{1,64}$/.test(error.message) ? error.message : 'updater_unavailable' }); });
   });
-  // The sign-in form authenticates itself with the local password or the key
-  // it is asking for, so the deployment-key middleware cannot run before it:
-  // a password that is not the key would be refused before the form could
-  // check it. Every other /api route keeps the key check.
-  app.use('/api', (request, response, next) => (
-    request.path === '/auth/local/login' ? next() : validateApiKey(request, response, next)
-  ));
   // Authentication may create the implicit owner. Acquire before downstream
   // middleware as well as within each handler. The nested handler lease owns
   // its async lifetime; this outer lease alone is never completion evidence.

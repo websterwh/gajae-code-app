@@ -16,16 +16,7 @@ const escapeHtml = (value: string): string => value.replace(/[&<>"']/gu, (charac
   "'": '&#39;',
 }[character] as string));
 
-/**
- * Only a same-app path is accepted. The value arrives in the URL and is echoed
- * back into a `location.assign`, so an absolute or protocol-relative URL here
- * would make the login page an open redirect.
- */
-export function safeReturnTo(value: unknown): string {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/login')) return '/';
-  return raw.slice(0, 2048);
-}
+export { safeReturnTo } from '@/shared/safe-return-to.js';
 
 export type LoginPageOptions = {
   returnTo: string;

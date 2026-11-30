@@ -1,6 +1,8 @@
 import express, { type Request, type Response } from 'express';
 
 import { getConnection } from '@/modules/database/index.js';
+import { createAuthAttemptLimiter } from '@/shared/auth-attempt-limiter.js';
+import { safeReturnTo } from '@/shared/safe-return-to.js';
 import { asyncHandler } from '@/shared/utils.js';
 
 import {
@@ -24,11 +26,14 @@ import {
 } from './oidc.provider.js';
 import {
   SESSION_COOKIE,
-  SESSION_TTL_SECONDS,
   TRANSACTION_COOKIE,
   clearedCookie,
   cookieAttributes,
+  createSession,
   readSession,
+  refreshSession,
+  revokeAllSessions,
+  revokeSession,
   readTransaction,
   seal,
   serializeCookie,
@@ -41,26 +46,7 @@ import {
  * sign-ins per session, so this blocks a loop without being felt. Audio and
  * agent endpoints are not throttled here - their providers meter them.
  */
-const AUTH_WINDOW_MS = 5 * 60 * 1000;
-const AUTH_MAX_PER_WINDOW = 120;
-const authAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function allowAuthAttempt(request: Request): boolean {
-  const now = Date.now();
-  const key = clientAddress(request) || 'unknown';
-  const entry = authAttempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    if (authAttempts.size > 5_000) {
-      for (const [candidate, value] of authAttempts) {
-        if (value.resetAt <= now) authAttempts.delete(candidate);
-      }
-    }
-    authAttempts.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= AUTH_MAX_PER_WINDOW;
-}
+const allowAuthAttempt = createAuthAttemptLimiter(5 * 60 * 1000, 120);
 
 const ok = (response: Response, data: unknown) => response.json({ success: true, data });
 const fail = (response: Response, status: number, code: string, message: string) => response
@@ -79,13 +65,6 @@ function redirectUriFor(request: Request, config: OidcConfig): string {
   if (config.redirectUri) return config.redirectUri;
   return `${request.protocol}://${request.get('host') ?? 'localhost'}${OIDC_REDIRECT_PATH}`;
 }
-
-/**
- * A browser's cookie is capped at 4 KB, and a dropped `Set-Cookie` would mean a
- * sign-in that silently did not happen - worse than losing the logout hint. An
- * id_token over this limit is left out and logout falls back to `client_id`.
- */
-const ID_TOKEN_COOKIE_LIMIT = 2048;
 
 /**
  * Where the provider sends the browser back after ending its own session. The
@@ -210,7 +189,15 @@ export function createOidcRouter() {
     });
     const problem = validateOidcConfig(next);
     if (problem) return fail(response, 400, 'OIDC_CONFIG_INVALID', problem);
+    const previous = readOidcConfig();
     writeOidcConfig(next);
+    // Changes to identity policy invalidate existing authorization. LAN access
+    // and the explicit NO_AUTH setting still bypass the cookie gate as before.
+    if (previous.enabled !== next.enabled || previous.issuer !== next.issuer
+      || previous.clientId !== next.clientId || previous.clientSecret !== next.clientSecret
+      || JSON.stringify(previous.allowedGroups) !== JSON.stringify(next.allowedGroups)) {
+      revokeAllSessions();
+    }
     ok(response, publicOidcConfig(next));
   }));
 
@@ -231,11 +218,11 @@ export function createOidcRouter() {
   router.get('/start', asyncHandler(async (request, response) => {
     const config = readOidcConfig();
     if (!oidcEnforcing(config)) return fail(response, 404, 'OIDC_DISABLED', 'OIDC sign-in is not configured.');
-    if (!allowAuthAttempt(request)) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
+    if (!allowAuthAttempt(clientAddress(request))) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     const discovery = await discoverOidc(config.issuer);
     const redirectUri = redirectUriFor(request, config);
     const transaction = createTransaction(redirectUri);
-    const returnTo = text(request.query.returnTo, 2048) || '/';
+    const returnTo = safeReturnTo(request.query.returnTo);
 
     response.setHeader('set-cookie', serializeCookie(
       TRANSACTION_COOKIE,
@@ -248,7 +235,7 @@ export function createOidcRouter() {
   router.get('/callback', asyncHandler(async (request, response) => {
     const config = readOidcConfig();
     if (!oidcEnforcing(config)) return fail(response, 404, 'OIDC_DISABLED', 'OIDC sign-in is not configured.');
-    if (!allowAuthAttempt(request)) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
+    if (!allowAuthAttempt(clientAddress(request))) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     const transaction = readTransaction(request.headers.cookie);
     if (!transaction) return fail(response, 400, 'OIDC_STATE_INVALID', 'This sign-in attempt expired. Start again.');
     const error = text(request.query.error, 256);
@@ -280,22 +267,19 @@ export function createOidcRouter() {
     }
 
     const owner = ensureOwner(identity);
-    const session = seal({
+    const session = createSession({
       sub: identity.sub,
       email: identity.email,
       name: identity.name,
-      ...(identity.idToken.length <= ID_TOKEN_COOKIE_LIMIT ? { idToken: identity.idToken } : {}),
-      exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+      idToken: identity.idToken,
     });
     response.setHeader('set-cookie', [
-      serializeCookie(SESSION_COOKIE, session, cookieAttributes(request.secure, SESSION_TTL_SECONDS)),
+      serializeCookie(SESSION_COOKIE, session.token, cookieAttributes(request.secure, session.maxAgeSeconds)),
       clearedCookie(TRANSACTION_COOKIE, request.secure),
     ]);
     // Only a same-app path is acceptable: a sealed cookie must never become an
     // open redirect into another origin.
-    const destination = transaction.returnTo.startsWith('/') && !transaction.returnTo.startsWith('//')
-      ? transaction.returnTo
-      : '/';
+    const destination = safeReturnTo(transaction.returnTo);
     return response.redirect(302, destination);
   }));
 
@@ -310,6 +294,7 @@ export function createOidcRouter() {
    */
   router.post('/logout', asyncHandler(async (request, response) => {
     const session = readSession(request.headers.cookie);
+    revokeSession(request.headers.cookie);
     const logoutUrl = await providerLogoutUrl(request, session);
     response.setHeader('set-cookie', clearedSessionCookies(request));
     ok(response, { signedOut: true, logoutUrl });
@@ -318,6 +303,7 @@ export function createOidcRouter() {
   /** The same sign-out as a navigation, so a link can end the whole session. */
   router.get('/logout', asyncHandler(async (request, response) => {
     const session = readSession(request.headers.cookie);
+    revokeSession(request.headers.cookie);
     const logoutUrl = await providerLogoutUrl(request, session);
     response.setHeader('set-cookie', clearedSessionCookies(request));
     // A provider without an end-session endpoint still signed out here; the
@@ -332,27 +318,18 @@ export function createOidcRouter() {
    * and immediately after the machine wakes, which is exactly when a request
    * used to come back 401 and leave the UI half signed in.
    *
-   * The claims are re-sealed rather than reissued: nothing about who the caller
-   * is changes, and an expired session is refused here like anywhere else, so
-   * this can never revive a session the browser had already lost.
+   * Extend only the idle expiry of an existing session, never its absolute
+   * lifetime or an expired or revoked session.
    */
   router.post('/refresh', asyncHandler((request, response) => {
-    const session = readSession(request.headers.cookie);
-    if (!session) return fail(response, 401, 'SIGN_IN_REQUIRED', 'No sign-in session.');
-    const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
-    const refreshed = seal({
-      sub: session.sub,
-      email: session.email,
-      ...(session.name ? { name: session.name } : {}),
-      ...(session.idToken ? { idToken: session.idToken } : {}),
-      exp: expiresAt,
-    });
+    const refreshed = refreshSession(request.headers.cookie);
+    if (!refreshed) return fail(response, 401, 'SIGN_IN_REQUIRED', 'No sign-in session.');
     response.setHeader('set-cookie', serializeCookie(
       SESSION_COOKIE,
-      refreshed,
-      cookieAttributes(request.secure, SESSION_TTL_SECONDS),
+      refreshed.token,
+      cookieAttributes(request.secure, refreshed.maxAgeSeconds),
     ));
-    return ok(response, { expiresAt });
+    return ok(response, { expiresAt: refreshed.expiresAt });
   }));
 
   /** Who the current cookie belongs to, for the settings tab and the shell. */

@@ -3,18 +3,19 @@ import express, { type Request, type Response } from 'express';
 import { apiKeysDb } from '@/modules/database/index.js';
 import {
   SESSION_COOKIE,
-  SESSION_TTL_SECONDS,
   clientAddress,
   cookieAttributes,
+  createSession,
   localAccessAdmits,
   noAuthEnabled,
   oidcEnforcing,
   readOidcConfig,
   readSession,
-  seal,
+  revokeAllSessions,
   serializeCookie,
 } from '@/modules/oidc/index.js';
 import { secureEqual } from '@/middleware/desktop-auth.js';
+import { createAuthAttemptLimiter } from '@/shared/auth-attempt-limiter.js';
 import { asyncHandler } from '@/shared/utils.js';
 
 import {
@@ -39,26 +40,7 @@ import {
 
 const LOCAL_PASSWORD_ENV = 'GAJAE_LOCAL_PASSWORD';
 
-const LOCAL_WINDOW_MS = 5 * 60 * 1000;
-const LOCAL_MAX_PER_WINDOW = 20;
-const attempts = new Map<string, { count: number; resetAt: number }>();
-
-function allowAttempt(request: Request): boolean {
-  const now = Date.now();
-  const key = clientAddress(request) || 'unknown';
-  const entry = attempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    if (attempts.size > 5_000) {
-      for (const [candidate, value] of attempts) {
-        if (value.resetAt <= now) attempts.delete(candidate);
-      }
-    }
-    attempts.set(key, { count: 1, resetAt: now + LOCAL_WINDOW_MS });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= LOCAL_MAX_PER_WINDOW;
-}
+const allowAttempt = createAuthAttemptLimiter(5 * 60 * 1000, 20);
 
 function envPassword(): string {
   return String(process.env[LOCAL_PASSWORD_ENV] ?? '').trim();
@@ -140,12 +122,14 @@ export function createLocalAuthRouter() {
     const problem = validateLocalPassword(body.password);
     if (problem) return fail(response, 400, 'LOCAL_PASSWORD_INVALID', problem);
     await setLocalPassword(body.password as string, typeof body.username === 'string' ? body.username : undefined);
+    revokeAllSessions();
     return response.json({ success: true, data: { hasPassword: true, username: localUsername() } });
   }));
 
   router.delete('/password', asyncHandler((request, response) => {
     if (!requireOwner(request, response)) return;
     clearLocalPassword();
+    revokeAllSessions();
     return response.json({ success: true, data: { hasPassword: false, username: localUsername() } });
   }));
 
@@ -155,7 +139,7 @@ export function createLocalAuthRouter() {
     if (!localLoginEnabled()) {
       return fail(response, 404, 'LOCAL_LOGIN_DISABLED', 'No local password is configured. Use single sign-on.');
     }
-    if (!allowAttempt(request)) {
+    if (!allowAttempt(clientAddress(request))) {
       return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     }
 
@@ -165,19 +149,17 @@ export function createLocalAuthRouter() {
     const identity = await identityFor(username, password);
     if (!identity) return fail(response, 401, 'INVALID_CREDENTIALS', 'That username or password is not accepted.');
 
-    const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
-    const session = seal({
+    const session = createSession({
       sub: `local:${identity}`,
       email: identity,
       name: identity,
-      exp: expiresAt,
     });
     response.setHeader('set-cookie', serializeCookie(
       SESSION_COOKIE,
-      session,
-      cookieAttributes(request.secure, SESSION_TTL_SECONDS),
+      session.token,
+      cookieAttributes(request.secure, session.maxAgeSeconds),
     ));
-    return response.json({ success: true, data: { signedIn: true, expiresAt } });
+    return response.json({ success: true, data: { signedIn: true, expiresAt: session.expiresAt } });
   }));
 
   return router;
