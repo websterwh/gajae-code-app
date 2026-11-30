@@ -97,6 +97,10 @@ jobs:
           # that could not resolve anything, which broke the very first apt step
           # while registry pulls kept working.
           driver-opts: network=host
+          # Disposable GitHub-hosted VMs are destroyed after each job. Avoid
+          # spending time deleting the builder's large local snapshots first.
+          # Keep cleanup enabled if this job ever runs on a persistent runner.
+          cleanup: ${{ runner.environment != 'github-hosted' }}
 
       - name: Extract Docker metadata
         id: meta

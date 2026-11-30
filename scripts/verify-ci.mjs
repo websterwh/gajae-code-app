@@ -23,9 +23,11 @@ export function verificationPlan(verify) {
     checks: commands.filter(command => CHECKS.has(command)),
     build: commands.filter(command => BUILD.has(command)),
     'server-node': ['npm test -- --group=server-node', 'npm run test:e2e:gjc'],
-    'server-bun': ['npm test -- --group=server-bun'],
+    'server-bun-1': ['npm test -- --group=server-bun-1'],
+    'server-bun-2': ['npm test -- --group=server-bun-2'],
     'client-node': ['npm test -- --group=client-node'],
-    'client-bun': ['npm test -- --group=client-bun'],
+    'client-bun-1': ['npm test -- --group=client-bun-1'],
+    'client-bun-2': ['npm test -- --group=client-bun-2'],
   };
 }
 

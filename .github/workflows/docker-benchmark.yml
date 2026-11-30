@@ -49,8 +49,9 @@ jobs:
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: network=host
+          cleanup: ${{ runner.environment != 'github-hosted' }}
 
-      - name: Cold and warm code-only builds
+      - name: Cold, metadata-only and warm code builds
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -60,16 +61,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gajae-source/src"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/gajae-source/src"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
+          revision="$GITHUB_SHA"
           build() {
             local label="$1"
             shift
             local started=$SECONDS
             docker buildx build --progress=plain --load \
               --build-context "appsource=$RUNNER_TEMP/gajae-source" \
-              --build-arg "APP_REF=$GITHUB_SHA" \
+              --build-arg "APP_REF=$revision" \
               --build-arg "APP_REPOSITORY=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
               --secret id=github_token,env=GITHUB_TOKEN \
-              --tag "gajae-benchmark:$label" "$@" deploy/docker
+              --tag "gajae-benchmark:$label" "$@" deploy/docker 2>&1 | tee "$RUNNER_TEMP/build-$label.log"
             printf '| %s | %ss |\n' "$label" "$((SECONDS - started))" >> "$GITHUB_STEP_SUMMARY"
           }
           {
@@ -78,6 +80,22 @@ jobs:
             echo '| --- | ---: |'
           } >> "$GITHUB_STEP_SUMMARY"
           build cold --no-cache
+          # A new revision containing only non-app edits should not rebuild the
+          # application or repeat the isolated bundle smoke. Check actual cache
+          # hits, not just a faster elapsed duration.
+          revision="$(printf '%040d' 1)"
+          printf '%s\n' "$revision" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
+          printf '\n# benchmark only\n' >> "$RUNNER_TEMP/gajae-source/src/.github/workflows/docker-build.yml"
+          printf '\n<!-- benchmark only -->\n' >> "$RUNNER_TEMP/gajae-source/src/README.md"
+          printf '\n<!-- benchmark only -->\n' >> "$RUNNER_TEMP/gajae-source/src/docs/UPSTREAM.md"
+          build warm-metadata
+          for stage in 'RUN npm run build:client && npm run build:server' 'node scripts/release/build-server-bundle.js --directory /opt/gajae-app'; do
+            id="$(awk -v stage="$stage" 'index($0, "[app-build ") && index($0, stage) {print $1; exit}' "$RUNNER_TEMP/build-warm-metadata.log")"
+            test -n "$id"
+            grep -Fx "$id CACHED" "$RUNNER_TEMP/build-warm-metadata.log"
+          done
+          revision="$GITHUB_SHA"
+          printf '%s\n' "$revision" > "$RUNNER_TEMP/gajae-source/src/.gajae-build-revision"
           # A harmless source-only edit invalidates the app compilation without
           # changing npm, SDK patch, Bun or Cargo inputs. Never publish this image.
           printf '\n// Docker benchmark only: code-only change\n' >> "$RUNNER_TEMP/gajae-source/src/server/index.js"
@@ -87,9 +105,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for tag in cold warm-code; do
+          for tag in cold warm-metadata warm-code; do
             image="gajae-benchmark:$tag"
-            test "$(docker run --rm --entrypoint cat "$image" /opt/gajae-app/.image_revision)" = "$GITHUB_SHA"
+            expected="$GITHUB_SHA"
+            if [[ "$tag" == warm-metadata ]]; then expected="$(printf '%040d' 1)"; fi
+            test "$(docker run --rm --entrypoint cat "$image" /opt/gajae-app/.image_revision)" = "$expected"
+            for doc in SELF-HOST.md INSTALL.md; do
+              docker run --rm --entrypoint cat "$image" "/opt/gajae-app/docs/$doc" | cmp - "docs/$doc"
+            done
             docker run --rm --entrypoint node "$image" /opt/gajae-app/scripts/apply-sdk-lifecycle-patch.mjs --check
             docker run --rm --entrypoint /opt/gajae-app/dist-native/gajae-core "$image" --version
             docker run --rm --entrypoint /opt/gajae-app/dist-native/bun "$image" --version

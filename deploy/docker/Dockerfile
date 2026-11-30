@@ -91,10 +91,14 @@ COPY --from=appsource /src/scripts/build-rust-core.mjs /src/scripts/
 RUN node scripts/build-rust-core.mjs --release
 
 FROM build-deps AS app-build
-COPY --from=appsource /src/ /src/
+# Exclude only non-app trees and the commit stamp; copy shipped documentation
+# separately below. The stamp must not invalidate compilation or bundle checks.
+COPY --from=appsource --exclude=.gajae-build-revision --exclude=.github --exclude=website --exclude=docs --exclude=README.md /src/ /src/
 COPY --from=bun-runtime /src/dist-native/bun /src/dist-native/bun
 # Keep client/server ordering; independent native and dependency stages run concurrently.
 RUN npm run build:client && npm run build:server
+# These are the two documentation files required by SERVER_BUNDLE_INPUTS.
+COPY --from=appsource /src/docs/SELF-HOST.md /src/docs/INSTALL.md /src/docs/
 COPY --from=rust-core /src/dist-native/gajae-core /src/dist-native/gajae-core
 # Keep the production tree read-only and out of the application layer. Existing
 # native/SDK smoke checks still execute on a standalone copy.
@@ -103,6 +107,7 @@ RUN --mount=type=bind,from=runtime-deps,source=/bundle-deps/node_modules,target=
 # A bind mount must never leave an empty directory that shadows the final symlink.
 RUN if [ -d /opt/gajae-app/node_modules ]; then rmdir /opt/gajae-app/node_modules; fi && \
     chmod -R u+rwX,go+rX,go-w /opt/gajae-app
+COPY --from=appsource /src/.gajae-build-revision /src/.gajae-build-revision
 ARG APP_REPOSITORY=https://github.com/websterwh/gajae-code-app.git
 ARG APP_REF=main
 RUN APP_COMMIT="$(cat /src/.gajae-build-revision)" && \
