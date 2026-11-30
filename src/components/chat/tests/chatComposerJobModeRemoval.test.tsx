@@ -213,12 +213,15 @@ test('a running turn queues Enter submissions and only steers through the explic
 
   composer.handleVoiceTranscript('adjust the answer now');
   composer.handleSteer(submitEvent);
+  const requestId = (sentMessages[0] as { requestId?: string })?.requestId;
+  assert.match(requestId ?? '', /^steer_[0-9a-f-]+$/u);
   assert.deepEqual(sentMessages, [{
     type: 'chat.steer',
     sessionId: 'session-1',
     content: 'adjust the answer now',
+    requestId,
   }]);
-  composer.resolveSteerResult('adjust the answer now', true);
+  composer.resolveSteerResult('adjust the answer now', true, 'session-1', requestId);
 });
 
 test('chat composer renders normal tools without background Job controls', () => {
