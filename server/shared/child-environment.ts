@@ -20,6 +20,8 @@ export const SERVER_ONLY_ENVIRONMENT_NAMES: readonly string[] = [
   'GJC_DESKTOP_API_KEY',
   'GJC_DESKTOP_BOOTSTRAP_NONCE',
   'API_KEY',
+  'GAJAE_LOCAL_PASSWORD',
+  'GAJAE_HOST_CONTROL_KEY',
 ];
 
 /** `source` without the values that authenticate a caller to this server. */

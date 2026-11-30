@@ -312,6 +312,7 @@ const { app, server, wss } = createGjcAppFactory({
     authenticateWebSocket,
     authenticateGjcRoute: authenticateGjcAccess,
     validateApiKey,
+    authenticateApiBeforeBody: createOidcGate({ authenticateRequest: authenticateAutomationDeviceRequest }),
     chat: chatDependencies,
     voice: { handleStream: handleVoiceStreamConnection },
     shell: {

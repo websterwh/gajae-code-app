@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import WebSocket from 'ws';
 
+import { hasSessionCookie } from '@/modules/oidc/index.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { createWebSocketServer } from '@/modules/websocket/services/websocket-server.service.js';
 
@@ -272,4 +273,15 @@ test('the live gateway rejects unauthorized, malformed, and removed routes while
   await once(removed, 'open');
   await closed;
   assert.equal(attached, 2);
+});
+
+test('malformed sign-in cookies are rejected without throwing or attaching an owner', () => {
+  let attached = false;
+  const accepted = verifyWebSocketClient(upgrade({ host: '127.0.0.1:3001', cookie: 'gajae_oidc_session=%' }), {
+    authenticateWebSocket: () => { attached = true; return owner(); },
+    sessionRequired: () => true,
+    hasSession: hasSessionCookie,
+  });
+  assert.equal(accepted, false);
+  assert.equal(attached, false);
 });

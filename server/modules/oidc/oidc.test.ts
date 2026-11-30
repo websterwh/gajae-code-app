@@ -118,6 +118,7 @@ test('a mismatched nonce, audience or issuer is refused before claims are used',
   const cases = [
     { claim: { nonce: 'other', exp: future(), aud: 'gajae-test', sub: 's', email: 'a@b.c' } },
     { claim: { nonce: 'n', exp: future(), aud: 'someone-else', sub: 's', email: 'a@b.c' } },
+    { claim: { nonce: 'n', exp: future(), aud: ['gajae-test', 'other'], azp: 'other', sub: 's', email: 'a@b.c' } },
     { claim: { nonce: 'n', exp: 1, aud: 'gajae-test', sub: 's', email: 'a@b.c' } },
   ];
   for (const { claim } of cases) {

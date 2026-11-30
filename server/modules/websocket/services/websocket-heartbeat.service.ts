@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 
 /** Release silent peers instead of retaining their sockets and listeners indefinitely. */
-export function startHeartbeat(socket: WebSocket, intervalMs = 30_000): void {
+export function startHeartbeat(socket: WebSocket, intervalMs = 30_000, stillAuthorized?: () => boolean): void {
   let awaitingPong = false;
   const onPong = () => { awaitingPong = false; };
   const stop = () => {
@@ -12,6 +12,10 @@ export function startHeartbeat(socket: WebSocket, intervalMs = 30_000): void {
   };
   const timer = setInterval(() => {
     if (socket.readyState !== socket.OPEN) return;
+    if (stillAuthorized && !stillAuthorized()) {
+      socket.terminate();
+      return;
+    }
     if (awaitingPong) {
       socket.terminate();
       return;

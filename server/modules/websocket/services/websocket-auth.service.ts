@@ -49,17 +49,7 @@ function requestPath(request: AuthenticatedWebSocketRequest): string | null {
   }
 }
 
-export function verifyWebSocketClient(info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0], dependencies: WebSocketAuthDependencies): boolean {
-  const upgradeRequest = info.req as AuthenticatedWebSocketRequest;
-  const pathname = requestPath(upgradeRequest);
-  if (pathname === null) return false;
-  console.log('WebSocket connection attempt to:', pathname);
-
-  if (!acceptsOrigin(upgradeRequest, dependencies.allowedHosts)) {
-    console.log('[WARN] WebSocket upgrade rejected for origin:', upgradeRequest.headers.origin);
-    return false;
-  }
-
+export function hasLiveWebSocketCredential(upgradeRequest: AuthenticatedWebSocketRequest, dependencies: WebSocketAuthDependencies): boolean {
   // Desktop credentials are checked before the owner is attached to an upgrade request.
   if (dependencies.desktopAuth && !dependencies.desktopAuth.authenticateWebSocket(upgradeRequest)) return false;
   // HTTP middleware does not run during an upgrade. Accept either a signed-in
@@ -74,6 +64,22 @@ export function verifyWebSocketClient(info: Parameters<VerifyClientCallbackSync<
   } else if (!hasValidApiKey(upgradeRequest)) {
     return false;
   }
+
+  return true;
+}
+
+export function verifyWebSocketClient(info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0], dependencies: WebSocketAuthDependencies): boolean {
+  const upgradeRequest = info.req as AuthenticatedWebSocketRequest;
+  const pathname = requestPath(upgradeRequest);
+  if (pathname === null) return false;
+  console.log('WebSocket connection attempt to:', pathname);
+
+  if (!acceptsOrigin(upgradeRequest, dependencies.allowedHosts)) {
+    console.log('[WARN] WebSocket upgrade rejected for origin:', upgradeRequest.headers.origin);
+    return false;
+  }
+
+  if (!hasLiveWebSocketCredential(upgradeRequest, dependencies)) return false;
 
   let release: (() => void) | undefined;
   let owner: AuthenticatedOwner | null;
