@@ -352,7 +352,7 @@ export default function SkillsSettingsTab() {
         <SettingsCard className="min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4">
             <p className="min-w-0 flex-[1_1_16rem] text-sm leading-relaxed text-muted-foreground">{t('skills.addDescription')}</p>
-            <button type="button" className={`${addOpen ? buttonClass : primaryButtonClass} shrink-0 justify-center whitespace-nowrap px-4 py-2 text-sm`}
+            <button type="button" className={`${addOpen ? buttonClass : primaryButtonClass} shrink-0 justify-center px-4 py-2 text-sm whitespace-nowrap`}
               aria-expanded={addOpen} disabled={busy === 'install'} onClick={() => setAddOpen((open) => !open)}>
               {!addOpen && <Plus className="h-3.5 w-3.5" aria-hidden />}
               {addOpen ? t('mcp.cancel') : t('skills.addTitle')}
@@ -398,13 +398,13 @@ export default function SkillsSettingsTab() {
                 {t('mcp.name')}
                 <input className={`mt-2 ${inputClass}`} value={name} placeholder="my-skill"
                   onChange={(event) => setName(event.target.value)} />
-                <span className="mt-1.5 block text-xs font-normal leading-relaxed">{t('skills.commandHint')}</span>
+                <span className="mt-1.5 block text-xs leading-relaxed font-normal">{t('skills.commandHint')}</span>
               </label>
               <label className="min-w-0 flex-[1_1_14rem] text-sm font-medium text-muted-foreground">
                 {t('skills.trigger')}
                 <input className={`mt-2 ${inputClass}`} value={trigger} placeholder={t('skills.triggerPlaceholder')}
                   onChange={(event) => setTrigger(event.target.value)} />
-                <span className="mt-1.5 block text-xs font-normal leading-relaxed">{t('skills.triggerHint')}</span>
+                <span className="mt-1.5 block text-xs leading-relaxed font-normal">{t('skills.triggerHint')}</span>
               </label>
             </div>
 
@@ -415,7 +415,7 @@ export default function SkillsSettingsTab() {
               <p className="flex min-w-0 flex-[1_1_14rem] items-start gap-2 text-xs leading-relaxed text-muted-foreground">
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{t('skills.installedHint')}
               </p>
-              <button type="button" className={`${primaryButtonClass} shrink-0 justify-center whitespace-nowrap px-4 py-2 text-sm`} disabled={!canInstall || busy === 'install'}
+              <button type="button" className={`${primaryButtonClass} shrink-0 justify-center px-4 py-2 text-sm whitespace-nowrap`} disabled={!canInstall || busy === 'install'}
                 onClick={() => void install()}>
                 {busy === 'install'
                   ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
