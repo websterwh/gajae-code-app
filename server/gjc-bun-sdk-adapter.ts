@@ -959,6 +959,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         value,
         label: model.name || model.id,
         group: model.provider,
+        ...(typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
         ...(canonicalId ? { canonicalId } : {}),
         effort: {
           ...(defaultEffort ? { default: defaultEffort } : {}),
