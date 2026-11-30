@@ -67,11 +67,8 @@ export default function SidebarAccountButton({ t }: SidebarAccountButtonProps) {
   const signOut = () => {
     if (signingOut) return;
     setSigningOut(true);
-    // A navigation, not a fetch: the GET route clears this app's cookie and
-    // continues to the provider's end-session endpoint, which is the only way
-    // out of its SSO session. Fetching first and following the returned URL
-    // second worked, but any deployment with no end-session endpoint fell back
-    // to a reload that signed the same account straight back in.
+    // The GET route revokes this app's session and lands on /login without
+    // ending the identity provider's session shared by other apps.
     window.location.assign('/api/auth/oidc/logout');
   };
 

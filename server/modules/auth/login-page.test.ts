@@ -32,3 +32,15 @@ test('the destination cannot break out of the inline script', () => {
   assert.doesNotMatch(page, /<\/script><script>alert/u);
   assert.match(page, /\\u003c\/script>/u);
 });
+
+test('the branded page stays standalone and preserves accessible form controls', () => {
+  const page = renderLoginPage({ returnTo: '/', sso: true, local: true, localUsername: '<owner>', error: '<error>' });
+  assert.match(page, /src="\/brand\/mark\.svg"/u);
+  assert.match(page, /Welcome back/u);
+  assert.match(page, /<label for="username">Username<\/label>/u);
+  assert.match(page, /autocomplete="current-password"/u);
+  assert.match(page, /value="&lt;owner&gt;"/u);
+  assert.match(page, /role="alert">&lt;error&gt;/u);
+  assert.doesNotMatch(page, /<error>/u);
+  assert.doesNotMatch(page, /<script[^>]+src=/u);
+});
