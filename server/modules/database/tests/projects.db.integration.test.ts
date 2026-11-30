@@ -140,6 +140,37 @@ test('explicit actions reactivate automatic projects and promote origins without
   });
 });
 
+test('explicitly adding discovered or archived workspaces records a new registration instant only once', async () => {
+  await inProjectRepository(() => {
+    const old = '2020-01-01T00:00:00.000Z';
+    const discoveredPath = '/workspaces/gajae/discovered-old';
+    const archivedPath = '/workspaces/gajae/archived-old';
+    const legacyPath = '/workspaces/gajae/legacy-old';
+    projectsDb.ensureProjectPathForSession(discoveredPath);
+    const archived = projectsDb.createProjectPath(archivedPath);
+    assert.ok(archived.project);
+    projectsDb.updateProjectIsArchived(archivedPath, true);
+    insertLegacyProject('old-legacy', legacyPath);
+    getConnection().prepare('UPDATE projects SET created_at = ?').run(old);
+    const before = Date.now();
+    const discovered = projectsDb.getProjectPath(discoveredPath);
+    assert.ok(discovered);
+    const promoted = projectsDb.promoteProjectOriginById(discovered.project_id);
+    const legacy = projectsDb.promoteProjectOriginById('old-legacy');
+    const readded = projectsDb.createProjectPath(archivedPath);
+    for (const project of [promoted, legacy, readded.project]) {
+      assert.ok(project?.created_at);
+      assert.ok(Date.parse(project.created_at) >= before);
+      assert.equal(project.origin, 'explicit');
+    }
+    assert.equal(readded.project?.project_id, archived.project.project_id);
+    assert.equal(projectsDb.promoteProjectOriginById(discovered.project_id), null);
+    assert.equal(projectsDb.createProjectPath(discoveredPath).project?.created_at, promoted?.created_at);
+    projectsDb.ensureProjectPathForSession(discoveredPath);
+    assert.equal(projectsDb.getProjectPath(discoveredPath)?.created_at, promoted?.created_at);
+  });
+});
+
 test('the default application database path leaves the former cloud-cli location untouched', async () => {
   const originalDatabasePath = process.env.DATABASE_PATH;
   const originalHome = process.env.HOME;

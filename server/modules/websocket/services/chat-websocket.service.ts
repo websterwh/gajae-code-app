@@ -249,7 +249,8 @@ async function steerChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSo
     console.error('[ERROR] chat.steer failed:', error instanceof Error ? error.message : String(error));
     reason = 'failed';
   }
-  sendFrame(ws, { kind: 'chat_steered', sessionId, steered, reason, content });
+  const requestId = typeof data.requestId === 'string' && data.requestId.length > 0 && data.requestId.length <= 128 ? data.requestId : undefined;
+  sendFrame(ws, { kind: 'chat_steered', sessionId, steered, reason, content, ...(requestId ? { requestId } : {}) });
 }
 
 async function abortChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSocketDependencies): Promise<void> {

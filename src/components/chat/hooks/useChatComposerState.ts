@@ -408,7 +408,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const finishOperation = beginComposerOperation('steer', draft.id);
     if (!finishOperation) return;
     let sent: boolean | void;
-    try { sent = sendMessage({ type: 'chat.steer', sessionId: id, content: text }); } catch (error) { finishOperation(); throw error; }
+    try { sent = sendMessage({ type: 'chat.steer', sessionId: id, content: text, requestId: draft.id }); } catch (error) { finishOperation(); throw error; }
     if (sent === false) {
       finishOperation();
       addMessage({ type: 'error', content: 'Connection lost. Your draft has been kept; retry when connected.', timestamp: new Date() });
@@ -425,15 +425,20 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     clearComposer();
     eraseDraft(id);
   }, [addMessage, attachedImages.length, clearComposer, composerOwner, currentSessionId, draftReady, eraseDraft, isLoading, optionsFor, selectedProject, selectedSession?.id, sendMessage, setQueuedDrafts]);
-  const resolveSteerResult = useCallback((content: string, accepted: boolean, sessionId: string | null = conversation) => {
+  const resolveSteerResult = useCallback((content: string, accepted: boolean, sessionId: string | null = conversation, requestId?: string) => {
     if (!sessionId) return;
     const key = steerKey(sessionId, content);
     const list = steerWaiting.current.get(key);
     const route = { projectId: projectId ?? '', conversation: sessionId };
-    const restored = sessionId === conversation ? restoreQueue(route).find((draft) => draft.pendingSteer && draft.content === content) : undefined;
-    const pending = list?.shift() ?? (restored ? { draft: restored, route } : undefined);
+    // Current servers echo the durable draft ID. Only legacy replies without
+    // an ID use FIFO-by-content; an unknown ID must never settle another draft.
+    const matches = (draft: QueuedDraft) => draft.pendingSteer && draft.content === content
+      && (requestId === undefined || draft.id === requestId);
+    const index = list?.findIndex((item) => matches(item.draft)) ?? -1;
+    const restored = sessionId === conversation ? restoreQueue(route).find(matches) : undefined;
+    const pending = (index >= 0 ? list?.splice(index, 1)[0] : undefined) ?? (restored ? { draft: restored, route } : undefined);
     if (!pending) {
-      const orphan = settleRetainedComposerSteer(sessionId, content, accepted);
+      const orphan = settleRetainedComposerSteer(sessionId, content, accepted, requestId);
       if (orphan?.id) finishComposerOperation(orphan.id);
       return;
     }

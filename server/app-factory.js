@@ -7,7 +7,7 @@ import { parseAllowedHosts } from '../shared/networkHosts.js';
 import { isDesktopNativeCommand } from '../shared/desktopRestartProtocol.js';
 
 import { createDesktopAuth, DESKTOP_BOOTSTRAP_PATH } from './middleware/desktop-auth.js';
-import { admitsWithoutSession, hasSessionCookie } from './modules/oidc/index.js';
+import { admitsWithoutSession, hasSessionCookie, isTrustedProxy } from './modules/oidc/index.js';
 import { createWebSocketServer } from './modules/websocket/index.js';
 import { createGjcJobsRouter } from './routes/gjc-jobs.js';
 import { isAllowedRequestOrigin } from './shared/request-origin.js';
@@ -42,7 +42,8 @@ export function createGjcAppFactory({
   // One server-owned object is shared by routes mounted here and later by
   // index.js, and by every message on already-connected chat/terminal sockets.
   app.locals.desktopRestartAdmission = desktopRestartAdmission;
-  app.set('trust proxy', 1);
+  // Trust only the immediate, explicitly configured forwarding peer (or loopback).
+  app.set('trust proxy', (address, hop) => hop === 0 && isTrustedProxy(address));
   // Baseline headers for every response, including API errors and files. The
   // SPA shell adds its own frame-ancestors CSP on top of these.
   app.use((_request, response, next) => {

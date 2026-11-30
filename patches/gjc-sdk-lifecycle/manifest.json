@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "id": "gjc-sdk-lifecycle-v1",
   "packages": {
-    "@gajae-code/coding-agent": "0.20.0",
-    "@gajae-code/agent-core": "0.20.0",
-    "@gajae-code/ai": "0.20.0"
+    "@gajae-code/coding-agent": "0.22.3",
+    "@gajae-code/agent-core": "0.22.3",
+    "@gajae-code/ai": "0.22.3"
   },
   "files": [
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/session.ts",
-      "beforeSha256": "61f0840ff8b22f251ac729af327437862ab922521a75f11c1bd0f611c4f486ec",
-      "afterSha256": "24b04c46cfd56bd51bfb547c1fcb270c208d438dda1d138b99782b27fad3dfcf",
+      "beforeSha256": "3b74613fdda506f379ee39cfd6ac24e3db201b4ccd80d111a75f1804a0bd877c",
+      "afterSha256": "3dfbfd27565cc086e546a81b53327366c28d634beeda66a46e0e9ab78ad3b7bb",
       "replacements": [
         {
           "before": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n",
@@ -126,8 +126,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/agent-session.ts",
-      "beforeSha256": "fa3d54fbbb54e38ff6ecd09a7e491fe0666d85808960c972daf9a06d56868c37",
-      "afterSha256": "0b2b6cecf92359ff83322e8847e28ff12da62a30d7fecabd1f364efacf4b3a0c",
+      "beforeSha256": "2e7119d9375b95da109fea7ecf2972fe6a940f7a4184b1183de8efce25890311",
+      "afterSha256": "921b6b5099485e54130484a8f78def86cf335d008956731979a25c3a13c423a4",
       "replacements": [
         {
           "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
@@ -146,12 +146,12 @@
           "after": "\t/** Test-only abort outcome override for cancel-and-submit rollback coverage. */\n\t#cancelAndSubmitAbortOutcomeProviderForTests: (() => Promise<AbortOutcome>) | undefined = undefined;\n\t#postPromptTasks = new Set<Promise<void>>();\n\t// Independent lifetime owners: force recovery may clear logical queues, not these.\n\treadonly #physicalPostPromptTasks = new Set<Promise<void>>();\n\treadonly #physicalPromptCompletions = new Map<symbol, { promise: Promise<void>; resolve(): void }>();\n\t#postPromptTaskSelectionFenceGenerations = new Map<Promise<void>, number>();\n\t#postPromptTaskRecoveryExcluded = new Set<Promise<void>>();\n\t#postPromptTasksPromise: Promise<void> | undefined = undefined;\n"
         },
         {
-          "before": "\n\t#beginInFlight(): symbol {\n\t\tconst token = Symbol(\"in-flight-prompt\");\n\t\tconst hadLivePrompt = this.#livePromptsInFlight() > 0;\n\t\tthis.#inFlightPromptTokens.set(token, this.#abortEpoch);\n\t\tthis.#promptInFlightCount++;\n",
-          "after": "\n\t#beginInFlight(): symbol {\n\t\tconst token = Symbol(\"in-flight-prompt\");\n\t\tthis.#physicalPromptCompletions.set(token, Promise.withResolvers<void>());\n\t\tconst hadLivePrompt = this.#livePromptsInFlight() > 0;\n\t\tthis.#inFlightPromptTokens.set(token, this.#abortEpoch);\n\t\tthis.#promptInFlightCount++;\n"
+          "before": "\t#beginInFlight(): symbol {\n\t\tthis.#assertSessionAdmissionOpen();\n\t\tconst token = Symbol(\"in-flight-prompt\");",
+          "after": "\t#beginInFlight(): symbol {\n\t\tthis.#assertSessionAdmissionOpen();\n\t\tconst token = Symbol(\"in-flight-prompt\");\n\t\tthis.#physicalPromptCompletions.set(token, Promise.withResolvers<void>());"
         },
         {
-          "before": "\t\tconst flushError = this.#endInFlight(token);",
-          "after": "\t\ttry { await this.#settleEndedInFlightLogical(token, promptWait); }\n\t\tfinally {\n\t\t\tthis.#physicalPromptCompletions.get(token)?.resolve();\n\t\t\tthis.#physicalPromptCompletions.delete(token);\n\t\t}\n\t}\n\n\tasync #settleEndedInFlightLogical(token: symbol, promptWait?: \"publication\" | \"full\"): Promise<void> {\n\t\tconst flushError = this.#endInFlight(token);"
+          "before": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);",
+          "after": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\ttry { await this.#settleEndedInFlightLogical(token, promptWait, sdkPublication); }\n\t\tfinally {\n\t\t\tthis.#physicalPromptCompletions.get(token)?.resolve();\n\t\t\tthis.#physicalPromptCompletions.delete(token);\n\t\t}\n\t}\n\n\tasync #settleEndedInFlightLogical(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);"
         },
         {
           "before": "\t\tthis.agent.bindRunCancellationDomainBridge(this.#runCancellationDomains, this.#agentSessionClaimKey);\n\t\tthis.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;\n\t\tthis.sessionManager.setSessionMemoryMode(this.settings.get(\"sessionMemory.mode\"));\n\t\tthis.#unregisterSessionMemorySettings = this.settings.onChanged(settingPath => {\n",
@@ -234,8 +234,8 @@
     {
       "package": "@gajae-code/agent-core",
       "path": "src/agent-loop.ts",
-      "beforeSha256": "b740f8e6a786be625b5b627c929dba898e0371848511f7a6fc31ed00ad010c1d",
-      "afterSha256": "d34b4559f2cfbcf64869b6e9d07a932697729d0bb34806f9569a387bc0f3a136",
+      "beforeSha256": "7cfe254e67159e2d798d93c9dcd5ac841121e9c7679c79e3327bdc926a92805f",
+      "afterSha256": "9a1b2b87f4d6a584e2640ae941029de9f3df5551832789aa8ea8b588bda7cf66",
       "replacements": [
         {
           "before": "import type { AttemptScope } from \"./attempt-scope\";",
@@ -270,8 +270,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-registry.ts",
-      "beforeSha256": "a834b94fe3f245379fe5acc5d304932c19779faf4676e916a12cadae1b9b738a",
-      "afterSha256": "6be0661bddb57f9be851752b0c8fb4e596d8e13bdbefed6ba6e40254f921eddf",
+      "beforeSha256": "ffe01d8c8922c5ced71c9b3102d412b40487527b94cfc06b9757fb91044a49ca",
+      "afterSha256": "da0379e6dd15288d1d062c5a7e6755a98038aed5590132138884a2ad8e4ece26",
       "replacements": [
         {
           "before": "\ttype ProviderSelectionPolicy,\n\tprojectCatalogProviderOrder,\n} from \"./provider-selection-policy\";\nimport { type Settings, settings } from \"./settings\";\n\nexport type { BillingPath, BillingPathKind } from \"./billing-path\";\nexport type { EffectiveProviderAuth, ProviderSelectionPolicy } from \"./provider-selection-policy\";\n",
@@ -322,8 +322,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-preset-registry.ts",
-      "beforeSha256": "9f06088d6a786303d43fbbebcc7dc8e7abb951bbdf058aa9d7928780df94806d",
-      "afterSha256": "869616a564cfa6e9d1433c4760f85cf943b6181742cc19d165be64d028675c91",
+      "beforeSha256": "8a3bcddd1955f975295c79c4878745493e098395c27225ca5656b15139c1cde6",
+      "afterSha256": "e066629ca79644802ec71480f2a5a79fa24dead590ee402fa27887815c01d5c7",
       "replacements": [
         {
           "before": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void,\n): () => Promise<void> {\n\tif (dependencies.automaticRefresh === false) return async () => {};\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n",
@@ -354,8 +354,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/auth-storage.ts",
-      "beforeSha256": "86f29ee8df2eddaebb72a7ac3c22afc8fc5924004d6ec7d696bccc29b72e94a8",
-      "afterSha256": "45e62f1f379db125ffc638bf103913ccff5627f1d1efd9ffed4e784e33791dad",
+      "beforeSha256": "e04bc879c26ba7f2161c530c1612f5d8b088d6ad312eb3fb8d464206c9cf935b",
+      "afterSha256": "fba6c4d3876f7563547a9843eef47821833bb83aacc38ca7b24f3a27d6627176",
       "replacements": [
         {
           "before": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tthis.#configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n",
@@ -422,8 +422,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/settings.ts",
-      "beforeSha256": "4a1809957c08985693e295973a7d03a1217f8865a4a97f4357dfcb92dd5fbdfd",
-      "afterSha256": "e98f1b2a25164bc6852d88e028c56d2b400c2b51177e2fe25754691d45f8799c",
+      "beforeSha256": "8f8d4ccd5a62f95061f08040252aae96cc9c98f04cb2e09a42c98b00a62add84",
+      "afterSha256": "e82eb0ca14c9b0c05bd5a03a3b6e7430ae1f86932ad69288589643719469e431",
       "replacements": [
         {
           "before": "\t#pendingSaveSlot?: PendingSaveSlot;",
@@ -450,8 +450,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/utils/event-stream.ts",
-      "beforeSha256": "0bed38466df6d56c6b63a0295bfa7aa9f4f189937299246f2f8705a5936952ae",
-      "afterSha256": "eb81b0961f3ef800905efb80245049c88b5a0c498e0b79a23caafedc8e519559",
+      "beforeSha256": "b2db518da9597a0552d0da3b55804c247ea5d4611a761ef2eaa0e3deb8858946",
+      "afterSha256": "db0a876e416f428b1500ce9291555044e3aa13f73649c3e672a364ba008f4349",
       "replacements": [
         {
           "before": "import type { AssistantMessage, AssistantMessageEvent } from \"../types\";\n\ninterface EventQueueNode<T> {\n\ttype: \"event\";\n\tevent: T;\n}\n\ntype QueueNode<T> = EventQueueNode<T> | { type: \"consumer-drain\"; drain: ConsumerDrain };\n",
@@ -462,12 +462,12 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/utils/idle-iterator.ts",
-      "beforeSha256": "8a9a9d3b348c8d9e40bb7249c7ad482efa42ac943e319e1c0588bf8ff7d3375b",
-      "afterSha256": "9e042170337201c5051f4b7e4b64cdc635684308725abff62a5203858a746920",
+      "beforeSha256": "0272bfd282a79df547ebbc22e73a99185f6929075fbd76490745a20894759ada",
+      "afterSha256": "d01ed9edf36ff8f562849f98f52be9b1d06a8d3e08538150eb3775a8b2b4f141",
       "replacements": [
         {
-          "before": "import { $env } from \"@gajae-code/utils\";\nimport { STREAM_FIRST_EVENT_TIMEOUT_PROVIDER_CODE } from \"./fallback-transport\";\n\nconst DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;\nconst DEFAULT_STREAM_FIRST_EVENT_TIMEOUT_MS = 100_000;\nconst ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS = 600_000;\nconst KIMI_CODE_FIRST_EVENT_TIMEOUT_MS = 300_000;\n",
-          "after": "import { $env } from \"@gajae-code/utils\";\nimport { retainAppStreamTask } from \"./event-stream\";\nimport { STREAM_FIRST_EVENT_TIMEOUT_PROVIDER_CODE } from \"./fallback-transport\";\n\nconst DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;\nconst DEFAULT_STREAM_FIRST_EVENT_TIMEOUT_MS = 100_000;\nconst ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS = 600_000;\nconst KIMI_CODE_FIRST_EVENT_TIMEOUT_MS = 300_000;\n"
+          "before": "import { $env } from \"@gajae-code/utils\";",
+          "after": "import { $env } from \"@gajae-code/utils\";\nimport { retainAppStreamTask } from \"./event-stream\";"
         },
         {
           "before": "\t\t\tconst returnPromise = iterator.return?.();\n\t\t\tif (returnPromise) {\n\t\t\t\tvoid returnPromise.catch(() => {});\n",
@@ -482,16 +482,20 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/stream.ts",
-      "beforeSha256": "1ac3ba4af40caf7cfc844a1deebe551fa0c66daefd6c96d76463af33b9b0fada",
-      "afterSha256": "994a725112f47ca898636fceeadea67798fb5e24b8b7a444bd44fb0a58e53218",
+      "beforeSha256": "688600cded1d0442bc2213c817dc87c4e94c4560ca8a55178e091c3d6b9ae88e",
+      "afterSha256": "b64ab2587dafe179616a24642543719c0fa657c452c23e7c70e3c82077bd23cd",
       "replacements": [
         {
           "before": "} from \"./types\";\nimport { AssistantMessageEventStream } from \"./utils/event-stream\";",
           "after": "} from \"./types\";\nimport { AssistantMessageEventStream, runAppStreamProducer, adoptAppStreamProducer, getAppStreamProducer } from \"./utils/event-stream\";"
         },
         {
-          "before": "}\nfunction pipeAssistantStream(\n\touter: AssistantMessageEventStream,\n\tinner: AssistantMessageEventStream,\n\tsignal?: AbortSignal,\n\tonStreamCreated?: () => void,\n): void {\n\tvoid (async () => {\n\t\ttry {\n\t\t\tlet admitted = false;\n\t\t\tconst markAdmission = (): void => {\n\t\t\t\tif (admitted) return;\n\t\t\t\tadmitted = true;\n\t\t\t\tonStreamCreated?.();\n",
-          "after": "}\nfunction pipeAssistantStream(\n\touter: AssistantMessageEventStream,\n\tinner: AssistantMessageEventStream,\n\tsignal?: AbortSignal,\n\tonStreamCreated?: () => void,\n): Promise<void> {\n\tadoptAppStreamProducer(outer, inner);\n\treturn (async () => {\n\t\ttry {\n\t\t\tlet admitted = false;\n\t\t\tconst markAdmission = (): void => {\n\t\t\t\tif (admitted) return;\n\t\t\t\tadmitted = true;\n\t\t\t\tonStreamCreated?.();\n"
+          "before": "): () => void {\n\tconst iteration = closableIteration(inner);\n\tvoid (async () => {",
+          "after": "): { close: () => void; completion: Promise<void> } {\n\tadoptAppStreamProducer(outer, inner);\n\tconst iteration = closableIteration(inner);\n\tconst completion = (async () => {"
+        },
+        {
+          "before": "\t})();\n\treturn iteration.close;\n}",
+          "after": "\t})();\n\treturn { close: iteration.close, completion };\n}"
         },
         {
           "before": "export function streamFromLazyImport(\n\tcreateInner: () => Promise<AssistantMessageEventStream>,\n\tsignal?: AbortSignal,\n\tonStreamCreated?: () => void,\n): AssistantMessageEventStream {\n\tconst outer = new AssistantMessageEventStream();\n\tvoid (async () => {\n\t\ttry {\n\t\t\tconst inner = await createInner();\n\t\t\tpipeAssistantStream(outer, inner, signal, onStreamCreated);\n\t\t} catch (error) {\n\t\t\touter.fail(error);\n\t\t}\n\t})();\n\treturn outer;\n}\n\n/**\n * Build an actionable \"missing API key\" error for a provider, used by the\n * low-level `stream`/`complete` entry points (#755).\n",
@@ -502,24 +506,36 @@
           "after": "export async function complete<TApi extends Api>(\n\tmodel: Model<TApi>,\n\tcontext: Context,\n\toptions?: OptionsForApi<TApi>,\n): Promise<AssistantMessage> {\n\tconst s = stream(model, context, options);\n\ttry {\n\t\tfor await (const _event of s) {\n\t\t\t// Completion callers only need the terminal message, not buffered events.\n\t\t}\n\t\treturn await s.result();\n\t}\n\tfinally { await getAppStreamProducer(s)?.completion; }\n}\n\ntype AuthRetryFailure = {\n\terror: unknown;\n\tbufferedEvents: AssistantMessageEvent[];\n\tterminalEvent?: Extract<AssistantMessageEvent, { type: \"error\" }>;\n"
         },
         {
-          "before": "\t\t\t\t\t...options,\n\t\t\t\t\tapiKey,\n\t\t\t\t\tonAuthError: undefined,\n\t\t\t\t\tonStreamCreated: markAdmission,\n\t\t\t\t\tsignal: requestSignal,\n\t\t\t\t});\n\t\t\t\tfor await (const event of inner) {\n\t\t\t\t\tif (!emittedReplayUnsafeEvent && event.type === \"start\") {\n\t\t\t\t\t\tbufferedEvents.push(event);\n\t\t\t\t\t\tcontinue;\n\t\t\t\t\t}\n\t\t\t\t\tif (\n",
-          "after": "\t\t\t\t\t...options,\n\t\t\t\t\tapiKey,\n\t\t\t\t\tonAuthError: undefined,\n\t\t\t\t\tonStreamCreated: markAdmission,\n\t\t\t\t\tsignal: requestSignal,\n\t\t\t\t});\n\t\t\t\tadoptAppStreamProducer(outer, inner);\n\t\t\t\tfor await (const event of inner) {\n\t\t\t\t\tif (!emittedReplayUnsafeEvent && event.type === \"start\") {\n\t\t\t\t\t\tbufferedEvents.push(event);\n\t\t\t\t\t\tcontinue;\n\t\t\t\t\t}\n\t\t\t\t\tif (\n"
+          "before": "\t\t\t\t\tsignal: requestSignal,\n\t\t\t\t});",
+          "after": "\t\t\t\t\tsignal: requestSignal,\n\t\t\t\t});\n\t\t\t\tadoptAppStreamProducer(outer, inner);"
         },
         {
-          "before": "\t\t\t\touter.push(failure.terminalEvent);\n\t\t\t} else {\n\t\t\t\touter.fail(failure.error);\n\t\t\t}\n\t\t};\n\n\t\tvoid (async () => {\n\t\t\tconst failure = await runAttempt(retryApiKey, true, options?.onStreamCreated);\n\t\t\tif (!failure) return;\n\t\t\tlet nextCredential: string | AuthRetryCredential | undefined;\n\t\t\ttry {\n\t\t\t\tnextCredential = await onAuthError(model.provider, retryApiKey, failure.error);\n\t\t\t} catch {\n",
-          "after": "\t\t\t\touter.push(failure.terminalEvent);\n\t\t\t} else {\n\t\t\t\touter.fail(failure.error);\n\t\t\t}\n\t\t};\n\n\t\trunAppStreamProducer(outer, async () => {\n\t\t\tconst failure = await runAttempt(retryApiKey, true, options?.onStreamCreated);\n\t\t\tif (!failure) return;\n\t\t\tlet nextCredential: string | AuthRetryCredential | undefined;\n\t\t\ttry {\n\t\t\t\tnextCredential = await onAuthError(model.provider, retryApiKey, failure.error);\n\t\t\t} catch {\n"
+          "before": "\t\tvoid (async () => {\n\t\t\t// The caller's credential id",
+          "after": "\t\trunAppStreamProducer(outer, async () => {\n\t\t\t// The caller's credential id"
         },
         {
-          "before": "\t\t\tif (!retryCredential?.apiKey || retryCredential.apiKey === retryApiKey) {\n\t\t\t\tif (retryCredential) retryCredential.onStreamCreated?.();\n\t\t\t\temitFailure(failure);\n\t\t\t\treturn;\n\t\t\t}\n\t\t\tawait runAttempt(retryCredential.apiKey, false, retryCredential.onStreamCreated);\n\t\t})();\n\t\treturn outer;\n\t}\n\n\t// Pi-native transport short-circuits the per-provider dispatch entirely:\n\t// the gateway resolves provider + credential server-side, so we don't\n\t// need an `apiKey` from `getEnvApiKey` here — `options.apiKey` carries\n",
-          "after": "\t\t\tif (!retryCredential?.apiKey || retryCredential.apiKey === retryApiKey) {\n\t\t\t\tif (retryCredential) retryCredential.onStreamCreated?.();\n\t\t\t\temitFailure(failure);\n\t\t\t\treturn;\n\t\t\t}\n\t\t\tawait runAttempt(retryCredential.apiKey, false, retryCredential.onStreamCreated);\n\t\t});\n\t\treturn outer;\n\t}\n\n\t// Pi-native transport short-circuits the per-provider dispatch entirely:\n\t// the gateway resolves provider + credential server-side, so we don't\n\t// need an `apiKey` from `getEnvApiKey` here — `options.apiKey` carries\n"
+          "before": "\t\t\tawait runAttempt(retryCredential.apiKey, retryCredential.credentialId, false, retryCredential.onStreamCreated);\n\t\t})();",
+          "after": "\t\t\tawait runAttempt(retryCredential.apiKey, retryCredential.credentialId, false, retryCredential.onStreamCreated);\n\t\t});"
         },
         {
-          "before": "\t\tconst forwarded = new AssistantMessageEventStream();\n\t\tpipeAssistantStream(forwarded, events, options.signal, options.onStreamCreated);",
-          "after": "\t\tconst forwarded = new AssistantMessageEventStream();\n\t\trunAppStreamProducer(forwarded, () => pipeAssistantStream(forwarded, events, options.signal, options.onStreamCreated));"
+          "before": "\t\tcloseEvents = pipeAssistantStream(forwarded, events, options.signal, options.onStreamCreated);",
+          "after": "\t\trunAppStreamProducer(forwarded, () => {\n\t\t\tconst pipe = pipeAssistantStream(forwarded, events, options.signal, options.onStreamCreated);\n\t\t\tcloseEvents = pipe.close;\n\t\t\treturn pipe.completion;\n\t\t});"
         },
         {
           "before": "export async function completeSimple<TApi extends Api>(\n\tmodel: Model<TApi>,\n\tcontext: Context,\n\toptions?: SimpleStreamOptions,\n): Promise<AssistantMessage> {\n\tconst s = streamSimple(model, context, options);\n\tfor await (const _event of s) {\n\t\t// Completion callers only need the terminal message, not buffered events.\n\t}\n\treturn s.result();\n}\n\nconst MIN_OUTPUT_TOKENS = 1024;\nconst DEFAULT_REQUEST_MAX_TOKENS = 32000;\nexport const OUTPUT_FALLBACK_BUFFER = 4000;\nconst ANTHROPIC_USE_INTERLEAVED_THINKING = Bun.env.PI_NO_INTERLEAVED_THINKING !== \"1\";\n",
           "after": "export async function completeSimple<TApi extends Api>(\n\tmodel: Model<TApi>,\n\tcontext: Context,\n\toptions?: SimpleStreamOptions,\n): Promise<AssistantMessage> {\n\tconst s = streamSimple(model, context, options);\n\ttry {\n\t\tfor await (const _event of s) {\n\t\t\t// Completion callers only need the terminal message, not buffered events.\n\t\t}\n\t\treturn await s.result();\n\t}\n\tfinally { await getAppStreamProducer(s)?.completion; }\n}\n\nconst MIN_OUTPUT_TOKENS = 1024;\nconst DEFAULT_REQUEST_MAX_TOKENS = 32000;\nexport const OUTPUT_FALLBACK_BUFFER = 4000;\nconst ANTHROPIC_USE_INTERLEAVED_THINKING = Bun.env.PI_NO_INTERLEAVED_THINKING !== \"1\";\n"
+        },
+        {
+          "before": "\t\t\tawait pipeAssistantStream(outer, inner, signal, onStreamCreated);",
+          "after": "\t\t\tawait pipeAssistantStream(outer, inner, signal, onStreamCreated).completion;"
+        },
+        {
+          "before": "\tvoid (async () => {\n\t\tlet responded = false;",
+          "after": "\trunAppStreamProducer(outer, async () => {\n\t\tadoptAppStreamProducer(outer, inner);\n\t\tlet responded = false;"
+        },
+        {
+          "before": "\t\t} catch (error) {\n\t\t\touter.fail(error);\n\t\t}\n\t})();\n\treturn outer;\n}\n\nfunction dispatchStreamSimple",
+          "after": "\t\t} catch (error) {\n\t\t\touter.fail(error);\n\t\t}\n\t});\n\treturn outer;\n}\n\nfunction dispatchStreamSimple"
         }
       ]
     },
@@ -546,8 +562,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/amazon-bedrock.ts",
-      "beforeSha256": "903813f54256d7b16a10b98b9e94e9c6a1b1aaedae148641021815abdab83ce6",
-      "afterSha256": "45990e96480a3532edb9e3121198f7975a06446deb08ef3ef698e41dd68b2ea1",
+      "beforeSha256": "4ee3cb68fa857dd4fd53104753889278e2e48c9c4e87f079ad9cc935eb4ea643",
+      "afterSha256": "f311e5adf7d6e40b8fdba188fea17bac3dfbefcba4ed62d8b7a3e789917d7803",
       "replacements": [
         {
           "before": "/**\n * Amazon Bedrock Converse Stream provider.\n *\n * Talks directly to `bedrock-runtime.{region}.amazonaws.com` over HTTPS with\n * SigV4 signing and decodes the `application/vnd.amazon.eventstream` response.\n * No `@aws-sdk/*`, no `@smithy/*`, no `proxy-agent`. Proxies are honored via\n",
@@ -566,8 +582,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/anthropic.ts",
-      "beforeSha256": "c2ed231ec8630cf9e146407d81ef0247d56bac8622015557ed88e1d8bcb4e737",
-      "afterSha256": "0b3e45389d7b78fde9a257ffbde5c0014c609783d98b36456f3727ece508d5d0",
+      "beforeSha256": "83b9390d1c654ba384062fd5bdb1f78a98b28397689cb3717edad2a19dafa8d5",
+      "afterSha256": "455426b84950828b43dc299a4748039387925531472010efc0f47d28458cde35",
       "replacements": [
         {
           "before": "import * as nodeCrypto from \"node:crypto\";",
@@ -626,8 +642,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/google-gemini-cli.ts",
-      "beforeSha256": "bbc4bc0d47fb4f981576bb2dc86eed592b38614d1dc2e9898e841447033e0399",
-      "afterSha256": "9b8b26ddd9b14c766986989a81ea12e02c635e9d01c6bfcdbab3ba73a42ce44b",
+      "beforeSha256": "a0ffa3bf7367cdfe86f2b26c67426c9b3626eae0a934734782736f1772a430ae",
+      "afterSha256": "a360902b74864767ce40e6711535b58aa0f0a8e3ad2db71f8e1e0c2c9331b61d",
       "replacements": [
         {
           "before": "/**\n * Google Gemini CLI / Antigravity provider.\n * Shared implementation for both google-gemini-cli and google-antigravity providers.\n * Uses the Cloud Code Assist API endpoint to access Gemini and Anthropic model models.\n */\nimport { createHash, randomBytes, randomUUID } from \"node:crypto\";\n",
@@ -654,12 +670,12 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/google-shared.ts",
-      "beforeSha256": "127b447c690b7964692a07844f1f8acfe02ebffebed8d5ad9fcdc25a822cecac",
-      "afterSha256": "2b02fbc8541097894e912bab7585f27a486917496afffb0c5948846829d0e411",
+      "beforeSha256": "1a0431f4e74dab58ab15afab260581efedcdbc701a0ae3f9c76c23b0ca8a3f00",
+      "afterSha256": "8f0801e2dcde8421cd3faf78cf1758abb5f42163cc9239ba2d3281d8740e26a9",
       "replacements": [
         {
-          "before": "/**\n * Shared utilities for Google Generative AI and Google Cloud Code Assist providers.\n */\n\nimport { extractHttpStatusFromError, readJsonl, readSseJson } from \"@gajae-code/utils\";\nimport type { ProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\n",
-          "after": "import { runAppStreamProducer } from \"../utils/event-stream\";\n/**\n * Shared utilities for Google Generative AI and Google Cloud Code Assist providers.\n */\n\nimport { extractHttpStatusFromError, readJsonl, readSseJson } from \"@gajae-code/utils\";\nimport type { ProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\n"
+          "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
+          "after": "import { AssistantMessageEventStream, runAppStreamProducer } from \"../utils/event-stream\";"
         },
         {
           "before": "\tretainTextSignature?: boolean;\n\tprepare: () => GoogleGenAIRequestPlan | Promise<GoogleGenAIRequestPlan>;\n}): AssistantMessageEventStream {\n\tconst { model, options, api, retainTextSignature, prepare } = args;\n\tconst stream = new AssistantMessageEventStream();\n\n\t(async () => {\n\t\tconst startTime = Date.now();\n\t\tlet firstTokenTime: number | undefined;\n\n\t\tconst output: AssistantMessage = {\n\t\t\trole: \"assistant\",\n\t\t\tcontent: [],\n",
@@ -746,8 +762,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-completions.ts",
-      "beforeSha256": "2c9909df8787ee38d6813d835af501e3ec1cf6e9f24e07bb5c00f82058a74585",
-      "afterSha256": "9c3e26e4689edf57358d44b72bfa833d17d447dc0d066f378d37aa57f799b63a",
+      "beforeSha256": "9017c1079aa51cb31617622d20259cec05d2d3f4b57cc32b381ea2217b9f79a3",
+      "afterSha256": "d96596ae492227635e5d8ae65bc0dd4fab9938b218d1032faf9c8de1dcec5787",
       "replacements": [
         {
           "before": "import { scheduler } from \"node:timers/promises\";",
@@ -766,8 +782,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-responses.ts",
-      "beforeSha256": "571671eb4cb241154d4dc189f0a7aba127a46b7ceafe6d05d7532de0a7a5624c",
-      "afterSha256": "eb3a88e0b074964283c05ab6835b374185b289682a3a0eb25bc69be76db78f1b",
+      "beforeSha256": "378d570d5c68060959ee837572669a57589617ac22772143e0a7c6acc23e9816",
+      "afterSha256": "972388b964b753fdb48dc94e0a739f8d061177d1a56209207ef3d0d571eef049",
       "replacements": [
         {
           "before": "import packageJson from \"../../package.json\" with { type: \"json\" };",
@@ -786,8 +802,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-codex-responses.ts",
-      "beforeSha256": "75977cd1581a87addbd19cbca2cf704c187d4fb2761934a02972e8c0af042a35",
-      "afterSha256": "688748e273ff3c0109bcaaff0203346dcc8892005acbed7fa28d9f630ed05aba",
+      "beforeSha256": "d833995a4a6f811e2c333eb2b798b6de4a7242ebd19a7c7560b0d4e77eaa82a5",
+      "afterSha256": "dd92baa6bd6b2f6ea773b421598b3ebfa9c4bad6ce5e388adfd779b26859df8d",
       "replacements": [
         {
           "before": "import * as os from \"node:os\";\nimport { scheduler } from \"node:timers/promises\";\nimport {\n\t$env,\n\t$pickflag,\n\tasRecord,\n",
@@ -850,8 +866,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/pi-native-client.ts",
-      "beforeSha256": "9ca2db0f86aa261a819d4c7cb49cb1aa5f21d5087e6e31eed5c5bf0f9499746d",
-      "afterSha256": "64be63baba7dfeac15bfa1a4779d1cf8d3be6c8f9ef14f92ca8ea0b28c829d49",
+      "beforeSha256": "296105f13976fdad77401abaebb356b44799571fcec4e87fc20ab1f195dc4480",
+      "afterSha256": "1649b51e57186b422b8bb98e8e25e7cb6bd6caa2cd2146db7dcd8afd46b304de",
       "replacements": [
         {
           "before": "/**\n * Client half of the pi-native auth-gateway protocol.\n *\n * Dispatches a {@link streamSimple}-shaped request to an `gjc auth-gateway`\n * via `POST /v1/pi/stream`, reads the SSE event stream back, and pushes the\n * parsed events into a local {@link AssistantMessageEventStream} — the same\n",
@@ -870,20 +886,24 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/host.ts",
-      "beforeSha256": "5710732cc0d6a4993d717ae6ff76eebccee01d6508cd1edb4b7022618314b567",
-      "afterSha256": "44b3323fe3e8c7b3ef08e62cb39cc18513a71243e5e5fcc1b19dea0ad5f1d999",
+      "beforeSha256": "57b4101a2e1c7d9c651eeeae6ce29f19dc254bbe65637048e219239e9de37594",
+      "afterSha256": "0c4deedcef59dcaca063098571108e128e3018fd98d61de252498a04102ae0f3",
       "replacements": [
         {
-          "before": "import { logger } from \"@gajae-code/utils\";\nimport { AUTOROUTING_INACTIVE_WARNING } from \"../../config/autorouting-contract\";\nimport { isFileLockAcquireTimeout } from \"../../config/file-lock\";\nimport { redactBrokerRuntimeCapabilities, redactObservedRequestContent } from \"./control/runtime-gate\";\nimport { type EventFrame, type EventReplayGap, SessionEventStream } from \"./events\";\nimport { isAutoroutingInactive } from \"./internal-autorouting-state\";\nimport { RESPONSE_CEILING_BYTES } from \"./query/handlers\";\nimport { type ProviderLease, ReverseLeaseError, ReverseLeaseRuntime } from \"./reverse-leases\";\nimport type { BrokerIndexWriter, HostEndpointAdapters, SdkFrame } from \"./types\";\n\nexport type SdkRequestObserver = (kind: \"control\" | \"query\", connectionId: string, frame: SdkFrame) => void;",
-          "after": "import { AsyncLocalStorage } from \"node:async_hooks\";\nimport { logger } from \"@gajae-code/utils\";\nimport { AUTOROUTING_INACTIVE_WARNING } from \"../../config/autorouting-contract\";\nimport { isFileLockAcquireTimeout } from \"../../config/file-lock\";\nimport { redactBrokerRuntimeCapabilities, redactObservedRequestContent } from \"./control/runtime-gate\";\nimport { type EventFrame, type EventReplayGap, SessionEventStream } from \"./events\";\nimport { isAutoroutingInactive } from \"./internal-autorouting-state\";\nimport { RESPONSE_CEILING_BYTES } from \"./query/handlers\";\nimport { type ProviderLease, ReverseLeaseError, ReverseLeaseRuntime } from \"./reverse-leases\";\nimport type { BrokerIndexWriter, HostEndpointAdapters, SdkFrame } from \"./types\";\n\nexport type SdkRequestObserver = (kind: \"control\" | \"query\", connectionId: string, frame: SdkFrame) => void;\n\nconst appHostContext = new AsyncLocalStorage<{ owner: AppSdkHostOwner; token: object }>();\n/** Session-local physical ownership, independent of bounded/logical SDK shutdown. */\nexport class AppSdkHostOwner {\n\treadonly #epoch = crypto.randomUUID();\n\t#revision = 0;\n\treadonly #tasks = new Set<Promise<void>>();\n\treadonly #active = new Set<object>();\n\treadonly #timers = new Map<ReturnType<typeof setTimeout>, () => void>();\n\treadonly #unknown = new Set<string>();\n\tmarkUnknown(reason: string): void { if (!this.#unknown.has(reason)) { this.#unknown.add(reason); this.#revision++; } }\n\tgetAppLifecycleActivity() {\n\t\treturn { generation: `${this.#epoch}:${this.#revision}`, complete: this.#unknown.size === 0,\n\t\t\tstarting: 0, queued: this.#timers.size, running: this.#tasks.size, settling: 0, unknown: [...this.#unknown] };\n\t}\n\town<T>(operation: () => T | PromiseLike<T>): Promise<T> {\n\t\tconst reservation = Promise.withResolvers<void>(); const token = {};\n\t\tthis.#tasks.add(reservation.promise); this.#active.add(token); this.#revision++;\n\t\tconst finish = () => { this.#tasks.delete(reservation.promise); this.#active.delete(token); this.#revision++; reservation.resolve(); };\n\t\ttry { return Promise.resolve(appHostContext.run({ owner: this, token }, operation)).finally(finish); }\n\t\tcatch (error) { finish(); return Promise.reject(error); }\n\t}\n\tretain<T>(task: PromiseLike<T>): Promise<T> { return this.own(() => task); }\n\tschedule(operation: () => void | Promise<void>, delay: number): ReturnType<typeof setTimeout> {\n\t\tconst due = Promise.withResolvers<void>();\n\t\tvoid this.own(() => due.promise);\n\t\tconst timer = setTimeout(() => {\n\t\t\tthis.#timers.delete(timer); this.#revision++;\n\t\t\tvoid this.own(async () => {\n\t\t\t\ttry { await operation(); }\n\t\t\t\tcatch { this.markUnknown(\"sdk_host_callback_failed\"); }\n\t\t\t\tfinally { due.resolve(); }\n\t\t\t});\n\t\t}, delay);\n\t\tthis.#timers.set(timer, due.resolve); this.#revision++;\n\t\treturn timer;\n\t}\n\tcancelTimer(timer: ReturnType<typeof setTimeout>): void {\n\t\tclearTimeout(timer); const release = this.#timers.get(timer);\n\t\tif (release) { this.#timers.delete(timer); this.#revision++; release(); }\n\t}\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\tconst context = appHostContext.getStore();\n\t\tif (context?.owner === this && this.#active.has(context.token)) {\n\t\t\tthis.markUnknown(\"sdk_host_reentrant_settlement\");\n\t\t\tthrow new Error(\"Cannot join SDK host ownership from its own callback\");\n\t\t}\n\t\twhile (this.#tasks.size) await Promise.allSettled([...this.#tasks]);\n\t}\n}\n\n/** Capture the initiating host across detached continuations, without process-global ownership. */\nexport function ownAppSdkHostTask<T>(operation: () => T | PromiseLike<T>): Promise<T> {\n\tconst owner = appHostContext.getStore()?.owner;\n\tif (owner) return owner.own(operation);\n\ttry { return Promise.resolve(operation()); } catch (error) { return Promise.reject(error); }\n}\nexport function currentAppSdkHostOwner(): AppSdkHostOwner | undefined { return appHostContext.getStore()?.owner; }"
+          "before": "import { logger } from \"@gajae-code/utils\";",
+          "after": "import { AsyncLocalStorage } from \"node:async_hooks\";\nimport { logger } from \"@gajae-code/utils\";"
         },
         {
-          "before": "\t| \"authority_unavailable\";\n\n/** Proves that a prepared session may publish readiness at this exact generation. */\nexport type SessionActivationGate = (input: { sessionId: string; generation: number }) => boolean | Promise<boolean>;\n\nexport interface SessionSdkHostOptions extends HostEndpointAdapters {\n\tcontrol?: (connectionId: string, frame: SdkFrame) => unknown | Promise<unknown>;\n\tquery?: (connectionId: string, frame: SdkFrame) => unknown | Promise<unknown>;\n\t/** Supplies the durable transcript revision stamped on ordinary emitted events. */\n\teventRevision?: () => number | undefined;\n\t/** Test/lifecycle seam invoked synchronously before fire-and-forget dispatch. */\n\tonFrameAdmitted?: (connectionId: string, frame: SdkFrame) => void;\n",
-          "after": "\t| \"authority_unavailable\";\n\n/** Proves that a prepared session may publish readiness at this exact generation. */\nexport type SessionActivationGate = (input: { sessionId: string; generation: number }) => boolean | Promise<boolean>;\n\nexport interface SessionSdkHostOptions extends HostEndpointAdapters {\n\tappLifecycleOwner?: AppSdkHostOwner;\n\tcontrol?: (connectionId: string, frame: SdkFrame) => unknown | Promise<unknown>;\n\tquery?: (connectionId: string, frame: SdkFrame) => unknown | Promise<unknown>;\n\t/** Supplies the durable transcript revision stamped on ordinary emitted events. */\n\teventRevision?: () => number | undefined;\n\t/** Test/lifecycle seam invoked synchronously before fire-and-forget dispatch. */\n\tonFrameAdmitted?: (connectionId: string, frame: SdkFrame) => void;\n"
+          "before": "export type SdkRequestObserver = (kind: \"control\" | \"query\", connectionId: string, frame: SdkFrame) => void;",
+          "after": "export type SdkRequestObserver = (kind: \"control\" | \"query\", connectionId: string, frame: SdkFrame) => void;\n\nconst appHostContext = new AsyncLocalStorage<{ owner: AppSdkHostOwner; token: object }>();\n/** Session-local physical ownership, independent of bounded/logical SDK shutdown. */\nexport class AppSdkHostOwner {\n\treadonly #epoch = crypto.randomUUID();\n\t#revision = 0;\n\treadonly #tasks = new Set<Promise<void>>();\n\treadonly #active = new Set<object>();\n\treadonly #timers = new Map<ReturnType<typeof setTimeout>, () => void>();\n\treadonly #unknown = new Set<string>();\n\tmarkUnknown(reason: string): void { if (!this.#unknown.has(reason)) { this.#unknown.add(reason); this.#revision++; } }\n\tgetAppLifecycleActivity() {\n\t\treturn { generation: `${this.#epoch}:${this.#revision}`, complete: this.#unknown.size === 0,\n\t\t\tstarting: 0, queued: this.#timers.size, running: this.#tasks.size, settling: 0, unknown: [...this.#unknown] };\n\t}\n\town<T>(operation: () => T | PromiseLike<T>): Promise<T> {\n\t\tconst reservation = Promise.withResolvers<void>(); const token = {};\n\t\tthis.#tasks.add(reservation.promise); this.#active.add(token); this.#revision++;\n\t\tconst finish = () => { this.#tasks.delete(reservation.promise); this.#active.delete(token); this.#revision++; reservation.resolve(); };\n\t\ttry { return Promise.resolve(appHostContext.run({ owner: this, token }, operation)).finally(finish); }\n\t\tcatch (error) { finish(); return Promise.reject(error); }\n\t}\n\tretain<T>(task: PromiseLike<T>): Promise<T> { return this.own(() => task); }\n\tschedule(operation: () => void | Promise<void>, delay: number): ReturnType<typeof setTimeout> {\n\t\tconst due = Promise.withResolvers<void>();\n\t\tvoid this.own(() => due.promise);\n\t\tconst timer = setTimeout(() => {\n\t\t\tthis.#timers.delete(timer); this.#revision++;\n\t\t\tvoid this.own(async () => {\n\t\t\t\ttry { await operation(); }\n\t\t\t\tcatch { this.markUnknown(\"sdk_host_callback_failed\"); }\n\t\t\t\tfinally { due.resolve(); }\n\t\t\t});\n\t\t}, delay);\n\t\tthis.#timers.set(timer, due.resolve); this.#revision++;\n\t\treturn timer;\n\t}\n\tcancelTimer(timer: ReturnType<typeof setTimeout>): void {\n\t\tclearTimeout(timer); const release = this.#timers.get(timer);\n\t\tif (release) { this.#timers.delete(timer); this.#revision++; release(); }\n\t}\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\tconst context = appHostContext.getStore();\n\t\tif (context?.owner === this && this.#active.has(context.token)) {\n\t\t\tthis.markUnknown(\"sdk_host_reentrant_settlement\");\n\t\t\tthrow new Error(\"Cannot join SDK host ownership from its own callback\");\n\t\t}\n\t\twhile (this.#tasks.size) await Promise.allSettled([...this.#tasks]);\n\t}\n}\n\n/** Capture the initiating host across detached continuations, without process-global ownership. */\nexport function ownAppSdkHostTask<T>(operation: () => T | PromiseLike<T>): Promise<T> {\n\tconst owner = appHostContext.getStore()?.owner;\n\tif (owner) return owner.own(operation);\n\ttry { return Promise.resolve(operation()); } catch (error) { return Promise.reject(error); }\n}\nexport function currentAppSdkHostOwner(): AppSdkHostOwner | undefined { return appHostContext.getStore()?.owner; }"
         },
         {
-          "before": "function has(frame: SdkFrame, field: string): boolean {\n\treturn Object.hasOwn(frame, field);\n}\n\n/** Adapter-based session host; bus wiring owns NotificationServer creation and transport framing. */\nexport class SessionSdkHost {\n\treadonly events: SessionEventStream;\n\treadonly reverse: ReverseLeaseRuntime;\n\treadonly #options: SessionSdkHostOptions;\n\t#started = false;\n\t#stopping = false;\n\t#stopPromise?: Promise<\"stopped\">;\n",
-          "after": "function has(frame: SdkFrame, field: string): boolean {\n\treturn Object.hasOwn(frame, field);\n}\n\n/** Adapter-based session host; bus wiring owns NotificationServer creation and transport framing. */\nexport class SessionSdkHost {\n\treadonly appLifecycleOwner: AppSdkHostOwner;\n\treadonly events: SessionEventStream;\n\treadonly reverse: ReverseLeaseRuntime;\n\treadonly #options: SessionSdkHostOptions;\n\t#started = false;\n\t#stopping = false;\n\t#stopPromise?: Promise<\"stopped\">;\n"
+          "before": "export interface SessionSdkHostOptions extends HostEndpointAdapters {",
+          "after": "export interface SessionSdkHostOptions extends HostEndpointAdapters {\n\tappLifecycleOwner?: AppSdkHostOwner;"
+        },
+        {
+          "before": "export class SessionSdkHost {",
+          "after": "export class SessionSdkHost {\n\treadonly appLifecycleOwner: AppSdkHostOwner;"
         },
         {
           "before": "\t\tthis.#options = options;\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: options.sendFrame,\n\t\t\tinstallDefinitions: options.installProviderDefinitions,",
@@ -894,8 +914,8 @@
           "after": "\t/** Release reverse leases after the transport reports a WebSocket disconnect. */\n\thandleDisconnect(connectionId: string): void {\n\t\tthis.reverse.disconnect(connectionId);\n\t}\n\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tif (this.#stopping || !this.#started) return;\n\t\tvoid this.appLifecycleOwner.own(() => this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t}));\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n"
         },
         {
-          "before": "\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\tthis.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\tvoid this.#onFrame(connectionId, frame);",
-          "after": "\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\tif (this.#stopping || !this.#started) return;\n\t\t\tvoid this.appLifecycleOwner.own(() => {\n\t\t\t\tthis.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\treturn this.#onFrame(connectionId, frame);\n\t\t\t});"
+          "before": "\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\tvoid this.#onFrame(connectionId, frame);",
+          "after": "\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\tif (this.#stopping || !this.#started) return;\n\t\t\tvoid this.appLifecycleOwner.own(() => {\n\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\treturn this.#onFrame(connectionId, frame);\n\t\t\t});"
         },
         {
           "before": "\t * at that same generation. Authority is re-proved after the gate resolves,\n\t * because a stop or an endpoint roll can land while it is in flight, and an\n\t * exact retry after a successful activation is answered `already` instead of\n\t * publishing a second readiness signal.\n\t */\n\tactivate(expectedGeneration?: number): Promise<SessionActivationOutcome> {\n\t\tconst attempt = this.#activation.then(\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t);\n\t\tthis.#activation = attempt.then(\n\t\t\toutcome => outcome,\n\t\t\t() => \"authority_unavailable\" as const,\n\t\t);\n\t\treturn attempt;\n\t}\n",
@@ -910,8 +930,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/session-runtime.ts",
-      "beforeSha256": "1e43d34cf2eb7f5a6b03d7fd9934a5cffc01c6fa8d99bf979d249b1b1529db37",
-      "afterSha256": "d122d3618a47d34c246eec56ca22515696c79303db7941e367591d50056c9311",
+      "beforeSha256": "b3a24383e99075d61cdae57e7b30fb5ea06ff698453d8d53124b5b2de1f60db6",
+      "afterSha256": "2a9ba84d158d0e2cb40f8b2c96d692a1afe895402eef7e48cf3c6a51a8d8c041",
       "replacements": [
         {
           "before": "import { SessionSdkHost, type SessionSdkHostOptions, TURN_STREAM_CAPABILITY } from \"./host\";",
@@ -978,8 +998,12 @@
           "after": "\t\tconst deadlineManager = new PromptDeadlineManager({\n\t\t\tappLifecycleOwner: appHost,\n\t\t\treconciliation,\n"
         },
         {
-          "before": "\t\tconst trackGateResolution = <T>(resolution: Promise<T>): Promise<T> => {\n\t\t\tconst tracked = resolution.finally(() => inFlightGateResolutions.delete(tracked));\n\t\t\tinFlightGateResolutions.add(tracked);\n\t\t\treturn tracked;\n\t\t};\n\t\tconst waitForGateResolutionQuiescence = async (): Promise<void> => {\n\t\t\tconst settled = Promise.allSettled(inFlightGateResolutions);\n\t\t\tconst timeout = Bun.sleep(GATE_RESOLUTION_QUIESCENCE_MS).then(() => {\n\t\t\t\tlogger.warn(\"SDK workflow gate resolution drain timed out; proceeding with uncertain outcomes.\");\n\t\t\t});\n\t\t\tawait Promise.race([settled, timeout]);",
-          "after": "\t\tconst trackGateResolution = <T>(resolution: Promise<T>): Promise<T> => {\n\t\t\tconst tracked = appHost.own(async () => {\n\t\t\t\ttry { return await resolution; } finally { inFlightGateResolutions.delete(tracked); }\n\t\t\t});\n\t\t\tinFlightGateResolutions.add(tracked);\n\t\t\treturn tracked;\n\t\t};\n\t\tconst waitForGateResolutionQuiescence = async (): Promise<void> => {\n\t\t\tconst settled = Promise.allSettled(inFlightGateResolutions);\n\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\tconst timeout = new Promise<void>(resolve => { timer = setTimeout(() => {\n\t\t\t\tlogger.warn(\"SDK workflow gate resolution drain timed out; proceeding with uncertain outcomes.\"); resolve();\n\t\t\t}, GATE_RESOLUTION_QUIESCENCE_MS); });\n\t\t\ttry { await Promise.race([settled, timeout]); } finally { clearTimeout(timer); }"
+          "before": "\t\t\tconst tracked = resolution.finally(() => inFlightGateResolutions.delete(tracked));",
+          "after": "\t\t\tconst tracked = appHost.own(async () => {\n\t\t\t\ttry { return await resolution; } finally { inFlightGateResolutions.delete(tracked); }\n\t\t\t});"
+        },
+        {
+          "before": "\t\t\tconst timeout = Bun.sleep(GATE_RESOLUTION_QUIESCENCE_MS).then(() => \"timed_out\" as const);\n\t\t\tif ((await Promise.race([settled, timeout])) === \"timed_out\") {\n\t\t\t\tlogger.warn(\"SDK workflow gate resolution drain timed out; proceeding with uncertain outcomes.\");\n\t\t\t}",
+          "after": "\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\tconst timeout = new Promise<\"timed_out\">(resolve => { timer = setTimeout(() => resolve(\"timed_out\"), GATE_RESOLUTION_QUIESCENCE_MS); });\n\t\t\ttry {\n\t\t\t\tif ((await Promise.race([settled, timeout])) === \"timed_out\") {\n\t\t\t\t\tlogger.warn(\"SDK workflow gate resolution drain timed out; proceeding with uncertain outcomes.\");\n\t\t\t\t}\n\t\t\t} finally { clearTimeout(timer); }"
         },
         {
           "before": "\t\t): void => {\n\t\t\tconst key = lifecycleCorrelationKey(correlation);\n\t\t\tif (skillRecoveryTasks.has(key)) return;\n\t\t\tconst controller = new AbortController();\n\t\t\tskillRecoveryControllers.set(key, controller);\n\t\t\tconst intent = failureIntent;\n\t\t\tconst task = (async (): Promise<void> => {\n\t\t\t\tlet failureRecorded = intent === undefined;\n\t\t\t\tfor (;;) {\n\t\t\t\t\tif (controller.signal.aborted) return;\n\t\t\t\t\ttry {\n\t\t\t\t\t\tif (!failureRecorded) {\n\t\t\t\t\t\t\tawait reconciliation.noteTransition(\"skill\", correlation, {\n",
@@ -1026,8 +1050,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/websocket-transport.ts",
-      "beforeSha256": "8209373dccd58a1754bf0ea50b2639af7327f7b2c897a032a115a68dc8698c16",
-      "afterSha256": "3eb1bb9d0e5585329f31869c9c9ca1d7833271d57c908f1e7d2f4616516043fe",
+      "beforeSha256": "102306f6496e1e7bc4e67d843934b6eed3f2e643b245a013e952699fdb1082ae",
+      "afterSha256": "bcc3b9b1f6c1dc92e9343c82f91e919bf2ec11d0452ceb11cd65d87d0f79d817",
       "replacements": [
         {
           "before": "import type { SessionSdkTransport } from \"./session-runtime\";",
@@ -1098,12 +1122,12 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/query/revision-store.ts",
-      "beforeSha256": "038b977862ff7c977b7591155941f64484adb831021465b88a83121a5336eb45",
-      "afterSha256": "c3947cc6cd894bc93d9cdf29b486150b693be96b7bff5163c1c29c4f6c5d56d3",
+      "beforeSha256": "6d7669de43192226857d82d7e3732a7f6601e5c35bf3a39801010f9abb41242f",
+      "afterSha256": "cdcc2586d255ba69eed3d9958ba5b25a6769544dd9590213741a0c0e9dd5a8e0",
       "replacements": [
         {
-          "before": "import { createHash } from \"node:crypto\";\nimport { chmod, mkdir, mkdtemp, open, readFile, rename, rm, unlink } from \"node:fs/promises\";\nimport { tmpdir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { postmortem } from \"@gajae-code/utils\";\n\n/**\n",
-          "after": "import { createHash } from \"node:crypto\";\nimport { AppSdkHostOwner } from \"../host\";\nimport { chmod, mkdir, mkdtemp, open, readFile, rename, rm, unlink } from \"node:fs/promises\";\nimport { tmpdir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { postmortem } from \"@gajae-code/utils\";\n\n/**\n"
+          "before": "import { postmortem } from \"@gajae-code/utils\";",
+          "after": "import { postmortem } from \"@gajae-code/utils\";\nimport { AppSdkHostOwner } from \"../host\";"
         },
         {
           "before": "\t#peakBufferedBytes = 0;\n\t#peakReadBufferedBytes = 0;\n\treadonly #onReadRange?: (start: number, end: number) => void;\n\t#closing = false;\n\t#closePromise: Promise<void> | undefined;\n\treadonly #pendingWrites = new Set<Promise<void>>();\n\n\tconstructor(\n\t\treadonly sessionId: string,\n\t\tprivate readonly now: () => number = Date.now,\n\t\toptions?: { storageDir?: string; onReadRange?: (start: number, end: number) => void },\n\t) {\n",
@@ -1114,8 +1138,8 @@
           "after": "\n\tasync close(): Promise<void> {\n\t\tif (this.#closePromise) return this.#closePromise;\n\t\tthis.#closing = true;\n\t\tthis.#closePromise = (async () => {\n\t\t\tawait Promise.all(this.#pendingWrites);\n\t\t\tawait this.#appUnlinks.awaitAppLifecycleSettlement();\n\t\t\tthis.#resources.clear();\n\t\t\tthis.#pinIndex.clear();\n\t\t\tthis.#memoryBytes = 0;\n\t\t\tthis.#chunkRefs.clear();\n\t\t\tthis.#manifestRefs.clear();\n\t\t\tif (this.#directory) {\n"
         },
         {
-          "before": "\n\t#releaseChunk(chunk: string): void {\n\t\tconst refs = (this.#chunkRefs.get(chunk) ?? 1) - 1;\n\t\tif (refs > 0) this.#chunkRefs.set(chunk, refs);\n\t\telse {\n\t\t\tthis.#chunkRefs.delete(chunk);\n\t\t\tif (this.#directory) void unlink(join(this.#directory, \"objects\", chunk)).catch(() => undefined);\n\t\t}\n\t}\n\n\t#releaseManifest(manifest: string): void {\n\t\tconst refs = (this.#manifestRefs.get(manifest) ?? 1) - 1;\n\t\tif (refs > 0) this.#manifestRefs.set(manifest, refs);\n\t\telse {\n\t\t\tthis.#manifestRefs.delete(manifest);\n\t\t\tvoid unlink(manifest).catch(() => undefined);\n\t\t}\n\t}\n\n\tasync #discardUnreferenced(chunks: string[], manifest: string): Promise<void> {\n\t\tawait Promise.all(\n\t\t\tchunks\n",
-          "after": "\n\t#releaseChunk(chunk: string): void {\n\t\tconst refs = (this.#chunkRefs.get(chunk) ?? 1) - 1;\n\t\tif (refs > 0) this.#chunkRefs.set(chunk, refs);\n\t\telse {\n\t\t\tthis.#chunkRefs.delete(chunk);\n\t\t\tif (this.#directory) void this.#appUnlinks.own(() => unlink(join(this.#directory!, \"objects\", chunk))).catch(() => undefined);\n\t\t}\n\t}\n\n\t#releaseManifest(manifest: string): void {\n\t\tconst refs = (this.#manifestRefs.get(manifest) ?? 1) - 1;\n\t\tif (refs > 0) this.#manifestRefs.set(manifest, refs);\n\t\telse {\n\t\t\tthis.#manifestRefs.delete(manifest);\n\t\t\tvoid this.#appUnlinks.own(() => unlink(manifest)).catch(() => undefined);\n\t\t}\n\t}\n\n\tasync #discardUnreferenced(chunks: string[], manifest: string): Promise<void> {\n\t\tawait Promise.all(\n\t\t\tchunks\n"
+          "before": "\t\tconst settled = unlink(file)\n\t\t\t.catch(() => undefined)",
+          "after": "\t\tconst settled = this.#appUnlinks.own(() => unlink(file))\n\t\t\t.catch(() => undefined)"
         }
       ]
     }

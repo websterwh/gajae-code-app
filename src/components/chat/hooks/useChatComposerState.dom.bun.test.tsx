@@ -209,8 +209,10 @@ test('Enter queues while Steer sends a live request and a refusal is visible', a
   assert.deepEqual(sent, [], 'ordinary submit must not steer an active turn');
   typeText(view, 'change course now');
   act(() => { view.result.current.handleSteer(submit()); });
-  assert.deepEqual(sent, [{ type: 'chat.steer', sessionId: 'a', content: 'change course now' }]);
-  act(() => { view.result.current.resolveSteerResult('change course now', false, 'a'); });
+  const requestId = view.result.current.queuedDrafts[1]?.id;
+  assert.ok(requestId);
+  assert.deepEqual(sent, [{ type: 'chat.steer', sessionId: 'a', content: 'change course now', requestId }]);
+  act(() => { view.result.current.resolveSteerResult('change course now', false, 'a', requestId); });
   assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), ['ordinary next turn', 'change course now']);
   assert.equal(view.result.current.queuedDrafts[1]?.pendingSteer, false);
   assert.ok(echoed.some((message) => (message as { isSystemNotice?: boolean }).isSystemNotice
@@ -473,4 +475,21 @@ test('a failed upload after unmount cannot report into a replacement chat', asyn
     assert.deepEqual(messages, []);
     assert.equal(localStorage.getItem(draftInputKey('proj-1', 'a')), 'with image');
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('out-of-order and duplicate steering replies settle only the matching request ID', () => {
+  const view = composer({ selectedSession: session('a'), isLoading: true });
+  typeText(view, 'same steer');
+  act(() => { view.result.current.handleSteer(submit()); });
+  typeText(view, 'same steer');
+  act(() => { view.result.current.handleSteer(submit()); });
+  const [first, second] = view.result.current.queuedDrafts;
+  assert.ok(first?.id && second?.id && first.id !== second.id);
+  act(() => { view.result.current.resolveSteerResult('same steer', true, 'a', second.id); });
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.id), [first.id]);
+  act(() => { view.result.current.resolveSteerResult('same steer', true, 'a', second.id); });
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.id), [first.id]);
+  act(() => { view.result.current.resolveSteerResult('same steer', false, 'a', first.id); });
+  assert.equal(view.result.current.queuedDrafts[0]?.id, first.id);
+  assert.equal(view.result.current.queuedDrafts[0]?.pendingSteer, false);
 });

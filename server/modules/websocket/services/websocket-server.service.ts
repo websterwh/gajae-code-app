@@ -8,6 +8,7 @@ import { isTrustedProxy } from '@/modules/oidc/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
+import { startHeartbeat } from '@/modules/websocket/services/websocket-heartbeat.service.js';
 import { isLoopbackAddress, stripMappedV4 } from '@/shared/peer-address.js';
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
 
@@ -19,17 +20,6 @@ type GatewayDependencies = {
   voice?: { handleStream: (socket: WebSocket, request: AuthenticatedWebSocketRequest) => void };
 };
 
-function startHeartbeat(socket: Parameters<typeof handleChatConnection>[0]): void {
-  const heartbeat = setInterval(() => {
-    if (socket.readyState !== socket.OPEN) return;
-    // Closing a socket can race with the periodic probe.
-    try { socket.ping(); } catch { /* raced with close */ }
-  }, 30_000);
-
-  const stopHeartbeat = () => clearInterval(heartbeat);
-  socket.on('close', stopHeartbeat);
-  socket.on('error', stopHeartbeat);
-}
 
 /**
  * The pathname of an upgrade target, or `null` when the target is not a URL.
@@ -65,8 +55,7 @@ export function isRemoteComputerPath(path: string | null): boolean {
  * this process directly (this is a raw Node upgrade handler, not an Express
  * `req`; `trust proxy` does not gate it), so it counts only when the peer that
  * sent it is loopback or explicitly configured in TRUSTED_PROXIES. A private
- * LAN address alone does not prove the peer is a trusted TLS terminator.
- * Reuse the sign-in gate's proxy policy instead of maintaining a second one.
+ * LAN address alone does not identify a TLS terminator.
  *
  * Plaintext is a development affordance only, and only for a client on this
  * machine: the peer socket decides it. The `Host` header cannot, because it is

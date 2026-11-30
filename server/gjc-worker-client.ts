@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { spawn as spawnChild } from 'node:child_process';
-import { appendFileSync, chownSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Writable } from 'node:stream';
 
 import type { DesktopOwnerActivity } from '../shared/desktopUpdateProtocol.js';
 import type { GjcGoalCommand, GjcGoalSnapshot, GjcGoalScope } from '../shared/gjc-goal.js';
 
 import { relocateLiveGjcTranscript } from './gjc-transcript-store.js';
+import { resolveGjcResumeSessionRoot, resumableGjcTranscript } from './gjc-worker-transcripts.js';
+import { killWorkerTree, type Child } from './gjc-worker-process.js';
+import { reportWorkerDiagnostic } from './gjc-worker-diagnostics.js';
 import {
   GJC_ASIDE_UNAVAILABLE_CODE,
   GJC_ASIDE_UNAVAILABLE_MESSAGE,
@@ -50,6 +51,9 @@ import {
   registerGjcRuntimeProviderQuotaLoader,
 } from './shared/utils.js';
 
+export { findGjcTranscript, ensureGjcTranscriptOwner, resolveGjcResumeSessionRoot } from './gjc-worker-transcripts.js';
+export { killWorkerTree } from './gjc-worker-process.js';
+
 type RunStoppedNotification = {
   userId: string | number | null;
   provider: string;
@@ -81,17 +85,6 @@ type GjcOptionsEnricher = (options: GjcWorkerOptions) => Promise<GjcWorkerOption
 export type GjcWorkerDesktopAdmission = { acquire(source: string): { release(): void } };
 type WorkerActivityObservation = Extract<Extract<GjcWorkerResponseFrame, { method: 'worker.activity' }>['payload'], { ok: true }>['result'];
 export type GjcWorkerWriter = { send(value: unknown): void; setSessionId?(id: string): void; getAppSessionId?(): string | undefined; userId?: string | number | null };
-type Child = {
-  pid?: number;
-  exitCode?: number | null;
-  signalCode?: NodeJS.Signals | null;
-  stdin: Writable;
-  stdout: NodeJS.ReadableStream;
-  stderr?: NodeJS.ReadableStream;
-  kill(signal?: NodeJS.Signals): boolean;
-  on(event: string, listener: (...args: any[]) => void): unknown;
-};
-
 export type GjcWorkerSpawnRun = {
   runId: string;
   appSessionId: string;
@@ -296,144 +289,6 @@ function safeOptions(options: GjcWorkerOptions): JsonObject | undefined {
   const { sessionId: _sessionId, ...rest } = options;
   return safeJsonObject(rest);
 }
-function containedBy(root: string, path: string): boolean {
-  const pathFromRoot = relative(root, path);
-  return pathFromRoot === '' || (!!pathFromRoot && !pathFromRoot.startsWith('..') && !isAbsolute(pathFromRoot));
-}
-
-type GjcSessionPathLookup = (sessionId: string) => Promise<string | undefined>;
-
-async function sessionJsonlPath(sessionId: string): Promise<string | undefined> {
-  const { sessionsDb } = await import('./modules/database/index.js');
-  const session = sessionsDb.getSessionByProviderSessionId('gjc', sessionId)
-    ?? sessionsDb.getSessionById(sessionId);
-  return session?.provider === 'gjc' ? session.jsonl_path ?? undefined : undefined;
-}
-
-/**
- * Finds a session's transcript by id. The live root keeps sessions flat
- * (`<timestamp>_<id>.jsonl`); the legacy agent root nests them one directory
- * deep (one per working directory), so both layouts are searched.
- */
-export function findGjcTranscript(root: string, providerSessionId: string): string | undefined {
-  const suffix = `_${providerSessionId}.jsonl`;
-  const direct = join(root, `${providerSessionId}.jsonl`);
-  if (existsSync(direct)) return direct;
-  const children = (directory: string) => {
-    try {
-      return readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-  };
-  for (const entry of children(root)) {
-    if (entry.isFile() && entry.name.endsWith(suffix)) return join(root, entry.name);
-    if (!entry.isDirectory()) continue;
-    for (const child of children(join(root, entry.name))) {
-      if (child.isFile() && child.name.endsWith(suffix)) return join(root, entry.name, child.name);
-    }
-  }
-  return undefined;
-}
-
-/**
- * Makes a transcript appendable by this process.
- *
- * The runtime verifies owner-only permissions before every append and refuses
- * to write a session another user owns. A transcript written while the app ran
- * as a different user (an older image) therefore fails every resumed turn with
- * `owner_mismatch` even though the file is right there. Taking ownership is the
- * repair the runtime itself attempts for managed directories, so do the same
- * for the transcript and its sidecar directory; a process that may not perform
- * it reports the transcript as unusable, which starts a new session instead of
- * repeating that failure forever.
- */
-export function ensureGjcTranscriptOwner(transcriptPath: string, uid = process.getuid?.()): boolean {
-  if (uid === undefined) return true;
-  const gid = process.getgid?.() ?? uid;
-  for (const pathname of [transcriptPath, transcriptPath.replace(/\.jsonl$/u, '')]) {
-    try {
-      if (statSync(pathname).uid !== uid) chownSync(pathname, uid, gid);
-    } catch {
-      // A missing sidecar directory is normal; a refused chown is not, and the
-      // readback below is what decides whether the run may resume.
-    }
-  }
-  try {
-    return statSync(transcriptPath).uid === uid;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Whether this provider session can still be resumed. A recorded path that is
- * gone is searched for by id in the roots the app reads, and the row is
- * repointed at the file it finds - a transcript restored from a backup, or one
- * left behind when the app moved roots, still carries the conversation. Only a
- * transcript that is nowhere is a definite no.
- */
-async function resumableGjcTranscript(providerSessionId: string): Promise<boolean> {
-  try {
-    const { sessionsDb } = await import('./modules/database/index.js');
-    const session = sessionsDb.getSessionByProviderSessionId('gjc', providerSessionId)
-      ?? sessionsDb.getSessionById(providerSessionId);
-    const stored = session?.provider === 'gjc' ? session.jsonl_path : undefined;
-    if (stored && existsSync(stored)) {
-      // An existing transcript can still be owned by another user: an older
-      // image wrote it under a different uid. Taking ownership only on the
-      // found-by-id fallback below left the ordinary stored path resuming into
-      // `owner_mismatch` on every turn.
-      if (ensureGjcTranscriptOwner(stored)) return true;
-      console.warn(`[GJC] Cannot resume ${providerSessionId}: its transcript is owned by another user.`);
-      return false;
-    }
-    const found = findGjcTranscript(getGjcLiveSessionRoot(), providerSessionId)
-      ?? findGjcTranscript(join(homedir(), '.gjc', 'agent', 'sessions'), providerSessionId);
-    if (!found) return false;
-    if (!ensureGjcTranscriptOwner(found)) {
-      console.warn(`[GJC] Cannot resume ${providerSessionId}: its transcript is owned by another user.`);
-      return false;
-    }
-    // The row still names the old location, so the resumed run would resolve
-    // the wrong session root. Repointing it also keeps later turns cheap.
-    if (session && found !== stored) sessionsDb.updateSessionJsonlPath(session.session_id, found);
-    return true;
-  } catch {
-    // An unreadable store is not proof the history is gone; keep resuming.
-    return true;
-  }
-}
-
-export async function resolveGjcResumeSessionRoot(
-  sessionId: string,
-  liveSessionRoot: string,
-  lookup: GjcSessionPathLookup = sessionJsonlPath,
-): Promise<string | undefined> {
-  try {
-    const sessionPath = await realpath(await lookup(sessionId) ?? '');
-    const sessionDirectory = dirname(sessionPath);
-    const roots = [
-      join(homedir(), '.gjc', 'agent', 'sessions'),
-      liveSessionRoot,
-    ];
-    for (const root of roots) {
-      try {
-        const canonicalRoot = await realpath(root);
-        // SessionManager.list() scans only the supplied directory. Managed
-        // sessions live one level below the global sessions root, so returning
-        // that global root makes every historical resume look missing.
-        if (containedBy(canonicalRoot, sessionPath)) return sessionDirectory;
-      } catch {
-        // A missing or inaccessible allowlist root cannot contain a resumable session.
-      }
-    }
-  } catch {
-    // Session metadata is advisory; preserve the live-root fallback.
-  }
-  return undefined;
-}
-
 type GjcRunOptionAuthorities = {
   resolveBrowserBackend(): GjcBrowserBackend;
   browserStatus(): Promise<unknown>;
@@ -566,89 +421,6 @@ export async function enrichGjcSdkRunOptions(
     // Always overwrite any untrusted request field.
     hostControl,
   };
-}
-
-export function killWorkerTree(
-  child: Child,
-  platform: NodeJS.Platform = process.platform,
-  kill: (pid: number, signal: NodeJS.Signals | 0) => void = process.kill,
-): Promise<void> {
-  if (platform === 'win32') {
-    // Windows runtime is frozen in v2; no verified tree-reap implementation exists.
-    return Promise.reject(new Error('GJC worker tree reaping is unconfirmed on Windows.'));
-  }
-  return new Promise((resolve, reject) => {
-    let closed = false;
-    let settled = false;
-    const finish = (error?: Error): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolve();
-    };
-    const reapProcessGroup = (): void => {
-      try {
-        kill(-child.pid!, 'SIGKILL');
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ESRCH' && code !== 'EPERM') throw error;
-      }
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // A concurrently exited child cannot prevent process-group verification.
-      }
-    };
-    const verifyProcessGroup = (): void => {
-      if (settled) return;
-      if (!child.pid) {
-        if (closed) finish();
-        return;
-      }
-      try {
-        reapProcessGroup();
-        kill(-child.pid, 0);
-        setTimeout(verifyProcessGroup, 25);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'ESRCH') {
-          if (closed) finish();
-          else setTimeout(verifyProcessGroup, 25);
-        } else if (code === 'EPERM') {
-          setTimeout(verifyProcessGroup, 25);
-        } else {
-          finish(new Error('GJC worker process group termination could not be verified.', { cause: error }));
-        }
-      }
-    };
-    child.on('close', () => {
-      closed = true;
-      verifyProcessGroup();
-    });
-    const timer = setTimeout(() => finish(new Error('GJC worker tree termination timed out.')), 5_000);
-    timer.unref?.();
-    try {
-      if (child.pid) {
-        try {
-          kill(-child.pid, 'SIGKILL');
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== 'ESRCH' && code !== 'EPERM') throw error;
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // A concurrently exited child cannot prevent process-group verification.
-          }
-        }
-      } else if (!child.kill('SIGKILL')) {
-        throw new Error('GJC worker process could not be terminated.');
-      }
-      verifyProcessGroup();
-    } catch (error) {
-      finish(error instanceof Error ? error : new Error('GJC worker tree termination failed.'));
-    }
-  });
 }
 
 /** Supervises the private Protocol v1 worker while preserving app-owned lifecycle state. */
@@ -931,12 +703,12 @@ export class GjcWorkerSupervisor {
   }
 
   /** Reads normalized, credential-free provider quota from the owned worker. */
-  async providerQuota(): Promise<GjcWorkerResponsePayload> {
+  async providerQuota(refresh = false): Promise<GjcWorkerResponsePayload> {
     const releaseAdmission = this.acquireRoot('quota.providers');
     const release = this.beginActivity('settling');
     try {
       await this.ensureWorker();
-      return await this.request('quota.providers', undefined, {});
+      return await this.request('quota.providers', undefined, { refresh });
     } finally {
       release();
       releaseAdmission();
@@ -2063,45 +1835,9 @@ export class GjcWorkerSupervisor {
   }
 }
 
-const WORKER_LOG_MAX_BYTES = 4 * 1024 * 1024;
-const workerLogPath = join(homedir(), '.gajae-app', 'logs', 'gjc-worker.log');
-
-/**
- * Persists worker diagnostics (stderr and swallowed run failures) to disk.
- * Protocol responses stay sanitized, so this file is the only place an operator
- * can see why a run reported the generic "GJC worker failed." message.
- */
-function appendWorkerDiagnostic(message: string): void {
-  const text = message.endsWith('\n') ? message : `${message}\n`;
-  try {
-    mkdirSync(dirname(workerLogPath), { recursive: true });
-    if ((statSync(workerLogPath, { throwIfNoEntry: false })?.size ?? 0) > WORKER_LOG_MAX_BYTES) {
-      writeFileSync(workerLogPath, '');
-    }
-    appendFileSync(workerLogPath, `${new Date().toISOString()} ${text}`);
-  } catch {
-    // Diagnostics are best-effort and must never affect worker lifecycle handling.
-  }
-}
-
-const INITIALIZATION_DIAGNOSTIC = /^GJC worker initialization failed/u;
-/** A worker that dies (or crashes) is an app-level event too: the sanitized run
- * message is all the chat shows, so the reason must reach the server output. */
-const FATAL_WORKER_DIAGNOSTIC = /^GJC worker (?:exited|uncaught exception|unhandled rejection)/u;
-
-/**
- * Worker stderr is file-only (it is noisy: terminal bells, SDK chatter), but a
- * worker that never initialized is an app-level event operators must be able
- * to see in the server output, not just in the log file.
- */
-function reportWorkerDiagnostic(message: string): void {
-  appendWorkerDiagnostic(message);
-  if (INITIALIZATION_DIAGNOSTIC.test(message) || FATAL_WORKER_DIAGNOSTIC.test(message)) console.error(`[GJC] ${message.trimEnd()}`);
-}
-
 const supervisor = new GjcWorkerSupervisor({ enrichOptions: enrichGjcSdkRunOptions, diagnostic: reportWorkerDiagnostic });
 registerGjcRuntimeModelCatalogLoader(() => supervisor.modelCatalog());
-registerGjcRuntimeProviderQuotaLoader(() => supervisor.providerQuota());
+registerGjcRuntimeProviderQuotaLoader((refresh) => supervisor.providerQuota(refresh));
 
 /** No lazy spawn, shutdown or admission mutation. A live idle proof needs an explicit fence. */
 export function createGjcWorkerDesktopRestartReader(worker: GjcWorkerSupervisor = supervisor): {

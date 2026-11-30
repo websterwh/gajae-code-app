@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
-  "gjcSdk": "0.20.0",
+  "gjcSdk": "0.22.3",
   "bun": "1.4.0",
-  "natives": "0.20.0",
+  "natives": "0.22.3",
   "platforms": {
     "linux-x64": {
       "files": [
         {
           "package": "@gajae-code/natives-linux-x64",
           "path": "native/pi_natives.linux-x64-baseline.node",
-          "sha256": "56059731fb123cc8ec65126fe2ce0d6ee153b56033ef961032d8dbcf863367a5"
+          "sha256": "bf010dc834e80d504e13efe832ecb1410f774d145e6be3cf1fb984a4f68e7b91"
         },
         {
           "package": "@gajae-code/natives-linux-x64",
           "path": "native/pi_natives.linux-x64-modern.node",
-          "sha256": "732085ea143e4dc052b29836cf8f70baedb730bfce4d87246acd40dc52bdad50"
+          "sha256": "78f8971ea0eb38950c38be11bf2f2e89e8fdd7572de02e2d3bc322d7bd6c651f"
         },
         {
           "package": "@gajae-code/natives",
@@ -29,7 +29,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "2fbc574cf46d88a9b3496a39b5f27218621338884b7d23b979d17c9090c142db"
+          "sha256": "5dbf8b23379a40681584957decd9086c0b05ef47dd013241cd86c026d2b79b3c"
         },
         {
           "package": "@gajae-code/natives",
@@ -43,7 +43,7 @@
         {
           "package": "@gajae-code/natives-darwin-arm64",
           "path": "native/pi_natives.darwin-arm64.node",
-          "sha256": "e6b77552faaea73f134a5702608516d085ac4df6717f03ea5ef827178332a1a8"
+          "sha256": "29ceee1e87de2a2324dc3d012860f24538049b59bcb0a6705c7fcdea9b9f33c3"
         },
         {
           "package": "@gajae-code/natives",
@@ -58,7 +58,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "2fbc574cf46d88a9b3496a39b5f27218621338884b7d23b979d17c9090c142db"
+          "sha256": "5dbf8b23379a40681584957decd9086c0b05ef47dd013241cd86c026d2b79b3c"
         },
         {
           "package": "@gajae-code/natives",
@@ -72,7 +72,7 @@
         {
           "package": "@gajae-code/natives-linux-arm64",
           "path": "native/pi_natives.linux-arm64.node",
-          "sha256": "45d256fac4f3af607eac8f557a7c9d16c79c2d7814833cab9e0e3e95c0cc9c1f"
+          "sha256": "6a62ab148aa459711b6d0206252e324d488e912ad1d106a1d99951b8e7e4e06e"
         },
         {
           "package": "@gajae-code/natives",
@@ -87,7 +87,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "2fbc574cf46d88a9b3496a39b5f27218621338884b7d23b979d17c9090c142db"
+          "sha256": "5dbf8b23379a40681584957decd9086c0b05ef47dd013241cd86c026d2b79b3c"
         },
         {
           "package": "@gajae-code/natives",
@@ -100,20 +100,20 @@
   "sdkLifecycle": {
     "id": "gjc-sdk-lifecycle-v1",
     "packages": {
-      "@gajae-code/coding-agent": "0.20.0",
-      "@gajae-code/agent-core": "0.20.0",
-      "@gajae-code/ai": "0.20.0"
+      "@gajae-code/coding-agent": "0.22.3",
+      "@gajae-code/agent-core": "0.22.3",
+      "@gajae-code/ai": "0.22.3"
     },
     "files": [
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/session.ts",
-        "sha256": "24b04c46cfd56bd51bfb547c1fcb270c208d438dda1d138b99782b27fad3dfcf"
+        "sha256": "3dfbfd27565cc086e546a81b53327366c28d634beeda66a46e0e9ab78ad3b7bb"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/session/agent-session.ts",
-        "sha256": "0b2b6cecf92359ff83322e8847e28ff12da62a30d7fecabd1f364efacf4b3a0c"
+        "sha256": "921b6b5099485e54130484a8f78def86cf335d008956731979a25c3a13c423a4"
       },
       {
         "package": "@gajae-code/agent-core",
@@ -123,42 +123,42 @@
       {
         "package": "@gajae-code/agent-core",
         "path": "src/agent-loop.ts",
-        "sha256": "d34b4559f2cfbcf64869b6e9d07a932697729d0bb34806f9569a387bc0f3a136"
+        "sha256": "9a1b2b87f4d6a584e2640ae941029de9f3df5551832789aa8ea8b588bda7cf66"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/model-registry.ts",
-        "sha256": "6be0661bddb57f9be851752b0c8fb4e596d8e13bdbefed6ba6e40254f921eddf"
+        "sha256": "da0379e6dd15288d1d062c5a7e6755a98038aed5590132138884a2ad8e4ece26"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/model-preset-registry.ts",
-        "sha256": "869616a564cfa6e9d1433c4760f85cf943b6181742cc19d165be64d028675c91"
+        "sha256": "e066629ca79644802ec71480f2a5a79fa24dead590ee402fa27887815c01d5c7"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/auth-storage.ts",
-        "sha256": "45e62f1f379db125ffc638bf103913ccff5627f1d1efd9ffed4e784e33791dad"
+        "sha256": "fba6c4d3876f7563547a9843eef47821833bb83aacc38ca7b24f3a27d6627176"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/settings.ts",
-        "sha256": "e98f1b2a25164bc6852d88e028c56d2b400c2b51177e2fe25754691d45f8799c"
+        "sha256": "e82eb0ca14c9b0c05bd5a03a3b6e7430ae1f86932ad69288589643719469e431"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/utils/event-stream.ts",
-        "sha256": "eb81b0961f3ef800905efb80245049c88b5a0c498e0b79a23caafedc8e519559"
+        "sha256": "db0a876e416f428b1500ce9291555044e3aa13f73649c3e672a364ba008f4349"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/utils/idle-iterator.ts",
-        "sha256": "9e042170337201c5051f4b7e4b64cdc635684308725abff62a5203858a746920"
+        "sha256": "d01ed9edf36ff8f562849f98f52be9b1d06a8d3e08538150eb3775a8b2b4f141"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/stream.ts",
-        "sha256": "994a725112f47ca898636fceeadea67798fb5e24b8b7a444bd44fb0a58e53218"
+        "sha256": "b64ab2587dafe179616a24642543719c0fa657c452c23e7c70e3c82077bd23cd"
       },
       {
         "package": "@gajae-code/ai",
@@ -168,12 +168,12 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/amazon-bedrock.ts",
-        "sha256": "45990e96480a3532edb9e3121198f7975a06446deb08ef3ef698e41dd68b2ea1"
+        "sha256": "f311e5adf7d6e40b8fdba188fea17bac3dfbefcba4ed62d8b7a3e789917d7803"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/anthropic.ts",
-        "sha256": "0b3e45389d7b78fde9a257ffbde5c0014c609783d98b36456f3727ece508d5d0"
+        "sha256": "455426b84950828b43dc299a4748039387925531472010efc0f47d28458cde35"
       },
       {
         "package": "@gajae-code/ai",
@@ -188,12 +188,12 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/google-gemini-cli.ts",
-        "sha256": "9b8b26ddd9b14c766986989a81ea12e02c635e9d01c6bfcdbab3ba73a42ce44b"
+        "sha256": "a360902b74864767ce40e6711535b58aa0f0a8e3ad2db71f8e1e0c2c9331b61d"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/google-shared.ts",
-        "sha256": "2b02fbc8541097894e912bab7585f27a486917496afffb0c5948846829d0e411"
+        "sha256": "8f0801e2dcde8421cd3faf78cf1758abb5f42163cc9239ba2d3281d8740e26a9"
       },
       {
         "package": "@gajae-code/ai",
@@ -213,17 +213,17 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/openai-completions.ts",
-        "sha256": "9c3e26e4689edf57358d44b72bfa833d17d447dc0d066f378d37aa57f799b63a"
+        "sha256": "d96596ae492227635e5d8ae65bc0dd4fab9938b218d1032faf9c8de1dcec5787"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/openai-responses.ts",
-        "sha256": "eb3a88e0b074964283c05ab6835b374185b289682a3a0eb25bc69be76db78f1b"
+        "sha256": "972388b964b753fdb48dc94e0a739f8d061177d1a56209207ef3d0d571eef049"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/openai-codex-responses.ts",
-        "sha256": "688748e273ff3c0109bcaaff0203346dcc8892005acbed7fa28d9f630ed05aba"
+        "sha256": "dd92baa6bd6b2f6ea773b421598b3ebfa9c4bad6ce5e388adfd779b26859df8d"
       },
       {
         "package": "@gajae-code/ai",
@@ -238,22 +238,22 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/pi-native-client.ts",
-        "sha256": "64be63baba7dfeac15bfa1a4779d1cf8d3be6c8f9ef14f92ca8ea0b28c829d49"
+        "sha256": "1649b51e57186b422b8bb98e8e25e7cb6bd6caa2cd2146db7dcd8afd46b304de"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/host.ts",
-        "sha256": "44b3323fe3e8c7b3ef08e62cb39cc18513a71243e5e5fcc1b19dea0ad5f1d999"
+        "sha256": "0c4deedcef59dcaca063098571108e128e3018fd98d61de252498a04102ae0f3"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/session-runtime.ts",
-        "sha256": "d122d3618a47d34c246eec56ca22515696c79303db7941e367591d50056c9311"
+        "sha256": "2a9ba84d158d0e2cb40f8b2c96d692a1afe895402eef7e48cf3c6a51a8d8c041"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/websocket-transport.ts",
-        "sha256": "3eb1bb9d0e5585329f31869c9c9ca1d7833271d57c908f1e7d2f4616516043fe"
+        "sha256": "bcc3b9b1f6c1dc92e9343c82f91e919bf2ec11d0452ceb11cd65d87d0f79d817"
       },
       {
         "package": "@gajae-code/coding-agent",
@@ -263,7 +263,7 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/query/revision-store.ts",
-        "sha256": "c3947cc6cd894bc93d9cdf29b486150b693be96b7bff5163c1c29c4f6c5d56d3"
+        "sha256": "cdcc2586d255ba69eed3d9958ba5b25a6769544dd9590213741a0c0e9dd5a8e0"
       }
     ]
   }

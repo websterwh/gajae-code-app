@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createInstance, type TFunction } from 'i18next';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -223,6 +223,25 @@ test('both sidebar states render every connected provider without clipping', asy
   await waitFor(() => assert.equal(rings().length, 6));
   assert.ok(row().className.includes('flex-col'), 'the collapsed rail stacks vertically');
   assert.ok(row().className.includes('overflow-y-auto'));
+});
+
+test('the footer reload refreshes workspaces and requests fresh quota despite a warm query cache', async () => {
+  let reloads = 0;
+  stubQuota([entry()]);
+  render(providers(createElement(SidebarFooter, {
+    currentVersion: '2.0.0',
+    onOpenArchive: () => {},
+    onRefresh: () => { reloads += 1; },
+    isRefreshing: false,
+    onShowSettings: () => {},
+    t,
+  })));
+  await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
+  stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 90 }] })]);
+  fireEvent.click(screen.getByRole('button', { name: 'Reload workspaces and conversations · Provider quota' }));
+  await waitFor(() => assert.equal(remainingOf('anthropic'), 90));
+  assert.equal(reloads, 1);
+  assert.deepEqual(requestedUrls.filter((url) => url.startsWith('/api/providers/quota')), ['/api/providers/quota?refresh=true']);
 });
 
 test('the footer still renders standalone, without the server-state provider', () => {
