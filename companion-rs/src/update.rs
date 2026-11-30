@@ -134,8 +134,7 @@ pub async fn run() -> Result<bool, String> {
 
 /// Re-enter the updated binary before connecting, retaining the original CLI
 /// arguments (including the user's explicit opt-ins), but skip a second check.
-pub fn restart() -> Result<(), String> {
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+pub fn restart(executable: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new(executable);
     command.args(std::env::args_os().skip(1)).arg("--no-auto-update");
     #[cfg(unix)]

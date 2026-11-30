@@ -261,9 +261,12 @@ async fn main() {
     // Update before connecting so an active tool call is never interrupted.
     // A slow or unavailable GitHub must not prevent this companion connecting.
     if !args.no_auto_update {
+        // Resolve the path before replacing the running image. On Linux
+        // /proc/self/exe can point at the deleted inode after replacement.
+        let restart_path = std::env::current_exe();
         match tokio::time::timeout(std::time::Duration::from_secs(20), update::run()).await {
             Ok(Ok(true)) => {
-                if let Err(cause) = update::restart() {
+                if let Err(cause) = restart_path.map_err(|e| e.to_string()).and_then(|path| update::restart(&path)) {
                     eprintln!("[warn] Updated, but could not restart: {cause}. Continuing with the current process; restart manually.");
                 }
             }
