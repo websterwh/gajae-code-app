@@ -22,6 +22,7 @@ export class AcpClient {
   #requestedVersion;
   #mcpServers;
   #negotiatedInfo;
+  #terminalAuth;
   #turns = new Map();
   #cancelling = new Set();
   #onUpdate;
@@ -29,7 +30,7 @@ export class AcpClient {
   #timeout;
   #closeTimer;
 
-  constructor({ command, args = [], cwd, env = process.env, onUpdate = () => {}, onPermission, timeoutMs = 30_000, protocolVersion = 1, mcpServers = [] }) {
+  constructor({ command, args = [], cwd, env = process.env, onUpdate = () => {}, onPermission, timeoutMs = 30_000, protocolVersion = 1, mcpServers = [], terminalAuth = false }) {
     if (typeof command !== 'string' || !command || !Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
       throw new TypeError('ACP requires an executable and an array of arguments');
     }
@@ -38,6 +39,7 @@ export class AcpClient {
     this.#timeout = timeoutMs;
     this.#requestedVersion = protocolVersion === 2 ? 2 : 1;
     this.#mcpServers = mcpServers;
+    this.#terminalAuth = terminalAuth;
     this.#child = spawn(command, args, { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.#child.stderr.resume(); // Never mix logs or possible credentials into protocol events.
     this.#child.stdout.on('data', (chunk) => this.#receive(chunk));
@@ -176,8 +178,8 @@ export class AcpClient {
     this.#initializing = true;
     try {
       const info = await this.#request('initialize', this.#requestedVersion === 2
-        ? { protocolVersion: 2, capabilities: {}, info: { name: 'gajae-app', version: '2.0.0' } }
-        : { protocolVersion: 1, clientCapabilities: {} });
+        ? { protocolVersion: 2, capabilities: this.#terminalAuth ? { auth: { terminal: {} } } : {}, info: { name: 'gajae-app', version: '2.0.0' } }
+        : { protocolVersion: 1, clientCapabilities: this.#terminalAuth ? { auth: { terminal: true } } : {} });
       if (![1, this.#requestedVersion].includes(info?.protocolVersion)) throw new Error('Unsupported ACP protocol version');
       this.#version = info.protocolVersion;
       this.#negotiatedInfo = info;
@@ -186,7 +188,7 @@ export class AcpClient {
       return this.#version === 2 ? {
         ...info,
         agentCapabilities: { loadSession: true },
-        authMethods: (info.authMethods ?? []).filter((method) => method.type === 'agent').map((method) => ({ ...method, id: method.methodId })),
+        authMethods: (info.authMethods ?? []).filter((method) => method.type === 'agent' || (this.#terminalAuth && method.type === 'terminal')).map((method) => ({ ...method, id: method.methodId })),
       } : info;
     } catch (error) {
       this.#fail(error);
