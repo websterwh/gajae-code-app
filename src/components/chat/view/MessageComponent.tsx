@@ -342,6 +342,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
                     </div>
                   )
                 )}
+                {showImagePreviews && (effectiveToolResult?.images ?? message.toolResult?.images)?.length ? (
+                  <ChatMessageImages images={(effectiveToolResult?.images ?? message.toolResult?.images)!} toolImages />
+                ) : null}
                 {message.toolResultTruncated && !fullToolResult && (
                   <div className="mt-2 flex items-center gap-2 text-xs">
                     <button
