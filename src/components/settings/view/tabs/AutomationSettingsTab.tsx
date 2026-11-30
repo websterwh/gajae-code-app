@@ -677,7 +677,7 @@ export default function AutomationSettingsTab() {
          permission to hand a session a computer tool. Off until the person
          turns it on, exactly like host control. */}
       <SettingsSection title={t('automation.computerUse.title')}>
-        <SettingsCard>
+        <SettingsCard divided>
           <SettingsRow label={t('automation.computerUse.enableLabel')}>
             <SettingsToggle
               checked={status?.computerUse?.enabled === true}
@@ -689,12 +689,14 @@ export default function AutomationSettingsTab() {
           {status?.computerUse?.enabled === true && status.computerUse.usable !== true ? (
             <p className="px-4 pb-4 text-xs text-muted-foreground">{t('automation.computerUse.unavailable')}</p>
           ) : null}
-        </SettingsCard>
 
-        {status?.computerUse?.enabled === true && (
+          {status?.computerUse?.enabled === true && (
           <>
-            <SettingsCard divided>
-              <div className="flex items-center justify-end gap-4 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">Remote computers</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Download or pair a companion.</p>
+                </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <select aria-label="Companion platform" className={selectClass} value={companionCliPlatform} onChange={(event) => {
                     const selected = COMPANION_PLATFORMS.find(([value]) => value === event.target.value);
@@ -713,7 +715,7 @@ export default function AutomationSettingsTab() {
                 </div>
               </div>
               {pairingToken ? (
-                <div className="border-t border-border p-4">
+                <div className="p-4">
                   <p className="mb-3 text-xs text-muted-foreground">This token expires in ten minutes and is shown only now. Run the companion with it on the device you want to pair:</p>
                   <div className="flex flex-wrap items-center gap-2">
                     {pairingDeepLink ? <a href={pairingDeepLink} className="inline-flex items-center gap-1 rounded-lg border border-input px-3 py-2 text-xs text-foreground hover:bg-muted"><ExternalLink className="h-3.5 w-3.5" />Open in companion</a> : null}
@@ -723,16 +725,16 @@ export default function AutomationSettingsTab() {
                   <code className="mt-2 block overflow-x-auto rounded bg-muted px-2 py-1.5 text-xs text-foreground">{companionPairCommand(pairingToken)}</code>
                 </div>
               ) : null}
-              <div className="border-t border-border p-4">
-                <label className="block text-xs text-muted-foreground" htmlFor="remote-computer-target">Computer target</label>
-                <select id="remote-computer-target" className={`mt-2 w-full ${selectClass}`} value={selectedRemoteDeviceId ?? ''} onChange={(event) => void selectRemoteDevice(event.target.value || undefined)}>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <label className="text-sm font-medium text-foreground" htmlFor="remote-computer-target">Computer target</label>
+                <select id="remote-computer-target" className={`${selectClass} w-full sm:w-48`} value={selectedRemoteDeviceId ?? ''} onChange={(event) => void selectRemoteDevice(event.target.value || undefined)}>
                   <option value="">No computer</option>
                   {remoteDevices.filter((device) => device.enabled).map((device) => (
                     <option key={device.id} value={device.id}>{device.name}</option>
                   ))}
                 </select>
               </div>
-              {remoteDevices.length === 0 ? <p className="border-t border-border p-4 text-xs text-muted-foreground">No paired remote devices.</p> : remoteDevices.map((device) => {
+              {remoteDevices.length === 0 ? <p className="p-4 text-xs text-muted-foreground">No paired remote devices.</p> : remoteDevices.map((device) => {
                 // `connected` is the live socket state and is what "online" means.
                 // `lastSeenAt` only moves when a readiness report arrives, so
                 // reading it as the liveness signal showed a freshly connected but
@@ -748,7 +750,7 @@ export default function AutomationSettingsTab() {
                         ? 'agent-desktop unsupported or permissions missing'
                         : 'Connected - checking agent-desktop';
                 return (
-                  <div key={device.id} className="border-t border-border p-4">
+                  <div key={device.id} className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="flex items-center gap-2 truncate text-sm font-medium text-foreground">
@@ -780,12 +782,14 @@ export default function AutomationSettingsTab() {
                   </div>
                 );
               })}
-            </SettingsCard>
-            <button type="button" onClick={() => void refresh()} disabled={loading} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs text-foreground hover:bg-muted disabled:opacity-50">
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> {t('automation.refresh')}
-            </button>
-          </>
-        )}
+              <div className="flex justify-end px-4 py-3">
+                <button type="button" onClick={() => void refresh()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs text-foreground hover:bg-muted disabled:opacity-50">
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> {t('automation.refresh')}
+                </button>
+              </div>
+            </>
+          )}
+        </SettingsCard>
       </SettingsSection>
 
       {/* Its own section, not a row buried in the browser card: host control

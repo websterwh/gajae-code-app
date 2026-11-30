@@ -83,3 +83,14 @@ test('only user prompts with rendered anchors are listed', () => {
   const result = sessionTreePrompts(messages, (message) => anchors.get(String(message.id)) ?? null);
   assert.deepEqual(result.map((prompt) => [prompt.position, prompt.content]), [[1, 'hello there'], [2, 'second prompt']]);
 });
+
+
+test('history loading stays in the dialog and newly loaded older prompts appear without reopening', () => {
+  const props = { open: true, initialQuery: 'pairing', onClose: () => {}, onSelect: () => {} };
+  const view = render(createElement(SessionTreeDialog, { ...props, prompts: prompts.slice(1), loading: true }));
+  assert.ok(screen.getByRole('status'));
+  assert.equal(screen.queryAllByRole('option').length, 0);
+  view.rerender(createElement(SessionTreeDialog, { ...props, prompts, loading: false }));
+  assert.equal(screen.queryByRole('status'), null);
+  assert.match(screen.getByRole('option').textContent ?? '', /fix the adb pairing flow/);
+});

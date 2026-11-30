@@ -584,7 +584,11 @@ test('one computer use switch reveals and hides all remote pairing controls', as
   fireEvent.click(toggle);
   fireEvent.click(await screen.findByRole('button', { name: 'Pair this computer' }));
   await screen.findByText(/--pair=fake-pairing-token/u);
-  assert.ok(screen.getByLabelText('Computer target'));
+  const target = screen.getByLabelText('Computer target');
+  assert.ok(target);
+  const card = target.closest('.rounded-xl');
+  assert.ok(card?.contains(screen.getByRole('switch', { name: label })));
+  assert.ok(card?.contains(screen.getByRole('button', { name: 'Pair this computer' })));
   fireEvent.click(screen.getByRole('switch', { name: label }));
   await waitFor(() => assert.equal(screen.queryByRole('button', { name: 'Pair this computer' }), null));
   assert.equal(screen.queryByLabelText('Computer target'), null);
