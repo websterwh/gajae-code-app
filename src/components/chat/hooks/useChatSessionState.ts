@@ -355,12 +355,17 @@ export function useChatSessionState({
   const rewindMessages = useCallback((count: number) => setViewHiddenCount(count), []);
   const followScrollEnabled = !isLoadingMoreMessages && !isLoadingAllMessages && !searchInProgressRef.current;
   const contentRevision = useMemo(() => ({ chatMessages, isProcessing, density, visibleMessageCount }), [chatMessages, density, isProcessing, visibleMessageCount]);
+  const onUserScrollAway = useCallback(() => {
+    initialScrollRef.current = false;
+    openingSessionRef.current = false;
+    endLandingAtTail();
+  }, [endLandingAtTail]);
   const {
     isFollowing,
     isFollowingRef,
     setFollowing,
     scrollToBottom,
-  } = useChatFollowScroll({ container: scrollContainer, enabled: followScrollEnabled, contentRevision });
+  } = useChatFollowScroll({ container: scrollContainer, enabled: followScrollEnabled, contentRevision, onUserScrollAway });
   const isUserScrolledUp = !isFollowing;
   const setIsUserScrolledUp = useCallback<Dispatch<SetStateAction<boolean>>>((value) => {
     setFollowing(previous => {
