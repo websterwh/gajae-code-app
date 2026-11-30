@@ -145,7 +145,7 @@ export default function SessionTabStrip() {
           }}
           onAuxClick={(event) => { if (event.button === 1 && !currentEdit) { event.preventDefault(); closeTabs([tab.id]); } }}
           onContextMenu={(event) => { if (currentEdit) return; event.preventDefault(); setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
-          className={`group flex h-8 max-w-48 shrink-0 items-center gap-1 border border-transparent px-1.5 ${style === 'browser' ? 'rounded-t-md' : 'rounded-md'} ${selected ? 'border-border bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'} ${selected && style === 'browser' ? 'border-t-primary' : ''}`}>
+          className={`group flex max-w-48 shrink-0 items-center gap-1 border border-transparent px-1.5 ${style === 'compact' ? 'h-10' : 'h-8'} ${style === 'browser' ? 'rounded-t-md' : 'rounded-md'} ${selected ? 'border-border bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'} ${selected && style === 'browser' ? 'border-t-primary' : ''}`}>
           {currentEdit ? (
             <form className="flex w-40 min-w-0 items-center gap-1" onSubmit={(event) => { event.preventDefault(); void saveRename(); }}>
               <input autoFocus maxLength={500} aria-label={t('sessions.renameSession', { defaultValue: 'Rename session' })}
@@ -163,7 +163,7 @@ export default function SessionTabStrip() {
                 onClick={() => setEditing(null)} className="shrink-0 rounded p-1 hover:bg-accent"><X className="size-3" /></button>
             </form>
           ) : <>
-          <button type="button" role="tab" aria-selected={selected} title={`${tab.title} — ${tab.project}`} onClick={(event) => {
+          <button type="button" role="tab" aria-label={tab.title} aria-selected={selected} title={`${tab.title} — ${tab.project}`} onClick={(event) => {
               if (suppressClick.current && event.detail > 0) { event.preventDefault(); event.stopPropagation(); return; }
               if (!selected && event.detail < 2) select(tab.id);
             }}
@@ -192,7 +192,10 @@ export default function SessionTabStrip() {
             style={{ cursor: drag?.source === tab.id ? 'grabbing' : 'grab', userSelect: 'none' }}
             className="flex min-w-0 items-center gap-1.5 rounded py-1 text-xs focus-visible:outline-2 focus-visible:outline-primary">
             <Status status={tab.status} />{tab.pinned && <Pin className="size-3 shrink-0" />}
-            <span className="truncate">{tab.title}</span>
+            <span className="flex min-w-0 flex-col text-left">
+              <span className="truncate">{tab.title}</span>
+              {style === 'compact' && tab.project && <span className="truncate text-[10px] leading-3 text-muted-foreground">{tab.project}</span>}
+            </span>
           </button>
           <button type="button" title="Close tab (keep session running)" aria-label={`Close tab: ${tab.title}`}
             onClick={() => closeTabs([tab.id])} className="shrink-0 rounded p-1 hover:bg-accent hover:text-foreground"><X className="size-3" /></button>
