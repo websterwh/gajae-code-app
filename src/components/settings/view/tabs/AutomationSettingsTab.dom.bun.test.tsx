@@ -11,6 +11,7 @@ import { resetAppShellStore, useAppShellStore } from '../../../../stores/useAppS
 import type { Project } from '../../../../types/app';
 
 import AutomationSettingsTab from './AutomationSettingsTab';
+import { buildCompanionPairCommand, detectCompanionPlatform } from './companionPairing';
 
 type Call = { path: string; method: string; body?: unknown };
 type ApiOptions = {
@@ -20,6 +21,7 @@ type ApiOptions = {
   rejectBackendSave?: boolean;
   browserOpen?: Response | Error;
   browserReady?: boolean;
+  computerUse?: boolean;
   grants?: { always: { origins: string[]; applications: string[] } };
   /** Answer /api/host/* for real; left out, the tab sees no host surface at all. */
   hostControl?: {
@@ -52,6 +54,7 @@ afterEach(() => {
 function fakeApi(options: ApiOptions = {}) {
   const calls: Call[] = [];
   let backend = options.backend ?? 'builtin';
+  let computerUse = options.computerUse ?? false;
   let egoActivity = options.egoActivity ?? false;
   let egoFrames = options.egoFrames ?? false;
   let grants = options.grants ?? { always: { origins: [], applications: [] } };
@@ -78,7 +81,12 @@ function fakeApi(options: ApiOptions = {}) {
         architecture: 'arm64',
         capabilities: { browser: options.browserReady ?? true, computer: true },
         browser: {},
+        computerUse: { enabled: computerUse, usable: false },
       }));
+    }
+    if (path === '/api/automation/computer-use' && method === 'PUT') {
+      computerUse = (body as { enabled: boolean }).enabled;
+      return new Response(JSON.stringify({ enabled: computerUse, usable: false }));
     }
     if (path === '/api/automation/grants') {
       if (method === 'DELETE') {
@@ -377,12 +385,14 @@ test('desktop bridge keeps launch disabled until the app server reports browser 
 test('pairing shows an open-in-companion link, the ready-to-run command, and copy token/command buttons', async () => {
   const writeTextCalls: string[] = [];
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { writeTextCalls.push(value); } }, configurable: true });
-  fakeApi();
+  fakeApi({ computerUse: true });
   await mount();
 
   fireEvent.click(await screen.findByRole('button', { name: 'Pair this computer' }));
   const command = await screen.findByText(/--pair=fake-pairing-token/u);
-  assert.ok(command.textContent?.startsWith('./gajae-agent-desktop-companion --server='));
+  assert.match(command.textContent ?? '', /gajae-agent-desktop-companion-(?:darwin|linux|windows)-/u);
+  fireEvent.change(screen.getByLabelText('Companion platform'), { target: { value: 'darwin-x64' } });
+  assert.ok(command.textContent?.startsWith('./gajae-agent-desktop-companion-darwin-x64 --server='));
   assert.ok(screen.getByRole('link', { name: /Open in companion/u }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Copy token' }));
@@ -394,6 +404,7 @@ test('pairing shows an open-in-companion link, the ready-to-run command, and cop
   await waitFor(() => assert.equal(writeTextCalls.length, 2));
   assert.ok(writeTextCalls[1].includes('--pair=fake-pairing-token'));
   assert.ok(screen.getByRole('button', { name: 'Command copied' }));
+  await waitFor(() => assert.ok(screen.getByRole('button', { name: 'Copy command' })), { timeout: 4000 });
 });
 
 test('browser routing wording keys have parity across all ten settings locales', () => {
@@ -552,4 +563,33 @@ test('a stored detection renders its OS on load instead of waiting for the butto
 
   assert.ok(await screen.findByText('Debian GNU/Linux 12 (bookworm)'));
   assert.equal(calls.some((call) => call.path === '/api/host/discovery'), false, 'opening Settings never runs a detection');
+});
+
+test('pairing commands use the selected release binary and preserve the server endpoint', () => {
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15)'), 'darwin-x64');
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (Macintosh; ARM64 Mac OS X)'), 'darwin-arm64');
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (X11; Linux aarch64)'), 'linux-arm64');
+  assert.equal(detectCompanionPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows-x64.exe');
+  assert.equal(buildCompanionPairCommand('darwin-x64', 'wss://gjc.example:8443/remote', 'token'), './gajae-agent-desktop-companion-darwin-x64 --server=wss://gjc.example:8443/remote --pair=token');
+  assert.equal(buildCompanionPairCommand('windows-x64.exe', 'wss://gjc.example/remote', 'token'), '.\\gajae-agent-desktop-companion-windows-x64.exe --server=wss://gjc.example/remote --pair=token');
+});
+
+test('one computer use switch reveals and hides all remote pairing controls', async () => {
+  const calls = fakeApi();
+  await mount();
+  const label = english.automation.computerUse.enableLabel;
+  const toggle = await screen.findByRole('switch', { name: label });
+  assert.equal(screen.queryByRole('button', { name: 'Pair this computer' }), null);
+  assert.equal(screen.queryByLabelText('Computer target'), null);
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pair this computer' }));
+  await screen.findByText(/--pair=fake-pairing-token/u);
+  assert.ok(screen.getByLabelText('Computer target'));
+  fireEvent.click(screen.getByRole('switch', { name: label }));
+  await waitFor(() => assert.equal(screen.queryByRole('button', { name: 'Pair this computer' }), null));
+  assert.equal(screen.queryByLabelText('Computer target'), null);
+  fireEvent.click(screen.getByRole('switch', { name: label }));
+  await screen.findByRole('button', { name: 'Pair this computer' });
+  assert.equal(screen.queryByText(/--pair=fake-pairing-token/u), null, 'the old pairing command stays cleared');
+  assert.deepEqual(calls.filter((call) => call.path === '/api/automation/computer-use').map((call) => call.body), [{ enabled: true }, { enabled: false }, { enabled: true }]);
 });

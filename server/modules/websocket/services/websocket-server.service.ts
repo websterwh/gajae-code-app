@@ -88,7 +88,13 @@ export function createWebSocketServer(server: HttpServer, dependencies: GatewayD
     verifyClient: (info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]) => {
       const path = upgradePath(info.req.url);
       if (!isRemoteComputerPath(path)) return verifyWebSocketClient(info, dependencies.verifyClient);
-      return isEncryptedRemoteCuaUpgrade(info as never);
+      const encrypted = isEncryptedRemoteCuaUpgrade(info as never);
+      if (!encrypted) {
+        // Do not log headers containing credentials or tokens. The peer is
+        // enough for the operator to identify the TLS-terminating proxy.
+        console.warn('[WARN] Remote companion upgrade rejected: TLS or trusted HTTPS proxy required; peer:', info.req.socket.remoteAddress);
+      }
+      return encrypted;
     },
   };
   const gateway = new WebSocketServer({ ...verification, server });

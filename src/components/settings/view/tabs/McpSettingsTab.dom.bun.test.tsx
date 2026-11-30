@@ -52,7 +52,7 @@ function installedServer(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlight: boolean } = { inFlight: false }) {
+function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlight: boolean } = { inFlight: false }, entries: Array<Record<string, unknown>> = [catalogEntry()]) {
   const calls: Call[] = [];
   let installed = seed;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -99,10 +99,9 @@ function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlig
       }));
     }
     if (path.startsWith('/api/mcp/catalog')) {
-      const entry = catalogEntry();
       return new Response(JSON.stringify({
         success: true,
-        data: { entries: [entry], counts: { bundled: 1, overlay: 0, registry: 0 } },
+        data: { entries, counts: { bundled: entries.length, overlay: 0, registry: 0 } },
       }));
     }
     if (path === '/api/mcp/servers' && method === 'POST') {
@@ -211,11 +210,13 @@ test('save stays disabled while the block has nothing to run', async () => {
   assert.ok(screen.getByText(english.mcp.blockInvalid), 'the block says why it cannot be used');
 });
 
-test('the catalog leaves configured servers out instead of listing them twice', async () => {
+test('the catalog marks configured servers and does not offer duplicate installs', async () => {
   fakeApi([installedServer({ name: 'github', packageName: '@modelcontextprotocol/server-github' })]);
   await mount();
 
-  await screen.findByText(english.mcp.allInstalled);
+  await screen.findByText('GitHub');
+  assert.ok(screen.getAllByText(english.mcp.installedBadge).length > 0);
+  assert.equal(screen.queryByRole('button', { name: english.mcp.install }), null);
   const removeButtons = screen.getAllByRole('button', { name: english.mcp.remove });
   assert.equal(removeButtons.length, 1, 'only the installed list carries the server');
 
@@ -427,11 +428,9 @@ test('every row opens with its switch instead of ending with it', async () => {
   for (const bar of bars) assert.equal(bar?.querySelector('[role="switch"]'), null, 'the buttons no longer hold the switch');
 });
 
-// A remote row has no pin controls, so a remove button flowing after Configure
-// sat in a different column than on a package row. It is anchored right, which
-// keeps every row's bar the same shape however many servers are listed and
-// whatever transport each one uses.
-test('every row keeps the same action bar, with remove anchored to the right edge', async () => {
+// Remove follows the available actions on both remote and package rows.
+// Narrow panes scroll the bar instead of putting any button on a second line.
+test('every row keeps all actions inline, including remove', async () => {
   fakeApi([
     installedServer(),
     installedServer({
@@ -461,10 +460,23 @@ test('every row keeps the same action bar, with remove anchored to the right edg
     );
     assert.equal(leading?.getAttribute('aria-haspopup'), 'menu', 'the scope control is the tick menu');
     const remove = bar?.lastElementChild as HTMLElement | null;
-    assert.ok(remove?.className.includes('ml-auto'), 'the remove control is pushed to the right edge');
+    assert.ok(bar?.className.includes('flex-nowrap'), 'all actions stay on a single line');
+    assert.ok(bar?.className.includes('overflow-x-auto'), 'narrow panes scroll rather than wrapping');
+    assert.ok(remove?.className.includes('shrink-0'), 'the remove control stays readable');
+    assert.ok(!remove?.className.includes('ml-auto'), 'the remove control stays next to the other actions');
     assert.equal(remove?.textContent, english.mcp.remove);
   }
-  // Only a row with a package version to lock carries the pin controls; the
-  // anchored remove means that gap does not move anything else.
+  // Only a row with a package version to lock carries the pin controls.
   assert.equal(bars[1]?.querySelector(`[aria-label^="${english.mcp.pin}"]`), null);
+});
+
+test('a Context7 HTTP catalog entry acknowledges an installed stdio variant', async () => {
+  fakeApi([installedServer()], { inFlight: false }, [{
+    name: 'context7-http', title: 'Context7', description: 'Hosted endpoint',
+    transport: 'http', url: 'https://mcp.context7.com/mcp', source: 'bundled',
+  }]);
+  await mount();
+  assert.ok(await screen.findByText(`${english.mcp.installedBadge} · STDIO`));
+  assert.ok(screen.getByRole('button', { name: `${english.mcp.install} HTTP` }));
+  assert.equal(screen.queryByRole('button', { name: english.mcp.install }), null);
 });
