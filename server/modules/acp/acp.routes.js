@@ -17,8 +17,8 @@ const MAX_EVENTS = 2000;
 const MAX_EVENT_BYTES = 4 * 1024 * 1024;
 const IDLE_TIMEOUT = 60 * 60 * 1000;
 
-// Only server-operator configured commands are executable. No registry entry,
-// browser input, or agent update can become a launch command.
+// Only server-operator configured commands are executable. Registry and custom entries must be explicitly trusted from web Settings;
+// session requests cannot override the saved command.
 export function parseAcpAgents(raw) {
   if (!raw) return [];
   const entries = JSON.parse(raw);
@@ -217,8 +217,10 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     const session = { id: randomUUID(), owner: String(req.user?.id), agentId: agent.id, cwd, busy: true, remoteId: null, info: null, configuration: null, events: [], eventBytes: 0, seq: 0, permissions: new Map(), touched: Date.now() };
     sessions.set(session.id, session);
     try {
+      let supportsTerminalAuth = true;
+      try { terminalLaunch(agent, { type: 'terminal' }); } catch { supportsTerminalAuth = false; }
       session.clientOptions = {
-        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], env: childEnvironment(), terminalAuth: true, timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
+        command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], env: childEnvironment(), terminalAuth: supportsTerminalAuth, timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
         onUpdate: (update) => {
           if (update?.update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.update.availableCommands)) {
             session.configuration = { ...session.configuration, availableCommands: update.update.availableCommands };
@@ -288,13 +290,19 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       try {
         if (method?.type === 'terminal') {
           session.client.close();
-          session.login = await terminalLogin(session.agent, method, session.cwd);
-          if (!sessions.has(session.id) || closing) { session.login.stop(); return; }
-          const code = await session.login.completed;
+          let code = null;
+          try {
+            session.login = await terminalLogin(session.agent, method, session.cwd);
+            if (!sessions.has(session.id) || closing) { session.login.stop(); return; }
+            code = await session.login.completed;
+          } finally {
+            session.login = null;
+            if (sessions.has(session.id) && !closing) {
+              session.client = createClient(session.clientOptions);
+              session.info = await session.client.initialize();
+            }
+          }
           if (!sessions.has(session.id) || closing) return;
-          session.login = null;
-          session.client = createClient(session.clientOptions);
-          session.info = await session.client.initialize();
           if (code !== 0) throw new Error('Terminal login cancelled or failed');
         } else if (methodId !== undefined) await session.client.authenticate(methodId);
         const resumeId = req.body?.resumeId;
