@@ -434,6 +434,7 @@ test('a quick chat is established under its disposable project, not the selected
     const sent: Array<{ sessionId?: string }> = [];
     useQuickChatStore.getState().start('proj-1', 'session-a');
     const view = composer({
+      currentSessionId: 'session-a',
       onSessionEstablished: (id, context) => { established.push({ id, projectId: context.project.projectId, quickChat: context.quickChat }); },
       sendMessage: (message) => { sent.push(message as { sessionId?: string }); },
     });

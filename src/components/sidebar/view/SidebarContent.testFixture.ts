@@ -66,6 +66,7 @@ export async function makeSidebarT(): Promise<TFunction> {
             noSessions: 'No conversations yet',
             newTask: 'New conversation',
             work: 'Active',
+            renameSession: 'Rename conversation',
           },
           navigation: { primary: 'Primary navigation' },
           filter: {
@@ -97,6 +98,9 @@ export async function makeSidebarT(): Promise<TFunction> {
             hideSidebar: 'Hide sidebar',
             processingSessionIndicator: 'Processing session',
             refresh: 'Refresh',
+            save: 'Save',
+            cancel: 'Cancel',
+            sessionActions: 'Conversation actions',
           },
         },
       },

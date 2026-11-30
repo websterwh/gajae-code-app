@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
+import { useSessionTabsPreferences } from '../../../../stores/useSessionTabsPreferences';
 import { useUiPreferences } from '../../../../hooks/useUiPreferences';
 import LanguageSelector from '../../../../shared/view/ui/LanguageSelector';
 import ToolOutputDensityPicker from '../../../chat/view/ToolOutputDensityPicker';
@@ -32,6 +33,7 @@ function PreferenceToggle({ checked, label, change }: PreferenceToggleProps) {
 export default function AppearanceSettingsTab(input: AppearanceSettingsTabProps) {
   const { t } = useTranslation('settings');
   const { preferences, setPreference } = useUiPreferences();
+  const tabs = useSessionTabsPreferences();
 
   return (
     <div className="space-y-8">
@@ -61,6 +63,21 @@ export default function AppearanceSettingsTab(input: AppearanceSettingsTabProps)
               change={(value) => setPreference('showImagePreviews', value)}
               label={t('appearanceSettings.imagePreviews.label')}
             />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Session tabs">
+        <SettingsCard divided>
+          <SettingsRow label="Enable session tabs" description="Open sessions in the top bar. Closing a tab never stops its agent.">
+            <PreferenceToggle checked={tabs.enabled} change={tabs.setEnabled} label="Enable session tabs" />
+          </SettingsRow>
+          <SettingsRow label="Tab appearance" description="Choose a compact header or a separate browser-style tab bar.">
+            <select aria-label="Tab appearance" className={`${selectClass} sm:w-40`} value={tabs.style} disabled={!tabs.enabled}
+              onChange={(event) => tabs.setStyle(event.target.value === 'browser' ? 'browser' : 'compact')}>
+              <option value="compact">Compact</option>
+              <option value="browser">Browser style</option>
+            </select>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
