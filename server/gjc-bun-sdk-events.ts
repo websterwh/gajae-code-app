@@ -1,8 +1,8 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { normalizeGjcGoal } from '../shared/gjc-goal.js';
-import { storeToolResultImages } from './shared/image-attachments.js';
 
+import { storeToolResultImages } from './shared/image-attachments.js';
 import { classifyGjcRunFailure, type GjcRunFailureKind } from './gjc-run-failure.js';
 import type { GjcSessionSnapshot } from './gjc-session-state.js';
 import type { GjcWorkerWriter } from './gjc-worker.js';
