@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolveToolImageAssetFile } from './shared/image-attachments.js';
 import test from 'node:test';
 
 import { forwardPromptTerminal, forwardSdkEvent, type SdkRunState } from './gjc-bun-sdk-events.js';
@@ -483,4 +485,16 @@ test('compaction publication failure takes precedence over success and does not 
     assert.doesNotMatch(JSON.stringify(messages), /private diagnostic|private-transcript/u);
     assert.equal(all(messages, 'status').at(-1)!.text, '');
   }
+});
+
+test('valid screenshot blocks become temporary image references without inline bytes', () => {
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/1sAAAAASUVORK5CYII=';
+  const result = { content: [{ type: 'image', data, mimeType: 'image/png' }, { type: 'image', data, mimeType: 'image/png' }] };
+  const { messages } = forward([{ type: 'tool_execution_end', toolCallId: 'screenshot', result, isError: false }]);
+  const frame = first(messages, 'tool_result')!;
+  const images = frame.images as { path: string }[];
+  assert.equal(images.length, 1);
+  assert.match(images[0].path, /^tool-[a-f0-9]{64}\.png$/u);
+  assert.deepEqual(readFileSync(resolveToolImageAssetFile(images[0].path)!), Buffer.from(data, 'base64'));
+  assert.doesNotMatch(JSON.stringify(frame), /iVBORw0KGgo/);
 });
