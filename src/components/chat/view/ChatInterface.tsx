@@ -536,6 +536,7 @@ function ChatInterface({
       attachmentNotice={composer.attachmentNotice}
       onDismissAttachmentNotice={composer.dismissAttachmentNotice}
       showFileDropdown={composer.showFileDropdown}
+      fileMentionStatus={composer.fileMentionStatus}
       filteredFiles={composer.filteredFiles}
       showMoveDropdown={composer.showMoveDropdown}
       moveSuggestions={composer.moveSuggestions}
