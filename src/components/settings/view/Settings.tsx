@@ -9,6 +9,7 @@ import type { SettingsProps } from '../types/types';
 
 import SettingsSidebar from './SettingsSidebar';
 import AboutTab from './tabs/AboutTab';
+import AcpSettingsTab from './tabs/AcpSettingsTab';
 import AppearanceSettingsTab from './tabs/AppearanceSettingsTab';
 import AuthenticationSettingsTab from './tabs/AuthenticationSettingsTab';
 import AutomationSettingsTab from './tabs/AutomationSettingsTab';
@@ -157,6 +158,7 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
               {activeTab === 'mcp' && <McpSettingsTab />}
               {activeTab === 'skills' && <SkillsSettingsTab />}
               {activeTab === 'packages' && <PackagesSettingsTab />}
+              {activeTab === 'acp' && <AcpSettingsTab />}
               {activeTab === 'authentication' && <AuthenticationSettingsTab />}
               {activeTab === 'about' && <AboutTab />}
             </div>

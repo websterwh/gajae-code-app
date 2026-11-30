@@ -52,7 +52,7 @@ test('listening alone does not finish initialization; readiness failure remains 
   finally { secondSockets.close(); await close(second); }
 });
 
-test('the actual index startup failure joins cleanup and removes only its owned Unix socket', { skip: process.platform === 'win32' }, async () => {
+test('the actual index startup failure joins cleanup and removes only its owned Unix socket', { skip: process.platform === 'win32', timeout: 10_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'gjc-listen-'));
   const socketPath = path.join(directory, 'a.sock');
   const owner = http.createServer(); owner.listen(0, '127.0.0.1'); await once(owner, 'listening');
@@ -60,7 +60,7 @@ test('the actual index startup failure joins cleanup and removes only its owned 
   const automation = net.createServer();
   let exited!: (code: number) => void;
   const completion = new Promise<number>(resolve => { exited = resolve; });
-  let markerWrites = 0; let automationStopped = false;
+  let markerWrites = 0; let automationStopped = false; let acpShutdowns = 0;
   const source = ts.createSourceFile('index.js', readFileSync(new URL('../index.js', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const startup = source.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'startServer');
   assert.ok(startup);
@@ -86,6 +86,7 @@ test('the actual index startup failure joins cleanup and removes only its owned 
     // Reached by shutdown before any awaited cleanup; without them the error
     // path rejects before it can report its exit code.
     telegramInbound: { stop() {} }, unsubscribeTelegramTurnStream: () => {},
+    acp: { shutdown: () => { acpShutdowns++; } },
     setInterval: () => { throw new Error('unexpected incomplete cleanup'); },
   };
   try {
@@ -93,6 +94,7 @@ test('the actual index startup failure joins cleanup and removes only its owned 
     await run();
     assert.equal(await completion, 1);
     assert.equal(markerWrites, 0);
+    assert.equal(acpShutdowns, 1);
     await assert.rejects(lstat(socketPath), { code: 'ENOENT' });
     assert.equal(owner.listening, true);
   } finally {

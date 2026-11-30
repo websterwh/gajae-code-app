@@ -19,6 +19,7 @@ const NAV_ITEMS: NavItem[] = [
   ['mcp', 'mainTabs.mcp', Blocks],
   ['skills', 'mainTabs.skills', Sparkles],
   ['packages', 'mainTabs.packages', Package],
+  ['acp', 'mainTabs.acp', Blocks],
   ['authentication', 'mainTabs.authentication', KeyRound],
   ['about', 'mainTabs.about', Info],
 ];
@@ -28,7 +29,7 @@ export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebar
   const navigation = NAV_ITEMS.map(([id, labelKey, Icon]) => {
     const selected = id === activeTab;
 
-    return { Icon, id, label: t(labelKey), selected };
+    return { Icon, id, label: id === 'acp' ? 'ACP agents' : t(labelKey), selected };
   });
 
   return <><aside className="hidden min-h-0 w-56 shrink-0 border-r border-border bg-muted/30 md:flex md:flex-col">

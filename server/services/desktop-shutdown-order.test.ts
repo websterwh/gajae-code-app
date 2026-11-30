@@ -41,6 +41,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     // Telegram ingress is not what this fixture orders; shutdown still calls it,
     // so the names it reaches for have to exist.
     telegramInbound: { stop() {} },
+    acp: { shutdown() {} },
     unsubscribeTelegramTurnStream: () => {},
     removeLocalServerMarker: async () => {},
     console: { error() {} }, process,
@@ -116,4 +117,16 @@ test('unconfirmed automation cleanup cannot report a clean exit', async () => {
   assert.equal(f.process.exitCode, 1);
   assert.ok(f.events.includes('hold-unconfirmed-exit'));
   assert.ok(!f.events.some(event => event.startsWith('exit:')));
+});
+
+
+test('ACP shutdown is called once without disturbing native shutdown ordering', async () => {
+  const f = fixture();
+  let calls = 0;
+  f.context.acp.shutdown = () => { calls++; };
+  await f.run();
+  await f.run();
+  assert.equal(calls, 1);
+  assert.ok(f.events.includes('durable-fence'));
+  assert.equal(f.events.at(-1), 'exit:0');
 });

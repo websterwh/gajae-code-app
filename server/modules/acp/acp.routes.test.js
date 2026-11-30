@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+
+import express from 'express';
+
+import { createAcpHistory } from './acp-history.js';
+import { createAcpRouter, parseAcpAgents } from './acp.routes.js';
+
+test('operator configuration validates commands and unique ids', () => {
+  assert.deepEqual(parseAcpAgents(''), []);
+  const valid = { id: 'test', command: 'agent', args: ['acp'] };
+  assert.equal(parseAcpAgents(JSON.stringify([valid]))[0].name, 'test');
+  assert.throws(() => parseAcpAgents(JSON.stringify([valid, valid])), /Invalid ACP agent/);
+  assert.throws(() => parseAcpAgents(JSON.stringify([{ ...valid, args: 'acp' }])), /Invalid ACP agent/);
+});
+
+test('interactive ACP API enforces configured agents, workspace, ownership and approvals', { timeout: 30_000 }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-'));
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-outside-'));
+  await mkdir(path.join(root, 'project'));
+  await symlink(outside, path.join(root, 'escape'), 'junction');
+  t.after(async () => { await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); });
+
+  let launches = 0;
+  let closed = false;
+  const acp = createAcpRouter({
+    root, agents: [{ id: 'mock', name: 'Mock', command: 'trusted-agent', args: ['acp'] }],
+    createClient: (options) => {
+      launches += 1;
+      assert.equal(options.command, 'trusted-agent');
+      assert.deepEqual(options.args, ['acp']);
+      return {
+        initialize: async () => ({ protocolVersion: 1 }),
+        newSession: async () => ({ sessionId: 'remote' }),
+        prompt: async (id, text) => {
+          assert.equal(id, 'remote');
+          assert.equal(text, 'hello');
+          options.onUpdate({ sessionId: id, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello' } } });
+          const option = await options.onPermission({ sessionId: id, toolCall: { title: 'Test' }, options: [{ optionId: 'allow', name: 'Allow' }] });
+          return { stopReason: option === 'allow' ? 'end_turn' : 'cancelled' };
+        },
+        cancel: () => {},
+        close: () => { closed = true; },
+      };
+    },
+  });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = { id: req.headers['x-test-user'] || 'owner' }; next(); });
+  app.use(acp.router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => { acp.shutdown(); server.close(); server.closeAllConnections(); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const call = async (route, method = 'GET', body, user = 'owner') => {
+    const response = await fetch(base + route, { signal: AbortSignal.timeout(5000), method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, data: await response.json() };
+  };
+
+  assert.equal((await call('/agents')).data.agents[0].command, undefined);
+  assert.equal((await call('/sessions', 'POST', { agentId: 'unknown', cwd: root })).status, 400);
+  assert.equal((await call('/sessions', 'POST', { agentId: 'mock', cwd: path.join(root, 'escape') })).status, 400);
+  assert.equal(launches, 0);
+  const created = await call('/sessions', 'POST', { agentId: 'mock', cwd: path.join(root, 'project'), command: 'untrusted' });
+  assert.equal(created.status, 201);
+  assert.equal(launches, 1);
+  const url = '/sessions/' + created.data.id;
+  assert.equal((await call(url, 'GET', undefined, 'other')).status, 404);
+  assert.equal((await call(url + '/prompt', 'POST', { text: 'hello' })).status, 202);
+  assert.equal((await call(url + '/prompt', 'POST', { text: 'hello' })).status, 409);
+  const busy = (await call(url)).data;
+  assert.equal(busy.busy, true);
+  assert.equal(busy.permissions.length, 1);
+  assert.equal(busy.events.some((event) => event.kind === 'update'), true);
+  const permissionId = busy.permissions[0].id;
+  assert.equal((await call(url + '/permission', 'POST', { id: permissionId, optionId: 'invented' })).status, 400);
+  assert.equal((await call(url + '/permission', 'POST', { id: permissionId, optionId: 'allow' })).status, 200);
+  const finished = (await call(url)).data;
+  assert.equal(finished.busy, false);
+  assert.equal(finished.events.at(-1).payload.stopReason, 'end_turn');
+  assert.equal((await call(url, 'DELETE')).status, 200);
+  assert.equal(closed, true);
+});
+
+
+test('web settings persist and interactive login reconnects the same agent without persisting terminal output', { timeout: 30_000 }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-settings-'));
+  const history = createAcpHistory(path.join(root, 'history'));
+  let launches = 0;
+  let finishLogin;
+  const loginCompleted = new Promise((resolve) => { finishLogin = resolve; });
+  let entered;
+  const acp = createAcpRouter({
+    root, history, settingsManaged: true,
+    createClient: (options) => {
+      launches++;
+      assert.equal(options.terminalAuth, true);
+      return {
+        initialize: async () => ({ protocolVersion: 1, authMethods: [{ id: 'login', name: 'Login', type: 'terminal', args: ['--login'], env: { ACP_INTERACTIVE_LOGIN: '1' } }] }),
+        newSession: async () => ({ sessionId: 'logged-in', availableCommands: [{ name: 'skill:ralplan' }] }),
+        prompt: async (_id, text) => {
+          assert.equal(text, '/skill:ralplan plan a fix');
+          return { stopReason: 'end_turn' };
+        },
+        close: () => {},
+      };
+    },
+    terminalLogin: async (agent, method) => {
+      assert.equal(agent.command, 'trusted-agent');
+      assert.deepEqual(method.args, ['--login']);
+      return {
+        completed: loginCompleted,
+        read: () => ({ output: 'private login code', done: false }),
+        write: (text) => { entered = text; finishLogin(0); },
+        stop: () => finishLogin(null),
+      };
+    },
+  });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = { id: req.headers['x-test-user'] || 'owner' }; next(); });
+  app.use(acp.router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(async () => { acp.shutdown(); server.close(); server.closeAllConnections(); await rm(root, { recursive: true, force: true }); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  async function call(route, method = 'GET', body, user = 'owner') {
+    const response = await fetch(base + route, { signal: AbortSignal.timeout(5000), method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, data: await response.json() };
+  }
+  assert.deepEqual((await call('/settings')).data, { enabled: false, supported: true });
+  assert.equal((await call('/settings', 'PUT', { enabled: true })).status, 400);
+  assert.equal((await call('/settings', 'PUT', { enabled: true, confirmed: true })).status, 200);
+  assert.equal(createAcpHistory(path.join(root, 'history')).readSettings().enabled, true);
+  assert.equal((await call('/agents/custom', 'POST', { confirmed: true, agent: { id: 'mock', command: 'trusted-agent', args: ['acp'] } })).status, 200);
+  const created = await call('/sessions', 'POST', { agentId: 'mock', cwd: root });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.info.authMethods[0].env, undefined);
+  const url = '/sessions/' + created.data.id;
+  assert.equal((await call(url + '/start', 'POST', { methodId: 'login' })).status, 400);
+  assert.equal((await call(url + '/start', 'POST', { methodId: 'login', confirmed: true })).status, 202);
+  assert.equal((await call(url, 'GET', undefined, 'other')).status, 404);
+  assert.equal((await call(url)).data.login.output, 'private login code');
+  assert.equal((await call('/sessions')).data.sessions[0].login, null);
+  assert.equal((await call(url + '/login/input', 'POST', { text: 'code\r' })).status, 200);
+  assert.equal(entered, 'code\r');
+  const ready = (await call(url)).data;
+  assert.equal(ready.remoteId, 'logged-in');
+  assert.equal(ready.login, null);
+  assert.equal(launches, 2);
+  assert.equal((await call(url + '/prompt', 'POST', { text: 'plan a fix', workflow: 'ralplan' })).status, 202);
+  const finished = (await call(url)).data;
+  assert.equal(finished.events.at(-1).payload.stopReason, 'end_turn');
+  assert.equal(JSON.stringify(history.list()).includes('private login code'), false);
+  assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 409);
+  assert.equal((await call(url + '/archive', 'POST')).status, 200);
+  assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 200);
+  assert.equal((await call('/agents')).data.agents.length, 0);
+});
