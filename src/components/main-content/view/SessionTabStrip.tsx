@@ -15,7 +15,7 @@ function Status({ status }: { status: SessionStatus }) {
   if (status === 'idle') return null;
   const label = t(statusKeys[status]);
   return <span className="flex shrink-0 items-center" role="status" aria-label={label} title={label}>
-    {status === 'running' ? <Loader2 className="size-3 animate-spin text-muted-foreground" /> :
+    {status === 'running' ? <Loader2 className="size-3 animate-spin text-primary" /> :
       <span className={`size-2 rounded-full ${status === 'blocked' ? 'bg-destructive' : 'bg-primary'} ${status === 'needs_input' ? 'animate-pulse' : ''}`} />}
   </span>;
 }
@@ -207,7 +207,7 @@ export default function SessionTabStrip() {
     <button type="button" title="New session" aria-label="New session" onClick={newSession} className="shrink-0 rounded p-2 text-muted-foreground hover:bg-accent hover:text-foreground"><Plus className="size-4" /></button>
     {background.length > 0 && <div className="relative shrink-0">
       <button type="button" title="Background sessions" aria-label={`Background sessions: ${background.length}`} aria-expanded={showBackground} onClick={() => setShowBackground(!showBackground)}
-        className="flex items-center gap-1 rounded p-2 text-xs text-muted-foreground hover:bg-accent"><Loader2 className="size-3 animate-spin" />{background.length}<ChevronDown className="size-3" /></button>
+        className="flex items-center gap-1 rounded p-2 text-xs text-muted-foreground hover:bg-accent"><Loader2 className="size-3 animate-spin text-primary" />{background.length}<ChevronDown className="size-3" /></button>
       {showBackground && <div className="absolute top-full right-0 z-40 max-h-64 w-56 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
         <div className="px-3 py-1 text-xs text-muted-foreground">Background sessions</div>
         {background.map((tab) => <button key={tab.id} type="button" className={menuClass} onClick={() => { select(tab.id); setShowBackground(false); }}><span className="flex items-center gap-2"><Status status={tab.status}/><span className="truncate">{tab.title}</span></span></button>)}
