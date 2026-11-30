@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, chown, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { getDatabasePath } from '@/modules/database/index.js';
 
@@ -148,10 +149,23 @@ export class ChromiumBrowser {
     await this.send('Target.activateTarget', { targetId: page.target });
     await this.send('Page.bringToFront', {}, page.cdp);
   }
+  private async history(page: Page): Promise<Data> {
+    // Chromium can temporarily have no active RenderFrameHost during a
+    // cross-document navigation. Retry this read-only operation, not input.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.send('Page.getNavigationHistory', {}, page.cdp);
+      } catch (error) {
+        if (attempt >= 20 || !(error instanceof Error) || !error.message.includes('Not attached to an active page')) throw error;
+        await this.send('Target.activateTarget', { targetId: page.target });
+        await delay(100);
+      }
+    }
+  }
   private async stateFor(id: string): Promise<BuiltinBrowserState> {
     const page = this.pages.get(id);
     if (!page) return { sessionId: id, activeTabId: null, tabs: [], binding: null, profileMode: 'persistent' };
-    const history = await this.send('Page.getNavigationHistory', {}, page.cdp);
+    const history = await this.history(page);
     const entries = history.entries as Data[];
     const index = Number(history.currentIndex);
     const current = entries[index];
@@ -177,7 +191,7 @@ export class ChromiumBrowser {
           page.root = tree.frame.id; page.url = tree.frame.url;
         } catch (error) { this.pages.delete(id); await this.send('Target.closeTarget', { targetId: target }).catch(() => {}); throw error; }
       }
-      if (destination) { page.document++; await this.navigate(page, destination); }
+      if (destination) { await this.activate(page); page.document++; await this.navigate(page, destination); }
       return this.stateFor(id);
     });
   }
@@ -195,14 +209,14 @@ export class ChromiumBrowser {
       signal?.throwIfAborted();
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
       check(page, expected);
-      if (command.action === 'click' || command.action === 'fill') await this.activate(page);
-      check(page, expected);
       if (!command || typeof command.action !== 'string') throw new Error('invalid_browser_command');
+      await this.activate(page);
+      check(page, expected);
       switch (command.action) {
         case 'navigate': page.document++; await this.navigate(page, url(command.url)); break;
         case 'reload': page.document++; await this.send('Page.reload', {}, page.cdp); break;
         case 'back': case 'forward': {
-          const history = await this.send('Page.getNavigationHistory', {}, page.cdp);
+          const history = await this.history(page);
           const entries = history.entries as Data[];
           const entry = entries[Number(history.currentIndex) + (command.action === 'back' ? -1 : 1)];
           if (entry) { page.document++; await this.send('Page.navigateToHistoryEntry', { entryId: entry.id }, page.cdp); }
