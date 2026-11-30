@@ -11,8 +11,8 @@ services:
     container_name: gajae-app
     restart: unless-stopped
     ports:
-      - "${SERVER_PORT:-3001}:3001"
-      - "${SSH_PORT:-2222}:${SSH_PORT:-2222}"
+      - "${PUBLISH_ADDRESS:-0.0.0.0}:${SERVER_PORT:-3001}:3001"
+      - "${PUBLISH_ADDRESS:-0.0.0.0}:${SSH_PORT:-2222}:${SSH_PORT:-2222}"
     environment:
       # Network and Admission
       # HOST is the only bind knob: 0.0.0.0 is required for port mapping, and
@@ -22,6 +22,8 @@ services:
       # NO_AUTH=true disables sign-in entirely (break-glass): stored auth settings
       # are kept, the gate just stops enforcing them.
       - NO_AUTH=${NO_AUTH:-false}
+      # Explicit first-run/private-network opt-out; keep false for public deployments.
+      - ALLOW_UNAUTHENTICATED_REMOTE=${ALLOW_UNAUTHENTICATED_REMOTE:-false}
       # A non-loopback bind with neither a key nor sign-in is refused at boot.
       # Set API_KEY for key-authenticated deployments, or configure OIDC sign-in
       # in Settings before exposing the port.
