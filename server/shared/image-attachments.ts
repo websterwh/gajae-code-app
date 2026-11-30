@@ -1,4 +1,5 @@
-import { realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -127,4 +128,105 @@ export function parseImagesInputTag(text: string): ParsedImagesInput {
 
 export function toImageAttachments(imagePaths: string[]): Array<{ path: string }> {
   return imagePaths.map((imagePath) => ({ path: toPosixPath(imagePath) }));
+}
+
+// Tool previews are disposable private raster assets; no image bytes enter
+// the chat DTO. Original SDK transcripts remain authoritative.
+const TOOL_IMAGE_NAME = /^tool-[a-f0-9]{64}\.(?:png|jpg|gif|webp)$/u;
+const MAX_TOOL_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TOOL_IMAGE_CACHE_BYTES = 256 * 1024 * 1024;
+const MAX_TOOL_IMAGE_AGE = 24 * 60 * 60_000;
+let lastToolImageSweep = 0;
+
+function privateToolImageDirectory(create = false): string {
+  const scope = createHash('sha256').update(os.homedir()).digest('hex').slice(0, 16);
+  const dir = path.join(os.tmpdir(), 'gajae-tool-images-' + (process.getuid?.() ?? 'user') + '-' + scope);
+  if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const info = lstatSync(dir);
+  if (!info.isDirectory() || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
+    throw new Error('Unsafe tool image cache directory');
+  }
+  return dir;
+}
+
+export function isToolImageAssetName(name: string): boolean {
+  return TOOL_IMAGE_NAME.test(name);
+}
+
+export function resolveToolImageAssetFile(name: string): string | null {
+  if (!isToolImageAssetName(name)) return null;
+  try { return path.join(privateToolImageDirectory(), name); } catch { return null; }
+}
+
+function sweepToolImages(dir: string): void {
+  const now = Date.now();
+  if (now - lastToolImageSweep < 60_000) return;
+  lastToolImageSweep = now;
+  const files = readdirSync(dir).filter(isToolImageAssetName).flatMap(name => {
+    const file = path.join(dir, name);
+    try {
+      const info = lstatSync(file);
+      return info.isFile() ? [{ file, size: info.size, time: info.mtimeMs }] : [];
+    } catch { return []; }
+  }).sort((a, b) => a.time - b.time);
+  let bytes = files.reduce((sum, file) => sum + file.size, 0);
+  for (const file of files) {
+    if (now - file.time < MAX_TOOL_IMAGE_AGE && bytes <= MAX_TOOL_IMAGE_CACHE_BYTES) break;
+    try { unlinkSync(file.file); bytes -= file.size; } catch { /* another process may have cleaned it */ }
+  }
+}
+
+function rasterExtension(data: Buffer, mime: unknown): string | undefined {
+  if (mime === 'image/png' && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'png';
+  if (mime === 'image/jpeg' && data[0] === 255 && data[1] === 216 && data[2] === 255) return 'jpg';
+  if (mime === 'image/gif' && ['GIF87a', 'GIF89a'].includes(data.subarray(0, 6).toString('ascii'))) return 'gif';
+  if (mime === 'image/webp' && data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+  return undefined;
+}
+
+function toolImageParts(value: unknown): unknown[] {
+  const parts = Array.isArray(value) ? value : value && typeof value === 'object' ? (value as Record<string, unknown>).content : undefined;
+  return Array.isArray(parts) ? parts : [];
+}
+
+export function hasToolResultImages(value: unknown): boolean {
+  return toolImageParts(value).some(part => part && typeof part === 'object' && (part as Record<string, unknown>).type === 'image');
+}
+
+export function storeToolResultImages(value: unknown): ImageAttachmentDescriptor[] {
+  const result: ImageAttachmentDescriptor[] = [];
+  for (const raw of toolImageParts(value)) {
+    if (result.length >= 4) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const part = raw as Record<string, unknown>;
+    if (part.type !== 'image' || typeof part.data !== 'string' || typeof part.mimeType !== 'string') continue;
+    const encoded = part.data;
+    if (!encoded || encoded.length > Math.ceil(MAX_TOOL_IMAGE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) continue;
+    const data = Buffer.from(encoded, 'base64');
+    if (!data.length || data.length > MAX_TOOL_IMAGE_BYTES) continue;
+    const extension = rasterExtension(data, part.mimeType);
+    if (!extension) continue;
+    const name = 'tool-' + createHash('sha256').update(data).digest('hex') + '.' + extension;
+    if (result.some(image => image.path === name)) continue;
+    let pending: string | undefined;
+    try {
+      const dir = privateToolImageDirectory(true);
+      sweepToolImages(dir);
+      const target = path.join(dir, name);
+      let exists = false;
+      try { exists = lstatSync(target).isFile(); } catch { /* not cached */ }
+      if (!exists) {
+        pending = path.join(dir, '.' + randomUUID() + '.tmp');
+        writeFileSync(pending, data, { flag: 'wx', mode: 0o600 });
+        renameSync(pending, target);
+        pending = undefined;
+      }
+      result.push({ path: name, name: 'Tool image ' + (result.length + 1) + '.' + extension, mimeType: part.mimeType });
+    } catch {
+      // A failed preview must never fail an agent turn or its history.
+    } finally {
+      if (pending) try { unlinkSync(pending); } catch { /* best effort */ }
+    }
+  }
+  return result;
 }
