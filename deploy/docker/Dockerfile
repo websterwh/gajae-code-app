@@ -175,6 +175,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     openssh-server \
     openssh-client \
+    chromium \
+    chromium-sandbox \
     libnss3 \
     libatk1.0-0t64 \
     libatk-bridge2.0-0t64 \
@@ -228,8 +230,10 @@ RUN printf '#!/bin/sh\nexec node /opt/gajae-app/dist-server/server/cli.js "$@"\n
     chmod 0755 /usr/local/bin/gajae-app
 
 # Create default mount points for persistent state.
-RUN mkdir -p /data /data/bin /workspace /root/.gjc /var/run/sshd
+RUN mkdir -p /data /data/bin /workspace /root/.gjc /var/run/sshd && \
+    groupadd --gid 10001 gajae-browser && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin gajae-browser
 # Default environment configuration
+ENV GJC_WEB_CHROMIUM=1 GJC_CHROMIUM_UID=10001 GJC_CHROMIUM_GID=10001
 ENV GJC_SHELL_BIN_DIR=/data/shell/bin
 ENV PATH="/data/shell/bin:/data/npm-global/bin:/data/bin:/root/.local/share/aquaproj-aqua/bin:/usr/local/bin:$PATH" \
     EDITOR="nano" \

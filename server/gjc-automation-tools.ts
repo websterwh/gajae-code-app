@@ -278,7 +278,7 @@ export function createGjcAutomationTools(
   const browser: NonNullable<AutomationTools['browser']> = {
     name: 'browser',
     label: 'Browser',
-    description: 'Control the built-in WebView browser. Open it, observe or extract the current page, then navigate or interact using CSS selectors. The browser persists across calls.',
+    description: 'Control the interactive browser. Open it, observe or extract the current page, then navigate or interact using CSS selectors. The browser persists across calls.',
     parameters: browserSchema as any,
     concurrency: 'exclusive',
     async execute(_toolCallId: string, rawParams: unknown, signal?: AbortSignal) {
