@@ -3055,3 +3055,51 @@ p {
     transition-delay: 0.12s;
   }
 }
+
+/* Compact landing page: one demo, one setup area, one feature grid. */
+.hero {
+  padding-top: clamp(40px, 6vw, 88px);
+  padding-bottom: clamp(20px, 3vw, 40px);
+}
+.hero-stage {
+  max-width: 960px;
+  margin-top: clamp(20px, 3vw, 36px);
+}
+.get, .compact-features, .faq-section {
+  padding-block: clamp(36px, 5vw, 72px);
+}
+.get .section-head, .compact-features .section-head {
+  margin-bottom: 24px;
+}
+.feature-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+}
+.feature-grid .tile {
+  padding: clamp(20px, 2.3vw, 28px);
+  gap: 10px;
+  align-content: start;
+}
+.companion-platforms { display: grid; gap: 0; }
+.companion-platform {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.platform-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.companion-pairing {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.companion-pairing summary { cursor: pointer; font-weight: 600; color: var(--text); }
+.companion-pairing p { margin: 12px 0; }
+@media (max-width: 767px) {
+  .hero-phone { max-width: 285px; margin-inline: auto; }
+}

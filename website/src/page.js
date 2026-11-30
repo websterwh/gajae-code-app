@@ -42,138 +42,6 @@ function feature(id, width = 1600, height = 1000) {
   };
 }
 
-const CHAPTERS = [
-  {
-    id: 'work',
-    label: 'Live turn',
-    title: 'Watch the work happen.',
-    body: 'A turn’s reads, searches, edits and commands fold into one work block. While it runs, the row says what the agent is doing right now. When it finishes, one line sums up the turn.',
-    readout: ['Worked for 28s', '5 files read', '1 search', '1 command', '3 edits'],
-    note: 'The block never unfolds by itself, not even on failure. Its row carries the failed count.',
-    media: feature('work'),
-    phone: [
-      { still: 'work-block', crop: [356, 146, 440, 132], fade: true, alt: 'The live work block at 1:1: “Thinking… · Reading tidepool/data/tides.csv:1-3”, then Read ×4, a Search and a Read row.' },
-    ],
-    alt: 'A live Gajae Code turn in the tidepool project: the prompt is sent, then the work block fills with file reads, a search and three edits.',
-  },
-  {
-    id: 'permission',
-    label: 'Permissions',
-    title: 'Commands wait for you.',
-    body: 'Put a project in Ask mode and every shell command stops the turn on a card. Allow it once, always allow it in this project, or deny it. The turn resumes where it paused.',
-    readout: ['Permission required', 'Tool: bash'],
-    note: 'A card answered in one window closes in every other.',
-    media: feature('permission'),
-    phone: [
-      { still: 'permission', crop: [350, 626, 440, 88], fade: true, alt: 'The permission card: Permission required, Tool: bash, and the start of the python3 -m unittest command.' },
-      { still: 'permission', crop: [948, 706, 440, 46], alt: 'Its buttons: Deny, Always deny bash, Always allow bash and Allow.' },
-    ],
-    alt: 'A turn paused on a Permission required card for a bash command that runs the tidepool tests. Allow is clicked, the tests pass and the work block folds to one line.',
-  },
-  {
-    id: 'review',
-    label: 'Review',
-    title: 'Read the diff. Reply in the composer.',
-    body: 'Every edit carries its diff inline in the conversation, with the line counts on its row. Read what changed, then write the next instruction in the composer. The agent takes it as the next turn of the same session.',
-    readout: ['edit / cli.py', '+17 −0'],
-    media: feature('review'),
-    phone: [
-      { still: 'diff', crop: [384, 66, 440, 200], fade: true, alt: 'The inline diff for edit / cli.py: the import lines, with import json added.' },
-    ],
-    alt: 'The inline diff for cli.py, 17 lines added, in the conversation. Then the reply “Sort the tides by time before printing, in both formats.” is typed in the composer and sent.',
-  },
-  {
-    id: 'model',
-    label: 'Session controls',
-    title: 'Match the model to the task.',
-    body: 'Pick the provider, the model and the reasoning depth from one searchable picker, without leaving the session. A model chosen for a session stays with it. Models, presets and credentials come from your own Gajae Code install.',
-    readout: ['Provider', 'Conversation model', 'Reasoning'],
-    media: feature('model'),
-    phone: [
-      { still: 'model-picker', crop: [716, 110, 448, 364], alt: 'The model picker: Provider, Conversation model and Reasoning columns, with Anthropic Opus 5.5 checked.' },
-    ],
-    alt: 'The composer’s model picker open in three columns, Provider, Conversation model and Reasoning, with a model and the High reasoning level chosen.',
-  },
-  {
-    id: 'worktree',
-    label: 'Isolation',
-    title: 'Isolated by default.',
-    body: 'In a git repository, each new session runs in its own managed worktree, so your checkout stays as you left it. The agent sidebar reports the changes, the directory and the branch. Going back to the shared checkout is one click, set per project.',
-    readout: ['Run location', 'Project · New worktree'],
-    note: 'A run that would rewrite git state outside its own worktree asks first.',
-    media: feature('worktree'),
-    phone: [
-      { still: 'worktree', crop: [1100, 8, 340, 188], alt: 'The agent sidebar’s Environment panel: Changes 4, the job-session worktree directory and its job branch.' },
-    ],
-    alt: 'The agent sidebar opens beside a finished turn. Its Environment panel shows a Changes count of 4, the session’s worktree directory and its branch.',
-  },
-  {
-    id: 'states',
-    label: 'Sessions',
-    title: 'Every session, at a glance.',
-    body: 'Running, waiting for your input, finished or failed and not viewed yet: each session shows its state. The Work section gathers what needs a look across every project, and the model names each session from its first message.',
-    readout: ['Running', 'Waiting for your input'],
-    media: feature('states'),
-    phone: [
-      { still: 'sidebar-states', crop: [0, 306, 288, 192], alt: 'The sidebar: the tidepool session running, and the Work section with pixel-press waiting for input above it.' },
-    ],
-    alt: 'The sidebar while a turn runs: the tidepool session is running and the pixel-press session is flagged as waiting for input.',
-  },
-];
-
-const PERMISSION_MODES = [
-  {
-    id: 'ask',
-    label: 'Ask',
-    line: 'Commands and destructive file changes wait for your approval.',
-    runs: 'Reads, searches, and file writes and edits the runtime does not gate',
-    waits:
-      'Commands (<code>bash</code>, <code>eval</code>), file deletes and moves — everything the runtime gates',
-  },
-  {
-    id: 'auto-edits',
-    label: 'Auto-approve edits',
-    line: 'File edits run without asking; commands still wait for approval.',
-    runs:
-      'The above, plus every file mutation (<code>edit</code>, <code>write</code>, <code>delete</code>, <code>move</code>)',
-    waits: 'Commands',
-  },
-  {
-    id: 'bypass',
-    label: 'Bypass',
-    line: 'Nothing asks. The agent runs any command in this project.',
-    runs: 'Everything, as in the GJC CLI',
-    waits: 'Nothing',
-  },
-];
-
-/**
- * The four session states, with the app's own labels (sidebar.json `status.*`) and the marks
- * the app gives them (SidebarSessionStatus.tsx): a circle alert in the primary colour for
- * waiting, a triangle alert in the destructive colour for failed, the unread dot alone for
- * finished and a spinner for running. Shape and colour both differ, so waiting and failed never
- * read as the same orange dot.
- */
-const SESSION_STATES = [
-  { id: 'needs-input', label: 'Waiting for your input', mark: 'circleAlert' },
-  { id: 'blocked', label: 'Run failed, not viewed yet', mark: 'triangleAlert' },
-  { id: 'ready', label: 'Finished, not viewed yet', mark: 'dot' },
-  { id: 'running', label: 'Running', mark: 'spinner' },
-];
-
-const LANGUAGES = [
-  ['en', 'English'],
-  ['fr', 'Français'],
-  ['ko', '한국어'],
-  ['zh-CN', '简体中文'],
-  ['zh-TW', '繁體中文'],
-  ['ja', '日本語'],
-  ['ru', 'Русский'],
-  ['de', 'Deutsch'],
-  ['tr', 'Türkçe'],
-  ['it', 'Italiano'],
-];
-
 const icons = {
   apple: `<svg class="icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>`,
   play: `<svg class="icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>`,
@@ -229,83 +97,6 @@ function loopVideo(media, { label, className = 'loop-video', lazyPoster = true }
   return `${video}<noscript><img class="loop-fallback" src="${asset(media.poster)}" alt="" width="${media.width}" height="${media.height}" loading="lazy" decoding="async" /></noscript>`;
 }
 
-/**
- * A crop of a real still. `crop` is the region in the still's 1440-px CSS space; the image
- * scales with its box (container query units), so the region always fills the box. The box
- * never grows past `maxScale` times the app's real size, so a small crop never balloons, and
- * callers size the box so the UI stays at or above 0.8x its real size where it is shown.
- */
-function shot(name, { alt, crop: [x, y, w, h], className = '', maxScale = 1.2 }) {
-  const stills = `media/stills/${name}`;
-  return `<div class="shot${className ? ` ${className}` : ''}" style="--sx: ${x}; --sy: ${y}; --sw: ${w}; --sh: ${h}; --shot-max: ${maxScale}">
-                <picture>
-                  <source type="image/webp" srcset="${asset(`${stills}-1440.webp`)} 1x, ${asset(`${stills}-2880.webp`)} 2x" />
-                  <img src="${asset(`${stills}-1440.jpg`)}" alt="${alt}" width="1440" height="900" loading="lazy" decoding="async" />
-                </picture>
-              </div>`;
-}
-
-/** The separator trails the item before it, so a wrapped line never starts with a dot. */
-function readout(parts) {
-  return `<p class="readout" aria-label="${parts.join(', ')}">${parts
-    .map(
-      (part, index) =>
-        `<span>${part}${index < parts.length - 1 ? '<span class="readout-sep" aria-hidden="true">·</span>' : ''}</span>`,
-    )
-    .join('')}</p>`;
-}
-
-function chapterCopy(chapter, index) {
-  const number = String(index + 1).padStart(2, '0');
-  return `
-          <article class="chapter-copy" style="--row: ${index + 1}" data-chapter="${chapter.id}" aria-labelledby="chapter-${chapter.id}-title">
-            <p class="eyebrow"><span class="eyebrow-index">${number}</span>${chapter.label}</p>
-            <h3 id="chapter-${chapter.id}-title">${chapter.title}</h3>
-            <p class="chapter-body">${chapter.body}</p>
-            ${readout(chapter.readout)}
-            ${chapter.note ? `<p class="chapter-note">${chapter.note}</p>` : ''}
-          </article>
-          <figure class="chapter-media${index === 0 ? ' is-active' : ''}" data-chapter-media="${chapter.id}">
-            <div class="media-frame">
-              ${loopVideo(chapter.media, { label: chapter.alt })}
-            </div>
-            ${mediaToggle(`the ${chapter.label.toLowerCase()} clip`)}
-            <div class="chapter-stills">${chapter.phone
-              .map((still) =>
-                shot(still.still, { alt: still.alt, crop: still.crop, className: still.fade ? 'shot-fade-right' : '' }),
-              )
-              .join('')}
-            </div>
-          </figure>`;
-}
-
-function permissionModes() {
-  const inputs = PERMISSION_MODES.map(
-    (mode) => `
-                <input type="radio" name="permission-mode" id="mode-${mode.id}" value="${mode.id}"${mode.id === 'ask' ? ' checked' : ''} />
-                <label for="mode-${mode.id}">${mode.label}</label>`,
-  ).join('');
-  const panels = PERMISSION_MODES.map(
-    (mode) => `
-              <div class="mode-panel" data-mode="${mode.id}">
-                <p class="mode-line"><strong>${mode.label}</strong> ${mode.line}</p>
-                <dl class="mode-table">
-                  <div class="mode-runs"><dt>Runs without asking</dt><dd>${mode.runs}</dd></div>
-                  <div class="mode-waits"><dt>Waits for approval</dt><dd>${mode.waits}</dd></div>
-                </dl>
-              </div>`,
-  ).join('');
-  return `
-            <fieldset class="modes-switch">
-              <legend class="sr-only">Permission mode</legend>
-              <div class="modes-options">${inputs}
-                <span class="modes-thumb" aria-hidden="true"></span>
-              </div>
-            </fieldset>
-            <div class="mode-panels" aria-live="polite">${panels}
-            </div>`;
-}
-
 function faqItem(question, answer) {
   return `
           <details class="faq">
@@ -344,7 +135,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
           <a class="nav-wide" href="#product">Product</a>
           <a class="nav-wide" href="#download">Companion</a>
           <a href="${DOCKER_DOCS_URL}">Docs</a>
-          <a href="${RELEASES_URL}">Changelog</a>
+          <a href="${RELEASES_URL}">Releases</a>
           <a href="${REPOSITORY_URL}">GitHub</a>
         </nav>
         <div class="header-actions">
@@ -355,7 +146,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
               <a href="#product">Product</a>
               <a href="#download">Companion</a>
               <a href="${DOCKER_DOCS_URL}">Docs</a>
-              <a href="${RELEASES_URL}">Changelog</a>
+              <a href="${RELEASES_URL}">Releases</a>
               <a href="${REPOSITORY_URL}">GitHub</a>
             </nav>
           </details>
@@ -375,7 +166,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
           <div class="hero-row">
             <div class="hero-copy">
               <p class="lede">
-                A self-hosted coding workspace powered by Gajae Code. Run coding agents on your Docker host, follow live sessions from any browser, manage models and tools, and optionally let the agent work on a paired computer.
+                A self-hosted coding workspace powered by Gajae Code. Run coding agents on your Docker host and follow their work from any browser.
               </p>
               <div class="hero-links">
                 <a class="quiet-link" href="${GAJAE_CODE_URL}">About Gajae Code</a>
@@ -391,7 +182,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
                 </a>
                 <a class="button button-ghost" href="${asset(MEDIA.film.mp4)}" data-film-open aria-haspopup="dialog">
                   ${icons.play}
-                  <span>Watch the film</span>
+                  <span>Watch demo</span>
                 </a>
               </div>
               <p class="platform-note"><span>Docker</span> · <span>Responsive web UI</span> · <span>Remote companion</span></p>
@@ -433,226 +224,6 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
         </div>
       </section>
 
-      <div class="proof">
-        <ul class="container proof-list" aria-label="At a glance">
-          <li>${icons.shield}<div><strong>Authenticated access</strong><span>API key, local sign-in or OIDC</span></div></li>
-          <li>${icons.scale}<div><strong>MIT License</strong><span>Open source on GitHub</span></div></li>
-          <li>${icons.laptop}<div><strong>Remote companion</strong><span>macOS, Linux and Windows</span></div></li>
-          <li>${icons.cube}<div><strong>Gajae Code SDK</strong><span>Live turns in an isolated worker</span></div></li>
-        </ul>
-      </div>
-
-      <section class="product" id="product" aria-labelledby="product-title">
-        <div class="container">
-          <header class="section-head" data-reveal>
-            <p class="eyebrow">One real session</p>
-            <h2 id="product-title">Every step of the turn, in plain view.</h2>
-            <p class="section-lede">
-              The original beta.20 clips illustrate the core workflow, following one real session in a small Python
-              project: a <code>--json</code> flag, a test run, a review and a follow-up.
-            </p>
-          </header>
-          <div class="chapters" style="--chapters: ${CHAPTERS.length}">
-            <div class="chapter-stage" aria-hidden="true"></div>
-            ${CHAPTERS.map(chapterCopy).join('')}
-          </div>
-        </div>
-      </section>
-
-      <section class="phone" id="phone" aria-labelledby="phone-title">
-        <div class="container phone-inner">
-          <div class="phone-copy" data-reveal>
-            <p class="eyebrow">Web UI · self-hosted</p>
-            <h2 id="phone-title">Approve from your phone.</h2>
-            <p>
-              The web UI works down to phone width, on the same live run. Tap Allow on the phone
-              and the card closes in other browser tabs by itself; the turn carries on.
-            </p>
-            <p class="fine-print">
-              Not out of the box: the server listens on loopback and fails closed. A phone reaches
-              it only over a network path you set up to a server you run, such as a tailnet, a VPN
-              or an SSH tunnel. For remote deployments, configure an API key or OIDC, and use HTTPS. The app also supports a local sign-in form.
-              <a class="quiet-link" href="${DOCKER_DOCS_URL}">Self-host guide</a>
-            </p>
-          </div>
-          <div class="phones" data-reveal>
-            <figure class="phone-frame phone-frame-main">
-              ${loopVideo(feature('phone', 780, 1688), {
-                label:
-                  'The web UI at phone width on the same session: Allow is tapped on a Permission required card, the tests run and the turn finishes with the tides sorted by time.',
-              })}
-              ${mediaToggle('the phone section clip')}
-            </figure>
-            <figure class="phone-frame phone-frame-side">
-              <picture>
-                <source type="image/webp" srcset="${asset('media/stills/phone-drawer-780.webp')}" />
-                <img src="${asset('media/stills/phone-drawer-780.jpg')}" alt="The sessions drawer at phone width, listing the demo projects and their sessions." width="780" height="1688" loading="lazy" decoding="async" />
-              </picture>
-            </figure>
-          </div>
-        </div>
-      </section>
-
-      <section class="film" id="film" aria-labelledby="film-title">
-        <div class="container">
-          <header class="film-head" data-reveal>
-            <div class="film-head-title">
-              <p class="eyebrow">The film</p>
-              <h2 id="film-title">One session, start to finish.</h2>
-            </div>
-            <p class="film-head-meta">The same real session, cut together: picking a model, the live turn, the permission card, the diff, the reply and the phone. Silent, with on-screen titles.</p>
-          </header>
-          <a class="film-card" href="${asset(MEDIA.film.mp4)}" data-film-open aria-haspopup="dialog" data-reveal>
-            <picture>
-              <source type="image/webp" srcset="${asset(MEDIA.film.poster)}" />
-              <img src="${asset(MEDIA.film.posterJpg)}" alt="" width="${MEDIA.film.width}" height="${MEDIA.film.height}" loading="lazy" decoding="async" />
-            </picture>
-            <span class="film-card-shade" aria-hidden="true"></span>
-            <span class="film-card-play">
-              <span class="play-disc">${icons.play}</span>
-              <span class="play-label">Play the film</span>
-            </span>
-          </a>
-        </div>
-      </section>
-
-      <section class="capabilities" id="capabilities" aria-labelledby="capabilities-title">
-        <div class="container">
-          <header class="section-head" data-reveal>
-            <p class="eyebrow">Around the run</p>
-            <h2 id="capabilities-title">The rest of the workbench.</h2>
-          </header>
-          <div class="bento">
-            <article class="tile tile-modes" aria-labelledby="modes-title" data-reveal>
-              <div class="tile-head">
-                <p class="eyebrow">Permission modes</p>
-                <h3 id="modes-title">Decide what waits for you, per project.</h3>
-                <p>Every project keeps its own mode, set from the composer or Settings → Permissions. Bypass is the default; choose Ask if you want approval cards. <strong>Always allow</strong> on a card adds that tool to the project’s list.</p>
-              </div>
-              ${permissionModes()}
-            </article>
-
-            <article class="tile tile-sessions" aria-labelledby="sessions-title" data-reveal>
-              <p class="eyebrow">Sessions</p>
-              <h3 id="sessions-title">A state on every session.</h3>
-              ${shot('sidebar-states', {
-                alt: 'The app’s sidebar: four workspaces, tidepool open with its running session, and the Work section listing a pixel-press session waiting for input above the running tidepool session.',
-                crop: [0, 156, 288, 344],
-                className: 'shot-sidebar',
-                maxScale: 1,
-              })}
-              <ul class="state-list">
-                ${SESSION_STATES.map(
-                  (state) =>
-                    `<li class="state state-${state.id}"><span class="state-mark" aria-hidden="true">${state.mark === 'dot' ? '<span class="state-dot"></span>' : icons[state.mark]}</span><span>${state.label}</span></li>`,
-                ).join('')}
-              </ul>
-              <p>The Work section lists what needs a look across every project.</p>
-            </article>
-
-            <article class="tile tile-density" aria-labelledby="density-title" data-reveal>
-              <p class="eyebrow">Output density</p>
-              <h3 id="density-title">Compact, Balanced or Detailed.</h3>
-              <div class="segmented" aria-hidden="true"><span>Compact</span><span class="is-on">Balanced</span><span>Detailed</span></div>
-              ${shot('finished', {
-                alt: 'A folded work block in the app: Worked for 28s, 5 files read, 1 search, 1 command, 3 edits.',
-                crop: [352, 145, 372, 28],
-              })}
-              <p>Balanced is the default. Compact and Balanced fold the work into one block; Detailed shows every card and streams the reasoning live.</p>
-            </article>
-
-            <article class="tile tile-steer" aria-labelledby="steer-title" data-reveal>
-              <p class="eyebrow">Mid-turn</p>
-              <h3 id="steer-title">Stop, steer or queue.</h3>
-              <dl class="turn-keys">
-                <div><dt><kbd>Esc</kbd></dt><dd>Stops the run from anywhere in the window; while it runs, Send becomes Stop.</dd></div>
-                <div><dt>Steer the active turn</dt><dd>A message typed mid-turn goes into the running turn.</dd></div>
-                <div><dt>Queue another message</dt><dd>Or it waits until the run finishes. Enter queues.</dd></div>
-              </dl>
-            </article>
-
-            <article class="tile tile-slash" aria-labelledby="slash-title" data-reveal>
-              <p class="eyebrow">Slash commands</p>
-              <h3 id="slash-title">The runtime’s own commands.</h3>
-              <ul class="chips" aria-label="Examples">
-                <li><code>/fast</code></li><li><code>/effort</code></li><li><code>/context</code></li><li><code>/compact</code></li><li><code>/tree</code></li><li><code>/btw</code></li><li><code>/run</code></li><li><code>/retry</code></li>
-              </ul>
-              <p>Use runtime commands alongside app commands for prompt history, side chats, shell output and retrying a failed turn.</p>
-            </article>
-
-            <article class="tile tile-notify" aria-labelledby="notify-title" data-reveal>
-              <p class="eyebrow">Notifications</p>
-              <h3 id="notify-title">Know when a run needs you.</h3>
-              <ol class="notify-stack">
-                <li><strong>Approval needed</strong><span>a card is waiting on you</span></li>
-                <li><strong>Run ended</strong><span>the turn finished</span></li>
-                <li><strong>Run unsuccessful</strong><span>the turn failed</span></li>
-              </ol>
-              <p>Configurable web push over HTTPS, notification sounds and optional Telegram delivery using the runtime’s notification settings.</p>
-            </article>
-
-            <article class="tile tile-langs" aria-labelledby="langs-title" data-reveal>
-              <p class="eyebrow">Languages</p>
-              <h3 id="langs-title">Ten UI languages.</h3>
-              <ul class="lang-list">
-                ${LANGUAGES.map(([code, name]) => `<li lang="${code}">${name}</li>`).join('')}
-              </ul>
-            </article>
-
-            <article class="tile tile-local" aria-labelledby="local-title" data-reveal>
-              <div class="tile-head">
-                <p class="eyebrow">Local by default</p>
-                <h3 id="local-title">Your machine is the workspace.</h3>
-              </div>
-              <dl class="local-facts">
-                <div><dt>Server</dt><dd>Listens on loopback and rejects cross-origin callers.</dd></div>
-                <div><dt>App data</dt><dd>Persistent Docker volumes for <code>/data</code>, <code>/workspace</code> and <code>/root/.gjc</code>.</dd></div>
-                <div><dt>Transcripts</dt><dd>Stay in Gajae Code’s own session files.</dd></div>
-                <div><dt>Prompts</dt><dd>Go to the model provider you choose.</dd></div>
-              </dl>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="capabilities" id="fork-features" aria-labelledby="fork-features-title">
-        <div class="container">
-          <header class="section-head" data-reveal>
-            <p class="eyebrow">The current fork · main</p>
-            <h2 id="fork-features-title">A complete self-hosted workbench.</h2>
-            <p class="section-lede">Run the agent, manage your development environment, and connect tools and devices from one browser interface.</p>
-          </header>
-          <div class="get-grid">
-            <article class="tile" data-reveal>
-              <p class="eyebrow">Tooling</p>
-              <h3>Manage your own toolchain.</h3>
-              <p>Install and update APT, Python, Node, GitHub-release and Android SDK tools. Manage MCP servers across user and project scopes, pin versions, and persist configuration across container recreates.</p>
-              <p>Optional SSH provides a terminal in the same workspace, with direct access to the Gajae CLI.</p>
-              <a class="quiet-link" href="${DOCKER_DOCS_URL}">Packages and Docker configuration</a>
-            </article>
-            <article class="tile" data-reveal>
-              <p class="eyebrow">Remote computer use</p>
-              <h3>Let the agent work on a paired device.</h3>
-              <p>The separate companion connects to your server over an authenticated outbound WebSocket. Enable computer use, trust a device in Settings → Automation, and grant the necessary OS permissions. Shell and file access are separately opt-in.</p>
-              <p>Published companion archives: macOS (Apple Silicon and Intel), Linux (x64 and ARM64), and Windows (x64). Production connections require TLS.</p>
-              <p><a class="button button-secondary" href="#download">Companion downloads</a> <a class="quiet-link" href="${COMPANION_DOCS_URL}">Pairing guide</a></p>
-            </article>
-            <article class="tile" data-reveal>
-              <p class="eyebrow">Chat and memory</p>
-              <h3>More than a terminal transcript.</h3>
-              <p>Quick chat, side chats with handoff, streaming voice transcription, session search and export, prompt history, usage dashboards, and optional memory integration including MemPalace.</p>
-              <p>Switch between projects, share session transcripts with the CLI, archive idle sessions, and use scoped Git actions from the agent sidebar.</p>
-            </article>
-            <article class="tile" data-reveal>
-              <p class="eyebrow">Access and automation</p>
-              <h3>Control what the agent can reach.</h3>
-              <p>Use API-key authentication, local sign-in or OIDC. Configure permissions, MCP tools and optional host control with scoped SSH access and per-call approvals. Host control is disabled by default; Docker socket access is not required for normal operation. Browser automation via supported optional Aside and Ego backends depends on their installation and configuration.</p>
-              <a class="quiet-link" href="${REPOSITORY_URL}/blob/main/docs/HOST-AGENT.md">Host control documentation</a>
-            </article>
-          </div>
-        </div>
-      </section>
-
       <div class="get" id="get">
         <div class="container">
           <header class="section-head section-head-center" data-reveal>
@@ -664,7 +235,7 @@ export function renderLandingPage({ release = RELEASE, filmChapters = [] } = {})
             <section class="self-host-card" id="self-host" aria-labelledby="self-host-title" data-reveal>
               <p class="eyebrow">Required · Server</p>
               <h3 id="self-host-title">Deploy the web app.</h3>
-              <p>Run the current fork on a Docker host. The image includes the server and agent runtime; project files, state and configuration stay on persistent volumes.</p>
+              <p>The container includes the server and agent runtime. Your data stays on persistent volumes.</p>
               <div class="host-row">
                 <div><h4>Container image</h4><p><code>ghcr.io/websterwh/gajae-app-docker:latest</code></p></div>
                 <div class="host-actions"><a class="button button-primary" href="${DOCKER_IMAGE_URL}">${icons.cube}<span>Container image</span></a></div>
@@ -682,10 +253,6 @@ docker compose up -d --no-build</code></pre>
               <div class="host-row">
                 <div><h4>Persistent data</h4><p>/data · /workspace · /root/.gjc</p></div>
               </div>
-              <div class="host-row">
-                <div><h4>Build from source</h4><p>Develop locally or build your own container.</p></div>
-                <div class="host-actions"><a class="button button-secondary" href="${REPOSITORY_URL}">${icons.github}<span>Source code</span></a></div>
-              </div>
               <p class="host-foot"><a class="quiet-link" href="${DOCKER_DOCS_URL}">Full Docker setup and environment variables</a></p>
             </section>
             <section class="download-card" id="download" aria-labelledby="download-title" data-reveal>
@@ -698,93 +265,74 @@ docker compose up -d --no-build</code></pre>
                 </div>
               </div>
               <p class="availability">Connect a computer to your existing Gajae server for approved native application automation. No companion is needed for ordinary browser-based coding sessions.</p>
-              ${downloads.archives.map(({ platform, architecture, href }) => `
-              <div class="host-row">
-                <div><h4>${platform}</h4><p>${architecture}</p></div>
-                <div class="host-actions"><a class="button button-secondary" href="${href}" aria-label="Download companion for ${platform} ${architecture}">${icons.down}<span>Archive</span></a></div>
-              </div>`).join('')}
+              <div class="companion-platforms">
+                ${['macOS', 'Linux', 'Windows'].map((platform) => `
+                <div class="companion-platform"><h4>${platform}</h4><div class="platform-links">
+                  ${downloads.archives.filter((archive) => archive.platform === platform).map(({ architecture, href }) => `<a class="button button-secondary button-small" href="${href}" aria-label="Download companion for ${platform} ${architecture}">${architecture}</a>`).join('')}
+                </div></div>`).join('')}
+              </div>
               <div class="download-actions">
                 <a class="button button-secondary" href="${downloads.tagUrl}">Release details</a>
                 <a class="checksum-link" href="${downloads.checksumHref}" aria-label="SHA-256 checksums for companion archives">SHA256SUMS</a>
               </div>
-              <p class="download-foot"><a class="quiet-link" href="${COMPANION_DOCS_URL}">Installation, device pairing and permissions</a></p>
+              <details class="companion-pairing" id="companion-setup">
+                <summary>How to pair a device</summary>
+                <p>Verify and extract the archive. In Settings → Automation → Remote devices, create a pairing code and run the generated command on the target computer. Approve the device if required, grant OS permissions and enable computer use. Remote connections require TLS.</p>
+                <a class="quiet-link" href="${COMPANION_DOCS_URL}">Full pairing guide</a>
+              </details>
             </section>
           </div>
         </div>
       </div>
 
-      <section class="install" id="companion-setup" aria-labelledby="install-title">
-        <div class="container install-inner">
-          <header class="install-head" data-reveal>
-            <p class="eyebrow">Optional · Remote automation</p>
-            <h2 id="install-title">Pair a computer with your server.</h2>
-            <p>Use the companion on a machine you control. The server never needs an inbound listener on that device; the companion opens an authenticated outbound WebSocket.</p>
+      <section class="capabilities compact-features" id="product" aria-labelledby="product-title">
+        <div class="container">
+          <header class="section-head" data-reveal>
+            <p class="eyebrow">Features</p>
+            <h2 id="product-title">Your coding workbench.</h2>
           </header>
-          <ol class="steps" data-reveal>
-            <li><span class="step-num" aria-hidden="true">1</span><p>Download the matching companion archive and verify it against SHA256SUMS.</p></li>
-            <li><span class="step-num" aria-hidden="true">2</span><p>Extract the archive. In Settings → Automation → Remote devices, create a pairing code.</p></li>
-            <li><span class="step-num" aria-hidden="true">3</span><p>Run the generated pairing command on the target computer, using the server’s HTTPS address.</p></li>
-            <li><span class="step-num" aria-hidden="true">4</span><p>Approve the device if required, grant OS permissions and enable computer use when you need it.</p></li>
-          </ol>
-          <div class="code-block verify-block" data-reveal>
-            <div class="code-head"><span>Example pairing command (Unix)</span><button class="copy-button" type="button" data-copy hidden>${icons.copy}<span>Copy</span></button></div>
-            <pre tabindex="0" aria-label="Example pairing command"><code>./gajae-agent-desktop-companion --server=gajae.example --pair=PAIRING_TOKEN</code></pre>
-            <a class="quiet-link code-foot" href="${COMPANION_DOCS_URL}">Full companion guide ${icons.external}</a>
+          <div class="feature-grid">
+            <article class="tile" data-reveal>
+              <p class="eyebrow">01 · Sessions</p>
+              <h3>Live agent conversations</h3>
+              <p>Switch models, track reasoning and tools in real time, review inline diffs, stop or steer active turns, and isolate projects in Git worktrees. Search, export and archive sessions; use scoped Git actions.</p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">02 · Tooling</p>
+              <h3>Manage your environment</h3>
+              <p>Install and update APT, Python, NPM, GitHub-release and Android SDK packages. Manage skills and MCP servers with version pinning and project scopes. Optional SSH gives you direct Gajae CLI access.</p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">03 · Automation</p>
+              <h3>Connect your devices</h3>
+              <p>Use the companion for approved remote computer use, with separately enabled shell/file access. Optional host control supports scoped SSH and per-call approval; browser automation uses configured Aside and Ego backends.</p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">04 · Access</p>
+              <h3>Control access and permissions</h3>
+              <p>API keys, local sign-in or OIDC. Choose per-project Ask, Auto-approve edits or Bypass (default). Restrict remote access to trusted users and use HTTPS.</p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">05 · Productivity</p>
+              <h3>Chat, voice and memory</h3>
+              <p>Quick chat, side chats, streaming voice transcription, prompt history, usage dashboards and optional MemPalace memory. Commands such as <code>/btw</code>, <code>/tree</code>, <code>/compact</code> and <code>/retry</code> keep work moving.</p>
+            </article>
+            <article class="tile" data-reveal>
+              <p class="eyebrow">06 · Anywhere</p>
+              <h3>Stay connected</h3>
+              <p>Follow the same sessions and approve tools from a phone or computer. Get web push over HTTPS, notification sounds or Telegram delivery. Ten UI languages.</p>
+            </article>
           </div>
         </div>
       </section>
 
       <section class="faq-section" id="faq" aria-labelledby="faq-title">
         <div class="container faq-inner">
-          <header class="faq-head" data-reveal>
-            <p class="eyebrow">FAQ</p>
-            <h2 id="faq-title">Questions, answered.</h2>
-          </header>
-          <div class="faq-list" data-reveal>
-            ${faqItem(
-              'Is it free?',
-              'Yes. Gajae Code App is open source under the MIT license. It does not include a model or subscription.',
-            )}
-            ${faqItem(
-              'Where does it run?',
-              'On your own Docker host. Open the web interface from a browser on a connected computer or phone. Project files and execution state stay on the host. Prompts and context go to the model provider you pick.',
-            )}
-            ${faqItem(
-              'What does it support?',
-              'Gajae Code. The app uses the models, presets, skills, and credentials configured in your Gajae Code installation, and you can sign in to providers from inside the app.',
-            )}
-            ${faqItem(
-              'Do I need to install anything on my client device?',
-              `No. Use a browser for normal coding work. Install the <a href="#download">optional companion</a> only on a device you want the agent to automate.`,
-            )}
-            ${faqItem(
-              'Can I use it from my phone?',
-              'Through the web UI, yes, once your phone can reach the server over a trusted network path you set up, such as a tailnet, a VPN or an SSH tunnel. The server listens on loopback by default, so this is never open out of the box. There is no native mobile app.',
-            )}
-            ${faqItem(
-              'Is it multi-user?',
-              'It is designed as a personal workbench, not a multi-tenant isolation platform. Remote access supports API keys and sign-in, including OIDC. Restrict access to trusted users.',
-            )}
-            ${faqItem(
-              'What platforms support the companion?',
-              'macOS (Apple Silicon and Intel), Linux (x64 and ARM64), and Windows (x64). It is a client for remote computer use, not the server or a separate graphical application.',
-            )}
-          </div>
-        </div>
-      </section>
-
-      <section class="outro" id="outro" aria-labelledby="outro-title">
-        <div class="outro-glow" aria-hidden="true"></div>
-        <div class="container outro-inner" data-reveal>
-          <picture class="outro-mascot">
-            <source type="image/webp" srcset="./brand/mascot-600.webp 512w, ./brand/mascot.webp 1023w" sizes="(min-width: 768px) 240px, 180px" />
-            <img src="./brand/mascot-600.webp" alt="The Gajae Code mascot: a pixel-art lobster in a straw hat with a green-eyed visor." width="512" height="600" loading="lazy" decoding="async" />
-          </picture>
-          <h2 id="outro-title">Your server. Your workspace.</h2>
-          <p>Run the agent on your own host. Watch the work from any connected device.</p>
-          <div class="outro-actions">
-            <a class="button button-primary" href="#self-host">${icons.cube}<span>Deploy with Docker</span></a>
-            <a class="button button-ghost" href="#download"><span>Get the companion</span>${icons.arrow}</a>
+          <header class="faq-head"><h2 id="faq-title">FAQ</h2></header>
+          <div class="faq-list">
+            ${faqItem('Is it free?', 'Yes. MIT-licensed; model subscriptions or usage costs are separate.')}
+            ${faqItem('Where does my data go?', 'Project files and execution state stay on your server. Prompts and context go to the model provider you select.')}
+            ${faqItem('How can I access it remotely?', 'Use a trusted network path such as a VPN or tailnet, or an authenticated HTTPS reverse proxy. See the <a href="' + DOCKER_DOCS_URL + '">Docker guide</a>.')}
           </div>
         </div>
       </section>

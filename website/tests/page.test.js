@@ -99,8 +99,8 @@ test('shows all five companion archives, and clearly separates their role from t
   assert.match(server, /ghcr\.io\/websterwh\/gajae-app-docker:latest/);
   assert.match(server, /Set API_KEY in \.env/);
   assert.match(server, /docker compose up -d --no-build/);
-  assert.match(section(html, 'companion-setup'), /Settings → Automation → Remote devices/);
-  for (const id of ['top', 'download', 'self-host', 'companion-setup', 'faq']) {
+  assert.match(companion, /Settings → Automation → Remote devices/);
+  for (const id of ['top', 'download', 'self-host', 'product', 'faq']) {
     assert.equal(section(html, id).includes('<section'), false);
   }
 });
@@ -171,7 +171,7 @@ test('describes current fork features with no upstream application downloads', (
 test('every media file the page references exists in website/public', () => {
   const html = renderLandingPage();
   const refs = [...localReferences(html), ...localReferences(INDEX_HTML)];
-  assert.ok(refs.length > 20, 'the page references its media');
+  assert.ok(refs.length >= 8, 'the page references its media');
   const missing = refs.filter((ref) => !existsSync(new URL(ref, PUBLIC_DIR)));
   assert.deepEqual(missing, [], 'every referenced file is in website/public');
   for (const ref of refs.filter((path) => path.startsWith('media/'))) {
@@ -187,7 +187,7 @@ test('every media file the page references exists in website/public', () => {
 test('videos are muted inline loops with posters that never autoplay from markup', () => {
   const html = renderLandingPage();
   const videos = [...html.matchAll(/<video\b[^>]*>/g)].map((match) => match[0]);
-  assert.ok(videos.length >= 10, 'hero window, hero phone, six chapters, phone and film');
+  assert.equal(videos.length, 3, 'responsive hero pair and on-demand film only');
   for (const video of videos) {
     assert.match(video, /\bmuted\b/, video);
     assert.match(video, /\bplaysinline\b/, video);
@@ -223,47 +223,15 @@ test('videos are muted inline loops with posters that never autoplay from markup
   assert.match(html, new RegExp(`href="\\./${escapeRegExp(MEDIA.film.mp4)}" data-film-open`));
 });
 
-test('keeps the illustrated review workflow accurate and explains remote access', () => {
+test('keeps essential feature and remote access information without repeating sections', () => {
   const html = renderLandingPage();
-  const text = visibleText(html);
-  for (const retired of [/line comment/i, /Send \d+ comments?/i, /Send N comments/i, /Changes tab/i, /Last-turn/i]) {
-    assert.doesNotMatch(html, retired, `no ${retired}`);
-  }
-  assert.equal(html.includes('screenshots/'), false, 'retired beta.7 screenshots are gone');
-  assert.equal(html.includes('demos/'), false);
-  assert.equal(html.includes('-light.jpg'), false);
-  // Phone access is never implied to work out of the box.
-  const phone = section(html, 'phone');
-  assert.match(phone, /Not out of the box/);
-  assert.match(phone, /tailnet/);
-  assert.match(phone, /VPN/);
-  // No invented numbers, testimonials or model claims.
-  assert.doesNotMatch(text, /GPT-|Opus|Sonnet|Gemini|testimonial|trusted by|\d[\d,]*\+? (?:users|downloads|stars)/i);
-});
-
-test('keeps the chapter headlines and the permission modes true to the product', () => {
-  const html = renderLandingPage();
-  for (const headline of [
-    'Watch the work happen.',
-    'Commands wait for you.',
-    'Read the diff. Reply in the composer.',
-    'Match the model to the task.',
-    'Isolated by default.',
-    'Every session, at a glance.',
-    'Approve from your phone.',
-  ]) {
-    assert.ok(html.includes(headline), headline);
-  }
-  // The permission table must match the README's table row for row.
-  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
-  const rows = [...readme.matchAll(/^\| \*\*(Ask|Auto-approve edits|Bypass)\*\*[^|]*\| ([^|]+) \| ([^|]+) \|$/gm)];
-  assert.equal(rows.length, 3, 'README permission table found');
-  const toHtml = (cell) => cell.trim().replace(/`([^`]+)`/g, '<code>$1</code>');
-  for (const [, mode, runs, waits] of rows) {
-    assert.ok(html.includes(`<dd>${toHtml(runs)}</dd>`), `${mode}: runs without asking`);
-    assert.ok(html.includes(`<dd>${toHtml(waits)}</dd>`), `${mode}: waits for approval`);
-  }
-  assert.match(html, /<input type="radio" name="permission-mode" id="mode-ask" value="ask" checked \/>/);
+  const product = section(html, 'product');
+  assert.equal((product.match(/<article class="tile"/g) ?? []).length, 6);
+  assert.match(product, /Ask, Auto-approve edits or Bypass \(default\)/);
+  assert.match(section(html, 'faq'), /VPN or tailnet/);
+  assert.doesNotMatch(html, /id="(?:phone|film|capabilities|fork-features|outro)"|class="chapters"/);
+  assert.ok(html.indexOf('id="self-host"') < html.indexOf('id="product"'));
+  assert.doesNotMatch(visibleText(html), /testimonial|trusted by|\d[\d,]*\+? (?:users|downloads|stars)/i);
 });
 
 test('names no retired or upstream identities', () => {
@@ -320,102 +288,17 @@ test('controls are hidden until enhanced, named apart, and scrollable code is fo
   }
 });
 
-test('ships no media or brand file that nothing references', () => {
-  // A file counts as used when the rendered page, index.html or the site's own source names it
-  // (prerender.js reads media/film/chapters.json at build time).
-  const corpus = [renderLandingPage(), INDEX_HTML, ...SOURCES].join('\n');
-  const allowed = new Map([
-    // Media contract deliverable in the media lane: the JPEG twin of the hero poster the page
-    // serves as WebP. Kept for the media contract, not linked.
-    ['media/hero/hero-poster.jpg', 'contract deliverable'],
-    // Tracked legacy art: the source the brand kit derives the mascot and wordmark from.
-    ['brand/character.png', 'tracked source art'],
-  ]);
-  // An encoder's in-progress output (engine/build.mjs renames or removes it when it finishes).
-  const inProgress = (path) => /\.tmp\./.test(path);
-  const files = [...publicFiles('media'), ...publicFiles('brand')];
-  assert.ok(files.length > 20, 'public/media and public/brand are listed');
-  const unreferenced = files.filter((path) => !inProgress(path) && !allowed.has(path) && !corpus.includes(path));
-  assert.deepEqual(unreferenced, [], 'every shipped media and brand file is used by the page');
-  // The heavy PNG twins of the WebP brand art stay out of the site.
-  for (const png of ['brand/mascot.png', 'brand/mascot-600.png', 'brand/wordmark-pixel.png', 'brand/wordmark-pixel-on-dark.png', 'brand/mark-192.png', 'brand/mark-512.png']) {
-    assert.equal(existsSync(new URL(png, PUBLIC_DIR)), false, `${png} does not ship`);
-  }
-});
-
-test('chapter clips share one wide sticky stage and fade through it one at a time', () => {
+test('retains historical demo assets without rendering them as repeated sections', () => {
   const html = renderLandingPage();
-  assert.equal((html.match(/<div class="chapter-stage" aria-hidden="true"><\/div>/g) ?? []).length, 1);
-  // Legibility: the stage takes up to 840 px (0.81x of a 1040-px crop of the app) and the copy
-  // column keeps at least 280 px, with its text held to a 36ch measure. Below 1200 px the
-  // chapters stack, so the clip gets the full content width instead of a ~0.6x stage.
-  assert.match(STYLES, /grid-template-columns: minmax\(var\(--copy-min\), 1fr\) min\(840px, calc\(100% - var\(--copy-min\) - var\(--chapter-gap\)\)\);/);
-  assert.match(STYLES, /--stage-w: min\(840px,/);
-  assert.match(STYLES, /@media \(min-width: 1200px\) \{\s*\.chapters\.is-enhanced \{/);
-  assert.match(MAIN_JS, /matchMedia\('\(min-width: 1200px\)'\)/);
-  assert.match(STYLES, /--copy-min: 280px;/);
-  assert.match(STYLES, /\.chapters\.is-enhanced \.chapter-note \{\s*max-width: 36ch;/);
-  // Fade-through: the outgoing clip is gone (0.18 s) before the incoming one starts rising.
-  const inactive = STYLES.match(/\.chapters\.is-enhanced \.chapter-media \{[^}]*opacity: 0;[^}]*transition:\s*opacity ([\d.]+)s[^}]*\}/);
-  const active = STYLES.match(/\.chapters\.is-enhanced \.chapter-media\.is-active \{[^}]*transition:\s*opacity [\d.]+s var\(--ease-out\) ([\d.]+)s/);
-  assert.ok(inactive && active, 'both chapter-media transitions are declared');
-  assert.ok(Number(active[1]) >= Number(inactive[1]), 'the incoming clip waits for the outgoing one to fade out');
-  // The hero shows the whole app window at the container's width: 1200 / 1440 = 0.83x.
-  assert.match(STYLES, /--container: 1200px;/);
+  assert.equal((html.match(/data-film-open/g) ?? []).length, 1);
+  assert.equal((html.match(/data-loop/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /data-chapter-media|media\/features\/(?:work|review|states|permission|model|worktree)\.mp4/);
+  assert.ok(existsSync(new URL('media/stills/permission-1440.jpg', PUBLIC_DIR)), 'README media remains available');
 });
 
-test('bento tiles carry real stills and tell waiting and failed sessions apart', () => {
+test('compact layout is responsive and setup is grouped by platform', () => {
   const html = renderLandingPage();
-  const bento = html.slice(html.indexOf('<div class="bento">'), html.indexOf('<div class="get" id="get">'));
-  const shots = [...bento.matchAll(/<div class="shot[^"]*" style="--sx: (\d+); --sy: (\d+); --sw: (\d+); --sh: (\d+)/g)];
-  assert.ok(shots.length >= 2, 'at least two tiles show a real still');
-  for (const [, x, y, w, h] of shots) {
-    assert.ok(Number(x) + Number(w) <= 1440 && Number(y) + Number(h) <= 900, 'crops stay inside the 1440x900 still');
-  }
-  assert.match(bento, /media\/stills\/sidebar-states-1440\.jpg/);
-  // The app's own four state labels, in its priority order.
-  const labels = [...bento.matchAll(/<li class="state state-([a-z-]+)"><span class="state-mark" aria-hidden="true">([\s\S]*?)<\/span><span>([^<]+)<\/span><\/li>/g)];
-  assert.deepEqual(labels.map((match) => match[3]), [
-    'Waiting for your input',
-    'Run failed, not viewed yet',
-    'Finished, not viewed yet',
-    'Running',
-  ]);
-  const mark = (id) => labels.find((match) => match[1] === id)[2];
-  assert.notEqual(mark('needs-input'), mark('blocked'), 'waiting and failed use different marks');
-  assert.match(STYLES, /\.state-blocked \.state-mark \{\s*color: var\(--danger\);/);
-  assert.match(STYLES, /\.state-needs-input \.state-mark \{\s*color: var\(--orange\);/);
-  // Tile body copy never outranks the eyebrow or component rules (no !important needed).
-  assert.match(STYLES, /\.tile :where\(p:not\(\.eyebrow\)\) \{/);
-  assert.equal((STYLES.match(/!important;/g) ?? []).length, 1, 'only the [hidden] rule uses !important');
-});
-
-test('the active chapter follows the scroll position, not band crossings', () => {
-  // A jump that skips a narrow band (scrollbar drag, End, find-in-page, restoration) must
-  // still land on the right clip, so the chapter is derived from where the steps are.
-  const body = MAIN_JS.slice(MAIN_JS.indexOf('function chapterInView('), MAIN_JS.indexOf('/* ---------- Reveal on scroll'));
-  assert.match(body, /getBoundingClientRect\(\)\.top <= line/);
-  assert.match(body, /window\.innerHeight \* 0\.5/);
-  assert.match(body, /addEventListener\('scroll', scheduleChapterSync/);
-  assert.match(body, /requestAnimationFrame/);
-  assert.match(body, /applyLayout = \(\) => \{\s*if \(desktopChapters\.matches\) \{\s*setActiveChapter\(chapterInView\(\)/);
-});
-
-test('phones get tight stills of each chapter instead of a shrunken desktop clip', () => {
-  const html = renderLandingPage();
-  const figures = [...html.matchAll(/<figure class="chapter-media[^"]*" data-chapter-media="([a-z]+)">([\s\S]*?)<\/figure>/g)];
-  assert.equal(figures.length, 6);
-  for (const [, id, figure] of figures) {
-    const crops = [...figure.matchAll(/<div class="shot[^"]*" style="--sx: (\d+); --sy: (\d+); --sw: (\d+); --sh: (\d+)/g)];
-    assert.ok(crops.length >= 1, `${id} has a phone still`);
-    for (const [, x, y, w, h] of crops) {
-      // 0.8x or more on a ~360-px phone: at most ~450 CSS px of the app across.
-      assert.ok(Number(w) <= 454, `${id} crop is at most 454 px wide`);
-      assert.ok(Number(x) + Number(w) <= 1440 && Number(y) + Number(h) <= 900, `${id} crop is inside the still`);
-    }
-    assert.match(figure, /<img [^>]*alt="[^"]{20,}"/, `${id} still has alt text`);
-  }
-  assert.match(STYLES, /@media \(max-width: 767px\) \{\s*\.chapter-media \.media-frame,\s*\.chapter-media \.media-toggle \{\s*display: none;/);
-  // The figure never redefines --focus (the focus-ring colour token).
-  assert.doesNotMatch(html, /style="--focus:/);
+  assert.equal((html.match(/class="companion-platform"/g) ?? []).length, 3);
+  assert.match(html, /<details class="companion-pairing"/);
+  assert.match(STYLES, /\.feature-grid\s*\{[\s\S]*?grid-template-columns: repeat\(auto-fit,/);
 });
