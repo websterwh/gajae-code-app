@@ -8,6 +8,7 @@ on:
       - 'scripts/rebase-sdk-lifecycle.mjs'
       - 'scripts/sdk-event-surface.mjs'
       - 'scripts/generate-builtin-model-profiles.mjs'
+      - 'package.json'
       - 'server/modules/providers/list/gjc/gjc-builtin-model-profiles.ts'
       - 'patches/gjc-sdk-lifecycle/ports/**'
       - 'server/gjc-bun-sdk-adapter.ts'

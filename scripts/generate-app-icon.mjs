@@ -89,15 +89,6 @@ const PWA_SIZES = [72, 96, 128, 144, 152, 192, 384, 512];
  */
 const ASSETS = [
   ...PWA_SIZES.map((size) => ({ file: `public/icons/icon-${size}x${size}.png`, size, bleed: true })),
-  // The desktop bundle. Tauri assembles the .icns from these, matching each
-  // PNG to an icns entry by its size and by the `@2x` in its name. There is no
-  // 1024 entry at 1x — the format only carries that resolution as 512@2x — so a
-  // file simply named for 1024 pixels fails with "No matching IconType".
-  { file: 'src-tauri/icons/32x32.png', size: 32, macos: true },
-  { file: 'src-tauri/icons/128x128.png', size: 128, macos: true },
-  { file: 'src-tauri/icons/128x128@2x.png', size: 256, macos: true },
-  { file: 'src-tauri/icons/512x512.png', size: 512, macos: true },
-  { file: 'src-tauri/icons/512x512@2x.png', size: 1024, macos: true },
   { file: 'public/favicon.png', size: 64, bleed: false },
   { file: 'website/public/favicon.png', size: 32, bleed: false },
   { file: 'website/public/icon-96.png', size: 96, bleed: false },
