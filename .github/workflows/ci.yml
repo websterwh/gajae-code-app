@@ -25,7 +25,7 @@ jobs:
         node-version:
           - 22
           - 24
-        lane: [checks, build, server-node, server-bun, client-node, client-bun]
+        lane: [checks, build, server-node, server-bun-1, server-bun-2, client-node, client-bun-1, client-bun-2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

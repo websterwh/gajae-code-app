@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { splitBunTests } from './bun-test-shards.mjs';
 
 // Permission assertions in the build and release tests spell out 0644/0755
 // modes, and their fixtures create files with those modes. A restrictive umask
@@ -13,8 +14,8 @@ process.umask(0o022);
 
 const args = process.argv.slice(2);
 const group = args.length === 0 ? 'all' : args[0]?.split('=')[1];
-if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client', 'server-node', 'server-bun', 'client-node', 'client-bun'].includes(group)) {
-  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client|server-node|server-bun|client-node|client-bun]');
+if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client', 'server-node', 'server-bun', 'client-node', 'client-bun', 'server-bun-1', 'server-bun-2', 'client-bun-1', 'client-bun-2'].includes(group)) {
+  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client|server-node|server-bun|client-node|client-bun|server-bun-1|server-bun-2|client-bun-1|client-bun-2]');
 }
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.(?:js|mjs|ts|tsx)$/;
@@ -156,12 +157,16 @@ if (['all', 'server', 'server-node'].includes(group)) {
 }
 if (['all', 'server', 'server-bun'].includes(group)) {
   runBunTests('server-bun', serverBunTests);
+} else if (group.startsWith('server-bun-')) {
+  runBunTests(group, splitBunTests(serverBunTests)[Number(group.at(-1)) - 1]);
 }
 if (['all', 'client', 'client-node'].includes(group)) {
   runTests('client', clientNodeTests, { tsconfig: 'tsconfig.json' });
 }
 if (['all', 'client', 'client-bun'].includes(group)) {
   runBunTests('client-bun', clientBunTests);
+} else if (group.startsWith('client-bun-')) {
+  runBunTests(group, splitBunTests(clientBunTests)[Number(group.at(-1)) - 1]);
 }
 if (['all', 'client', 'client-node'].includes(group)) {
   runTests('scripts', scriptTests);
