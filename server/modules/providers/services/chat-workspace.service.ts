@@ -12,7 +12,7 @@ export function chatWorkspacePath(root = WORKSPACES_ROOT): string {
 export function isChatWorkspace(candidate?: string | null, root = WORKSPACES_ROOT): boolean {
   if (!candidate) return false;
   const target = chatWorkspacePath(root);
-  try { return realpathSync(candidate) === realpathSync(target); }
+  try { return realpathSync(candidate) === path.join(realpathSync(root), CHAT_WORKSPACE_DIRECTORY); }
   catch { return path.resolve(candidate) === path.resolve(target); }
 }
 export async function ensureChatWorkspace(root = WORKSPACES_ROOT): Promise<string> {

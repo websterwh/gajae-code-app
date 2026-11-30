@@ -1630,7 +1630,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         else this.#sdkSessionOwners.add(result.session);
         setCreated(result.session);
         this.#revision += 1;
-        if (config.chatMode && result.session.getActiveToolNames().some(name => !(CHAT_TOOL_NAMES as readonly string[]).includes(name))) {
+        if (config.chatMode && result.session.getActiveToolNames().some((name: string) => !(CHAT_TOOL_NAMES as readonly string[]).includes(name))) {
           throw new Error('Chat mode refused unexpected runtime tools.');
         }
         this.#assertHealthy();

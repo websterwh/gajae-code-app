@@ -19,6 +19,7 @@ test('conversation workspace is stable and distinct from arbitrary code projects
     await rm(target, { recursive: true });
     await symlink(code, chatWorkspacePath(root), 'dir');
     await assert.rejects(ensureChatWorkspace(root), /symbolic link/);
+    assert.equal(isChatWorkspace(code, root), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 test('chat mode rejects coding slash commands', () => {

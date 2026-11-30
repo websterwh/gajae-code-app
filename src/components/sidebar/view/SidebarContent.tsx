@@ -101,7 +101,7 @@ export default function SidebarContent({
   const modeProps = { ...projectListProps, projects: availableProjects, filteredProjects: projectListProps.filteredProjects.filter(project => isChatProject(project) === (mode === 'chat')) };
   useEffect(() => {
     if (selectedProject) setMode(isChatProject(selectedProject) ? 'chat' : 'code');
-  }, [selectedProject?.projectId]);
+  }, [selectedProject]);
   const selectedProjectIsAvailable = selectedProject !== null
     && availableProjects.some((project) => project.projectId === selectedProject.projectId);
   const canCreateSession = mode === 'chat' || availableProjects.length > 0;
