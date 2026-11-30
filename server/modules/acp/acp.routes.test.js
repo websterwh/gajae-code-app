@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import express from 'express';
 
+import { createAcpHistory } from './acp-history.js';
 import { createAcpRouter, parseAcpAgents } from './acp.routes.js';
 
 test('operator configuration validates commands and unique ids', () => {
@@ -82,4 +83,80 @@ test('interactive ACP API enforces configured agents, workspace, ownership and a
   assert.equal(finished.events.at(-1).payload.stopReason, 'end_turn');
   assert.equal((await call(url, 'DELETE')).status, 200);
   assert.equal(closed, true);
+});
+
+
+test('web settings persist and interactive login reconnects the same agent without persisting terminal output', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gajae-acp-settings-'));
+  const history = createAcpHistory(path.join(root, 'history'));
+  let launches = 0;
+  let finishLogin;
+  const loginCompleted = new Promise((resolve) => { finishLogin = resolve; });
+  let entered;
+  const acp = createAcpRouter({
+    root, history, settingsManaged: true,
+    createClient: (options) => {
+      launches++;
+      assert.equal(options.terminalAuth, true);
+      return {
+        initialize: async () => ({ protocolVersion: 1, authMethods: [{ id: 'login', name: 'Login', type: 'terminal', args: ['--login'], env: { ACP_INTERACTIVE_LOGIN: '1' } }] }),
+        newSession: async () => ({ sessionId: 'logged-in', availableCommands: [{ name: 'skill:ralplan' }] }),
+        prompt: async (_id, text) => {
+          assert.equal(text, '/skill:ralplan plan a fix');
+          return { stopReason: 'end_turn' };
+        },
+        close: () => {},
+      };
+    },
+    terminalLogin: async (agent, method) => {
+      assert.equal(agent.command, 'trusted-agent');
+      assert.deepEqual(method.args, ['--login']);
+      return {
+        completed: loginCompleted,
+        read: () => ({ output: 'private login code', done: false }),
+        write: (text) => { entered = text; finishLogin(0); },
+        stop: () => finishLogin(null),
+      };
+    },
+  });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = { id: req.headers['x-test-user'] || 'owner' }; next(); });
+  app.use(acp.router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(async () => { acp.shutdown(); server.closeAllConnections(); server.close(); await rm(root, { recursive: true, force: true }); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  async function call(route, method = 'GET', body, user = 'owner') {
+    const response = await fetch(base + route, { method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, data: await response.json() };
+  }
+  assert.deepEqual((await call('/settings')).data, { enabled: false, supported: true });
+  assert.equal((await call('/settings', 'PUT', { enabled: true })).status, 400);
+  assert.equal((await call('/settings', 'PUT', { enabled: true, confirmed: true })).status, 200);
+  assert.equal(createAcpHistory(path.join(root, 'history')).readSettings().enabled, true);
+  assert.equal((await call('/agents/custom', 'POST', { confirmed: true, agent: { id: 'mock', command: 'trusted-agent', args: ['acp'] } })).status, 200);
+  const created = await call('/sessions', 'POST', { agentId: 'mock', cwd: root });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.info.authMethods[0].env, undefined);
+  const url = '/sessions/' + created.data.id;
+  assert.equal((await call(url + '/start', 'POST', { methodId: 'login' })).status, 400);
+  assert.equal((await call(url + '/start', 'POST', { methodId: 'login', confirmed: true })).status, 202);
+  assert.equal((await call(url, 'GET', undefined, 'other')).status, 404);
+  assert.equal((await call(url)).data.login.output, 'private login code');
+  assert.equal((await call('/sessions')).data.sessions[0].login, null);
+  assert.equal((await call(url + '/login/input', 'POST', { text: 'code\r' })).status, 200);
+  assert.equal(entered, 'code\r');
+  const ready = (await call(url)).data;
+  assert.equal(ready.remoteId, 'logged-in');
+  assert.equal(ready.login, null);
+  assert.equal(launches, 2);
+  assert.equal((await call(url + '/prompt', 'POST', { text: 'plan a fix', workflow: 'ralplan' })).status, 202);
+  const finished = (await call(url)).data;
+  assert.equal(finished.events.at(-1).payload.stopReason, 'end_turn');
+  assert.equal(JSON.stringify(history.list()).includes('private login code'), false);
+  assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 409);
+  assert.equal((await call(url + '/archive', 'POST')).status, 200);
+  assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 200);
+  assert.equal((await call('/agents')).data.agents.length, 0);
 });
