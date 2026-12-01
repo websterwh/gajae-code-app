@@ -714,3 +714,19 @@ test('a Chat draft allocates only on send and ignores coding worktree preference
     assert.ok(!requests.some(request => request.includes('resolve-target')));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('a late shell command result cannot appear in another conversation', async () => {
+  const originalFetch = globalThis.fetch;
+  let resolve!: (response: Response) => void;
+  const messages: Array<{ content?: string }> = [];
+  globalThis.fetch = (async input => String(input) === '/api/shell/run'
+    ? new Promise<Response>(done => { resolve = done; }) : Response.json([])) as typeof fetch;
+  try {
+    const view = composer({ selectedSession: session('shell-owner'), addMessage: message => { messages.push(message); } });
+    typeText(view, '/run diagnostic');
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+    view.rerender({ selectedSession: session('other-conversation'), addMessage: message => { messages.push(message); } });
+    await act(async () => { resolve(Response.json({ data: { output: 'late shell output', exitCode: 0, durationMs: 1 } })); });
+    assert.ok(!messages.some(message => message.content?.includes('late shell output')));
+  } finally { globalThis.fetch = originalFetch; }
+});

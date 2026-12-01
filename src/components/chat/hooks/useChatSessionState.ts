@@ -237,7 +237,6 @@ export function useChatSessionState({
   if (requestViewRef.current.key !== viewKey) requestViewRef.current = { key: viewKey };
   const activityMapRef = useRef(processingSessions);
   activityMapRef.current = processingSessions;
-  const pendingEchoRef = useRef<ChatMessage | null>(null);
   const messageLengthRef = useRef(0);
   const priorContentRef = useRef<{ sessionId: string | null; messages: ChatMessage[] }>({ sessionId: null, messages: [] });
   const previousTriggerRef = useRef(newSessionTrigger ?? 0);
@@ -320,24 +319,18 @@ export function useChatSessionState({
     if (viewHiddenCount) setViewHiddenCount(0);
   }
 
-  useEffect(() => {
-    if (!pendingUserMessage) {
-      pendingEchoRef.current = null;
-      return;
-    }
-    if (!activeSession || pendingEchoRef.current === pendingUserMessage) return;
-    sessionStore.appendRealtime(activeSession, normalizeLocalMessage(pendingUserMessage, activeSession));
-    pendingEchoRef.current = pendingUserMessage;
-    setPendingUserMessage(null);
-  }, [activeSession, pendingUserMessage, sessionStore]);
+  // Local notices in an unstarted draft are not turns belonging to whichever
+  // saved conversation the user opens next. First-send echoes carry their own
+  // explicit session id instead of being promoted by a later selection.
+  useEffect(() => { setPendingUserMessage(null); }, [activeSession, selectedProject?.projectId]);
 
   const chatMessages = useMemo(() => {
     const converted = normalizedToChatMessages(storedMessages);
-    if (!converted.length && pendingUserMessage) return [pendingUserMessage];
+    if (!activeSession && !converted.length && pendingUserMessage) return [pendingUserMessage];
     return viewHiddenCount > 0 && viewHiddenCount < converted.length
       ? converted.slice(0, converted.length - viewHiddenCount)
       : converted;
-  }, [pendingUserMessage, storedMessages, viewHiddenCount]);
+  }, [activeSession, pendingUserMessage, storedMessages, viewHiddenCount]);
 
   const firstPageKey = activeSession ? `${activeSession}:${selectedProject?.projectId ?? ''}` : null;
   const isOpeningFirstPage = firstPageKey !== null
@@ -354,11 +347,11 @@ export function useChatSessionState({
   sessionMessagesPendingRef.current = sessionMessagesPending;
 
   const addMessage = useCallback((message: ChatMessage) => {
-    if (!activeSessionRef.current) {
+    const id = message.sessionId || activeSessionRef.current;
+    if (!id) {
       setPendingUserMessage(message);
       return;
     }
-    const id = activeSessionRef.current;
     sessionStore.appendRealtime(id, normalizeLocalMessage(message, id));
   }, [sessionStore]);
   const clearMessages = useCallback(() => {
