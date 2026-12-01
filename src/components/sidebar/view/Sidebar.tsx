@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import { version as currentVersion } from '../../../../package.json';
 import { useDesktopUpdate } from '../../../hooks/useDesktopUpdate';
 import { useDeviceSettings } from '../../../hooks/useDeviceSettings';
@@ -76,7 +77,7 @@ function Sidebar(props: SidebarProps) {
     document.body.classList.toggle('pwa-mode', isPWA);
   }, [isPWA]);
 
-  const isExplicit = (project: Project) => project.origin === 'explicit';
+  const isExplicit = (project: Project) => project.origin === 'explicit' || isChatProject(project);
   const visibleProjects = projects.filter(isExplicit);
 
   // The window's title names where the user is and counts the conversations

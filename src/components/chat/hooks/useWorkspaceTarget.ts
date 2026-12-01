@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import type { Project, ProjectSession } from '../../../types/app';
 import { authenticatedFetch } from '../../../utils/api';
 
@@ -47,7 +48,7 @@ const RESOLVE_TEXT_MAX = 2000;
  * the session is established, at which point the pin releases.
  */
 export function useWorkspaceTarget({ selectedProject, selectedSession, currentSessionId, input }: UseWorkspaceTargetArgs): UseWorkspaceTargetResult {
-  const projectId = selectedProject?.projectId ?? null;
+  const projectId = isChatProject(selectedProject) ? null : selectedProject?.projectId ?? null;
   const isNewTask = !selectedSession && !currentSessionId;
   const [isWorkspace, setIsWorkspace] = useState(false);
   const [candidates, setCandidates] = useState<WorkspaceCandidate[]>([]);

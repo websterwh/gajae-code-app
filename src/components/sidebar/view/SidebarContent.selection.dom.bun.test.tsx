@@ -207,7 +207,7 @@ test('expanding a different workspace does not navigate or start a new conversat
     ...base.projectListProps,
     selectedProject: sidebarProjectsFixture[0], selectedSession: session,
     onToggleProject: id => { toggled.push(id); },
-    onProjectSelect: project => { selected.push(project.projectId); },
+    onProjectSelect: project => { selected.push(project!.projectId); },
     onNewSession: project => { created.push(project.projectId); },
   }} /></MemoryRouter>);
   const row = screen.getByRole('button', { name: /Beta Workspace/ });

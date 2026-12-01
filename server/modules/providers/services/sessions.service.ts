@@ -139,13 +139,22 @@ export const sessionsService = {
     return providerRegistry.resolveProvider(providerName).sessions.normalizeMessage(raw, sessionId);
   },
 
-  async createConversationSession(): Promise<CreateAppSessionResult> {
+  async prepareConversationProject(): Promise<SessionProjectResult> {
     const projectPath = await ensureChatWorkspace();
-    const sessionId = randomUUID();
-    sessionsDb.createAppSession(sessionId, 'gjc', projectPath);
+    // The sidebar deliberately hides auto-discovered coding projects. Chat is
+    // an app-owned destination and must remain visible even before a send.
+    projectsDb.createProjectPath(projectPath, 'Chat');
     const stored = projectsDb.getProjectPath(projectPath);
     if (!stored) throw new Error('Chat project registration failed.');
-    return { sessionId, provider: 'gjc', projectPath, project: { projectId: stored.project_id, path: projectPath, fullPath: projectPath, displayName: 'Chat', isStarred: Boolean(stored.isStarred), origin: stored.origin ?? 'auto', conversationMode: 'chat' } };
+    if (stored.origin !== 'explicit') projectsDb.promoteProjectOriginById(stored.project_id);
+    return { projectId: stored.project_id, path: projectPath, fullPath: projectPath, displayName: 'Chat', isStarred: Boolean(stored.isStarred), origin: 'explicit', conversationMode: 'chat' };
+  },
+
+  async createConversationSession(): Promise<CreateAppSessionResult> {
+    const project = await sessionsService.prepareConversationProject();
+    const sessionId = randomUUID();
+    sessionsDb.createAppSession(sessionId, 'gjc', project.fullPath);
+    return { sessionId, provider: 'gjc', projectPath: project.fullPath, project };
   },
 
   async createAppSession(provider: LLMProvider, projectPath: string): Promise<CreateAppSessionResult> {
