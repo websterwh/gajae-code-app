@@ -26,8 +26,9 @@ export function CommandText({ text, commands, overlay = false, renderRest = valu
   // plain text. In the sent message a normal orange pill can include padding.
   return <>
     <span data-command-chip className={overlay
-      ? 'rounded-md bg-primary/20 box-decoration-clone shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.45)] text-transparent'
-      : 'rounded-md bg-primary/15 box-decoration-clone px-1.5 py-0.5 text-primary font-medium ring-1 ring-inset ring-primary/40'}>{parsed.commandName}</span>
+      ? 'rounded-md bg-primary/20 box-decoration-clone text-transparent'
+      : 'rounded-md bg-primary/15 box-decoration-clone px-1.5 py-0.5 font-medium text-primary'}
+      style={{ boxShadow: 'inset 0 0 0 1px hsl(var(--primary) / 0.45)' }}>{parsed.commandName}</span>
     {renderRest(text.slice(parsed.commandName.length))}
   </>;
 }

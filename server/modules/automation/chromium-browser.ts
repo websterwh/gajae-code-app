@@ -103,12 +103,12 @@ export class ChromiumBrowser {
       }
     }
   }
-  private send(method: string, params: Data = {}, sessionId?: string): Promise<Data> {
+  private send(method: string, params: Data = {}, sessionId?: string, timeoutMs = 15_000): Promise<Data> {
     const pipe = this.pipe;
     if (!pipe || pipe.destroyed) return Promise.reject(new Error('builtin_browser_unavailable'));
     const id = ++this.next;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('browser_command_timeout')); }, 15_000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('browser_command_timeout: ' + method)); }, timeoutMs);
       timer.unref();
       this.pending.set(id, { method, resolve, reject, timer });
       pipe.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0', error => {
@@ -140,7 +140,8 @@ export class ChromiumBrowser {
     child.once('error', error => this.fail(child, error));
     child.once('exit', () => this.fail(child, new Error('browser_process_exited')));
     try {
-      await this.send('Browser.getVersion');
+      // A cold browser launch can take longer on heavily loaded CI or low-power hosts.
+      await this.send('Browser.getVersion', {}, undefined, 45_000);
       await this.send('Browser.setDownloadBehavior', { behavior: 'deny' });
       await this.send('Target.setDiscoverTargets', { discover: true });
     } catch (error) { child.kill(); this.fail(child, new Error('builtin_browser_unavailable')); throw error; }
