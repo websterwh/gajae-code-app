@@ -352,3 +352,12 @@ test('tool images render independently of tool text and respect image preference
   assert.match(renderMessage(message), /Agent screenshot/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(MessageComponent, { message, prevMessage: null, createDiff: () => [], provider: 'gjc', showImagePreviews: false })), /Agent screenshot/);
 });
+
+
+test('recognized user commands have a distinct accent chip and retain their arguments', () => {
+  const message: ChatMessage = { type: 'user', content: '/compact keep tests', timestamp: '2026-08-13T00:00:00.000Z' };
+  const markup = renderToStaticMarkup(createElement(MessageComponent, { message, prevMessage: null, createDiff: () => [], provider: 'gjc', recognizedCommands: [{ name: '/compact' }] }));
+  assert.match(markup, /data-command-chip[^>]*>\/compact<\/span>/);
+  assert.match(markup, /keep tests/);
+  assert.doesNotMatch(renderMessage({ ...message, content: '/usr/bin/ls' }), /data-command-chip/);
+});

@@ -296,3 +296,17 @@ test('pasted text blocks keep the textarea compact and enable paste-only sending
   fireEvent.click(view.getByRole('button', { name: 'Remove pasted text' }));
   assert.deepEqual(removed, ['paste-1']);
 });
+
+
+test('known slash commands are highlighted in the composer without changing the typed value', async () => {
+  await i18n.changeLanguage('en');
+  const props = composerProps({ input: '/compact focus on tests', recognizedCommands: [{ name: '/compact' }] });
+  const view = render(composer(props));
+  const chip = view.container.querySelector('[data-command-chip]');
+  assert.equal(chip?.textContent, '/compact');
+  assert.equal((view.container.querySelector('textarea') as HTMLTextAreaElement).value, props.input);
+  view.rerender(composer({ ...props, input: '/compactx focus on tests' }));
+  assert.equal(view.container.querySelector('[data-command-chip]'), null);
+  view.rerender(composer({ ...props, input: '/btw quick question' }));
+  assert.equal(view.container.querySelector('[data-command-chip]')?.textContent, '/btw');
+});

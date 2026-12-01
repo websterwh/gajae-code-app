@@ -18,6 +18,7 @@ import { Reasoning, ReasoningTrigger, ReasoningContent } from '../../../shared/v
 import { authenticatedFetch } from '../../../utils/api';
 
 import ChatMessageImages from './ChatMessageImages';
+import { CommandText } from './CommandText';
 import ExportDownloadButton from './ExportDownloadButton';
 import { Markdown } from './Markdown';
 import MessageBranchControl from './MessageBranchControl';
@@ -39,6 +40,7 @@ type MessageComponentProps = {
   density?: ToolOutputDensity;
   showImagePreviews?: boolean;
   selectedProject?: Project | null;
+  recognizedCommands?: readonly { name: string }[];
   provider: Provider | string;
   /** Present only on the failure that ends the transcript: resends the turn. */
   onRetryFailedTurn?: () => void;
@@ -77,7 +79,7 @@ const NOTICE_STYLES = {
   },
 } as const;
 
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, density, showImagePreviews = true, selectedProject, provider, onRetryFailedTurn }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, density, showImagePreviews = true, selectedProject, recognizedCommands, provider, onRetryFailedTurn }: MessageComponentProps) => {
   const densityRules = toolOutputDensityRules(density);
   // Remounting the cards on a level change is what discards the folds and
   // unfolds the reader made by hand under the previous level.
@@ -187,7 +189,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
             {userCopyContent.trim().length > 0 || !message.images?.length ? (
               <div className="group relative max-w-full rounded-2xl rounded-br-md bg-chat-bubble px-3 py-2 text-chat-bubble-foreground shadow-xs sm:px-4">
                 <div dir="auto" className="text-base wrap-break-word whitespace-pre-wrap">
-                  {message.content}
+                  {provider === 'gjc' ? <CommandText text={userCopyContent} commands={recognizedCommands} /> : message.content}
                 </div>
                 {/* Outside the bubble's flow: hidden with opacity it still held
                     its 20px row, so a one-line message sat in a 60px bubble of

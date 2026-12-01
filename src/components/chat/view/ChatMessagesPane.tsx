@@ -48,6 +48,7 @@ interface ChatMessagesPaneProps {
   liveActivity?: LiveActivity | null;
   /** When the in-flight run started (client clock), for the running row's elapsed time. */
   runStartedAt?: number | null;
+  recognizedCommands?: readonly { name: string }[];
   chatMessages: ChatMessage[];
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
@@ -87,6 +88,7 @@ function ChatMessagesPane({
   isProcessing = false,
   liveActivity = null,
   runStartedAt = null,
+  recognizedCommands,
   chatMessages,
   selectedSession,
   currentSessionId,
@@ -205,6 +207,7 @@ function ChatMessagesPane({
                     density,
                     showImagePreviews,
                     selectedProject,
+                    recognizedCommands,
                     provider: displayProvider,
                     onRetryFailedTurn: index === outcomeIndex && !retryPending ? retryFailedTurn : undefined,
                   };

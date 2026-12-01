@@ -3,6 +3,7 @@ import { XIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { Shimmer } from '../../../shared/view/ui';
 
 import { Markdown } from './Markdown';
 
@@ -180,7 +181,10 @@ export default function BtwPanel({ question, sessionId, onClose, onHandoff }: Bt
               </Markdown>
             )}
             {thinking && answer.length === 0 && (
-              <p className="text-sm text-muted-foreground">{t('btw.thinking', { defaultValue: 'Thinking…' })}</p>
+              <div role="status" className="flex items-center gap-2 py-0.5 text-xs text-muted-foreground">
+                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                <Shimmer className="font-medium">{t('btw.thinking', { defaultValue: 'Thinking…' })}</Shimmer>
+              </div>
             )}
             {error.length > 0 && (
               <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
