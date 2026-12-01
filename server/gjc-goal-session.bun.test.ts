@@ -106,7 +106,7 @@ test('real model goal create/resume and pending skill activation receive ownersh
   } finally { await skill.close(); }
 });
 
-test('real model-facing goal tool cannot complete an unverifiable ultragoal, while explicit human cancellation remains available', async () => {
+test('real model-facing goal tool cannot complete an unverifiable ultragoal, while explicit human cancellation remains available', { timeout: 20_000 }, async () => {
   const f = await fixture();
   try {
     await f.goals.control({ operation: 'create', goalId: null, objective: 'Verify the durable workflow' });

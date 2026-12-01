@@ -573,6 +573,7 @@ function ChatInterface({
       onSelectMoveFolder={composer.selectMoveFolder}
       selectedFileIndex={composer.selectedFileIndex}
       onSelectFile={composer.selectFile}
+      recognizedCommands={composer.slashCommands}
       filteredCommands={composer.filteredCommands}
       skillCommands={composer.skillCommands}
       selectedCommandIndex={composer.selectedCommandIndex}
@@ -649,6 +650,7 @@ function ChatInterface({
               isProcessing={session.isProcessing}
               liveActivity={liveActivity}
               runStartedAt={session.sessionActivity?.startedAt ?? null}
+              recognizedCommands={composer.slashCommands}
               chatMessages={session.chatMessages}
               selectedSession={selectedSession}
               currentSessionId={session.currentSessionId}

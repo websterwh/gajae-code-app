@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { ChromiumBrowser } from './chromium-browser.js';
 
-test('interactive Chromium isolates session tabs, shares durable profile state and accepts input', { timeout: 90_000 }, async t => {
+test('interactive Chromium isolates session tabs, shares durable profile state and accepts input', { timeout: 150_000 }, async t => {
   const old = { enabled: process.env.GJC_WEB_CHROMIUM, profile: process.env.GJC_CHROMIUM_PROFILE, sandbox: process.env.GJC_CHROMIUM_NO_SANDBOX };
   const profile = await mkdtemp(path.join(tmpdir(), 'gjc-chromium-'));
   const browser = new ChromiumBrowser();

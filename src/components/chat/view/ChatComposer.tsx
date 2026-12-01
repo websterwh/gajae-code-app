@@ -39,6 +39,7 @@ import {
 } from '../../../shared/view/ui';
 
 import CommandMenu from './CommandMenu';
+import { CommandText } from './CommandText';
 import ImageAttachment from './ImageAttachment';
 import VoiceInputButton from './VoiceInputButton';
 import PermissionRequestsBanner from './PermissionRequestsBanner';
@@ -115,6 +116,7 @@ interface ChatComposerProps {
   onSelectMoveFolder?: (folder: MentionableFile) => void;
   selectedFileIndex: number;
   onSelectFile: (file: MentionableFile) => void;
+  recognizedCommands?: readonly { name: string }[];
   filteredCommands: SlashCommand[];
   skillCommands: SlashCommand[];
   selectedCommandIndex: number;
@@ -203,6 +205,7 @@ export default function ChatComposer({
   onSelectMoveFolder,
   selectedFileIndex,
   onSelectFile,
+  recognizedCommands,
   filteredCommands,
   skillCommands,
   selectedCommandIndex,
@@ -537,7 +540,7 @@ export default function ChatComposer({
             <div className={`relative flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
               <div className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent ${showEditorToggle ? 'pr-12' : ''}`}>
-                {renderInputWithMentions(input)}
+                <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={renderInputWithMentions} />
               </div>
             </div>
 

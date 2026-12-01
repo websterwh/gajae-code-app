@@ -22,6 +22,7 @@ export interface MessageRenderProps {
   density?: ToolOutputDensity;
   showImagePreviews?: boolean;
   selectedProject?: Project | null;
+  recognizedCommands?: readonly { name: string }[];
   provider: Provider | string;
   /** Set only for the failure that ends the transcript; see MessageComponent. */
   onRetryFailedTurn?: () => void;
@@ -82,6 +83,7 @@ export default function GroupedMessageList({ items, prevMessage, ...renderProps 
         density={density}
         showImagePreviews={renderProps.showImagePreviews}
         selectedProject={renderProps.selectedProject}
+        recognizedCommands={renderProps.recognizedCommands}
         provider={renderProps.provider}
         onRetryFailedTurn={renderProps.onRetryFailedTurn}
       />,
