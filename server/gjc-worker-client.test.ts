@@ -420,6 +420,29 @@ test('killWorkerTree rejects when a process group cannot be verified as terminat
     /GJC worker tree termination timed out/,
   );
 });
+test('retrying a failed reap retains direct-child close proof while rechecking the group', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const child = new ReapFakeChild();
+  let groupExists = true;
+  let probes = 0;
+  const kill = (pid: number, signal: NodeJS.Signals | 0): void => {
+    assert.equal(pid, -child.pid);
+    if (signal !== 0) return;
+    probes++;
+    if (!groupExists) throw Object.assign(new Error('No such process.'), { code: 'ESRCH' });
+  };
+  const first = assert.rejects(killWorkerTree(child, 'darwin', kill), /termination timed out/);
+  child.emit('close', 0);
+  t.mock.timers.tick(5_000);
+  await first;
+
+  // Descendants have now exited, but the old Child will never emit close again.
+  groupExists = false;
+  const before = probes;
+  await killWorkerTree(child, 'darwin', kill);
+  assert.ok(probes > before, 'retained close proof must not bypass fresh group verification');
+});
+
 test('killWorkerTree waits through an EPERM process-group verification window', { timeout: 1_000 }, async () => {
   const child = new ReapFakeChild();
   let probeCount = 0;

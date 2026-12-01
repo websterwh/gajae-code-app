@@ -1733,7 +1733,8 @@ export class GjcWorkerSupervisor {
         await action();
       } catch (error) {
         if (remaining > 1) return attempt(label, action, remaining - 1);
-        this.diagnose(label);
+        const reason = error instanceof Error ? error.message : String(error);
+        this.diagnose(label + ' ' + reason.slice(0, 512));
         throw error;
       }
     };
