@@ -33,7 +33,7 @@ import { useSlashCommands } from './useSlashCommands';
 import { useWorkspaceTarget, type WorkspaceCandidate } from './useWorkspaceTarget';
 import { newQueuedDraftId, settleRetainedComposerSteer, useDurableComposerDraft } from './useDurableComposerDraft';
 
-interface UseChatComposerStateArgs { draftTabId?: string | null; draftRepository?: ComposerDraftRepository; executionCwd?: string | null; selectedProject: Project | null; selectedSession: ProjectSession | null; currentSessionId: string | null; gjcModel: string; /**
+interface UseChatComposerStateArgs { ws?: WebSocket | null; draftTabId?: string | null; draftRepository?: ComposerDraftRepository; executionCwd?: string | null; selectedProject: Project | null; selectedSession: ProjectSession | null; currentSessionId: string | null; gjcModel: string; /**
    * The model this session is actually running (its pin, or what the runtime
    * reported). `gjcModel` is the standing choice this browser last made and
    * follows the user into another chat, so it must not answer "which model is
@@ -67,6 +67,7 @@ const resetBox = (setInput: (value: string) => void, value: MutableRefObject<str
 
 export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
+  const { ws } = args;
   const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false } = args;
   const projectId = selectedProject?.projectId;
   const conversation = selectedSession?.id || currentSessionId || null;
@@ -137,6 +138,16 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const retryAfterStop = useRef(false);
   const dispatchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const priorLoading = useRef(isLoading);
+  const latestLoading = useRef(isLoading);
+  latestLoading.current = isLoading;
+  const latestOwner = useRef(composerOwner);
+  latestOwner.current = composerOwner;
+  const [socketPulse, setSocketPulse] = useState(0);
+  useEffect(() => {
+    const opened = () => setSocketPulse(value => value + 1);
+    ws?.addEventListener('open', opened);
+    return () => ws?.removeEventListener('open', opened);
+  }, [ws]);
   const priorConversation = useRef(composerOwner);
   const steerWaiting = useRef(new Map<string, Array<{ draft: QueuedDraft; route: ComposerRoute }>>());
   const submissionOwner = useRef<object | null>({});
@@ -351,6 +362,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       } else addMessage({ type: 'error', content: t('input.draftPersistence.recoveryNotReady', { defaultValue: 'Draft recovery is not ready. Your input has been kept; retry after recovery completes.' }), timestamp: new Date() });
       return;
     }
+    if (queued && (!isAutoSendable(classifyCommandInput(text)) || latestLoading.current || abortedTurn.current === conversation)) return;
     const sendOptions = queued?.options ?? optionsFor(text);
     const files = queued?.images ?? attachedImages;
     const signIn = /^\/login(?:\s+(.*))?$/.exec(text.trim()); if (signIn) { login(signIn[1]?.trim() || undefined); resetCommandMenuState(); return; }
@@ -386,6 +398,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       return;
     }
     if (isLoading) {
+      if (queued) return;
       // The websocket runtime accepts only one active turn per session.
       // Do not send a slash command as steering prose or stash it to execute
       // unexpectedly later. Preserve the typed command for an explicit retry.
@@ -407,13 +420,18 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const finishOperation = beginComposerOperation('send');
     if (!finishOperation) return;
     submissionInFlight.current = owner;
-    const isCurrent = () => submissionOwner.current === owner;
+    let dispatched = false;
+    const isCurrent = () => submissionOwner.current === owner && latestOwner.current === composerOwner;
+    const pauseQueued = () => {
+      if (queued && isCurrent()) setQueuedDrafts(queue => queue.map(item => (queued.id ? item.id === queued.id : item === queued) ? { ...item, requiresReview: true } : item));
+    };
     try {
       let images: unknown[];
       try { images = await upload(files); } catch (error) {
         if (!isCurrent()) return;
         const message = error instanceof Error ? error.message : 'Unknown error';
         addMessage({ type: 'error', content: `Failed to upload images: ${message}`, timestamp: new Date() });
+        pauseQueued();
         return;
       }
       if (!isCurrent()) return;
@@ -423,28 +441,42 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
         if (!isCurrent()) return;
         const message = error instanceof Error ? error.message : 'Unknown error';
         addMessage({ type: 'error', content: `Failed to start a new session: ${message}`, timestamp: new Date() });
+        pauseQueued();
         return;
       }
       if (!allocation || !isCurrent()) return;
       const { id, context } = allocation;
+      if (queued) {
+        const currentHead = restoreQueue({ projectId: projectId ?? '', conversation: draftConversation })[0];
+        if (latestLoading.current || abortedTurn.current === conversation || !currentHead || (queued.id ? currentHead.id !== queued.id : currentHead !== queued) || currentHead.requiresReview || currentHead.pendingSteer) return;
+      }
       // A new turn the user asked for reopens the queue that Stop closed.
       abortedTurn.current = null;
       if (sendMessage({ type: 'chat.send', sessionId: id, content: text, options: { ...sendOptions, images, goalUiVersion: 1 } }) === false) {
         addMessage({ type: 'error', content: 'Connection lost. Your draft has been kept; retry when connected.', timestamp: new Date() });
+        // A refused socket write is known not to have dispatched. Leave the
+        // queue intact; a real reconnect will wake the flush again.
+        if (queued && (ws === undefined || ws?.readyState === WebSocket.OPEN)) pauseQueued();
         return;
       }
+      dispatched = true;
+      if (queued) setQueuedDrafts(queue => queue.filter((item, index) => queued.id ? item.id !== queued.id : index !== 0 || item !== queued));
       if (context) onSessionEstablished?.(id, context);
       addMessage({ type: 'user', content: text, images: images as any, timestamp: new Date() });
       onSessionProcessing?.(id, { statusText: null, canInterrupt: true });
       setIsUserScrolledUp(false);
       setTimeout(() => { if (isCurrent()) scrollToBottom(); }, 100);
       // Typing during an upload belongs to the next draft, even in this session.
-      if (storedInputRef.current === submittedDraft && inputRef.current === decodePastedTextDraft(submittedDraft).input && liveImages.current === files) { clearComposer(); eraseDraft(id); }
+      if (!queued && storedInputRef.current === submittedDraft && inputRef.current === decodePastedTextDraft(submittedDraft).input && liveImages.current === files) { clearComposer(); eraseDraft(id); }
     } finally {
       if (submissionInFlight.current === owner) submissionInFlight.current = null;
+      if (queued && isCurrent() && !dispatched) {
+        queueInFlight.current = false;
+        if (dispatchTimer.current) clearTimeout(dispatchTimer.current);
+      }
       finishOperation();
     }
-  }, [addMessage, allocate, applyAppCommand, attachedImages, clearComposer, composerOwner, conversation, draftPersistence.phase, draftReady, eraseDraft, isLoading, login, onLogout, onSessionEstablished, onSessionProcessing, optionsFor, projectId, resetCommandMenuState, retryDraftPersistence, scrollToBottom, selectedProject, selectedSession, sendMessage, setIsUserScrolledUp, setQueuedDrafts, t, upload]);
+  }, [addMessage, allocate, applyAppCommand, attachedImages, clearComposer, composerOwner, conversation, draftConversation, draftPersistence.phase, draftReady, eraseDraft, isLoading, login, onLogout, onSessionEstablished, onSessionProcessing, optionsFor, projectId, resetCommandMenuState, restoreQueue, retryDraftPersistence, scrollToBottom, selectedProject, selectedSession, sendMessage, setIsUserScrolledUp, setQueuedDrafts, t, upload, ws]);
   useEffect(() => { submitRef.current = handleSubmit; }, [handleSubmit]);
   // The stopped turn has ended: the /retry typed while it was still stopping
   // runs now, exactly as it would have if it had been typed a second later.
@@ -529,9 +561,15 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     if (isLoading || switched) { queueInFlight.current = false; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }
     const head = queuedDrafts[0];
     const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
-    if (composerFrozen || !draftReady || draftPersistence.phase === 'error' || verdict.action !== 'flush' || !head) return;
+    // The first render after a route change must not inherit another run's
+    // activity. Re-evaluate the actual route after the subscription grace.
+    if (switched && head && !isLoading) {
+      const timer = setTimeout(() => setQueuePulse(value => value + 1), 750);
+      return () => clearTimeout(timer);
+    }
+    if (composerFrozen || !draftReady || draftPersistence.phase === 'error' || verdict.action !== 'flush' || !head || (ws !== undefined && ws?.readyState !== WebSocket.OPEN)) return;
     const timer = setTimeout(() => {
-      if (isComposerFrozen()) return;
+      if (isComposerFrozen() || latestOwner.current !== composerOwner || latestLoading.current || submissionInFlight.current || abortedTurn.current === conversation || (ws !== undefined && ws?.readyState !== WebSocket.OPEN)) return;
       // Only legacy text-only queues can be consumed by the offscreen sender.
       // Never hydrate a File-bearing intent from that lossy projection.
       const disk = conversation ? readQueuedMessages(conversation) : [];
@@ -543,18 +581,21 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       if (!finishOperation) return;
       queueInFlight.current = true;
       if (dispatchTimer.current) clearTimeout(dispatchTimer.current);
-      dispatchTimer.current = setTimeout(() => { queueInFlight.current = false; setQueuePulse((n) => n + 1); }, TURN_START_GRACE);
-      setQueuedDrafts((q) => q.slice(1));
-      replaceInput(head.content);
-      inputRef.current = head.content;
-      setAttachedImages(head.images);
-      setTimeout(() => {
-        try { if (queueOwner.current === composerOwner) void submitRef.current?.(syntheticSubmit(), head); }
-        finally { finishOperation(); }
-      }, 0);
+      // Keep the queue head in durable storage until the actual socket send.
+      // Never stage it in the input, where a tab switch or upload can lose it.
+      void (async () => {
+        try {
+          await submitRef.current?.(syntheticSubmit(), head);
+        } finally {
+          finishOperation();
+          if (latestOwner.current === composerOwner && queueInFlight.current) {
+            dispatchTimer.current = setTimeout(() => { queueInFlight.current = false; setQueuePulse(n => n + 1); }, TURN_START_GRACE);
+          }
+        }
+      })();
     }, verdict.delayMs);
     return () => clearTimeout(timer);
-  }, [attachedImages.length, composerFrozen, composerOwner, conversation, draftPersistence.phase, draftReady, input, isLoading, pastedTextBlocks.length, queuePulse, queuedDrafts, setAttachedImages, replaceInput, setQueuedDrafts]);
+  }, [attachedImages.length, composerFrozen, composerOwner, conversation, draftPersistence.phase, draftReady, input, isLoading, pastedTextBlocks.length, queuePulse, queuedDrafts, setQueuedDrafts, socketPulse, ws]);
   useEffect(() => () => { queueOwner.current = ''; submitRef.current = null; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }, []);
 
   const resize = useCallback((target: HTMLTextAreaElement) => { target.style.height = 'auto'; const height = Math.max(22, target.scrollHeight); target.style.height = `${height}px`; if (!lineHeight.current) { const parsed = parseInt(window.getComputedStyle(target).lineHeight); lineHeight.current = Number.isFinite(parsed) ? parsed : 24; } setExpanded(height > lineHeight.current * 2); resized.current = target.value; }, []);

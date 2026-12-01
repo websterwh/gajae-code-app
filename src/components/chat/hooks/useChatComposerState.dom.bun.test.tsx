@@ -649,3 +649,46 @@ test('provider logout opens the provider dialog instead of sending a runtime tur
   assert.deepEqual(sent, []);
   assert.equal(view.result.current.queuedDrafts.length, 0);
 });
+
+
+test('queue remains queued while the visible session is disconnected and sends on reconnect', async () => {
+  const sent: unknown[] = [];
+  const socket = Object.assign(new EventTarget(), { readyState: WebSocket.CONNECTING }) as WebSocket;
+  const sendMessage = (message: unknown) => { if (socket.readyState !== WebSocket.OPEN) return false; sent.push(message); return true; };
+  const props = { selectedSession: session('a'), ws: socket, sendMessage };
+  const view = composer({ ...props, isLoading: true });
+  typeText(view, 'follow up after this run');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  view.rerender({ ...props, isLoading: false });
+  assert.equal(view.result.current.queuedDrafts.length, 1);
+  assert.equal(view.result.current.input, '');
+  Object.defineProperty(socket, 'readyState', { value: WebSocket.OPEN });
+  act(() => socket.dispatchEvent(new Event('open')));
+  await waitFor(() => assert.equal(sent.length, 1));
+  assert.equal(view.result.current.queuedDrafts.length, 0);
+});
+
+test('returning to an idle session rechecks its waiting queue', { timeout: 10_000 }, async () => {
+  const sent: unknown[] = [];
+  const sendMessage = (message: unknown) => { sent.push(message); };
+  const view = composer({ selectedSession: session('a'), isLoading: true, sendMessage });
+  typeText(view, 'follow-up in A');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  view.rerender({ selectedSession: session('b'), isLoading: false, sendMessage });
+  view.rerender({ selectedSession: session('a'), isLoading: false, sendMessage });
+  await waitFor(() => assert.equal(sent.length, 1), { timeout: 3000 });
+  assert.equal((sent[0] as {sessionId: string}).sessionId, 'a');
+  assert.deepEqual(view.result.current.queuedDrafts, []);
+});
+
+test('a refused queue send preserves the original queued item rather than replacing the input', async () => {
+  const view = composer({ selectedSession: session('a'), isLoading: true, sendMessage: () => false });
+  typeText(view, 'retain this message');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  const id = view.result.current.queuedDrafts[0].id;
+  view.rerender({ selectedSession: session('a'), isLoading: false, sendMessage: () => false });
+  await waitFor(() => assert.equal(view.result.current.queuedDrafts[0]?.requiresReview, true));
+  assert.equal(view.result.current.queuedDrafts[0].id, id);
+  assert.equal(view.result.current.queuedDrafts[0].content, 'retain this message');
+  assert.equal(view.result.current.input, '');
+});
