@@ -232,6 +232,7 @@ function ChatInterface({
   }, [appendSessionMessage, onSessionProcessing, selectedSession?.id, sendMessage, session.currentSessionId, session.isProcessing, t]);
 
   const composer = useChatComposerState({
+    ws,
     executionCwd: sessionLocation.data?.cwd,
     // An unattended run commits, pushes and switches branches on whatever
     // checkout it was given, so a repository session starts isolated and the
