@@ -179,6 +179,11 @@ router.get('/:provider/capabilities', asyncHandler(async (req: Request, res: Res
   res.json(createApiSuccessResponse(providerCapabilitiesService.getProviderCapabilities(providerFrom(req.params.provider))));
 }));
 
+// Prepare a draft destination without allocating a persistent session.
+router.post('/chat-workspace', asyncHandler(async (_req: Request, res: Response) => {
+  res.json(createApiSuccessResponse(await sessionsService.prepareConversationProject()));
+}));
+
 router.post('/chat-sessions', asyncHandler(async (_req: Request, res: Response) => {
   res.status(201).json(createApiSuccessResponse(await sessionsService.createConversationSession()));
 }));

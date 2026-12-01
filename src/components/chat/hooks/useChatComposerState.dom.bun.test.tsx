@@ -692,3 +692,25 @@ test('a refused queue send preserves the original queued item rather than replac
   assert.equal(view.result.current.queuedDrafts[0].content, 'retain this message');
   assert.equal(view.result.current.input, '');
 });
+
+test('a Chat draft allocates only on send and ignores coding worktree preferences', async () => {
+  const originalFetch = globalThis.fetch;
+  const chatProject: Project = { projectId: 'chat', displayName: 'Chat', fullPath: '/workspace/gajae-conversations-v1', conversationMode: 'chat', origin: 'explicit' };
+  const requests: string[] = [];
+  globalThis.fetch = (async (input, init = {}) => {
+    requests.push(`${init.method ?? 'GET'} ${input}`);
+    if (String(input).endsWith('/chat-sessions')) return Response.json({ data: { sessionId: 'chat-first-send', project: chatProject } });
+    return Response.json([]);
+  }) as typeof fetch;
+  try {
+    const sent: Array<{ sessionId?: string }> = [];
+    const view = composer({ selectedProject: chatProject, draftTabId: 'draft-tab:chat', sendMessage: message => { sent.push(message as { sessionId?: string }); } });
+    act(() => view.result.current.setUseWorktree(true));
+    typeText(view, 'Hello');
+    assert.ok(!requests.some(request => request.startsWith('POST')));
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+    assert.equal(sent[0]?.sessionId, 'chat-first-send');
+    assert.deepEqual(requests.filter(request => request.startsWith('POST')), ['POST /api/providers/chat-sessions']);
+    assert.ok(!requests.some(request => request.includes('resolve-target')));
+  } finally { globalThis.fetch = originalFetch; }
+});

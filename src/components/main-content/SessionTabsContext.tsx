@@ -74,7 +74,8 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, activeId, draftId, draftProjectId, promotedDraft]);
   useEffect(() => {
-    if (!visible) return;
+    // Cleanup still runs with the strip disabled or no project selected.
+    // Mode changes can leave the last draft without a replacement active tab.
     // The mounted composer reports its live draft, including unsaved edits.
     // Unknown/restored drafts are retained until their contents are known.
     setState((current) => closeEmptyDraftTabs(current, activeId, draftEmptiness.current, promotedDraft?.draftId));

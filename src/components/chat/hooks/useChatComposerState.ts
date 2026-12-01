@@ -316,7 +316,8 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       && activeQuickChat.projectId === selectedProject?.projectId);
     let id = startsQuickChat ? null : selectedSession ? (selectedSession.__provider === 'gjc' ? selectedSession.id : null) : currentSessionId;
     if (id) return { id };
-    const target = startsQuickChat ? null : await resolveForSend(text);
+    const startsChat = isChatProject(selectedProject);
+    const target = startsQuickChat || startsChat ? null : await resolveForSend(text);
     if (!isCurrent()) return null;
     const project = target ? await descend(target) : selectedProject;
     if (!isCurrent()) return null;
@@ -326,6 +327,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     // All return the same `sessionId`, so nothing downstream branches on this.
     const response = await authenticatedFetch(
       startsQuickChat ? '/api/providers/quick-chat-sessions'
+        : startsChat ? '/api/providers/chat-sessions'
         : useWorktree ? '/api/providers/worktree-sessions'
           : '/api/providers/sessions',
       { method: 'POST', body: JSON.stringify({ provider: 'gjc', projectPath: project?.fullPath || project?.path || '' }) },
@@ -342,7 +344,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     // A quick chat is filed under the disposable folder the server just made.
     // Filing it under `selectedProject` is what made it reappear in the last
     // workspace when the user reopened it.
-    const establishedProject = startsQuickChat ? body.data?.project : project;
+    const establishedProject = startsQuickChat || startsChat ? body.data?.project : project;
     if (!establishedProject) throw new Error('no project returned.');
     return {
       id,

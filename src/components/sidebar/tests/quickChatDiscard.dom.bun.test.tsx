@@ -86,7 +86,7 @@ test('Quick chat allocates its own workspace before opening the conversation', a
   render(createElement(MemoryRouter, null, createElement(SidebarContent, {
     ...base, projectListProps: { ...base.projectListProps,
       selectedProject: base.projectListProps.projects[0],
-      onProjectSelect: (project) => { calls.push({ projectId: project.projectId }); },
+      onProjectSelect: (project) => { calls.push({ projectId: project!.projectId }); },
       onSessionSelect: (session, projectId) => { calls.push({ projectId, sessionId: session.id }); },
     },
   })));

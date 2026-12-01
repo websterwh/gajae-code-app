@@ -141,6 +141,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [newSessionTrigger, setNewSessionTrigger] = useState(0);
   const [draftTabId, setDraftTabId] = useState<string | null>(null);
+  const selectionMade = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewed = useRef(selectedSession);
   const active = useRef(activeSessions);
@@ -191,7 +192,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   // so a remembered id for a deleted project leaves the choice to the user.
   // `/session/:id` restores its context from the URL and is left alone.
   useEffect(() => {
-    if (query.isLoading || selectedProject || sessionId) return;
+    if (query.isLoading || selectedProject || sessionId || selectionMade.current) return;
     if (projects.length === 1) {
       setSelectedProject(projects[0]);
       return;
@@ -305,7 +306,8 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   // the user never reached.
   useEffect(() => { route.current = sessionId ?? null; }, [sessionId]);
 
-  const handleProjectSelect = useCallback((project: Project) => {
+  const handleProjectSelect = useCallback((project: Project | null) => {
+    selectionMade.current = true;
     setDraftTabId(null);
     setSelectedProject(project);
     setSelectedSession(null);

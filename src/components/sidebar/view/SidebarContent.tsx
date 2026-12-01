@@ -88,6 +88,8 @@ export default function SidebarContent({
   const [chooseWorkspace, setChooseWorkspace] = useState(false);
   const [creatingQuickChat, setCreatingQuickChat] = useState(false);
   const quickCreation = useRef(false);
+  const conversationRequest = useRef(0);
+  const preparedChatProject = useRef<Project | null>(null);
   const selectionRef = useRef('');
   selectionRef.current = JSON.stringify([projectListProps.selectedProject?.projectId, projectListProps.selectedSession?.id]);
   const [editOrigin, setEditOrigin] = useState<'tree' | 'work' | 'sessions'>('tree');
@@ -231,36 +233,46 @@ export default function SidebarContent({
   }, [discardQuickChat, projectListProps.selectedSession?.id]);
 
   const createConversation = async () => {
-    if (creatingConversation) return;
+    const request = ++conversationRequest.current;
     setCreatingConversation(true);
     try {
-      const response = await authenticatedFetch('/api/providers/chat-sessions', { method: 'POST' });
-      if (!response.ok) throw new Error('Could not create a chat conversation.');
-      const body = await response.json() as { data?: { sessionId?: string; project?: Project } };
-      const project = body.data?.project;
-      const id = body.data?.sessionId;
-      if (!project || !id) throw new Error('Chat session was not returned.');
+      let project = projectListProps.projects.find(isChatProject) ?? preparedChatProject.current;
+      if (!project) {
+        const response = await authenticatedFetch('/api/providers/chat-workspace', { method: 'POST' });
+        if (!response.ok) throw new Error('Could not prepare a chat draft.');
+        const body = await response.json() as { data?: Project };
+        project = body.data ?? null;
+        if (!project?.projectId || !isChatProject(project)) throw new Error('Chat workspace was not returned.');
+        preparedChatProject.current = project;
+      }
+      // A late response must never switch the user back from Code.
+      if (request !== conversationRequest.current) return;
       discardQuickChat();
       setMode('chat');
-      projectListProps.onProjectSelect(project);
-      projectListProps.onSessionSelect({ id, summary: '', __provider: 'gjc', __projectId: project.projectId }, project.projectId);
+      projectListProps.onNewSession(project);
       void onRefresh();
-    } catch (error) { showErrorToast(error instanceof Error ? error.message : 'Could not create chat.'); }
-    finally { setCreatingConversation(false); }
+    } catch (error) { if (request === conversationRequest.current) showErrorToast(error instanceof Error ? error.message : 'Could not start chat draft.'); }
+    finally { if (request === conversationRequest.current) setCreatingConversation(false); }
   };
   const switchMode = (next: 'chat' | 'code') => {
+    if (next === mode) return;
+    ++conversationRequest.current;
+    setCreatingConversation(false);
     setMode(next);
     setChooseWorkspace(false);
-    if (next === mode) return;
     const project = projectListProps.projects.find(item => isChatProject(item) === (next === 'chat'));
+    discardQuickChat();
     if (project) {
-      discardQuickChat();
-      projectListProps.onProjectSelect(project);
-      if (next === 'chat' && project.sessions?.[0]) projectListProps.onSessionSelect({ ...project.sessions[0], __provider: 'gjc' }, project.projectId);
+      if (next === 'chat' && !project.sessions?.length) projectListProps.onNewSession(project);
+      else {
+        projectListProps.onProjectSelect(project);
+        if (next === 'chat' && project.sessions?.[0]) projectListProps.onSessionSelect({ ...project.sessions[0], __provider: 'gjc' }, project.projectId);
+      }
     } else if (next === 'chat') void createConversation();
+    else projectListProps.onProjectSelect(null);
   };
   const createSession = () => {
-    if (mode === 'chat') { void createConversation(); return; }
+    if (mode === 'chat') { if (!creatingConversation) void createConversation(); return; }
     if (sessionsOnly) { setChooseWorkspace((open) => !open); return; }
     const project = selectedProjectIsAvailable ? selectedProject : availableProjects[0];
     if (!project) {

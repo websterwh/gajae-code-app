@@ -15,7 +15,7 @@ import { clearLegacyStarredProjectIds, getAllSessions, readLegacyStarredProjectI
 
 type ArchivedSessionsPayload = { success?: boolean; data?: { sessions?: ArchivedSessionListItem[] } };
 type ArchivedProjectsPayload = { success?: boolean; data?: { projects?: ArchivedProjectListItem[] } };
-type UseSidebarControllerArgs = { projects: Project[]; selectedProject: Project | null; selectedSession: ProjectSession | null; isLoading: boolean; isMobile: boolean; t: TFunction; onRefresh: () => Promise<void> | void; onProjectSelect: (project: Project) => void; onSessionSelect: (session: ProjectSession) => void; onSessionDelete?: (sessionId: string) => void; onLoadMoreSessions?: (projectId: string) => Promise<void> | void; onProjectArchive?: (projectId: string) => void; onProjectDelete?: (projectId: string) => void; setSidebarVisible: (visible: boolean) => void; sidebarVisible: boolean };
+type UseSidebarControllerArgs = { projects: Project[]; selectedProject: Project | null; selectedSession: ProjectSession | null; isLoading: boolean; isMobile: boolean; t: TFunction; onRefresh: () => Promise<void> | void; onProjectSelect: (project: Project | null) => void; onSessionSelect: (session: ProjectSession) => void; onSessionDelete?: (sessionId: string) => void; onLoadMoreSessions?: (projectId: string) => Promise<void> | void; onProjectArchive?: (projectId: string) => void; onProjectDelete?: (projectId: string) => void; setSidebarVisible: (visible: boolean) => void; sidebarVisible: boolean };
 
 const cloneWith = <T,>(previous: Set<T>, value: T, include: boolean) => {
   const next = new Set(previous);
@@ -278,7 +278,7 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
     } catch (error) { console.error('[Sidebar] Error deleting project:', error); showErrorToast(t('messages.deleteProjectError')); }
   }, [fetchArchivedSessions, onProjectDelete, projectDeleteConfirmation, t]);
 
-  const handleProjectSelect = useCallback((project: Project) => onProjectSelect(project), [onProjectSelect]);
+  const handleProjectSelect = useCallback((project: Project | null) => onProjectSelect(project), [onProjectSelect]);
   const openArchivedSession = useCallback((session: ArchivedSessionListItem) => {
     const project = session.projectId ? projects.find((candidate) => candidate.projectId === session.projectId) ?? archivedProjects.find((candidate) => candidate.projectId === session.projectId) ?? null : null;
     if (project) handleProjectSelect(project);

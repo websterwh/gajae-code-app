@@ -4,12 +4,12 @@ import { afterEach, test } from 'node:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createInstance } from 'i18next';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 
 import { useSessionTabsPreferences } from '../../../stores/useSessionTabsPreferences';
 import type { Project } from '../../../types/app';
-import { SessionTabsProvider } from '../SessionTabsContext';
+import { SessionTabsProvider, useSessionTabs } from '../SessionTabsContext';
 
 import SessionTabStrip from './SessionTabStrip';
 
@@ -183,4 +183,34 @@ test('compact tabs show workspace subtitles, browser tabs do not', async () => {
     cleanup();
     client.clear();
   }
+});
+
+
+test('leaving a mode closes verified empty drafts even with the tab strip disabled', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  sessionStorage.setItem('session-tabs-v1', JSON.stringify({ tabs: [
+    { id: 'empty', title: 'Empty', project: 'Chat', pinned: false, draftProjectId: 'chat' },
+    { id: 'typed', title: 'Typed', project: 'Chat', pinned: false, draftProjectId: 'chat' },
+    { id: 'real', title: 'Existing session', project: 'Code', pinned: false },
+  ], closed: [] }));
+  function DraftReporter() {
+    const reportDraft = useSessionTabs()?.reportDraft;
+    useEffect(() => { reportDraft?.('empty', true); reportDraft?.('typed', false); }, [reportDraft]);
+    return null;
+  }
+  function Harness() {
+    const [active, setActive] = useState<string | null>('empty');
+    return <SessionTabsProvider projects={[project]} project={active ? project : null} session={null}
+      activeId={active} draftId={active} processing={new Map()} available navigate={() => {}} newSession={() => {}}>
+      <DraftReporter />
+      <button onClick={() => setActive(null)}>Switch to empty Code mode</button>
+    </SessionTabsProvider>;
+  }
+  const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  fireEvent.click(view.getByRole('button', { name: 'Switch to empty Code mode' }));
+  await waitFor(() => {
+    const saved = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
+    assert.deepEqual(saved.tabs.map((tab: { id: string }) => tab.id), ['typed', 'real']);
+  });
+  client.clear();
 });
