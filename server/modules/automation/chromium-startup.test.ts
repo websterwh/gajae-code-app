@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { ChromiumBrowser } from './chromium-browser.js';
+
+test('startup pipe failures report sandbox diagnostics and reap the failed child', async t => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) { t.skip('fixture requires a non-root POSIX runner'); return; }
+  const root = await mkdtemp(path.join(tmpdir(), 'chromium-startup-'));
+  const binary = path.join(root, 'fixture');
+  const pidFile = path.join(root, 'pid');
+  const old = { binary: process.env.GJC_CHROMIUM_PATH, profile: process.env.GJC_CHROMIUM_PROFILE };
+  const browser = new ChromiumBrowser();
+  try {
+    // Leave the child alive after closing its CDP pipe: failure must reap it,
+    // otherwise a real Chromium keeps the persistent profile locked on retry.
+    await writeFile(binary, '#!' + process.execPath + '\n' + `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.stderr.write('No usable sandbox! Failed to move to new namespace: Operation not permitted\\n',()=>{fs.closeSync(3);fs.closeSync(4);});setInterval(()=>{},1000);`, { mode: 0o700 });
+    process.env.GJC_CHROMIUM_PATH = binary;
+    process.env.GJC_CHROMIUM_PROFILE = path.join(root, 'profile');
+    await assert.rejects(browser.open('qa', {}), /sandbox initialization failed.*sandboxing has not been disabled/);
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    assert.equal((await browser.state('qa')).activeTabId, null);
+    // The same instance can attempt a fresh launch, without stale child state.
+    await writeFile(binary, '#!' + process.execPath + '\nprocess.stderr.write("ProcessSingleton: user data directory is already in use\\n");process.exit(1);', { mode: 0o700 });
+    await assert.rejects(browser.open('qa', {}), /profile is already in use/);
+  } finally {
+    await browser.shutdown();
+    if (old.binary === undefined) delete process.env.GJC_CHROMIUM_PATH; else process.env.GJC_CHROMIUM_PATH = old.binary;
+    if (old.profile === undefined) delete process.env.GJC_CHROMIUM_PROFILE; else process.env.GJC_CHROMIUM_PROFILE = old.profile;
+    await rm(root, { recursive: true, force: true });
+  }
+});

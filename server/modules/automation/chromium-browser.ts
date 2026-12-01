@@ -66,6 +66,9 @@ export class ChromiumBrowser {
   }
   private fail(child: ChildProcess, reason: Error) {
     if (this.child !== child) return;
+    // A broken CDP pipe can leave Chromium alive holding the profile lock.
+    // Reap that exact child before allowing another launch.
+    if (child.exitCode === null && !child.killed) child.kill();
     this.child = undefined;
     this.pipe = undefined;
     this.incoming = Buffer.alloc(0);
@@ -131,12 +134,19 @@ export class ChromiumBrowser {
     if (root) await chown(profile, uid, gid);
     const args = ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
     if (process.env.GJC_CHROMIUM_NO_SANDBOX === '1') args.unshift('--no-sandbox');
-    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true,
+    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true,
       ...(root ? { uid, gid, env: { HOME: profile, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8', XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: join(profile, 'cache') } } : {}) });
+    let startupStderr = '';
+    let started = false;
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (!started) startupStderr = (startupStderr + chunk.toString('utf8')).slice(-8192);
+    });
+    const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
     this.child = child;
     this.pipe = child.stdio[3] as Writable;
     this.pipe.on('error', error => this.fail(child, error));
-    (child.stdio[4] as Readable).on('data', (data: Buffer) => this.read(child, data)).on('error', error => this.fail(child, error));
+    (child.stdio[4] as Readable).on('data', (data: Buffer) => this.read(child, data)).on('error', error => this.fail(child, error))
+      .once('end', () => this.fail(child, new Error('browser_control_pipe_closed')));
     child.once('error', error => this.fail(child, error));
     child.once('exit', () => this.fail(child, new Error('browser_process_exited')));
     try {
@@ -144,7 +154,25 @@ export class ChromiumBrowser {
       await this.send('Browser.getVersion', {}, undefined, 45_000);
       await this.send('Browser.setDownloadBehavior', { behavior: 'deny' });
       await this.send('Target.setDiscoverTargets', { discover: true });
-    } catch (error) { child.kill(); this.fail(child, new Error('builtin_browser_unavailable')); throw error; }
+      started = true;
+    } catch (error) {
+      child.kill();
+      this.fail(child, new Error('builtin_browser_unavailable'));
+      // Pipe errors often arrive before stderr/exit. Drain bounded startup
+      // diagnostics and let the old process release its profile before Retry.
+      await Promise.race([closed, delay(1000)]);
+      const detail = startupStderr.trim();
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn('[Chromium] Startup failed:', detail || reason);
+      const hint = /sandbox|namespace|operation not permitted/iu.test(detail)
+        ? 'Chromium sandbox initialization failed. Configure the host/container to support sandboxed Chromium; sandboxing has not been disabled.'
+        : /SingletonLock|ProcessSingleton|user data directory is already in use/iu.test(detail)
+          ? 'Chromium profile is already in use. Stop the other browser using this profile or configure a separate GJC_CHROMIUM_PROFILE.'
+          : /permission denied|access denied|cannot create|failed to create/iu.test(detail)
+            ? 'Chromium cannot access its profile or runtime directories. Check directory ownership and parent-directory traversal for the configured browser user.'
+            : 'Chromium exited before its control connection was ready. Check the server startup log for the launch failure.';
+      throw new Error('builtin_browser_unavailable: ' + hint + ' (' + reason + ')');
+    }
   }
   private async activate(page: Page) {
     await this.send('Target.activateTarget', { targetId: page.target });
