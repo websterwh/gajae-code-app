@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import InteractiveBrowser from './InteractiveBrowser';
+
+const originalFetch = globalThis.fetch;
+afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
+const state = { sessionId: 'qa', activeTabId: 'target', tabs: [{ id: 'target', title: 'QA', url: 'about:blank', loading: false, canGoBack: false, canGoForward: false }], binding: { windowEpoch: 'epoch', documentEpoch: 1, origin: null }, profileMode: 'persistent' };
+
+test('failed startup stops the opening indicator and offers retry', async () => {
+  let attempts = 0;
+  globalThis.fetch = (async input => {
+    if (String(input).endsWith('/open')) {
+      attempts++;
+      return attempts === 1 ? Response.json({ error: 'Chromium sandbox initialization failed' }, { status: 501 }) : Response.json(state);
+    }
+    return Response.json({ state, image: 'fixture', width: 1280, height: 800 });
+  }) as typeof fetch;
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  await waitFor(() => assert.match(screen.getByRole('alert').textContent ?? '', /sandbox/));
+  assert.equal(screen.queryByText('Opening Chromium…'), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry opening browser' }));
+  await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
+  assert.equal(attempts, 2);
+  assert.equal(screen.queryByRole('alert'), null);
+});
+
+test('failed text input is retained for review and retry', async () => {
+  let inputAttempts = 0;
+  globalThis.fetch = (async (input, init = {}) => {
+    if (String(input).endsWith('/input')) {
+      inputAttempts++;
+      assert.match(String(init.body), /keep this text/);
+      return inputAttempts === 1 ? Response.json({ error: 'browser_document_changed' }, { status: 409 }) : Response.json(state);
+    }
+    return Response.json(String(input).endsWith('/frame') ? { state, image: 'fixture', width: 1280, height: 800 } : state);
+  }) as typeof fetch;
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
+  const field = screen.getByLabelText('Type into focused browser field') as HTMLInputElement;
+  fireEvent.change(field, { target: { value: 'keep this text' } });
+  fireEvent.submit(field.closest('form')!);
+  await waitFor(() => assert.match(screen.getByRole('alert').textContent ?? '', /document_changed/));
+  assert.equal(field.value, 'keep this text');
+  fireEvent.submit(field.closest('form')!);
+  await waitFor(() => assert.equal(field.value, ''));
+  assert.equal(inputAttempts, 2);
+});

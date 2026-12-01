@@ -10,6 +10,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const latest = useRef<Frame | null>(null);
@@ -18,17 +19,23 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const request = useCallback(async (suffix: string, method = 'GET', body?: unknown, signal?: AbortSignal) => {
     const response = await authenticatedFetch(root + suffix, { method, signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Browser request failed.');
+    if (!response.ok) {
+      // Endpoint/status only: never log typed text, page screenshots or cookies.
+      console.error('Interactive browser request failed:', method, root + suffix, response.status);
+      throw new Error(typeof result.error === 'string' ? result.error : 'Browser request failed.');
+    }
     return result;
   }, [root]);
 
   useEffect(() => {
     const controller = new AbortController();
+    setError('');
+    setReady(false);
     void request('/open', 'POST', initialUrl ? { url: initialUrl } : {}, controller.signal).then(() => {
       if (!controller.signal.aborted) setReady(true);
     }).catch(reason => { if (!controller.signal.aborted) setError(String(reason.message ?? reason)); });
     return () => controller.abort();
-  }, [initialUrl, request]);
+  }, [attempt, initialUrl, request]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (inFlight.current) return;
@@ -49,10 +56,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   }, [ready, refresh]);
   async function action(suffix: string, body: unknown) {
     const expected = latest.current?.state.binding;
-    if (!expected || busy) return;
+    if (!expected || busy) return false;
     setBusy(true);
-    try { await request(suffix, 'POST', { ...(body as object), expected }); await refresh(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Browser action failed.'); }
+    try { await request(suffix, 'POST', { ...(body as object), expected }); await refresh(); return true; }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Browser action failed.'); return false; }
     finally { setBusy(false); }
   }
   function point(event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageElement>) {
@@ -73,8 +80,9 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     </div>
     {tab && <div className="truncate text-xs text-muted-foreground" title={tab.url}>{tab.title || tab.url} · {tab.url}</div>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {frame ? <img alt="Interactive Chromium page" className="w-full cursor-crosshair rounded border border-border" draggable={false} src={'data:image/jpeg;base64,' + frame.image} onClick={event => { void action('/input', { input: { kind: 'click', ...point(event) } }); }} onWheel={event => { void action('/input', { input: { kind: 'scroll', ...point(event), deltaY: event.deltaY } }); }} /> : <p className="text-xs text-muted-foreground">Opening Chromium…</p>}
-    <form className="flex gap-1" onSubmit={event => { event.preventDefault(); if (!text) return; void action('/input', { input: { kind: 'text', text } }); setText(''); }}>
+    {error && !ready && <button type="button" onClick={() => setAttempt(value => value + 1)}>Retry opening browser</button>}
+    {frame ? <img alt="Interactive Chromium page" className="w-full cursor-crosshair rounded border border-border" draggable={false} src={'data:image/jpeg;base64,' + frame.image} onClick={event => { void action('/input', { input: { kind: 'click', ...point(event) } }); }} onWheel={event => { void action('/input', { input: { kind: 'scroll', ...point(event), deltaY: event.deltaY } }); }} /> : !error && <p className="text-xs text-muted-foreground">Opening Chromium…</p>}
+    <form className="flex gap-1" onSubmit={event => { event.preventDefault(); if (!text) return; const submitted = text; void action('/input', { input: { kind: 'text', text: submitted } }).then(sent => { if (sent) setText(current => current === submitted ? '' : current); }); }}>
       <input aria-label="Type into focused browser field" className="min-w-0 flex-1 rounded border border-border bg-background p-1 text-sm" value={text} onChange={event => setText(event.target.value)} placeholder="Type into focused field" type="password" autoComplete="off" />
       <button type="submit" disabled={!frame || busy || !text}>Type</button>
     </form>

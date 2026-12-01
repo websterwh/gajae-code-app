@@ -138,7 +138,7 @@ function MainContent({
       {browserFailureNotice}
 
       <SessionStatusProvider>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/*
           `md:pl-2` is the mirror of the agent lane's own `pl-2`: on desktop the
           conversation sits between the sidebar's border and that lane, and
@@ -175,7 +175,7 @@ function MainContent({
           </div>
         </div>
 
-        {browserView && browserView.id === automationSessionId && <div style={{ width: 'min(50%, 800px)', minWidth: 260 }}><InteractiveBrowser key={browserView.id + (browserView.url ?? '')} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} /></div>}
+        {browserView && browserView.id === automationSessionId && <div className="absolute inset-0 z-40 min-w-0 bg-background md:static md:z-auto md:w-1/2 md:max-w-200 md:min-w-65"><InteractiveBrowser key={browserView.id + (browserView.url ?? '')} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} /></div>}
         {!chatMode && agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar
