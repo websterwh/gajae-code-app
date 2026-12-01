@@ -183,7 +183,6 @@
     "react-scan": "^0.5.7",
     "release-it": "^21.1.2",
     "tailwindcss": "^4.3.5",
-    "tar": "^7.5.22",
     "tsc-alias": "^1.9.10",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
