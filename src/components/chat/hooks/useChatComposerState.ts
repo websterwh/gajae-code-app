@@ -14,6 +14,7 @@ import type { ChatMessage, PendingPermissionRequest, PermissionDecision, Session
 import type { LLMProvider, Project, ProjectSession, ProviderModelsCacheInfo } from '../../../types/app';
 import { randomUUID } from '../../../utils/uuid';
 import { api, authenticatedFetch } from '../../../utils/api';
+import { isChatProject } from '../../../../shared/conversationMode';
 import { classifyCommandInput, isAutoSendable, parseCommandName } from '../commandDispatchPolicy';
 import { findAppUiCommand, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
 import { permissionResponseMessage } from '../utils/chatPermissions';
@@ -276,7 +277,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
         addMessage({ type: 'error', content: `/move failed: ${error instanceof Error ? error.message : 'unknown error'}`, timestamp: Date.now() });
       });
   }, [addMessage, currentSessionId, palette, selectedSession?.id]);
-  const applyAppCommand = useCallback((command: AppUiCommand, commandArgs = '') => { if (isComposerSealed()) return; return runAppUiCommand(command, { openSessionPicker: palette.openSessionPicker, startNewChat: palette.startNewChat, openSettings: () => onShowSettings ? onShowSettings() : palette.openSettings(), openMemorySettings: () => palette.openSettings('memory'), runMempalace: (args: string) => runShellCommand(`mempalace ${args}`), openModelPicker: () => setModelPickerTrigger((n) => n + 1), openCostModal: showCostModal, forkSession, retryLastTurn: () => onRetryLastTurn?.(), runShellCommand, renameSession, moveSession, openSideChat: (question: string) => onOpenSideChat?.(question), openSessionTree: (query: string) => onOpenSessionTree?.(query) }, commandArgs); }, [forkSession, moveSession, onOpenSessionTree, onOpenSideChat, onRetryLastTurn, onShowSettings, palette, renameSession, runShellCommand, showCostModal]);
+  const applyAppCommand = useCallback((command: AppUiCommand, commandArgs = '') => { if (isComposerSealed()) return; if (isChatProject(selectedProject) && ['move-session','run-shell-command','run-mempalace'].includes(command.actionId)) return; return runAppUiCommand(command, { openSessionPicker: palette.openSessionPicker, startNewChat: palette.startNewChat, openSettings: () => onShowSettings ? onShowSettings() : palette.openSettings(), openMemorySettings: () => palette.openSettings('memory'), runMempalace: (args: string) => runShellCommand(`mempalace ${args}`), openModelPicker: () => setModelPickerTrigger((n) => n + 1), openCostModal: showCostModal, forkSession, retryLastTurn: () => onRetryLastTurn?.(), runShellCommand, renameSession, moveSession, openSideChat: (question: string) => onOpenSideChat?.(question), openSessionTree: (query: string) => onOpenSessionTree?.(query) }, commandArgs); }, [forkSession, moveSession, onOpenSessionTree, onOpenSideChat, onRetryLastTurn, onShowSettings, palette, renameSession, runShellCommand, selectedProject, showCostModal]);
 
   const { slashCommands, slashCommandsCount, filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, handleCommandInputChange, handleCommandMenuKeyDown } = useSlashCommands({ selectedProject, executionCwd, provider: 'gjc', sessionId: conversation, input, setInput, textareaRef, onLoginCommand: login, onAppCommand: (command) => { const app = findAppUiCommand(command.name); if (app) applyAppCommand(app); } });
   const { showFileDropdown, fileMentionStatus, filteredFiles, selectedFileIndex, renderInputWithMentions, selectFile, setCursorPosition, handleFileMentionsKeyDown } = useFileMentions({ selectedProject, executionCwd, sessionId: conversation, input, setInput, textareaRef });
@@ -356,6 +357,10 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const signOut = /^\/logout(?:\s+(.*))?$/i.exec(text.trim());
     if (signOut) { clearComposer(); eraseDraft(); onLogout?.(signOut[1]?.trim() || undefined); return; }
     const disposition = classifyCommandInput(text);
+    if (isChatProject(selectedProject) && disposition.kind === 'app-action' && ['move-session','run-shell-command','run-mempalace'].includes(disposition.command.actionId)) {
+      addMessage({ type: 'error', content: 'This command is available in Code mode only.', timestamp: new Date() });
+      return;
+    }
     if (disposition.kind === 'app-action') {
       const commandArgs = parseCommandName(text)?.args ?? '';
       // Moving the session changes its execution directory; wait for the

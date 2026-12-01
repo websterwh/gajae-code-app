@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
 import { authenticatedFetch } from '../../../utils/api';
 import type { NormalizedMessage } from '../../../stores/useSessionStore';
@@ -530,9 +531,11 @@ function ChatInterface({
     })} />;
   }
 
+  const chatMode = isChatProject(selectedProject);
   const composerNode = (
     <ComposerSurface
       composerFrozen={composer.composerFrozen}
+      chatMode={chatMode}
       voiceOwnerKey={JSON.stringify([selectedProject.projectId, selectedSession?.id || session.currentSessionId || null])}
       draftPersistence={composer.draftPersistence}
       onRetryDraftPersistence={composer.retryDraftPersistence}
@@ -547,7 +550,7 @@ function ChatInterface({
       onSteer={composer.handleSteer}
       isDragActive={composer.isDragActive}
       sessionPinnedModel={sessionPinnedModel}
-      sessionLocationControl={worktreeAvailable || locationSessionId
+      sessionLocationControl={!chatMode && (worktreeAvailable || locationSessionId)
         ? <SessionWorktreePicker value={composer.useWorktree} onChange={composer.setUseWorktree} sessionId={locationSessionId} location={sessionLocation.data} disabled={session.isProcessing} />
         : null}
       queuedDrafts={composer.queuedDrafts}
@@ -561,10 +564,10 @@ function ChatInterface({
       onRemoveImage={(index) => composer.setAttachedImages((images) => images.filter((_, imageIndex) => imageIndex !== index))}
       attachmentNotice={composer.attachmentNotice}
       onDismissAttachmentNotice={composer.dismissAttachmentNotice}
-      showFileDropdown={composer.showFileDropdown}
+      showFileDropdown={!chatMode && composer.showFileDropdown}
       fileMentionStatus={composer.fileMentionStatus}
       filteredFiles={composer.filteredFiles}
-      showMoveDropdown={composer.showMoveDropdown}
+      showMoveDropdown={!chatMode && composer.showMoveDropdown}
       moveSuggestions={composer.moveSuggestions}
       selectedMoveIndex={composer.selectedMoveIndex}
       onSelectMoveFolder={composer.selectMoveFolder}
@@ -575,7 +578,7 @@ function ChatInterface({
       selectedCommandIndex={composer.selectedCommandIndex}
       onCommandSelect={composer.handleCommandSelect}
       onCloseCommandMenu={composer.resetCommandMenuState}
-      isCommandMenuOpen={composer.showCommandMenu}
+      isCommandMenuOpen={!chatMode && composer.showCommandMenu}
       frequentCommands={composer.commandQuery ? [] : composer.frequentCommands}
       getRootProps={composer.getRootProps}
       getInputProps={composer.getInputProps}
@@ -609,7 +612,7 @@ function ChatInterface({
       permissions={projectPermissions.permissions}
       onSelectPermissionMode={projectPermissions.setMode}
       permissionsBusy={projectPermissions.isSettingMode}
-      isWorkspace={composer.isWorkspace}
+      isWorkspace={!chatMode && composer.isWorkspace}
       workspaceRootName={selectedProject.displayName}
       workspaceCandidates={composer.workspaceCandidates}
       workspaceTarget={composer.workspaceTargetValue}
@@ -620,15 +623,15 @@ function ChatInterface({
   return (
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
-        {!historicalSession && (session.currentSessionId || selectedSession?.id) && <GoalControls key={`${selectedProject.projectId}:${session.currentSessionId ?? selectedSession?.id}`} {...goalControls} />}
+        {!chatMode && !historicalSession && (session.currentSessionId || selectedSession?.id) && <GoalControls key={`${selectedProject.projectId}:${session.currentSessionId ?? selectedSession?.id}`} {...goalControls} />}
         {showLanding ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[10vh] sm:px-6">
             <div className="w-full max-w-184">
               <h1 className="text-center text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                {t('newSession.greeting', { defaultValue: 'What are we building today?' })}
+                {chatMode ? 'What can I help with?' : t('newSession.greeting', { defaultValue: 'What are we building today?' })}
               </h1>
               <p className="mt-2 mb-8 text-center text-sm text-muted-foreground">
-                {t('newSession.subtitle', { project: selectedProject.displayName, defaultValue: 'Gajae Code is ready to work in {{project}}.' })}
+                {chatMode ? 'Ask a question, explore a topic or write something.' : t('newSession.subtitle', { project: selectedProject.displayName, defaultValue: 'Gajae Code is ready to work in {{project}}.' })}
               </p>
               {composerNode}
             </div>

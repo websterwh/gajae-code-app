@@ -32,6 +32,7 @@ import { generateSessionTitle } from '@gajae-code/coding-agent/utils/title-gener
 import { getSupportedEfforts } from '@gajae-code/ai/model-thinking';
 import { collapseUsageLimitsForDisplay, type UsageReport } from '@gajae-code/ai/usage';
 
+import { CHAT_SYSTEM_PROMPT, CHAT_TOOL_NAMES } from '../shared/conversationMode.js';
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
 import type { ProviderQuotaSnapshot } from '../shared/providerQuota.js';
 
@@ -87,6 +88,7 @@ type ExactCredentialRef =
   | { kind: 'runtime-env'; envVar: string };
 type AppBashPolicy = { allowedPrefixes: string[]; restrictionProfile?: 'workflow' | 'read-only' };
 export type SdkRunConfig = {
+  chatMode?: boolean;
   cwd: string;
   sessionRoot: string;
   /**
@@ -423,6 +425,7 @@ function configFromOptions(value: Record<string, unknown>): SdkRunConfig {
       && candidate.bashPolicy.restrictionProfile !== 'read-only')
     || (candidate.appSessionId !== undefined && (typeof candidate.appSessionId !== 'string' || !candidate.appSessionId))
     || (candidate.browserBackend !== undefined && !isGjcBrowserBackend(candidate.browserBackend))
+    || (candidate.chatMode !== undefined && typeof candidate.chatMode !== 'boolean')
     || (candidate.builtinBrowserAvailable !== undefined && typeof candidate.builtinBrowserAvailable !== 'boolean')
     || (candidate.computerAvailable !== undefined && typeof candidate.computerAvailable !== 'boolean')
     || (candidate.managedSessionScope !== undefined && typeof candidate.managedSessionScope !== 'boolean')
@@ -1485,10 +1488,15 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       // sessions, and the clone keeps their project settings and overrides isolated.
       const settings = await globalSettings.cloneForCwd(config.cwd);
       applyGjcToolSettingsPolicy(settings);
+      if (config.chatMode) {
+        settings.override('skills.enabled', false);
+        settings.override('memory.backend', 'off');
+        settings.override('mcp.enableProjectConfig', false);
+      }
       applyGjcCompactionPolicy(settings);
       const builtinBrowserAvailable = config.builtinBrowserAvailable === true
         && Boolean(config.appSessionId);
-      const computerAvailable = config.computerAvailable === true && Boolean(config.appSessionId);
+      const computerAvailable = !config.chatMode && config.computerAvailable === true && Boolean(config.appSessionId);
 
       const browserBackend = applyGjcBrowserBackend(
         settings,
@@ -1507,14 +1515,14 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         : undefined;
       // Requested delegation names are replaced below by the checked app
       // executor. Its children explicitly disable goal lifecycle operations.
-      const goalEnabled = config.goalUiVersion === 1 && Boolean(goalScope);
+      const goalEnabled = !config.chatMode && config.goalUiVersion === 1 && Boolean(goalScope);
       if (config.goalCommand && !goalEnabled) throw new Error('Goal controls are unavailable in this view.');
       settings.override('goal.enabled', goalEnabled);
       const askController = new GjcBunAskController(writer);
       // Native host access is attached only when the server resolved a policy;
       // the tool re-checks that snapshot on every call. It shares the run's ask
       // controller so a host write can ask the user before it runs.
-      const hostTools = config.hostControl
+      const hostTools = !config.chatMode && config.hostControl
         ? [createHostControlTool(config.hostControl, { ui: askController.uiContext })]
         : [];
       const model = configuredModelId === GJC_COPILOT_AUTO_MODEL_ID
@@ -1536,8 +1544,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
           // The app hosts the runtime in-process, so the full gjc CLI may be
           // absent; the note says so without narrowing what the model may do.
           systemPrompt: (defaults: string[]) => [
-            ...defaults,
-            GAJAE_APP_ENV_NOTE,
+            ...(config.chatMode ? [CHAT_SYSTEM_PROMPT] : [...defaults, GAJAE_APP_ENV_NOTE]),
             ...(browserBackend.appInstructions ? [browserBackend.appInstructions] : []),
           ],
           cwd: config.cwd,
@@ -1567,14 +1574,15 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
           ...(resolvedCredential.credentialSelector
             ? { credentialSelector: resolvedCredential.credentialSelector }
             : {}),
-          toolNames: [...new Set([...config.toolNames, 'ask', ...(goalEnabled ? ['goal'] : [])])]
+          ...(config.chatMode ? { disableExtensionDiscovery: true, enableMcpAutoload: false, enableLsp: false, skipPythonPreflight: true, skills: [], rules: [], contextFiles: [], promptTemplates: [], slashCommands: [] } : {}),
+          toolNames: [...new Set([...(config.chatMode ? CHAT_TOOL_NAMES : config.toolNames), 'ask', ...(goalEnabled ? ['goal'] : [])])]
             // The app WebView transport replaces the runtime's browser tool when
             // it is ready; otherwise the runtime's own tool runs, as in the CLI.
             .filter((name) => name !== 'browser' || browserBackend.exposesBuiltinTool)
             // The paired companion is a run tool only while the user's
             // computer-use switch is on and a device is trusted.
             .filter((name) => name !== 'computer' || computerAvailable),
-          spawns: config.spawns,
+          spawns: config.chatMode ? 'deny' : config.spawns,
           goalToolAllowedOps: goalEnabled ? GJC_GOAL_MODEL_OPERATIONS : [],
           bashAllowedPrefixes: config.bashPolicy.allowedPrefixes,
           ...(config.bashPolicy.restrictionProfile ? { bashRestrictionProfile: config.bashPolicy.restrictionProfile } : {}),
@@ -1587,7 +1595,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
               config.permissions?.mode,              ), browserBackend, trustedBuiltinBrowserAvailable, computerAvailable)),
           } : {}),
         };
-        if (config.toolNames.some((name) => GJC_APP_DELEGATION_TOOL_NAMES.includes(name as 'task' | 'subagent'))) {
+        if (!config.chatMode && config.toolNames.some((name) => GJC_APP_DELEGATION_TOOL_NAMES.includes(name as 'task' | 'subagent'))) {
           delegation = new GjcDelegationExecutor({
             parent: sessionManager, session: () => result.session, sessionOptions,
             permissionProvider, createSession: this.options.createSessionFactory,
@@ -1621,6 +1629,9 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         else this.#sdkSessionOwners.add(result.session);
         setCreated(result.session);
         this.#revision += 1;
+        if (config.chatMode && result.session.getActiveToolNames().some((name: string) => !(CHAT_TOOL_NAMES as readonly string[]).includes(name))) {
+          throw new Error('Chat mode refused unexpected runtime tools.');
+        }
         this.#assertHealthy();
         if (config.modelProfile) {
           await activateModelProfile({

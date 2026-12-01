@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { Trash2, Zap } from 'lucide-react';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import { useSessionTabs } from '../../main-content/SessionTabsContext';
 import { ScrollArea } from '../../../shared/view/ui';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';
@@ -78,6 +79,8 @@ export default function SidebarContent({
   projectListProps,
   t,
 }: SidebarContentProps) {
+  const [mode, setMode] = useState<'chat' | 'code'>(() => isChatProject(projectListProps.selectedProject) ? 'chat' : 'code');
+  const [creatingConversation, setCreatingConversation] = useState(false);
   const [workOpen, setWorkOpen] = useState(true);
   const [sessionsOnly, setSessionsOnly] = useState(() => {
     try { return localStorage.getItem('sidebar-view-mode') === 'sessions'; } catch { return false; }
@@ -95,19 +98,23 @@ export default function SidebarContent({
     try { localStorage.setItem('sidebar-view-mode', next ? 'sessions' : 'workspaces'); } catch { /* optional persistence */ }
   };
   const selectedProject = projectListProps.selectedProject;
-  const availableProjects = projectListProps.projects;
+  const availableProjects = projectListProps.projects.filter(project => isChatProject(project) === (mode === 'chat'));
+  const modeProps = { ...projectListProps, projects: availableProjects, filteredProjects: projectListProps.filteredProjects.filter(project => isChatProject(project) === (mode === 'chat')) };
+  useEffect(() => {
+    if (selectedProject) setMode(isChatProject(selectedProject) ? 'chat' : 'code');
+  }, [selectedProject]);
   const selectedProjectIsAvailable = selectedProject !== null
     && availableProjects.some((project) => project.projectId === selectedProject.projectId);
-  const canCreateSession = availableProjects.length > 0;
+  const canCreateSession = mode === 'chat' || availableProjects.length > 0;
   // Nothing to filter and nothing to report until the first project exists:
   // the empty workspace is one action (add a project) and one line saying so.
   const hasProjects = availableProjects.length > 0 || projectListProps.isLoading;
-  const filter = useSidebarFilter(projectListProps);
+  const filter = useSidebarFilter(modeProps);
   const listProps = filter.listProps;
   // Counts describe the whole workspace, not the filtered view: the heading is
   // a status line, and hiding a failed run behind a filter would be a lie.
   const hideRunning = useSessionTabs()?.visible === true;
-  const workRows = collectWorkRows(projectListProps).filter((row) => !hideRunning || row.status !== 'running');
+  const workRows = collectWorkRows(modeProps).filter((row) => !hideRunning || row.status !== 'running');
   const workCounts = countWorkRows(workRows);
   // Work is a status area - what runs, waits, failed, or finished unread. It
   // appears when there is something to report and not before; a permanent
@@ -223,7 +230,37 @@ export default function SidebarContent({
     discardQuickChat(active);
   }, [discardQuickChat, projectListProps.selectedSession?.id]);
 
+  const createConversation = async () => {
+    if (creatingConversation) return;
+    setCreatingConversation(true);
+    try {
+      const response = await authenticatedFetch('/api/providers/chat-sessions', { method: 'POST' });
+      if (!response.ok) throw new Error('Could not create a chat conversation.');
+      const body = await response.json() as { data?: { sessionId?: string; project?: Project } };
+      const project = body.data?.project;
+      const id = body.data?.sessionId;
+      if (!project || !id) throw new Error('Chat session was not returned.');
+      discardQuickChat();
+      setMode('chat');
+      projectListProps.onProjectSelect(project);
+      projectListProps.onSessionSelect({ id, summary: '', __provider: 'gjc', __projectId: project.projectId }, project.projectId);
+      void onRefresh();
+    } catch (error) { showErrorToast(error instanceof Error ? error.message : 'Could not create chat.'); }
+    finally { setCreatingConversation(false); }
+  };
+  const switchMode = (next: 'chat' | 'code') => {
+    setMode(next);
+    setChooseWorkspace(false);
+    if (next === mode) return;
+    const project = projectListProps.projects.find(item => isChatProject(item) === (next === 'chat'));
+    if (project) {
+      discardQuickChat();
+      projectListProps.onProjectSelect(project);
+      if (next === 'chat' && project.sessions?.[0]) projectListProps.onSessionSelect({ ...project.sessions[0], __provider: 'gjc' }, project.projectId);
+    } else if (next === 'chat') void createConversation();
+  };
   const createSession = () => {
+    if (mode === 'chat') { void createConversation(); return; }
     if (sessionsOnly) { setChooseWorkspace((open) => !open); return; }
     const project = selectedProjectIsAvailable ? selectedProject : availableProjects[0];
     if (!project) {
@@ -285,21 +322,26 @@ export default function SidebarContent({
 
       {!isArchiveOpen && (
         <>
+          <div className="mx-2 mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1 text-xs">
+            <button type="button" aria-pressed={mode === 'chat'} className={mode === 'chat' ? 'rounded-md bg-background px-2 py-1.5 font-medium shadow-sm' : 'rounded-md px-2 py-1.5 text-muted-foreground'} onClick={() => switchMode('chat')}>Chat</button>
+            <button type="button" aria-pressed={mode === 'code'} className={mode === 'code' ? 'rounded-md bg-background px-2 py-1.5 font-medium shadow-sm' : 'rounded-md px-2 py-1.5 text-muted-foreground'} onClick={() => switchMode('code')}>Code</button>
+          </div>
           {canCreateSession && (
             <SidebarNavigationTabs
               onCreateSession={createSession}
-              onCreateQuickChat={creatingQuickChat ? undefined : () => { void createQuickChat(); }}
+              mode={mode}
+              onCreateQuickChat={mode === 'chat' || creatingQuickChat ? undefined : () => { void createQuickChat(); }}
               t={t}
             />
           )}
           <ScheduledTasksControl />
-          {hasProjects && (
+          {mode === 'code' && hasProjects && (
             <div className="mx-2 mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1 text-xs">
               <button type="button" aria-label={t('projects.workspaceView', { defaultValue: 'Workspace view' })} aria-pressed={!sessionsOnly} className={`rounded-md px-2 py-1.5 ${!sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(false)}>{t('projects.title')}</button>
               <button type="button" aria-label={t('sessions.flatView', { defaultValue: 'Sessions' })} aria-pressed={sessionsOnly} className={`rounded-md px-2 py-1.5 ${sessionsOnly ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`} onClick={() => changeView(true)}>{t('sessions.flatView', { defaultValue: 'Sessions' })}</button>
             </div>
           )}
-          {sessionsOnly && chooseWorkspace && (
+          {mode === 'code' && sessionsOnly && chooseWorkspace && (
             <SidebarWorkspacePicker
               projects={availableProjects}
               isMobile={isMobile}
@@ -313,7 +355,7 @@ export default function SidebarContent({
               onCreateProject={() => { setChooseWorkspace(false); onCreateProject(); }}
             />
           )}
-          {quickChatRow ? (
+          {mode === 'code' && quickChatRow ? (
             <div className="mx-2 mb-2 flex items-center gap-1 rounded-lg border border-border bg-card/60 pl-2.5">
               <Zap className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <button
@@ -372,7 +414,7 @@ export default function SidebarContent({
             )}
             {/* Active conversations lead: they are the rows that want an
                 answer, and they used to sit under every project. */}
-            {sessionsOnly ? (
+            {mode === 'chat' || sessionsOnly ? (
               <SidebarWorkList allSessions projectListProps={{ ...listProps, editingSession: editOrigin === 'sessions' ? listProps.editingSession : null, onStartEditingSession: (id, name) => { setEditOrigin('sessions'); listProps.onStartEditingSession(id, name); } }} />
             ) : <>
             {showWork && (

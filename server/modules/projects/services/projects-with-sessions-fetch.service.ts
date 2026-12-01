@@ -4,13 +4,14 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { pruneListedSessionsWithMissingTranscripts, sessionSynchronizerService } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
+import { isChatWorkspace } from '@/shared/chat-workspace.js';
 import type { RealtimeClientConnection } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 type SessionSummary = { id: string; provider: string; summary: string; isStarred: boolean; messageCount: number; lastActivity: string };
 type SessionRepositoryRow = { provider: string; session_id: string; custom_name?: string | null; isStarred: number; updated_at?: string | null; created_at?: string | null };
 type InitialProjectSessionRow = SessionRepositoryRow & { project_path: string | null; total: number };
-export type ProjectListItem = { projectId: string; path: string; displayName: string; fullPath: string; origin: 'legacy' | 'explicit' | 'auto'; isStarred: boolean; createdAt: string | null; sessions: SessionSummary[]; sessionMeta: { hasMore: boolean; total: number } };
+export type ProjectListItem = { conversationMode?: 'chat' | 'code'; projectId: string; path: string; displayName: string; fullPath: string; origin: 'legacy' | 'explicit' | 'auto'; isStarred: boolean; createdAt: string | null; sessions: SessionSummary[]; sessionMeta: { hasMore: boolean; total: number } };
 export type ArchivedProjectListItem = ProjectListItem & { isArchived: true };
 type ProgressUpdate = { phase: 'loading' | 'complete'; current: number; total: number; currentProject?: string };
 type GetProjectsWithSessionsOptions = { skipSynchronization?: boolean; sessionsLimit?: number; sessionsOffset?: number };
@@ -171,6 +172,7 @@ export async function getProjectsWithSessions(options: GetProjectsWithSessionsOp
       path: projectPath,
       displayName,
       fullPath: projectPath,
+      ...(isChatWorkspace(projectPath) ? { conversationMode: 'chat' as const, displayName: 'Chat' } : {}),
       isStarred: Boolean(project.isStarred),
       origin: project.origin ?? 'legacy',
       createdAt: project.created_at ?? null,

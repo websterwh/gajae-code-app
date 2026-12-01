@@ -7,11 +7,13 @@ import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { GjcJobProjectionService } from '@/modules/websocket/services/gjc-job-projection.service.js';
+import { isChatWorkspace } from '@/shared/chat-workspace.js';
 import { getGlobalImageAssetsDir, normalizeImageDescriptors } from '@/shared/image-attachments.js';
 import type { DesktopWorkAdmission } from '@/shared/interfaces.js';
 import type { AnyRecord, AuthenticatedWebSocketRequest, LLMProvider } from '@/shared/types.js';
 import { createNormalizedMessage, parseIncomingJsonObject } from '@/shared/utils.js';
 
+import { isChatRuntimeCommandAllowed } from '../../../../shared/conversationMode.js';
 import type { GjcGoalCommand } from '../../../../shared/gjc-goal.js';
 import type { SessionWorktreeRuntime } from '../../../../shared/session-worktree-protocol.js';
 
@@ -147,6 +149,11 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     return;
   }
 
+  const chatMode = isChatWorkspace(storedSession.project_path);
+  if (chatMode && (goalCommand || !isChatRuntimeCommandAllowed(content))) {
+    protocolFailure(ws, 'CHAT_MODE_COMMAND_DISABLED', 'This command is available in Code mode only.', sessionId);
+    return;
+  }
   const provider = storedSession.provider as LLMProvider;
   const spawn = dependencies.spawnFns[provider];
   if (!spawn) {
@@ -189,7 +196,7 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   const acceptedOptions = clientChatOptions(requestOptions);
   const options: AnyRecord = {
     ...acceptedOptions,
-    ...(dependencies.goalSupervisor && userId !== null && requestOptions.goalUiVersion === 1 ? { goalUiVersion: 1 } : {}),
+    ...(!chatMode && dependencies.goalSupervisor && userId !== null && requestOptions.goalUiVersion === 1 ? { goalUiVersion: 1 } : {}),
     ...(userId !== null ? { goalOwner: `${typeof userId}:${userId}` } : {}),
     ...(goalCommand ? { goalCommand, goalUiVersion: 1 } : {}),
     ...(model ? { model } : {}),

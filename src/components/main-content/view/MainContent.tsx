@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { isChatProject } from '../../../../shared/conversationMode';
 import type { MainContentProps } from '../types/types';
 import { usePaletteOpsRegister } from '../../../stores/usePaletteOpsStore';
 import { SessionStatusProvider } from '../../../contexts/SessionStatusContext';
@@ -52,6 +53,7 @@ function MainContent({
   // Where the selected session runs (its worktree, once known) or, with no
   // session, the project itself. The sidebar's Environment block reads git
   // from here.
+  const chatMode = isChatProject(selectedProject);
   const executionPath = selectedSession ? sessionLocation.data?.cwd ?? undefined : selectedProject?.fullPath;
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
   const automationSessionIdRef = useRef(automationSessionId);
@@ -128,7 +130,8 @@ function MainContent({
         selectedSession={selectedSession}
         isMobile={isMobile}
         onMenuClick={onMenuClick}
-        sidebarOpen={agentSidebar.isOpen}
+        sidebarOpen={!chatMode && agentSidebar.isOpen}
+        chatMode={chatMode}
         onToggleSidebar={agentSidebar.toggle}
         onOpenBrowser={!hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView({ id: selectedSession.id }) : undefined}
       />
@@ -173,7 +176,7 @@ function MainContent({
         </div>
 
         {browserView && browserView.id === automationSessionId && <div style={{ width: 'min(50%, 800px)', minWidth: 260 }}><InteractiveBrowser key={browserView.id + (browserView.url ?? '')} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} /></div>}
-        {agentSidebar.isOpen && (
+        {!chatMode && agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar
               isMobile={isMobile}

@@ -154,3 +154,21 @@ test('opting out of the autoload is what removes user-scope servers, and the app
     } finally { await session.dispose(); }
   } finally { await f.close(); }
 });
+
+
+test('Chat mode conversational SDK configuration does not expose coding or MCP tools', async () => {
+  const f = await fixture({ projectStdio: true });
+  try {
+    applyGjcToolSettingsPolicy(f.settings);
+    f.settings.override('skills.enabled', false);
+    f.settings.override('memory.backend', 'off');
+    f.settings.override('mcp.enableProjectConfig', false);
+    const allowed = ['ask', 'web_search', 'browser', 'calc', 'render_mermaid'];
+    const session = await f.open({ toolNames: allowed, enableMcpAutoload: false, disableExtensionDiscovery: true });
+    try {
+      const active = session.getActiveToolNames();
+      assert.ok(active.every((name: string) => allowed.includes(name)), active.join(', '));
+      assert.ok(!active.includes('bash') && !active.includes('write') && !active.includes(userTool) && !active.includes(projectTool));
+    } finally { await session.dispose(); }
+  } finally { await f.close(); }
+});

@@ -179,6 +179,10 @@ router.get('/:provider/capabilities', asyncHandler(async (req: Request, res: Res
   res.json(createApiSuccessResponse(providerCapabilitiesService.getProviderCapabilities(providerFrom(req.params.provider))));
 }));
 
+router.post('/chat-sessions', asyncHandler(async (_req: Request, res: Response) => {
+  res.status(201).json(createApiSuccessResponse(await sessionsService.createConversationSession()));
+}));
+
 router.post('/sessions', asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';

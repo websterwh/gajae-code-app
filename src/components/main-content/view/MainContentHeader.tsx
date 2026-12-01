@@ -17,6 +17,7 @@ export default function MainContentHeader({
   sidebarOpen,
   onToggleSidebar,
   onOpenBrowser,
+  chatMode = false,
 }: MainContentHeaderProps) {
   const { t } = useTranslation();
   const tabs = useSessionTabs();
@@ -41,7 +42,7 @@ export default function MainContentHeader({
         <div className="flex shrink-0 items-center gap-1.5">
           <ToolOutputDensityToggle />
           {onOpenBrowser && <button type="button" onClick={onOpenBrowser} aria-label="Open interactive browser" title="Open interactive browser" className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><Globe className="size-4" /></button>}
-          <button
+          {!chatMode && <button
             type="button"
             onClick={onToggleSidebar}
             aria-expanded={sidebarOpen}
@@ -54,7 +55,7 @@ export default function MainContentHeader({
             }`}
           >
             <PanelRight className="h-4 w-4" />
-          </button>
+          </button>}
         </div>
       </div>
     </div>
