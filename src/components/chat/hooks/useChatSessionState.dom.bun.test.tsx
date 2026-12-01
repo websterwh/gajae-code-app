@@ -923,3 +923,44 @@ test('switching back to a warm running tab keeps its recent window and widens a 
   assert.ok(view.result.current.visibleMessages.some(row => row.content === 'Earlier answer'));
   client.clear();
 });
+
+test('an unsent draft command result never enters a saved conversation on selection', async () => {
+  globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+  const appended: Array<{ id: string; message: NormalizedMessage }> = [];
+  const store = {
+    getMessages: () => empty, has: () => true, isStale: () => false, setActiveSession: noop,
+    fetchFromServer: () => Promise.resolve(page(0)), fetchMore: () => Promise.resolve(null),
+    appendRealtime: (id: string, message: NormalizedMessage) => { appended.push({ id, message }); },
+  } as unknown as SessionStore;
+  const view = renderHook(({ owner, id }: { owner: Project; id: string | null }) => useChatSessionState({
+    selectedProject: owner, selectedSession: id ? { id } as ProjectSession : null,
+    ws: null, sendMessage: noop, resetStreamingState: noop, sessionStore: store,
+    statusCheckSentAtRef: { current: new Map() },
+  }), { initialProps: { owner: project, id: null as string | null } });
+  act(() => view.result.current.addMessage({ type: 'assistant', content: 'draft shell output', timestamp: new Date() }));
+  assert.equal(view.result.current.chatMessages[0]?.content, 'draft shell output');
+  view.rerender({ owner: { ...project, projectId: 'chat' }, id: 'saved-chat' });
+  await act(async () => {});
+  assert.deepEqual(appended, []);
+  assert.ok(!view.result.current.chatMessages.some(message => message.content === 'draft shell output'));
+});
+
+test('first-send echo goes directly to its allocated session before the selection renders', async () => {
+  globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+  const appended: Array<{ id: string; content?: string }> = [];
+  const store = {
+    getMessages: () => empty, has: () => true, isStale: () => false, setActiveSession: noop,
+    fetchFromServer: () => Promise.resolve(page(0)), fetchMore: () => Promise.resolve(null),
+    appendRealtime: (id: string, message: NormalizedMessage) => { appended.push({ id, content: message.content }); },
+  } as unknown as SessionStore;
+  const view = renderHook(() => useChatSessionState({
+    selectedProject: project, selectedSession: null, ws: null, sendMessage: noop,
+    resetStreamingState: noop, sessionStore: store, statusCheckSentAtRef: { current: new Map() },
+  }));
+  act(() => {
+    view.result.current.setCurrentSessionId('allocated');
+    view.result.current.addMessage({ type: 'user', sessionId: 'allocated', content: 'first turn', timestamp: new Date() });
+  });
+  await act(async () => {});
+  assert.deepEqual(appended, [{ id: 'allocated', content: 'first turn' }]);
+});

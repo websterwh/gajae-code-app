@@ -219,17 +219,21 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       addMessage({ type: 'assistant', content: 'Usage: `/run <shell command>` — for example `/run adb connect 127.0.0.1:5555`.', timestamp: Date.now() });
       return;
     }
+    const owner = submissionOwner.current;
+    if (!owner) return;
     const cwd = selectedProject?.fullPath || selectedProject?.path;
     addMessage({ type: 'user', content: `/run ${trimmed}`, timestamp: new Date() });
     void authenticatedFetch('/api/shell/run', { method: 'POST', headers: {}, body: JSON.stringify({ command: trimmed, ...(cwd ? { cwd } : {}) }) })
       .then(async (response) => {
         const payload = await response.json().catch(() => ({})) as { data?: unknown; error?: unknown };
+        if (submissionOwner.current !== owner) return;
         if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : `Request failed (${response.status})`);
         const result = payload.data as ShellRunOutput | undefined;
         if (!result || typeof result.output !== 'string') throw new Error('The server did not return a result.');
         addMessage({ type: 'assistant', content: formatShellRun(result), timestamp: Date.now() });
       })
       .catch((error: unknown) => {
+        if (submissionOwner.current !== owner) return;
         addMessage({ type: 'error', content: `/run failed: ${error instanceof Error ? error.message : 'unknown error'}`, timestamp: Date.now() });
       });
   }, [addMessage, selectedProject]);
@@ -464,7 +468,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       dispatched = true;
       if (queued) setQueuedDrafts(queue => queue.filter((item, index) => queued.id ? item.id !== queued.id : index !== 0 || item !== queued));
       if (context) onSessionEstablished?.(id, context);
-      addMessage({ type: 'user', content: text, images: images as any, timestamp: new Date() });
+      addMessage({ type: 'user', sessionId: id, content: text, images: images as any, timestamp: new Date() });
       onSessionProcessing?.(id, { statusText: null, canInterrupt: true });
       setIsUserScrolledUp(false);
       setTimeout(() => { if (isCurrent()) scrollToBottom(); }, 100);
