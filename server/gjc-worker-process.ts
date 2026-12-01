@@ -11,6 +11,10 @@ export type Child = {
   on(event: string, listener: (...args: any[]) => void): unknown;
 };
 
+// A failed group verification can be retried after ChildProcess already emitted
+// close. Retain that proof across attempts; Node never replays the close event.
+const closedWorkers = new WeakSet<Child>();
+
 export function killWorkerTree(
   child: Child,
   platform: NodeJS.Platform = process.platform,
@@ -21,7 +25,7 @@ export function killWorkerTree(
     return Promise.reject(new Error('GJC worker tree reaping is unconfirmed on Windows.'));
   }
   return new Promise((resolve, reject) => {
-    let closed = false;
+    let closed = closedWorkers.has(child);
     let settled = false;
     const finish = (error?: Error): void => {
       if (settled) return;
@@ -66,6 +70,7 @@ export function killWorkerTree(
       }
     };
     child.on('close', () => {
+      closedWorkers.add(child);
       closed = true;
       verifyProcessGroup();
     });
