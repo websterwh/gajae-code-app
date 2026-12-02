@@ -114,6 +114,28 @@ export type GithubRepository = {
   cloneUrl: string;
 };
 
+/** Resolve a repository link without consulting the connected account's repository list. */
+export const parseGithubRepositoryLink = (input: string): Pick<GithubRepository, 'fullName' | 'name' | 'cloneUrl'> | null => {
+  const value = input.trim();
+  const shorthand = /^([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/?$/u.exec(value);
+  let owner: string;
+  let name: string;
+  if (shorthand) {
+    [, owner, name] = shorthand;
+  } else {
+    let url: URL;
+    try { url = new URL(value); } catch { return null; }
+    if (url.origin !== 'https://github.com' || url.username || url.password) return null;
+    const match = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/?$/u.exec(url.pathname);
+    if (!match) return null;
+    [, owner, name] = match;
+  }
+  name = name.replace(/\.git$/iu, '');
+  if (!name || name === '.' || name === '..') return null;
+  const fullName = `${owner}/${name}`;
+  return { fullName, name, cloneUrl: `https://github.com/${fullName}.git` };
+};
+
 /** The saved Git token is used server-side; the browser never sends it. */
 export const listGithubRepositories = async (query: string): Promise<GithubRepository[]> => {
   const response = await authenticatedFetch(`/api/user/github-repositories?q=${encodeURIComponent(query)}`);

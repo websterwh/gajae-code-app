@@ -6,10 +6,10 @@ import { Button } from '../../shared/view/ui';
 
 import ErrorBanner from './components/ErrorBanner';
 import WorkspacePathField from './components/WorkspacePathField';
-import { joinFolderPath } from './utils/pathUtils';
 import {
   createProjectRequest,
   listGithubRepositories,
+  parseGithubRepositoryLink,
   startCloneRequest,
   watchClone,
   type GithubRepository,
@@ -76,7 +76,10 @@ export default function ProjectCreationWizard({
   const [repoQuery, setRepoQuery] = useState('');
   const [repositories, setRepositories] = useState<GithubRepository[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
-  const [selectedRepo, setSelectedRepo] = useState<GithubRepository | null>(null);
+  const [pickedRepo, setPickedRepo] = useState<GithubRepository | null>(null);
+  const [repoListError, setRepoListError] = useState<string | null>(null);
+  const directRepo = useMemo(() => parseGithubRepositoryLink(repoQuery), [repoQuery]);
+  const selectedRepo = directRepo ?? pickedRepo;
   const [cloneTarget, setCloneTarget] = useState('');
   const [cloneProgress, setCloneProgress] = useState<string | null>(null);
   const stopWatching = useRef<(() => void) | null>(null);
@@ -90,7 +93,8 @@ export default function ProjectCreationWizard({
   useEffect(() => {
     if (!selectedRepo) return;
     const root = workspaceRoot?.trim();
-    const suggested = root ? joinFolderPath(root, selectedRepo.name) : selectedRepo.name;
+    // The clone API appends the repository name to this parent directory.
+    const suggested = root || '';
     setCloneTarget((current) => (
       current.trim() === '' || current === suggestedCloneTarget.current ? suggested : current
     ));
@@ -102,6 +106,11 @@ export default function ProjectCreationWizard({
   // instead of the handful that happened to load first.
   useEffect(() => {
     if (mode !== 'github') return undefined;
+    if (directRepo) {
+      setLoadingRepos(false);
+      setRepoListError(null);
+      return undefined;
+    }
     const query = repoQuery.trim();
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -110,11 +119,11 @@ export default function ProjectCreationWizard({
         .then((found) => {
           if (cancelled) return;
           setRepositories(found);
-          setError(null);
+          setRepoListError(null);
         })
         .catch((reason: unknown) => {
           if (cancelled) return;
-          setError(reason instanceof Error ? reason.message : 'Repositories could not be loaded.');
+          setRepoListError(reason instanceof Error ? reason.message : 'Repositories could not be loaded.');
         })
         .finally(() => {
           if (!cancelled) setLoadingRepos(false);
@@ -124,7 +133,7 @@ export default function ProjectCreationWizard({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [mode, repoQuery]);
+  }, [mode, repoQuery, directRepo]);
 
   const visibleRepositories = useMemo(
     () => filterRepositories(repositories, repoQuery),
@@ -254,13 +263,23 @@ export default function ProjectCreationWizard({
               <input
                 autoFocus
                 value={repoQuery}
-                onChange={(event) => setRepoQuery(event.target.value)}
+                onChange={(event) => {
+                  setRepoQuery(event.target.value);
+                  setPickedRepo(null);
+                  setError(null);
+                }}
                 disabled={isCreating}
-                placeholder="Search your repositories"
-                aria-label="Search GitHub repositories"
+                placeholder="Search repositories or paste a GitHub URL"
+                aria-label="Search GitHub repositories or paste a URL"
                 className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary"
               />
 
+              {directRepo ? (
+                <div className="rounded-lg border border-border bg-muted px-3 py-2 text-xs">
+                  <p className="font-medium text-foreground">{directRepo.fullName}</p>
+                  <p className="text-muted-foreground">Clone directly from GitHub</p>
+                </div>
+              ) : (
               <div className="max-h-48 overflow-y-auto rounded-lg border border-border">
                 {loadingRepos && visibleRepositories.length === 0 ? (
                   <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
@@ -270,9 +289,9 @@ export default function ProjectCreationWizard({
                 ) : null}
                 {!loadingRepos && visibleRepositories.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-muted-foreground">
-                    {repositories.length === 0
-                      ? 'No repositories loaded. Save a GitHub token in Git settings if you have not already.'
-                      : 'No repositories matched that search.'}
+                    {repoListError || (repositories.length === 0
+                      ? 'No repositories loaded. Paste a GitHub URL to clone a public repository without a token.'
+                      : 'No repositories matched that search.')}
                   </p>
                 ) : null}
                 {visibleRepositories.map((repository) => (
@@ -280,7 +299,7 @@ export default function ProjectCreationWizard({
                     key={repository.fullName}
                     type="button"
                     disabled={isCreating}
-                    onClick={() => setSelectedRepo(repository)}
+                    onClick={() => setPickedRepo(repository)}
                     className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted ${
                       selectedRepo?.fullName === repository.fullName ? 'bg-muted' : ''
                     }`}
@@ -295,11 +314,12 @@ export default function ProjectCreationWizard({
                   </button>
                 ))}
               </div>
+              )}
 
               {selectedRepo ? (
                 <>
                   <label className="block text-xs font-medium text-foreground">
-                    Clone {selectedRepo.name} into
+                    Parent folder for {selectedRepo.name}
                   </label>
                   <WorkspacePathField
                     value={cloneTarget}
