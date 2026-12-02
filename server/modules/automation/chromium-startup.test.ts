@@ -26,6 +26,8 @@ test('startup pipe failures report sandbox diagnostics and reap the failed child
     // The same instance can attempt a fresh launch, without stale child state.
     await writeFile(binary, '#!' + process.execPath + '\nprocess.stderr.write("ProcessSingleton: user data directory is already in use\\n");process.exit(1);', { mode: 0o700 });
     await assert.rejects(browser.open('qa', {}), /profile is already in use/);
+    await writeFile(binary, '#!' + process.execPath + '\nprocess.stderr.write("ERROR:chrome/browser/process_singleton_posix.cc:367 The profile appears to be in use by another Chromium process (9641) on another computer (old-container).\\n");process.exit(1);', { mode: 0o700 });
+    await assert.rejects(browser.open('qa', {}), /locked by a previous container.*confirming no other browser or container/);
   } finally {
     await browser.shutdown();
     if (old.binary === undefined) delete process.env.GJC_CHROMIUM_PATH; else process.env.GJC_CHROMIUM_PATH = old.binary;

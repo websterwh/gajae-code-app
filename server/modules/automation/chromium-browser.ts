@@ -166,8 +166,8 @@ export class ChromiumBrowser {
       console.warn('[Chromium] Startup failed:', detail || reason);
       const hint = /sandbox|namespace|operation not permitted/iu.test(detail)
         ? 'Chromium sandbox initialization failed. Configure the host/container to support sandboxed Chromium; sandboxing has not been disabled.'
-        : /SingletonLock|ProcessSingleton|user data directory is already in use/iu.test(detail)
-          ? 'Chromium profile is already in use. Stop the other browser using this profile or configure a separate GJC_CHROMIUM_PROFILE.'
+        : /SingletonLock|ProcessSingleton|process_singleton|profile appears to be in use|user data directory is already in use/iu.test(detail)
+          ? 'Chromium profile is already in use or locked by a previous container. Check the hostname/PID in the server log. Only recover stale locks after confirming no other browser or container uses this profile; otherwise stop the other browser or configure a separate GJC_CHROMIUM_PROFILE.'
           : /permission denied|access denied|cannot create|failed to create/iu.test(detail)
             ? 'Chromium cannot access its profile or runtime directories. Check directory ownership and parent-directory traversal for the configured browser user.'
             : 'Chromium exited before its control connection was ready. Check the server startup log for the launch failure.';
