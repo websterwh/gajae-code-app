@@ -230,3 +230,47 @@ The `Docker Build Benchmark` PR workflow compares an uncached build against a se
 Production prepares the existing BuildKit registry cache in parallel with all CI verification lanes, using a cache-only output (no deployable image). The publication job depends on both jobs and requires successful verification, even when cache preparation fails; it can rebuild from scratch if the cache is unavailable. Only the gated publication job pushes `latest`. PR validation exercises the cache-only path with read-only permissions and no registry writes. CI partitions checks, native/build checks, and Node/Bun server and client tests onto isolated runners; the canonical local and SDK verification command is unchanged.
 
 Application compilation ignores workflow files, the standalone website, unshipped documentation and the revision stamp. The two required bundled docs are copied before packaging; the exact revision is copied only after the verified app bundle is assembled. The benchmark verifies that a metadata-only change retains compilation and packaging cache hits while the stamped revision changes, and smoke-tests all three images. Buildx cleanup is disabled only on disposable GitHub-hosted runners. CI balances Bun files by measured wall time across two isolated shards per client/server lane and Node version, with unknown files assigned a default weight; no test timeouts or assertions are changed. This increases concurrent runner usage.
+
+## Sandboxed Chromium with Docker run or MOS
+
+The image launches Chromium as its dedicated `gajae-browser` user. The browser
+sandbox stays enabled. Some Docker host policies still deny the namespace
+operations it needs; an image update cannot change the host policy. A startup
+error containing `Failed to move to new namespace` / `Operation not permitted`
+can be checked without changing policy:
+
+```bash
+docker exec CONTAINER runuser -u gajae-browser -- unshare --user --map-root-user true
+```
+
+If the check is denied, review the host policy. One supported approach is the
+[Playwright Docker seccomp profile](https://playwright.dev/docs/docker), which
+extends Docker's syscall filter to allow `clone`, `setns`, and `unshare`. Download
+the complete profile to a persistent **host** path, using this pinned revision:
+
+```bash
+curl --fail --location \
+  https://raw.githubusercontent.com/microsoft/playwright/cfe490d941f992655948eee8fd4fd94e1c4234bf/utils/docker/seccomp_profile.json \
+  --output /absolute/host/path/chromium-seccomp.json
+```
+
+After reviewing and approving that policy change, add this argument to the
+existing Docker run configuration (MOS: the container's extra Docker arguments),
+and recreate the container while retaining its existing mounts, environment,
+ports and image:
+
+```text
+--security-opt seccomp=/absolute/host/path/chromium-seccomp.json
+```
+
+This path is read by Docker on the host; putting the file only in the container
+does not configure it. The change permits those namespace operations throughout
+this container, not just for Chromium. It retains Chromium's sandbox and the
+profile's other restrictions. It does not override separate host kernel or
+AppArmor restrictions; rerun the diagnostic and inspect startup logs if it
+remains denied. Removing the argument and recreating rolls back the policy.
+
+A separate browser service would offer a tighter permission boundary but is not
+currently supported by this app's private Chromium pipe transport. Avoid using
+privileged mode, `SYS_ADMIN`, an unconfined filter, or disabling Chromium's
+sandbox as a routine workaround.

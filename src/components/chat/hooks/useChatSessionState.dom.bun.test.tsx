@@ -964,3 +964,38 @@ test('first-send echo goes directly to its allocated session before the selectio
   await act(async () => {});
   assert.deepEqual(appended, [{ id: 'allocated', content: 'first turn' }]);
 });
+
+test('leaving a running selected chat clears its transcript and activity from the draft', async () => {
+  globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+  const messages = [{ id: 'running-output', role: 'assistant', content: 'private running chat', timestamp: new Date().toISOString() }] as NormalizedMessage[];
+  const activity = new Map([['running', { statusText: 'Writing answer', canInterrupt: true, startedAt: Date.now(), awaitingInput: false }]]);
+  const store = {
+    getMessages: () => messages, has: () => true, isStale: () => false, setActiveSession: noop,
+    fetchFromServer: () => Promise.resolve(page(1)), fetchMore: () => Promise.resolve(null),
+  } as unknown as SessionStore;
+  const view = renderHook(({ id, owner }: { id: string | null; owner: Project }) => useChatSessionState({
+    selectedProject: owner, selectedSession: id ? { id } as ProjectSession : null,
+    processingSessions: activity, ws: null, sendMessage: noop, resetStreamingState: noop,
+    sessionStore: store, statusCheckSentAtRef: { current: new Map() },
+  }), { initialProps: { id: 'running' as string | null, owner: project } });
+  assert.equal(view.result.current.isProcessing, true);
+  view.rerender({ id: null, owner: { ...project, projectId: 'code-workspace' } });
+  await act(async () => {});
+  assert.equal(view.result.current.currentSessionId, null);
+  assert.equal(view.result.current.isProcessing, false);
+  assert.deepEqual(view.result.current.chatMessages, []);
+  assert.equal(activity.has('running'), true, 'leaving does not stop the actual background run');
+});
+
+test('an allocated running first send survives while the same draft awaits its selection', async () => {
+  const activity = new Map([['allocated', { statusText: null, canInterrupt: true, startedAt: Date.now(), awaitingInput: false }]]);
+  const store = { getMessages: () => empty, setActiveSession: noop } as unknown as SessionStore;
+  const view = renderHook(() => useChatSessionState({
+    selectedProject: project, selectedSession: null, processingSessions: activity,
+    ws: null, sendMessage: noop, resetStreamingState: noop, sessionStore: store,
+    statusCheckSentAtRef: { current: new Map() },
+  }));
+  act(() => view.result.current.setCurrentSessionId('allocated'));
+  assert.equal(view.result.current.currentSessionId, 'allocated');
+  assert.equal(view.result.current.isProcessing, true);
+});

@@ -574,9 +574,15 @@ export function useChatSessionState({
     return () => cancelAnimationFrame(frameId);
   }, [chatMessages.length, endLandingAtTail, isFollowing, scrollContainer, sessionMessagesPending, setFollowing]);
 
+  const selectionOwnerRef = useRef({ project: selectedProject?.projectId, session: selectedSession?.id });
   useEffect(() => {
+    const previous = selectionOwnerRef.current;
+    const selectionChanged = previous.project !== selectedProject?.projectId || previous.session !== selectedSession?.id;
+    selectionOwnerRef.current = { project: selectedProject?.projectId, session: selectedSession?.id };
     if (!selectedProject || !selectedSession) {
-      if (currentSessionId && activityMapRef.current?.has(currentSessionId)) return;
+      // Preserve a newly allocated first-send session while its selection is
+      // catching up, but never carry a selected running chat into a new draft.
+      if (!selectionChanged && currentSessionId && activityMapRef.current?.has(currentSessionId)) return;
       resetStreamingState();
       setCurrentSessionId(null);
       setTokenBudget(null);
