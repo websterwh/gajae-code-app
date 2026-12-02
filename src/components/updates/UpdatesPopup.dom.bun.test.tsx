@@ -103,31 +103,28 @@ function installFetch(state: { candidates: Candidate[]; job: Job }, extra?: Inst
 
 const button = (name: string): HTMLButtonElement => screen.getByRole('button', { name }) as HTMLButtonElement;
 
-test('the notice names the updates, Update is the primary orange and Dismiss is black', async () => {
+test('confirmed updates start automatically and only show a small progress popup', async () => {
   const state = { candidates: [serena, gjc], job: idleJob() };
   const installed = installFetch(state);
   const view = await mount();
-
-  assert.ok(view.container.querySelector('[data-updates-popup="available"]'));
-  assert.ok(screen.getByText('2 updates available'));
-  assert.ok(screen.getAllByText(/v0\.16\.4 → v0\.17\.0/u).length > 0);
-  assert.ok(button('Update').className.includes('bg-primary'), 'Update uses the web UI orange');
-  assert.ok(button('Dismiss').className.includes('bg-black'), 'Dismiss stays black');
-
+  assert.ok(view.container.querySelector('[data-updates-popup="running"]'));
+  assert.ok(screen.getByText('Updating'));
+  assert.equal(screen.queryByRole('button', { name: 'Update' }), null);
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.deepEqual(installed.calls.filter(call => call.method === 'POST'), [{ url: '/api/updates/apply', method: 'POST' }]);
   act(() => { fireEvent.click(button('Dismiss')); });
-  assert.equal(view.container.querySelector('[data-updates-popup]'), null, 'dismiss closes the popup');
-  assert.equal(installed.calls.some((call) => call.url === '/api/updates/apply'), false, 'dismiss starts nothing');
+  assert.equal(view.container.querySelector('[data-updates-popup]'), null);
+  assert.equal(installed.calls.filter(call => call.method === 'POST').length, 1);
 });
 
-test('Update opens the dialog and Dismiss closes it while the run keeps going', async () => {
+test('dismiss hides automatic progress while the run keeps going', async () => {
   const state = { candidates: [serena, gjc], job: idleJob() };
   const installed = installFetch(state);
   const view = await mount();
 
-  await act(async () => { fireEvent.click(button('Update')); });
   await flush();
 
-  assert.ok(screen.getByRole('dialog'));
+  assert.equal(screen.queryByRole('dialog'), null);
   assert.ok(screen.getAllByText('Updating').length > 0);
   assert.deepEqual(installed.calls.filter((call) => call.method === 'POST'), [{ url: '/api/updates/apply', method: 'POST' }]);
 
@@ -152,7 +149,6 @@ test('a finished CLI update brings the notice back as a restart prompt', async (
   const installed = installFetch(state);
   const view = await mount();
 
-  await act(async () => { fireEvent.click(button('Update')); });
   await flush();
   // The user closes the progress dialog while the run is in flight; a restart
   // prompt must still come back once the CLI has actually been replaced.
@@ -190,10 +186,10 @@ test('a rejected update displays the server error and never claims completion', 
     return json({ success: true, data: overview([gjc]) });
   }) as typeof fetch;
   await mount();
-  await act(async () => { fireEvent.click(button('Update')); });
   await flush();
   assert.ok(screen.getAllByText('Update failed').length > 0);
   assert.ok(screen.getByText('Package provisioning is still running; try again when it finishes.'));
+  assert.equal(screen.queryByRole('button', { name: 'Update' }), null);
   assert.equal(screen.queryByText('Everything that was out of date is updated.'), null);
   assert.ok(button('Try again'));
 });

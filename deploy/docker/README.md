@@ -274,3 +274,15 @@ A separate browser service would offer a tighter permission boundary but is not
 currently supported by this app's private Chromium pipe transport. Avoid using
 privileged mode, `SYS_ADMIN`, an unconfined filter, or disabling Chromium's
 sandbox as a routine workaround.
+
+## Automatic tool updates
+
+The supervised container checks installed, unpinned tools and the GJC CLI for
+updates in the background and applies confirmed releases automatically. The web
+UI shows a small progress popup; dismissing it does not cancel the update.
+Pinned packages keep their configured versions. Failed installs remain visible
+for an explicit retry rather than repeating continuously.
+
+A CLI update can still require a server restart; the updater does not force
+that restart during active work. Container image updates are managed by Docker
+or MOS, separately from installed-tool updates.
