@@ -1042,7 +1042,7 @@ export default function AutomationSettingsTab() {
                                 : t('automation.hostControl.sshCopyPublicKey')}
                             </button>
                           </div>
-                          {sshFingerprint ? <p className="break-all font-mono text-xs text-muted-foreground">{sshFingerprint}</p> : null}
+                          {sshFingerprint ? <p className="font-mono text-xs break-all text-muted-foreground">{sshFingerprint}</p> : null}
                           <p className="text-xs text-muted-foreground">{t('automation.hostControl.sshKeyPairReplaced')}</p>
                         </>
                       ) : null}
