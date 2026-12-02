@@ -23,12 +23,12 @@ export function CommandText({ text, commands, overlay = false, renderRest = valu
 
   // The overlay paints a box without changing character widths, wrapping,
   // cursor position or selection in the textarea. The actual draft remains
-  // plain text. In the sent message a normal orange pill can include padding.
+  // plain text. Sent commands use a quiet neutral token, without an accent
+  // outline competing with the message itself.
   return <>
     <span data-command-chip className={overlay
-      ? 'rounded-md bg-primary/20 box-decoration-clone text-transparent'
-      : 'rounded-md bg-primary/15 box-decoration-clone px-1.5 py-0.5 font-medium text-primary'}
-      style={{ boxShadow: 'inset 0 0 0 1px hsl(var(--primary) / 0.45)' }}>{parsed.commandName}</span>
+      ? 'rounded bg-foreground/5 box-decoration-clone text-transparent'
+      : 'rounded bg-foreground/5 box-decoration-clone px-1 py-0.5 text-inherit'}>{parsed.commandName}</span>
     {renderRest(text.slice(parsed.commandName.length))}
   </>;
 }

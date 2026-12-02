@@ -354,7 +354,7 @@ test('tool images render independently of tool text and respect image preference
 });
 
 
-test('recognized user commands have a distinct accent chip and retain their arguments', () => {
+test('recognized user commands retain their arguments and paths stay ordinary text', () => {
   const message: ChatMessage = { type: 'user', content: '/compact keep tests', timestamp: '2026-08-13T00:00:00.000Z' };
   const markup = renderToStaticMarkup(createElement(MessageComponent, { message, prevMessage: null, createDiff: () => [], provider: 'gjc', recognizedCommands: [{ name: '/compact' }] }));
   assert.match(markup, /data-command-chip[^>]*>\/compact<\/span>/);
