@@ -3,6 +3,7 @@ name: CI
 on:
   # Main pushes are verified exactly once by docker-publish.yml before publication.
   pull_request:
+  workflow_dispatch:
   workflow_call:
 
 permissions:
