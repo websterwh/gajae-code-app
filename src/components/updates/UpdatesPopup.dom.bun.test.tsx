@@ -202,3 +202,13 @@ test('a busy package check does not advertise a stale update', async () => {
   const view = await mount();
   assert.equal(view.container.querySelector('[data-updates-popup]'), null);
 });
+
+
+test('a partial failure stays visible even when the next check has no candidates', async () => {
+  const state = { candidates: [], job: jobWith([{ ...serena, status: 'failed', updatedVersion: null, error: 'Registry unavailable' }, { ...gjc, status: 'updated', updatedVersion: gjc.latestVersion }], 'done') };
+  installFetch(state);
+  const view = await mount();
+  assert.ok(view.container.querySelector('[data-updates-popup="failed"]'));
+  assert.ok(screen.getByText('Registry unavailable'));
+  assert.equal(screen.queryByText('Everything that was out of date is updated.'), null);
+});

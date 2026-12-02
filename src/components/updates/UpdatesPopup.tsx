@@ -136,7 +136,7 @@ export default function UpdatesPopup() {
   // reason to appear, so a dismissal never hides the restart prompt.
   const noticeKey = running && job
     ? `job:${job.id}`
-    : job?.status === 'failed' ? `failed:${job.id}`
+    : job && (job.status === 'failed' || job.items.some(item => item.status === 'failed')) ? `failed:${job.id}`
       : job && job.status !== 'idle' && job.restartRequired
       ? `restart:${job.id}`
       : candidates.length > 0 ? `available:${signature}` : null;
@@ -246,6 +246,7 @@ export default function UpdatesPopup() {
               <p className="text-sm font-semibold text-foreground">{t('updates.restartTitle')}</p>
               <p role="status" aria-live="polite" className="mt-0.5 text-xs text-muted-foreground">
                 {restartAvailable ? t('updates.restartBody') : t('updates.restartManual')}
+                {error || job?.items.some(item => item.status === 'failed') ? <span role="alert" className="mt-1 block text-destructive">{error || job?.items.find(item => item.status === 'failed')?.error || t('updates.failedSummary')}</span> : null}
               </p>
             </div>
           </div>
