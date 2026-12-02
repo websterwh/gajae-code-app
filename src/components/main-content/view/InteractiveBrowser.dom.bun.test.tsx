@@ -48,3 +48,47 @@ test('failed text input is retained for review and retry', async () => {
   await waitFor(() => assert.equal(field.value, ''));
   assert.equal(inputAttempts, 2);
 });
+
+test('reopened pages and history navigation synchronize the address field', async () => {
+  let destination = 'https://example.org/';
+  globalThis.fetch = (async (input, init = {}) => {
+    if (String(input).endsWith('/command')) {
+      const { command } = JSON.parse(String(init.body));
+      destination = command.action === 'back' ? 'about:blank' : command.action === 'forward' ? 'https://example.org/' : command.url ?? destination;
+    }
+    const current = { ...state, tabs: [{ ...state.tabs[0], url: destination, canGoBack: true, canGoForward: true }] };
+    return Response.json(String(input).endsWith('/frame') ? { state: current, image: 'fixture', width: 1280, height: 800 } : current);
+  }) as typeof fetch;
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  const address = screen.getByLabelText('Browser address') as HTMLInputElement;
+  await waitFor(() => assert.equal(address.value, 'https://example.org/'));
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  await waitFor(() => assert.equal(address.value, 'about:blank'));
+  fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
+  await waitFor(() => assert.equal(address.value, 'https://example.org/'));
+  fireEvent.change(address, { target: { value: 'https://example.net/' } });
+  fireEvent.submit(address.closest('form')!);
+  await waitFor(() => assert.match(screen.getByText(/QA · https:\/\/example.net\//).textContent ?? '', /example.net/));
+  assert.equal(address.value, 'https://example.net/');
+});
+
+test('frame refreshes and delayed navigation cannot replace a newer address edit', async () => {
+  let resolveNavigation: ((response: Response) => void) | undefined;
+  globalThis.fetch = (async (input) => {
+    if (String(input).endsWith('/command')) return new Promise<Response>(resolve => { resolveNavigation = resolve; });
+    return Response.json(String(input).endsWith('/frame') ? { state, image: 'fixture', width: 1280, height: 800 } : state);
+  }) as typeof fetch;
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
+  const address = screen.getByLabelText('Browser address') as HTMLInputElement;
+  fireEvent.change(address, { target: { value: 'https://example.org/' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Tab' }));
+  await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Go' }).hasAttribute('disabled'), false));
+  assert.equal(address.value, 'https://example.org/');
+  fireEvent.submit(address.closest('form')!);
+  await waitFor(() => assert.ok(resolveNavigation));
+  fireEvent.change(address, { target: { value: 'https://example.net/new-draft' } });
+  resolveNavigation!(Response.json(state));
+  await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Go' }).hasAttribute('disabled'), false));
+  assert.equal(address.value, 'https://example.net/new-draft');
+});

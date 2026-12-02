@@ -7,6 +7,8 @@ import { authenticatedFetch } from '../../../utils/api';
 type Frame = { state: BuiltinBrowserState; image: string; width: number; height: number };
 export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: { sessionId: string; initialUrl?: string; onClose: () => void }) {
   const [address, setAddress] = useState(initialUrl ?? '');
+  const addressDirty = useRef(false);
+  const addressRevision = useRef(0);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
@@ -42,7 +44,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     inFlight.current = true;
     try {
       const value = await request('/frame', 'GET', undefined, signal) as Frame;
-      if (!signal?.aborted) { latest.current = value; setFrame(value); setError(''); }
+      if (!signal?.aborted) {
+        latest.current = value; setFrame(value); setError('');
+        if (!addressDirty.current) setAddress(value.state.tabs[0]?.url ?? '');
+      }
     } catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : 'Frame unavailable.'); }
     finally { inFlight.current = false; }
   }, [request]);
@@ -62,6 +67,13 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Browser action failed.'); return false; }
     finally { setBusy(false); }
   }
+  async function navigate(command: { action: 'navigate'; url: string } | { action: 'back' | 'forward' | 'reload' }) {
+    const revision = addressRevision.current;
+    if (await action('/command', { command }) && addressRevision.current === revision) {
+      addressDirty.current = false;
+      setAddress(latest.current?.state.tabs[0]?.url ?? '');
+    }
+  }
   function point(event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     return { x: Math.min(1279, Math.max(0, (event.clientX - rect.left) / rect.width * 1280)), y: Math.min(799, Math.max(0, (event.clientY - rect.top) / rect.height * 800)) };
@@ -69,14 +81,14 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const tab = frame?.state.tabs[0];
   return <section aria-label="Interactive browser" className="flex h-full min-w-0 flex-col gap-2 overflow-auto border-l border-border bg-background p-2">
     <div className="flex items-center justify-between gap-2"><strong className="text-sm">Browser</strong><button type="button" onClick={onClose}>Hide</button><button type="button" onClick={() => { void request('', 'DELETE').then(onClose).catch(reason => setError(String(reason))); }}>Close tab</button></div>
-    <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void action('/command', { command: { action: 'navigate', url: address } }); }}>
-      <input aria-label="Browser address" className="min-w-0 flex-1 rounded border border-border bg-background p-1 text-sm" placeholder={tab?.url ?? 'https://…'} value={address} onChange={event => setAddress(event.target.value)} />
+    <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void navigate({ action: 'navigate', url: address }); }}>
+      <input aria-label="Browser address" className="min-w-0 flex-1 rounded border border-border bg-background p-1 text-sm" placeholder={tab?.url ?? 'https://…'} value={address} onChange={event => { addressDirty.current = true; addressRevision.current++; setAddress(event.target.value); }} />
       <button type="submit" disabled={!frame || busy}>Go</button>
     </form>
     <div className="flex flex-wrap gap-3 text-xs">
-      <button type="button" disabled={!tab?.canGoBack || busy} onClick={() => { void action('/command', { command: { action: 'back' } }); }}>Back</button>
-      <button type="button" disabled={!tab?.canGoForward || busy} onClick={() => { void action('/command', { command: { action: 'forward' } }); }}>Forward</button>
-      <button type="button" disabled={!frame || busy} onClick={() => { void action('/command', { command: { action: 'reload' } }); }}>Reload</button>
+      <button type="button" disabled={!tab?.canGoBack || busy} onClick={() => { void navigate({ action: 'back' }); }}>Back</button>
+      <button type="button" disabled={!tab?.canGoForward || busy} onClick={() => { void navigate({ action: 'forward' }); }}>Forward</button>
+      <button type="button" disabled={!frame || busy} onClick={() => { void navigate({ action: 'reload' }); }}>Reload</button>
     </div>
     {tab && <div className="truncate text-xs text-muted-foreground" title={tab.url}>{tab.title || tab.url} · {tab.url}</div>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
