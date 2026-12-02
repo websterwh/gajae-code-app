@@ -239,7 +239,7 @@
       "sshHostKey": "Clé publique de l'hôte",
       "sshHostKeyDescription": "La clé publique de la machine elle-même, affichée par ssh-keyscan. Une autre clé est refusée, jamais acceptée au premier contact.",
       "sshGenerateTitle": "Paire de clés",
-      "sshGenerateDescription": "Génère une paire Ed25519 pour cette application. La moitié privée est stockée chiffrée ; la moitié publique va dans ~/.ssh/authorized_keys de l'utilisateur SSH sur la destination.",
+      "sshGenerateDescription": "Affiche la clé publique existante ou génère une paire Ed25519 si aucune n’est enregistrée. Ajoutez la clé publique à ~/.ssh/authorized_keys de l’utilisateur SSH sur la destination.",
       "sshGenerate": "Générer",
       "sshGenerating": "Génération…",
       "sshPublicKey": "Clé publique",
@@ -266,7 +266,12 @@
       "sshHostKeyReading": "Lecture…",
       "sshHostKeyReadFailed": "La clé de l’hôte n’a pas pu être lue. Vérifiez l’adresse et réessayez.",
       "sshGenerateKeyPair": "Générer une paire de clés",
-      "sshKeyPairReplaced": "Une nouvelle paire de clés a remplacé la clé privée enregistrée. Ajoutez la nouvelle clé publique sur chaque machine qui utilisait l’ancienne."
+      "sshShowPublicKey": "Afficher la clé publique",
+      "sshTest": "Tester la connexion",
+      "sshTesting": "Test en cours…",
+      "sshTestSuccess": "Connexion SSH réussie.",
+      "sshTestFailed": "Échec de la connexion SSH.",
+      "sshKeyPairReplaced": "Cette clé publique correspond à la clé privée enregistrée. Ajoutez-la à authorized_keys sur la destination sans supprimer les autres clés."
     }
   },
   "notifications": {

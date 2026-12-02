@@ -52,6 +52,7 @@ function fakeSecrets() {
   let key: string | null = null;
   return {
     keyPresent: () => key !== null,
+    read: () => key ?? undefined,
     write: (value: string) => { key = value; },
     clear: () => { key = null; },
   };
@@ -631,6 +632,58 @@ test('discovery is its own switch and reports nothing about the host while off',
     assert.equal((await server.request('/discovery')).status, 403);
     assert.equal(((await (await server.request('/status')).json()) as { host: unknown }).host, null);
     assert.deepEqual(calls.filter((call) => call !== 'ping'), [], 'nothing reaches the socket without its switch');
+  } finally {
+    await server.close();
+  }
+});
+
+test('SSH key generation is idempotent and returns the current public key fingerprint', async () => {
+  const secrets = fakeSecrets();
+  const server = await serve(createHostControlRouter({ secrets, env: ENABLED_ENV }));
+  try {
+    const first = await server.request('/ssh/keys', { method: 'POST' });
+    assert.equal(first.status, 200);
+    const created = await first.json() as { created: boolean; fingerprint: string; publicKey: string };
+    assert.equal(created.created, true);
+    assert.match(created.fingerprint, /^SHA256:/u);
+    const original = secrets.read();
+    const second = await server.request('/ssh/keys', { method: 'POST' });
+    assert.equal(second.status, 200);
+    const existing = await second.json() as { created: boolean; fingerprint: string; publicKey: string };
+    assert.equal(existing.created, false);
+    assert.equal(existing.publicKey.split(' ').slice(0, 2).join(' '), created.publicKey.split(' ').slice(0, 2).join(' '));
+    assert.equal(existing.fingerprint, created.fingerprint);
+    assert.equal(secrets.read(), original);
+    assert.equal('privateKey' in existing, false);
+  } finally {
+    await server.close();
+  }
+});
+
+test('SSH connection probe uses the saved identity and only a fixed read-only command', async () => {
+  const secrets = fakeSecrets();
+  secrets.write('test-private-key');
+  const store = fakeStore({ enabled: true, hostRead: true, sshHost: 'nas', sshUser: 'root', sshPort: 22, sshHostKey: 'ssh-ed25519 AAAAtest' });
+  let calls = 0;
+  const server = await serve(createHostControlRouter({
+    secrets, store, env: ENABLED_ENV,
+    runSsh: async (target, command) => {
+      calls++;
+      assert.equal(target.host, 'nas');
+      assert.equal(target.privateKey, 'test-private-key');
+      assert.equal(target.hostKey, 'ssh-ed25519 AAAAtest');
+      assert.equal(command, 'true');
+      return { exitCode: 255, stdout: '', stderr: 'Permission denied (publickey).', timedOut: false, truncated: false };
+    },
+  }));
+  try {
+    const response = await server.request('/ssh/test', { method: 'POST' });
+    assert.equal(response.status, 502);
+    assert.match((await response.json() as { detail: string }).detail, /authorized_keys/u);
+    assert.equal(calls, 1);
+    store.write({ hostRead: false });
+    assert.equal((await server.request('/ssh/test', { method: 'POST' })).status, 403);
+    assert.equal(calls, 1);
   } finally {
     await server.close();
   }

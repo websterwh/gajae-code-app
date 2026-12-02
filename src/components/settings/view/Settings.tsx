@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -45,6 +45,7 @@ function findDesktopNotificationBridge(): DesktopNotificationBridge | null {
 function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps) {
   const { t } = useTranslation('settings');
   const titleId = useId();
+  const handleOpenChange = useCallback((open: boolean) => { if (!open) onClose(); }, [onClose]);
   const bridge = useMemo(findDesktopNotificationBridge, []);
   const [desktopState, setDesktopState] = useState<DesktopNotificationState | null>(null);
   const controller = useSettingsController({ isOpen, initialTab });
@@ -101,7 +102,7 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent
         aria-labelledby={titleId}
         wrapperClassName="z-9999"
@@ -126,8 +127,8 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <SettingsSidebar activeTab={activeTab} onChange={setActiveTab} />
-          <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <div key={activeTab} className="min-w-0 settings-content-enter space-y-6 overflow-x-hidden p-4 pb-safe-area-inset-bottom md:space-y-8 md:p-6">
+          <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+            <div key={activeTab} className="min-w-0 settings-content-enter space-y-6 p-4 pb-safe-area-inset-bottom md:space-y-8 md:p-6">
               {activeTab === 'appearance' && (
                 <AppearanceSettingsTab
                   projectSortOrder={projectSortOrder}

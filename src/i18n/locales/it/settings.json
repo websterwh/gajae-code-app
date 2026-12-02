@@ -239,7 +239,7 @@
       "sshHostKey": "Chiave pubblica dell'host",
       "sshHostKeyDescription": "La chiave pubblica della macchina stessa, stampata da ssh-keyscan. Una chiave diversa viene rifiutata, mai accettata al primo uso.",
       "sshGenerateTitle": "Coppia di chiavi",
-      "sshGenerateDescription": "Genera una coppia Ed25519 per questa app. La metà privata è memorizzata cifrata; quella pubblica va in ~/.ssh/authorized_keys dell'utente SSH sulla destinazione.",
+      "sshGenerateDescription": "Mostra la chiave pubblica esistente o genera una coppia Ed25519 se non è memorizzata. Aggiungi la chiave pubblica a ~/.ssh/authorized_keys dell’utente SSH sulla destinazione.",
       "sshGenerate": "Genera",
       "sshGenerating": "Generazione…",
       "sshPublicKey": "Chiave pubblica",
@@ -266,7 +266,12 @@
       "sshHostKeyReading": "Lettura…",
       "sshHostKeyReadFailed": "Non è stato possibile leggere la chiave dell’host. Controlla l’indirizzo e riprova.",
       "sshGenerateKeyPair": "Genera coppia di chiavi",
-      "sshKeyPairReplaced": "Una nuova coppia di chiavi ha sostituito la chiave privata salvata. Aggiungi la nuova chiave pubblica su ogni macchina che usava la precedente."
+      "sshShowPublicKey": "Mostra chiave pubblica",
+      "sshTest": "Verifica connessione",
+      "sshTesting": "Verifica in corso…",
+      "sshTestSuccess": "Connessione SSH riuscita.",
+      "sshTestFailed": "Connessione SSH non riuscita.",
+      "sshKeyPairReplaced": "Questa chiave pubblica corrisponde alla chiave privata salvata. Aggiungila ad authorized_keys sulla destinazione senza rimuovere altre chiavi."
     }
   },
   "notifications": {

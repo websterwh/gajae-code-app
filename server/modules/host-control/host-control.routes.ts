@@ -11,12 +11,13 @@ import {
   parseSshHostKey,
   parseSshPort,
   parseSshPrivateKey,
+  runSshCommand,
   type HostControlClient,
   type HostProfile,
 } from '../../gjc-engine.js';
 
-import { clearSshPrivateKey, sshPrivateKeyPresent, writeSshPrivateKey } from './host-control.secrets.js';
-import { generateSshKeyPair, scanSshHostKey } from './host-control.keys.js';
+import { clearSshPrivateKey, readSshPrivateKey, sshPrivateKeyPresent, writeSshPrivateKey } from './host-control.secrets.js';
+import { generateSshKeyPair, readSshPublicKey, scanSshHostKey, sshPublicKeyFingerprint } from './host-control.keys.js';
 import {
   allowsHostCapability,
   dockerSocketPath,
@@ -52,12 +53,14 @@ const defaultProfiles: HostProfileStore = { read: readSavedHostProfile, write: s
  */
 export type HostSecretsStore = {
   keyPresent(): boolean;
+  read(): string | undefined;
   write(key: string): void;
   clear(): void;
 };
 
 const defaultSecrets: HostSecretsStore = {
   keyPresent: sshPrivateKeyPresent,
+  read: readSshPrivateKey,
   write: writeSshPrivateKey,
   clear: clearSshPrivateKey,
 };
@@ -96,12 +99,14 @@ export function createHostControlRouter({
   store = defaultStore,
   profiles = defaultProfiles,
   secrets = defaultSecrets,
+  runSsh = runSshCommand,
   env = process.env,
 }: {
   client?: HostControlClient;
   store?: HostControlStore;
   profiles?: HostProfileStore;
   secrets?: HostSecretsStore;
+  runSsh?: typeof runSshCommand;
   env?: NodeJS.ProcessEnv;
 } = {}): Router {
   const router = Router();
@@ -268,6 +273,11 @@ export function createHostControlRouter({
             'sshPrivateKey must be an unencrypted OpenSSH or PEM private key, up to 16 KiB.',
           );
         }
+        try {
+          await readSshPublicKey(key);
+        } catch {
+          return refuse(response, 400, 'HOST_SETTINGS_INVALID', 'The private key could not be read. Use a valid unencrypted SSH private key.');
+        }
         secrets.write(key);
       }
       keyChanged = true;
@@ -308,30 +318,30 @@ export function createHostControlRouter({
   }));
 
   /**
-   * A fresh client key pair for this app to sign in with.
-   *
-   * Separate from the destination's host key on purpose: this is the app's own
-   * identity, replacing it invalidates every machine that trusted the previous
-   * public key. Nothing here touches the pinned host key, and nothing scans the
-   * destination - an address change must not silently rotate the client key.
+   * Return the current client public key, or generate a pair if none exists.
+   * Never silently rotate a stored identity or replace an unreadable secret.
    */
   router.post('/ssh/keys', asyncHandler(async (_request, response) => {
     if (!hostControlAvailable(env)) {
       return refuse(response, 409, 'HOST_CONTROL_DISABLED', 'Host control is not enabled for this deployment.');
     }
-    let generated;
+    const existing = async () => {
+      const privateKey = secrets.read();
+      if (!privateKey) return refuse(response, 409, 'SSH_KEY_UNREADABLE', 'The stored private key cannot be decrypted. Import the correct key or explicitly forget it.');
+      const publicKey = await readSshPublicKey(privateKey);
+      return response.json({ publicKey, fingerprint: sshPublicKeyFingerprint(publicKey), created: false });
+    };
+    response.set('Cache-Control', 'no-store');
     try {
-      generated = await generateSshKeyPair();
+      if (secrets.keyPresent()) return await existing();
+      const generated = await generateSshKeyPair();
+      // Another request may have imported or generated a key while ssh-keygen ran.
+      if (secrets.keyPresent()) return await existing();
+      secrets.write(generated.privateKey);
+      return response.json({ publicKey: generated.publicKey, fingerprint: sshPublicKeyFingerprint(generated.publicKey), created: true });
     } catch (error) {
-      return refuse(
-        response,
-        503,
-        'SSH_KEYGEN_UNAVAILABLE',
-        error instanceof Error ? error.message : 'A key pair could not be generated.',
-      );
+      return refuse(response, 503, 'SSH_KEYGEN_UNAVAILABLE', error instanceof Error ? error.message : 'The public key could not be read.');
     }
-    secrets.write(generated.privateKey);
-    return response.json({ publicKey: generated.publicKey });
   }));
 
   /**
@@ -399,6 +409,37 @@ export function createHostControlRouter({
       });
     }
     return response.json({ hostKey: pinned, scannedHostKey });
+  }));
+
+  // An operator-initiated probe of the saved identity, not a remote shell API.
+  // Never accepts a caller-supplied command or weakens host-key checking.
+  router.post('/ssh/test', asyncHandler(async (_request, response) => {
+    if (!hostControlAvailable(env)) {
+      return refuse(response, 409, 'HOST_CONTROL_DISABLED', 'Host control is not enabled for this deployment.');
+    }
+    const settings = store.read();
+    if (!settings.enabled || !(settings.hostRead || settings.hostWrite)) {
+      return refuse(response, 403, 'HOST_CAPABILITY_DENIED', 'Enable SSH host read or write access first.');
+    }
+    const privateKey = secrets.read();
+    if (!settings.sshHost || !settings.sshHostKey || !privateKey) {
+      return refuse(response, 400, 'SSH_NOT_CONFIGURED', 'Set the SSH address, pinned host key and valid private key first.');
+    }
+    response.set('Cache-Control', 'no-store');
+    try {
+      const result = await runSsh({
+        host: settings.sshHost, port: settings.sshPort, user: settings.sshUser,
+        hostKey: settings.sshHostKey, privateKey,
+      }, 'true', { timeoutMs: 15_000, maxBytes: 4096 });
+      if (result.exitCode === 0 && !result.timedOut) return response.json({ ok: true });
+      const detail = result.timedOut ? 'SSH connection timed out.'
+        : /permission denied|publickey/i.test(result.stderr) ? 'SSH authentication failed. Compare the app public key with the destination authorized_keys.'
+        : /host key verification failed|remote host identification has changed/i.test(result.stderr) ? 'SSH host key verification failed. Verify the pinned host key.'
+        : 'SSH connection failed. Check the address, port and SSH service.';
+      return refuse(response, 502, 'SSH_CONNECTION_FAILED', detail);
+    } catch {
+      return refuse(response, 503, 'SSH_CONNECTION_FAILED', 'SSH could not be started.');
+    }
   }));
 
   return router;

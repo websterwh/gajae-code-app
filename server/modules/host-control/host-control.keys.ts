@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -7,6 +8,27 @@ import { promisify } from 'node:util';
 import { parseSshPrivateKey } from '../../gjc-engine.js';
 
 const run = promisify(execFile);
+
+export async function readSshPublicKey(privateKey: string): Promise<string> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'gajae-ssh-public-'));
+  try {
+    const keyPath = path.join(directory, 'id');
+    await writeFile(keyPath, privateKey.trim() + '\n', { mode: 0o600 });
+    const { stdout } = await run('ssh-keygen', ['-y', '-P', '', '-f', keyPath], { timeout: 15_000, maxBuffer: 64 * 1024 });
+    const [algorithm, key] = stdout.trim().split(/\s+/u);
+    if (!algorithm || !key) throw new Error('Invalid public key.');
+    return `${algorithm} ${key}`;
+  } catch {
+    throw new Error('The stored or imported private key could not be read. Use a valid unencrypted SSH private key.');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+export function sshPublicKeyFingerprint(publicKey: string): string {
+  const key = publicKey.trim().split(/\s+/u)[1];
+  return 'SHA256:' + createHash('sha256').update(Buffer.from(key, 'base64')).digest('base64').replace(/=+$/u, '');
+}
 
 export type GeneratedSshKeyPair = { privateKey: string; publicKey: string };
 
