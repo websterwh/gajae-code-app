@@ -239,7 +239,7 @@
       "sshHostKey": "Öffentlicher Hostschlüssel",
       "sshHostKeyDescription": "Der eigene öffentliche Schlüssel der Maschine, ausgegeben von ssh-keyscan. Ein anderer Schlüssel wird abgelehnt und niemals beim ersten Kontakt vertraut.",
       "sshGenerateTitle": "Schlüsselpaar",
-      "sshGenerateDescription": "Erzeugt ein Ed25519-Schlüsselpaar für diese App. Der private Teil wird verschlüsselt gespeichert; der öffentliche Teil gehört in ~/.ssh/authorized_keys des SSH-Benutzers auf dem Ziel.",
+      "sshGenerateDescription": "Zeigt den vorhandenen öffentlichen Schlüssel an oder erzeugt ein Ed25519-Schlüsselpaar, falls keines gespeichert ist. Fügen Sie den öffentlichen Schlüssel in ~/.ssh/authorized_keys des SSH-Benutzers auf dem Ziel ein.",
       "sshGenerate": "Erzeugen",
       "sshGenerating": "Wird erzeugt…",
       "sshPublicKey": "Öffentlicher Schlüssel",
@@ -266,7 +266,12 @@
       "sshHostKeyReading": "Wird gelesen…",
       "sshHostKeyReadFailed": "Der Hostschlüssel konnte nicht gelesen werden. Prüfen Sie die Adresse und versuchen Sie es erneut.",
       "sshGenerateKeyPair": "Schlüsselpaar erzeugen",
-      "sshKeyPairReplaced": "Ein neues Schlüsselpaar hat den gespeicherten privaten Schlüssel ersetzt. Hinterlegen Sie den neuen öffentlichen Schlüssel auf jedem Rechner, der den alten genutzt hat."
+      "sshShowPublicKey": "Öffentlichen Schlüssel anzeigen",
+      "sshTest": "Verbindung testen",
+      "sshTesting": "Wird getestet…",
+      "sshTestSuccess": "SSH-Verbindung erfolgreich.",
+      "sshTestFailed": "SSH-Verbindung fehlgeschlagen.",
+      "sshKeyPairReplaced": "Dieser öffentliche Schlüssel gehört zum gespeicherten privaten Schlüssel. Fügen Sie ihn auf dem Ziel zu authorized_keys hinzu, ohne andere Schlüssel zu entfernen."
     }
   },
   "notifications": {

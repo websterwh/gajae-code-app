@@ -239,7 +239,7 @@
       "sshHostKey": "主機公開金鑰",
       "sshHostKeyDescription": "機器本身的公開金鑰，由 ssh-keyscan 輸出。不同的金鑰會被拒絕，絕不會在首次使用時信任。",
       "sshGenerateTitle": "金鑰組",
-      "sshGenerateDescription": "為此應用程式產生 Ed25519 金鑰組。私密金鑰部分加密儲存，公開金鑰部分加入目標機器上 SSH 使用者的 ~/.ssh/authorized_keys。",
+      "sshGenerateDescription": "顯示現有公鑰；若未儲存金鑰，則產生 Ed25519 金鑰對。將公鑰加入目標機器上 SSH 使用者的 ~/.ssh/authorized_keys。",
       "sshGenerate": "產生",
       "sshGenerating": "正在產生…",
       "sshPublicKey": "公開金鑰",
@@ -266,7 +266,12 @@
       "sshHostKeyReading": "讀取中…",
       "sshHostKeyReadFailed": "無法讀取主機金鑰。請檢查位址後重試。",
       "sshGenerateKeyPair": "產生金鑰對",
-      "sshKeyPairReplaced": "新的金鑰對已取代儲存的私鑰。請在所有使用舊金鑰的機器上加入新的公開金鑰。"
+      "sshShowPublicKey": "顯示公鑰",
+      "sshTest": "測試連線",
+      "sshTesting": "正在測試…",
+      "sshTestSuccess": "SSH 連線成功。",
+      "sshTestFailed": "SSH 連線失敗。",
+      "sshKeyPairReplaced": "此公鑰與已儲存的私鑰相符。請將其加入目標機器的 authorized_keys，不要移除其他金鑰。"
     }
   },
   "notifications": {

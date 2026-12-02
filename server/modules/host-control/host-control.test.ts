@@ -643,13 +643,13 @@ test('SSH key generation is idempotent and returns the current public key finger
   try {
     const first = await server.request('/ssh/keys', { method: 'POST' });
     assert.equal(first.status, 200);
-    const created = await first.json();
+    const created = await first.json() as { created: boolean; fingerprint: string; publicKey: string };
     assert.equal(created.created, true);
     assert.match(created.fingerprint, /^SHA256:/u);
     const original = secrets.read();
     const second = await server.request('/ssh/keys', { method: 'POST' });
     assert.equal(second.status, 200);
-    const existing = await second.json();
+    const existing = await second.json() as { created: boolean; fingerprint: string; publicKey: string };
     assert.equal(existing.created, false);
     assert.equal(existing.publicKey.split(' ').slice(0, 2).join(' '), created.publicKey.split(' ').slice(0, 2).join(' '));
     assert.equal(existing.fingerprint, created.fingerprint);
@@ -679,7 +679,7 @@ test('SSH connection probe uses the saved identity and only a fixed read-only co
   try {
     const response = await server.request('/ssh/test', { method: 'POST' });
     assert.equal(response.status, 502);
-    assert.match((await response.json()).detail, /authorized_keys/u);
+    assert.match((await response.json() as { detail: string }).detail, /authorized_keys/u);
     assert.equal(calls, 1);
     store.write({ hostRead: false });
     assert.equal((await server.request('/ssh/test', { method: 'POST' })).status, 403);

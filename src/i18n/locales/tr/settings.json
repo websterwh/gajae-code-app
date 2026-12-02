@@ -239,7 +239,7 @@
       "sshHostKey": "Sunucu genel anahtarı",
       "sshHostKeyDescription": "Makinenin kendi genel anahtarı, ssh-keyscan çıktısı. Farklı bir anahtar reddedilir, ilk kullanımda asla güvenilmez.",
       "sshGenerateTitle": "Anahtar çifti",
-      "sshGenerateDescription": "Bu uygulama için bir Ed25519 anahtar çifti oluşturur. Özel yarı şifreli saklanır; genel yarı hedefteki SSH kullanıcısının ~/.ssh/authorized_keys dosyasına eklenir.",
+      "sshGenerateDescription": "Mevcut açık anahtarı gösterir veya kayıtlı anahtar yoksa Ed25519 anahtar çifti oluşturur. Açık anahtarı hedefteki SSH kullanıcısının ~/.ssh/authorized_keys dosyasına ekleyin.",
       "sshGenerate": "Oluştur",
       "sshGenerating": "Oluşturuluyor…",
       "sshPublicKey": "Genel anahtar",
@@ -266,7 +266,12 @@
       "sshHostKeyReading": "Okunuyor…",
       "sshHostKeyReadFailed": "Sunucu anahtarı okunamadı. Adresi kontrol edip yeniden deneyin.",
       "sshGenerateKeyPair": "Anahtar çifti oluştur",
-      "sshKeyPairReplaced": "Yeni anahtar çifti kayıtlı özel anahtarın yerini aldı. Eski anahtarı kullanan her makinede yeni ortak anahtarı ekleyin."
+      "sshShowPublicKey": "Açık anahtarı göster",
+      "sshTest": "Bağlantıyı test et",
+      "sshTesting": "Test ediliyor…",
+      "sshTestSuccess": "SSH bağlantısı başarılı.",
+      "sshTestFailed": "SSH bağlantısı başarısız.",
+      "sshKeyPairReplaced": "Bu açık anahtar kayıtlı özel anahtarla eşleşir. Diğer anahtarları kaldırmadan hedefteki authorized_keys dosyasına ekleyin."
     }
   },
   "notifications": {
