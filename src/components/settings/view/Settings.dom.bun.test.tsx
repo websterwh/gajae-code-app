@@ -118,6 +118,9 @@ test('desktop settings navigation can scroll independently of the settings conte
   for (const button of within(nav).getAllByRole('button')) assert.ok(button.classList.contains('shrink-0'), 'rows keep their height rather than compressing');
   const main = within(dialog).getByRole('main');
   assert.ok(main.classList.contains('overflow-y-auto'), 'the content has its own scrollbar');
+  assert.ok(main.classList.contains('min-h-0'), 'content can shrink on mobile');
+  assert.ok(main.classList.contains('overscroll-contain'), 'scrolling stays inside Settings');
+  assert.ok(dialog.previousElementSibling?.classList.contains('backdrop-blur-none'), 'Settings does not continuously blur the live chat behind it');
   const about = within(nav).getByRole('button', { name: english.mainTabs.about });
   fireEvent.click(about);
   assert.ok(about.classList.contains('bg-accent'));

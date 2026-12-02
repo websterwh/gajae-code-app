@@ -105,6 +105,7 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
       <DialogContent
         aria-labelledby={titleId}
         wrapperClassName="z-9999"
+        overlayClassName="bg-background/90 backdrop-blur-none"
         className="flex h-full w-full max-w-none flex-col overflow-hidden rounded-none border-border bg-background text-foreground shadow-2xl md:h-[90vh] md:w-[calc(100%_-_2rem)] md:max-w-4xl md:rounded-xl"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3 md:px-5">
@@ -126,8 +127,8 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <SettingsSidebar activeTab={activeTab} onChange={setActiveTab} />
-          <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <div key={activeTab} className="min-w-0 settings-content-enter space-y-6 overflow-x-hidden p-4 pb-safe-area-inset-bottom md:space-y-8 md:p-6">
+          <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+            <div key={activeTab} className="min-w-0 space-y-6 p-4 pb-safe-area-inset-bottom md:space-y-8 md:p-6">
               {activeTab === 'appearance' && (
                 <AppearanceSettingsTab
                   projectSortOrder={projectSortOrder}
