@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { api } from '../../../utils/api';
 
-import { createProjectRequest } from './workspaceApi';
+import { createProjectRequest, parseGithubRepositoryLink } from './workspaceApi';
 
 const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -89,5 +89,15 @@ test('createProjectRequest treats an already-explicit project as an idempotent o
   } finally {
     api.createProject = originalCreateProject;
     api.promoteProject = originalPromoteProject;
+  }
+});
+
+test('direct GitHub links work independently of the connected account repository list', () => {
+  const expected = { fullName: 'other-owner/example.repo', name: 'example.repo', cloneUrl: 'https://github.com/other-owner/example.repo.git' };
+  for (const value of ['https://github.com/other-owner/example.repo', ' https://github.com/other-owner/example.repo.git/ ', 'other-owner/example.repo', 'https://github.com/other-owner/example.repo?tab=readme-ov-file#readme']) {
+    assert.deepEqual(parseGithubRepositoryLink(value), expected);
+  }
+  for (const value of ['example', 'https://github.com.evil.example/o/r', 'https://user:secret@github.com/o/r', 'http://github.com/o/r', 'https://github.com/o/r/issues', 'file:///tmp/repo', 'https://github.com/o/.git']) {
+    assert.equal(parseGithubRepositoryLink(value), null, value);
   }
 });
