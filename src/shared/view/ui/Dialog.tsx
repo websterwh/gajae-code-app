@@ -84,11 +84,10 @@ interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement> {
   onEscapeKeyDown?: () => void;
   onPointerDownOutside?: () => void;
   wrapperClassName?: string;
-  overlayClassName?: string;
 }
 
 const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(function DialogContent(
-  { className, children, onEscapeKeyDown, onPointerDownOutside, wrapperClassName, overlayClassName, ...props },
+  { className, children, onEscapeKeyDown, onPointerDownOutside, wrapperClassName, ...props },
   ref
 ) {
   const { open, onOpenChange, triggerRef } = useDialog();
@@ -160,7 +159,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(funct
   return createPortal(
     <div className={cn('fixed inset-0 z-50', wrapperClassName)}>
       <div
-        className={cn('fixed inset-0 animate-dialog-overlay-show bg-background/80 backdrop-blur-xs', overlayClassName)}
+        className="fixed inset-0 animate-dialog-overlay-show bg-background/80 backdrop-blur-xs"
         onClick={dismissFromOverlay}
         aria-hidden
       />

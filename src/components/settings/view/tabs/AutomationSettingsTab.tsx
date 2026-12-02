@@ -154,6 +154,7 @@ export default function AutomationSettingsTab() {
   const [sshDraft, setSshDraft] = useState({ host: '', port: '22', user: 'root', hostKey: '' });
   const [sshKeyDraft, setSshKeyDraft] = useState('');
   const [generatedSshPublicKey, setGeneratedSshPublicKey] = useState<string | null>(null);
+  const [sshFingerprint, setSshFingerprint] = useState<string | null>(null);
   const [generatingSshKeys, setGeneratingSshKeys] = useState(false);
   const [sshGenerateError, setSshGenerateError] = useState<string | null>(null);
   const [readingSshHostKey, setReadingSshHostKey] = useState(false);
@@ -312,14 +313,12 @@ export default function AutomationSettingsTab() {
     applyHostControl(await response.json() as HostControl);
   };
 
-  // A new key pair is the app's own identity, so it replaces the stored private
-  // key: every machine that trusted the previous public key will refuse this
-  // one until its authorized_keys is updated. Nothing else is touched - the
-  // pinned host key belongs to the destination, not to this pair.
+  // Show the existing public key, generating only when no private key is stored.
   const generateSshKeyPair = async () => {
     setGeneratingSshKeys(true);
     setSshGenerateError(null);
     setGeneratedSshPublicKey(null);
+    setSshFingerprint(null);
     setSshPublicKeyCopied(false);
     try {
       const response = await fetch('/api/host/ssh/keys', {
@@ -327,12 +326,13 @@ export default function AutomationSettingsTab() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
-      const payload = await response.json().catch(() => ({})) as { publicKey?: string; detail?: string; error?: string };
+      const payload = await response.json().catch(() => ({})) as { publicKey?: string; fingerprint?: string; detail?: string; error?: string };
       if (!response.ok) {
         setSshGenerateError(payload.detail || payload.error || t('automation.hostControl.sshGenerateFailed'));
         return;
       }
       if (payload.publicKey) setGeneratedSshPublicKey(payload.publicKey);
+      setSshFingerprint(payload.fingerprint ?? null);
       setSshKeyDraft('');
       const statusResponse = await fetch('/api/host/status');
       if (statusResponse.ok) applyHostControl(await statusResponse.json() as HostControl);
@@ -945,8 +945,7 @@ export default function AutomationSettingsTab() {
                         className={`${selectClass} font-mono text-xs`}
                       />
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        {/* Generating here replaces the stored pair outright,
-                            including the public key shown below. */}
+                        {/* Reading the public key never rotates an existing identity. */}
                         <button
                           type="button"
                           disabled={generatingSshKeys}
@@ -956,7 +955,9 @@ export default function AutomationSettingsTab() {
                         >
                           {generatingSshKeys
                             ? t('automation.hostControl.sshGenerating')
-                            : t('automation.hostControl.sshGenerateKeyPair')}
+                            : hostControl.ssh?.keyPresent
+                              ? t('automation.hostControl.sshShowPublicKey', { defaultValue: 'Show public key' })
+                              : t('automation.hostControl.sshGenerateKeyPair')}
                         </button>
                         <button
                           type="button"
@@ -965,6 +966,7 @@ export default function AutomationSettingsTab() {
                             // A pasted key replaces the pair the shown public key
                             // belonged to, so that copy must not outlive it.
                             setGeneratedSshPublicKey(null);
+                            setSshFingerprint(null);
                             void saveHostControl({ sshPrivateKey: sshKeyDraft }).then(() => setSshKeyDraft(''));
                           }}
                           className="rounded-lg border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
@@ -979,6 +981,7 @@ export default function AutomationSettingsTab() {
                               // belonged to, so a public key on screen that no
                               // longer has a matching private half goes too.
                               setGeneratedSshPublicKey(null);
+                              setSshFingerprint(null);
                               setSshGenerateError(null);
                               void saveHostControl({ sshPrivateKey: '' });
                             }}
@@ -1010,6 +1013,7 @@ export default function AutomationSettingsTab() {
                                 : t('automation.hostControl.sshCopyPublicKey')}
                             </button>
                           </div>
+                          {sshFingerprint ? <p className="break-all font-mono text-xs text-muted-foreground">{sshFingerprint}</p> : null}
                           <p className="text-xs text-muted-foreground">{t('automation.hostControl.sshKeyPairReplaced')}</p>
                         </>
                       ) : null}

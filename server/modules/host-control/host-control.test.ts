@@ -52,6 +52,7 @@ function fakeSecrets() {
   let key: string | null = null;
   return {
     keyPresent: () => key !== null,
+    read: () => key ?? undefined,
     write: (value: string) => { key = value; },
     clear: () => { key = null; },
   };
@@ -631,6 +632,29 @@ test('discovery is its own switch and reports nothing about the host while off',
     assert.equal((await server.request('/discovery')).status, 403);
     assert.equal(((await (await server.request('/status')).json()) as { host: unknown }).host, null);
     assert.deepEqual(calls.filter((call) => call !== 'ping'), [], 'nothing reaches the socket without its switch');
+  } finally {
+    await server.close();
+  }
+});
+
+test('SSH key generation is idempotent and returns the current public key fingerprint', async () => {
+  const secrets = fakeSecrets();
+  const server = await serve(createHostControlRouter({ secrets, env: ENABLED_ENV }));
+  try {
+    const first = await server.request('/ssh/keys', { method: 'POST' });
+    assert.equal(first.status, 200);
+    const created = await first.json();
+    assert.equal(created.created, true);
+    assert.match(created.fingerprint, /^SHA256:/u);
+    const original = secrets.read();
+    const second = await server.request('/ssh/keys', { method: 'POST' });
+    assert.equal(second.status, 200);
+    const existing = await second.json();
+    assert.equal(existing.created, false);
+    assert.equal(existing.publicKey.split(' ').slice(0, 2).join(' '), created.publicKey.split(' ').slice(0, 2).join(' '));
+    assert.equal(existing.fingerprint, created.fingerprint);
+    assert.equal(secrets.read(), original);
+    assert.equal('privateKey' in existing, false);
   } finally {
     await server.close();
   }

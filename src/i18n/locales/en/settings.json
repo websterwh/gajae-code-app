@@ -231,7 +231,7 @@
       "sshHostKeyDescription": "The machine's own public key, as printed by ssh-keyscan. A different key is refused, never trusted on first use.",
       "sshHostKeyPlaceholder": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...",
       "sshGenerateTitle": "Key pair",
-      "sshGenerateDescription": "Creates an Ed25519 key pair for this app. The private half is stored encrypted; add the public half to the SSH user's ~/.ssh/authorized_keys on the destination.",
+      "sshGenerateDescription": "Shows the existing public key, or creates an Ed25519 key pair if none is stored. Add the public key to the SSH user's ~/.ssh/authorized_keys on the destination.",
       "sshGenerate": "Generate",
       "sshGenerating": "Generating…",
       "sshPublicKey": "Public key",
@@ -256,7 +256,8 @@
       "sshHostKeyReading": "Reading…",
       "sshHostKeyReadFailed": "The host key could not be read. Check the address and try again.",
       "sshGenerateKeyPair": "Generate key pair",
-      "sshKeyPairReplaced": "A new key pair replaced the stored private key. Trust the new public key on every machine that used the old one."
+      "sshShowPublicKey": "Show public key",
+      "sshKeyPairReplaced": "This is the public key matching the stored private key. Add it to authorized_keys on the destination without removing unrelated keys."
     },
     "notInstalled": "Unavailable",
     "installGuide": "Setup instructions",
