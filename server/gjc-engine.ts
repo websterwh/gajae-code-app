@@ -205,3 +205,5 @@ export {
   SSH_USER_PATTERN,
 } from './gjc-host-control-policy.js';
 export type { HostCapability, HostControlRunPolicy, SshHostTarget } from './gjc-host-control-policy.js';
+
+export { runSshCommand } from './gjc-ssh-host.js';

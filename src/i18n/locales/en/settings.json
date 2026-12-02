@@ -257,6 +257,10 @@
       "sshHostKeyReadFailed": "The host key could not be read. Check the address and try again.",
       "sshGenerateKeyPair": "Generate key pair",
       "sshShowPublicKey": "Show public key",
+      "sshTest": "Test connection",
+      "sshTesting": "Testing…",
+      "sshTestSuccess": "SSH connection successful.",
+      "sshTestFailed": "SSH connection failed.",
       "sshKeyPairReplaced": "This is the public key matching the stored private key. Add it to authorized_keys on the destination without removing unrelated keys."
     },
     "notInstalled": "Unavailable",

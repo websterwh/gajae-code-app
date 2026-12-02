@@ -11,6 +11,7 @@ import {
   parseSshHostKey,
   parseSshPort,
   parseSshPrivateKey,
+  runSshCommand,
   type HostControlClient,
   type HostProfile,
 } from '../../gjc-engine.js';
@@ -98,12 +99,14 @@ export function createHostControlRouter({
   store = defaultStore,
   profiles = defaultProfiles,
   secrets = defaultSecrets,
+  runSsh = runSshCommand,
   env = process.env,
 }: {
   client?: HostControlClient;
   store?: HostControlStore;
   profiles?: HostProfileStore;
   secrets?: HostSecretsStore;
+  runSsh?: typeof runSshCommand;
   env?: NodeJS.ProcessEnv;
 } = {}): Router {
   const router = Router();
@@ -406,6 +409,37 @@ export function createHostControlRouter({
       });
     }
     return response.json({ hostKey: pinned, scannedHostKey });
+  }));
+
+  // An operator-initiated probe of the saved identity, not a remote shell API.
+  // Never accepts a caller-supplied command or weakens host-key checking.
+  router.post('/ssh/test', asyncHandler(async (_request, response) => {
+    if (!hostControlAvailable(env)) {
+      return refuse(response, 409, 'HOST_CONTROL_DISABLED', 'Host control is not enabled for this deployment.');
+    }
+    const settings = store.read();
+    if (!settings.enabled || !(settings.hostRead || settings.hostWrite)) {
+      return refuse(response, 403, 'HOST_CAPABILITY_DENIED', 'Enable SSH host read or write access first.');
+    }
+    const privateKey = secrets.read();
+    if (!settings.sshHost || !settings.sshHostKey || !privateKey) {
+      return refuse(response, 400, 'SSH_NOT_CONFIGURED', 'Set the SSH address, pinned host key and valid private key first.');
+    }
+    response.set('Cache-Control', 'no-store');
+    try {
+      const result = await runSsh({
+        host: settings.sshHost, port: settings.sshPort, user: settings.sshUser,
+        hostKey: settings.sshHostKey, privateKey,
+      }, 'true', { timeoutMs: 15_000, maxBytes: 4096 });
+      if (result.exitCode === 0 && !result.timedOut) return response.json({ ok: true });
+      const detail = result.timedOut ? 'SSH connection timed out.'
+        : /permission denied|publickey/i.test(result.stderr) ? 'SSH authentication failed. Compare the app public key with the destination authorized_keys.'
+        : /host key verification failed|remote host identification has changed/i.test(result.stderr) ? 'SSH host key verification failed. Verify the pinned host key.'
+        : 'SSH connection failed. Check the address, port and SSH service.';
+      return refuse(response, 502, 'SSH_CONNECTION_FAILED', detail);
+    } catch {
+      return refuse(response, 503, 'SSH_CONNECTION_FAILED', 'SSH could not be started.');
+    }
   }));
 
   return router;

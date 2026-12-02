@@ -659,3 +659,32 @@ test('SSH key generation is idempotent and returns the current public key finger
     await server.close();
   }
 });
+
+test('SSH connection probe uses the saved identity and only a fixed read-only command', async () => {
+  const secrets = fakeSecrets();
+  secrets.write('test-private-key');
+  const store = fakeStore({ enabled: true, hostRead: true, sshHost: 'nas', sshUser: 'root', sshPort: 22, sshHostKey: 'ssh-ed25519 AAAAtest' });
+  let calls = 0;
+  const server = await serve(createHostControlRouter({
+    secrets, store, env: ENABLED_ENV,
+    runSsh: async (target, command) => {
+      calls++;
+      assert.equal(target.host, 'nas');
+      assert.equal(target.privateKey, 'test-private-key');
+      assert.equal(target.hostKey, 'ssh-ed25519 AAAAtest');
+      assert.equal(command, 'true');
+      return { exitCode: 255, stdout: '', stderr: 'Permission denied (publickey).', timedOut: false, truncated: false };
+    },
+  }));
+  try {
+    const response = await server.request('/ssh/test', { method: 'POST' });
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).detail, /authorized_keys/u);
+    assert.equal(calls, 1);
+    store.write({ hostRead: false });
+    assert.equal((await server.request('/ssh/test', { method: 'POST' })).status, 403);
+    assert.equal(calls, 1);
+  } finally {
+    await server.close();
+  }
+});
