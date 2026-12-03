@@ -62,10 +62,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   useEffect(() => {
     const sessionId = selectedSession?.id?.trim();
     const sessionProvider = selectedSession?.__provider ?? selectedSession?.provider;
+    setSessionPinnedModel(null);
     if (!sessionId || (sessionProvider && sessionProvider !== GJC_PROVIDER)) return undefined;
 
     let disposed = false;
-    setSessionPinnedModel(null);
 
     const loadSessionChoice = async () => {
       try {
@@ -145,8 +145,9 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     if (targetProvider !== GJC_PROVIDER) throw new Error('Only GJC models can be selected.');
 
     const targetSession = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const sessionProvider = selectedSession?.__provider ?? selectedSession?.provider;
     const mustChangeDefault = !targetSession
-      || (selectedSession?.id === targetSession && selectedSession.__provider !== GJC_PROVIDER);
+      || (selectedSession?.id === targetSession && sessionProvider !== undefined && sessionProvider !== GJC_PROVIDER);
     if (mustChangeDefault) {
       setGjcModel(model);
       return { scope: 'default' as const, changed: false, model };

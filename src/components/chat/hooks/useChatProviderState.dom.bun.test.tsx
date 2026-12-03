@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 
 import type { ProviderModelsDefinition } from '../../../types/app';
 
@@ -93,4 +93,54 @@ test('a catalog that reports no models at all leaves the stored choice alone', a
     cleanup();
     localStorage.clear();
   }
+});
+
+for (const metadata of [{ provider: 'gjc' as const }, { __provider: 'gjc' as const }, {}]) {
+  test(`changing an existing native chat model persists its session pin with metadata ${JSON.stringify(metadata)}`, async () => {
+    const oldModel = 'oc-proxy/deepseek-v4.1-flash-free';
+    const nextModel = 'google-antigravity/gemini-3-flash';
+    const writes: Array<{ path: string; model: string }> = [];
+    globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => {
+      const path = String(url);
+      if (path.includes('/models')) return new Response(JSON.stringify({ success: true, data: {
+        models: { DEFAULT: 'default', OPTIONS: presets, MODELS: [{ value: oldModel, label: 'DeepSeek' }, { value: nextModel, label: 'Gemini' }] },
+        cache: { expiresAt: '2026-12-04T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z', source: 'fresh' },
+      } }));
+      if (options?.method === 'POST') {
+        const { model } = JSON.parse(String(options.body)) as { model: string };
+        writes.push({ path, model });
+        return new Response(JSON.stringify({ success: true, data: { supported: true, changed: true, model } }));
+      }
+      return new Response(JSON.stringify({ success: true, data: { supported: true, changed: true, model: oldModel } }));
+    }) as typeof fetch;
+    const view = renderHook(() => useChatProviderState({ selectedSession: { id: 'qa-chat', ...metadata }, selectedProject: null }));
+    await waitFor(() => assert.equal(view.result.current.sessionPinnedModel, oldModel));
+    let change: Awaited<ReturnType<typeof view.result.current.selectProviderModel>> | undefined;
+    await act(async () => { change = await view.result.current.selectProviderModel('gjc', nextModel, 'qa-chat'); });
+    assert.equal(change?.scope, 'session');
+    assert.deepEqual(writes, [{ path: '/api/providers/gjc/sessions/qa-chat/active-model', model: nextModel }]);
+    assert.equal(view.result.current.sessionPinnedModel, nextModel);
+    assert.equal(view.result.current.gjcModel, nextModel);
+  });
+}
+
+test('leaving a native chat clears its pin before choosing a default for a legacy chat', async () => {
+  const oldModel = 'openai-codex/gpt-6-astra';
+  let writes = 0;
+  globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => {
+    if (options?.method === 'POST') writes++;
+    if (String(url).includes('/models')) return new Response(JSON.stringify({ success: true, data: {
+      models: { DEFAULT: 'default', OPTIONS: presets, MODELS: models }, cache: { source: 'fresh' },
+    } }));
+    return new Response(JSON.stringify({ success: true, data: { supported: true, changed: true, model: oldModel } }));
+  }) as typeof fetch;
+  const view = renderHook(({ selectedSession }) => useChatProviderState({ selectedSession, selectedProject: null }), {
+    initialProps: { selectedSession: { id: 'native-chat', provider: 'gjc' as 'gjc' | 'codex' } },
+  });
+  await waitFor(() => assert.equal(view.result.current.sessionPinnedModel, oldModel));
+  view.rerender({ selectedSession: { id: 'legacy-chat', provider: 'codex' } });
+  await waitFor(() => assert.equal(view.result.current.sessionPinnedModel, null));
+  await act(async () => { await view.result.current.selectProviderModel('gjc', 'anthropic/claude-opus-5', 'legacy-chat'); });
+  assert.equal(writes, 0);
+  assert.equal(view.result.current.gjcModel, 'anthropic/claude-opus-5');
 });
