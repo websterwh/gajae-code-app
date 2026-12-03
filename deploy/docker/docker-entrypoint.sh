@@ -430,8 +430,32 @@ provision_packages() {
 # ==============================================================================
 # Provisioning: Standalone GJC CLI Binary
 # ==============================================================================
+write_gjc_cli_launcher() {
+    # Prefer the pinned SDK so build-time patches also reach the native CLI.
+    cat > /data/bin/gjc <<'EOF'
+#!/bin/sh
+if [ -x "/opt/gajae-app/dist-native/bun" ] && [ -f "/opt/gajae-app/node_modules/@gajae-code/coding-agent/bin/gjc.js" ] && [ -f "/opt/gajae-app/scripts/gjc-sdk-cli.mjs" ]; then
+    exec node /opt/gajae-app/scripts/gjc-sdk-cli.mjs "$@"
+fi
+if [ -x "/data/bin/gjc-standalone" ]; then
+    exec /data/bin/gjc-standalone "$@"
+fi
+if [ -x "/root/.local/bin/gjc" ]; then
+    exec /root/.local/bin/gjc "$@"
+fi
+exec bun /opt/gajae-app/node_modules/@gajae-code/coding-agent/bin/gjc.js "$@"
+EOF
+    chmod 0755 /data/bin/gjc
+}
+
 provision_gjc_cli() {
     if [ "${INSTALL_GJC_CLI}" != "true" ] && [ "${INSTALL_GJC_CLI}" != "1" ]; then
+        return 0
+    fi
+
+    if [ -x "/opt/gajae-app/dist-native/bun" ] && [ -f "/opt/gajae-app/node_modules/@gajae-code/coding-agent/bin/gjc.js" ] && [ -f "/opt/gajae-app/scripts/gjc-sdk-cli.mjs" ]; then
+        write_gjc_cli_launcher
+        echo "==> [GJC CLI] Using the bundled patched SDK; standalone binary left unchanged."
         return 0
     fi
 
@@ -480,18 +504,7 @@ provision_gjc_cli() {
         echo "==> [GJC CLI] Could not resolve the latest release; keeping ${current_ver:-the existing binary}."
     fi
 
-    # Create /data/bin/gjc wrapper that runs standalone or fallback
-    cat > /data/bin/gjc <<'EOF'
-#!/bin/sh
-if [ -x "/data/bin/gjc-standalone" ]; then
-    exec /data/bin/gjc-standalone "$@"
-fi
-if [ -x "/root/.local/bin/gjc" ]; then
-    exec /root/.local/bin/gjc "$@"
-fi
-exec bun /opt/gajae-app/node_modules/@gajae-code/coding-agent/bin/gjc.js "$@"
-EOF
-    chmod 0755 /data/bin/gjc
+    write_gjc_cli_launcher
 }
 
 # ==============================================================================

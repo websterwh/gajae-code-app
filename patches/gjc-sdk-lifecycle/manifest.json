@@ -1142,6 +1142,42 @@
           "after": "\t\tconst settled = this.#appUnlinks.own(() => unlink(file))\n\t\t\t.catch(() => undefined)"
         }
       ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/session/session-manager.ts",
+      "beforeSha256": "0e2735900e2dce73dc416a20fd7e3b1e60733084ba36456029737266c6df45ba",
+      "afterSha256": "15408e127efd4bff6925f8bd1cb424ddb045bedaf521bac5b1ea6c37b9e1ee2a",
+      "replacements": [
+        {
+          "before": "\t/** Lists picker candidates within this manager's captured destination authority. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
+          "after": "\t/** Read-only picker inventory, including sibling web worktrees in this workspace. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\tif (this.destination.kind !== \"managed\")\n\t\t\treturn await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t\tconst agentDir = this.destination.securityContext.agentDir;\n\t\tconst scoped = await SessionManager.listManagedForResumePickerReadOnly(this.cwd, agentDir, this.#storage);\n\t\t// Web sessions keep their real execution cwd in a workspace's .gjc-worktrees.\n\t\t// Discovery must not move transcripts or weaken selection-time ownership checks.\n\t\tconst marker = path.sep + \".gjc-worktrees\" + path.sep;\n\t\tconst cwd = path.resolve(this.cwd);\n\t\tconst markerIndex = cwd.indexOf(marker);\n\t\tconst workspace = markerIndex < 0 ? cwd : cwd.slice(0, markerIndex);\n\t\tconst worktrees = workspace + marker;\n\t\tconst related = (await SessionManager.listAll(this.#storage, agentDir)).filter(session => {\n\t\t\tconst candidateCwd = path.resolve(session.cwd);\n\t\t\treturn candidateCwd === workspace || candidateCwd.startsWith(worktrees);\n\t\t});\n\t\treturn mergeSessionInventories(scoped, related);\n\t}"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/modes/components/session-selector.ts",
+      "beforeSha256": "9935bdcc905ceceeb259505c2960b0cb48d980b05deecade317570028b25ce3e",
+      "afterSha256": "7a25065cc31afaa9ca5ed8f78922066b167002da38090653dad7000d065fe17f",
+      "replacements": [
+        {
+          "before": "this.#sessionList = new SessionList([...sessions]);",
+          "after": "this.#sessionList = new SessionList([...sessions], true);"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/modes/controllers/selector-controller.ts",
+      "beforeSha256": "80cee8dedaa7c16d69e8fb3a3e31d27c8fed22e3055f7b8ec64c2c9ab0ca5f80",
+      "afterSha256": "0136078f22ecc36a950cb0c1a288297ac9a82e15a25a2a557edae3e86612ce7b",
+      "replacements": [
+        {
+          "before": "\t\t\t\t\tdone();\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {",
+          "after": "\t\t\t\t\tdone();\n\t\t\t\t\tconst selected = sessions.find(session => session.path === sessionPath);\n\t\t\t\t\tif (selected && path.resolve(selected.cwd) !== path.resolve(this.ctx.sessionManager.getCwd())) {\n\t\t\t\t\t\t// An in-place switch retains cwd-bound tools/settings. Re-enter normal\n\t\t\t\t\t\t// startup only after graceful shutdown, preserving native resume guards.\n\t\t\t\t\t\tif (process.env.GJC_APP_PATCHED_CLI !== \"1\" || typeof process.send !== \"function\") {\n\t\t\t\t\t\t\tthis.ctx.showError(\"This launcher cannot change execution folders. Restart gjc from this session’s execution folder to resume it safely.\");\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tprocess.send({ type: \"gajae-app.resume-worktree\", cwd: selected.cwd, sessionPath }, error => {\n\t\t\t\t\t\t\tif (error) this.ctx.showError(`Could not open worktree session: ${error.message}`);\n\t\t\t\t\t\t\telse void this.ctx.shutdown().catch(error => this.ctx.showError(String(error)));\n\t\t\t\t\t\t});\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {"
+        }
+      ]
     }
   ]
 }

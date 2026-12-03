@@ -16,7 +16,7 @@ The source-integrity receipt does not authorize installation or certify idle.
 ## Artifact contract and provenance
 
 `manifest.json` uses the agreed schema exactly: schema version 1, id
-`gjc-sdk-lifecycle-v1`, exact package versions, and 32 source-file entries with
+`gjc-sdk-lifecycle-v1`, exact package versions, and 35 source-file entries with
 full before/after SHA-256 digests and ordered replace-once edits. Each `before`
 snippet occurs exactly once in the preceding source. The complete transformed
 file must match `afterSha256`; snippet matches alone are not sufficient.
@@ -476,3 +476,29 @@ unproven paths. Guarded application, postinstall/build wiring and runtime manife
 v2 are connected. Final frozen-source promotion, real packaged/platform checks,
 native restart/previous-owner proof and public release still require their own
 evidence; this artifact is not a waiver of any of them.
+
+## Workspace worktree resume picker (0.22.3)
+
+The native interactive `/resume` picker includes the parent workspace and its
+`.gjc-worktrees` sessions. Discovery uses the existing read-only global inventory,
+filters to that workspace, and deduplicates by native session identity. Explicit
+session directories and static inventory APIs retain their original scope. The
+picker shows execution folders and keeps the existing held-session probes,
+selection admission, migration validation, and switch behavior. No transcript is
+copied or rewritten during discovery. The separate bare `gjc --resume` startup
+picker retains upstream scope; this patch targets the in-session `/resume` command.
+
+The container launcher runs the pinned bundled SDK CLI with the bundled Bun so
+these source patches reach the terminal. It leaves the standalone binary intact
+and skips standalone downloads when the bundled runtime is available. The existing
+standalone remains a fallback when that runtime is absent. Version stays 0.22.3.
+The packaged runtime smoke check starts that CLI outside the checkout.
+
+Cross-worktree selection uses a small launcher around the bundled SDK runtime.
+The picker sends its selected path and cwd over process IPC, then follows normal
+SDK shutdown. The launcher waits for a successful exit before restarting native
+`--resume <path>` from the selected execution folder; startup retains ownership
+warnings and restores cwd-bound tools and settings. Failed shutdown never opens
+a second runtime. Same-folder selection keeps the original in-process path.
+Direct SDK launches without this launcher refuse cross-folder selection with an
+explanation rather than continuing with tools bound to the wrong folder.

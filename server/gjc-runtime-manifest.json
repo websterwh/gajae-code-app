@@ -264,6 +264,21 @@
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/query/revision-store.ts",
         "sha256": "cdcc2586d255ba69eed3d9958ba5b25a6769544dd9590213741a0c0e9dd5a8e0"
+      },
+      {
+        "package": "@gajae-code/coding-agent",
+        "path": "src/session/session-manager.ts",
+        "sha256": "15408e127efd4bff6925f8bd1cb424ddb045bedaf521bac5b1ea6c37b9e1ee2a"
+      },
+      {
+        "package": "@gajae-code/coding-agent",
+        "path": "src/modes/components/session-selector.ts",
+        "sha256": "7a25065cc31afaa9ca5ed8f78922066b167002da38090653dad7000d065fe17f"
+      },
+      {
+        "package": "@gajae-code/coding-agent",
+        "path": "src/modes/controllers/selector-controller.ts",
+        "sha256": "0136078f22ecc36a950cb0c1a288297ac9a82e15a25a2a557edae3e86612ce7b"
       }
     ]
   }

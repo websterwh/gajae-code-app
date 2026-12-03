@@ -360,6 +360,12 @@ async function smokeNativeRuntime(stageDir) {
     if (bun.status !== 0 || bun.stdout.trim() !== '${BUN_VERSION}') {
       throw new Error('Bun failed to start with the required version.');
     }
+    const cli = spawnSync(process.execPath, [path.join(process.cwd(), 'scripts', 'gjc-sdk-cli.mjs'), '--version'], {
+      encoding: 'utf8', timeout: 15_000,
+    });
+    if (cli.status !== 0 || cli.stdout.trim() !== 'gjc/${GJC_SDK_VERSION}') {
+      throw new Error('Bundled SDK CLI failed: ' + cli.stderr);
+    }
     const smokeAgentDir = path.join(process.cwd(), '.gjc-smoke-agent');
     await mkdir(smokeAgentDir, { recursive: true });
     await new Promise((resolve, reject) => {
@@ -494,6 +500,7 @@ export const SERVER_BUNDLE_INPUTS = [
   'package-lock.json',
   'scripts/fix-node-pty.js',
   'scripts/gajae-app-runtime.mjs',
+  'scripts/gjc-sdk-cli.mjs',
   'scripts/apply-sdk-lifecycle-patch.mjs',
   'patches/gjc-sdk-lifecycle/manifest.json',
   'packaging/systemd/gajae-app.service',
