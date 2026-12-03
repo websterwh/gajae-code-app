@@ -133,7 +133,7 @@ import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';
 import { packagesRoutes } from './modules/packages/index.js';
-import { updatesRoutes } from './modules/updates/index.js';
+import { updatesRoutes, updatesService } from './modules/updates/index.js';
 import { forgetProjectExport, projectExportsFilePath, projectExportsFor, readProjectExports } from './gjc-project-exports.js';
 import { restoreSavedGithubToken } from './modules/git/github-auth.service.js';
 import voiceRoutes, { handleVoiceStreamConnection } from './voice-proxy.js';
@@ -1679,6 +1679,7 @@ async function startServer() {
         }
         shutdownStarted = true;
         acp.shutdown();
+        updatesService.stopAutomaticUpdates();
         // Normal quit is not a restart-idle observation. Once this path
         // starts, no reversible preparation may certify an idle runtime.
         markInternalActivityUncertain('runtime_shutdown_started');
@@ -1844,6 +1845,7 @@ async function startServer() {
                         }));
                     }
                     console.log('');
+                    updatesService.startAutomaticUpdates();
                     console.log(c.dim('═'.repeat(63)));
                     console.log(`  ${c.bright('Gajae Code App Server - Ready')}`);
                     console.log(c.dim('═'.repeat(63)));

@@ -43,6 +43,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     telegramInbound: { stop() {} },
     chatSchedules: { stop() {} },
     acp: { shutdown() {} },
+    updatesService: { stopAutomaticUpdates() {} },
     unsubscribeTelegramTurnStream: () => {},
     removeLocalServerMarker: async () => {},
     console: { error() {} }, process,
@@ -130,4 +131,13 @@ test('ACP shutdown is called once without disturbing native shutdown ordering', 
   assert.equal(calls, 1);
   assert.ok(f.events.includes('durable-fence'));
   assert.equal(f.events.at(-1), 'exit:0');
+});
+
+
+test('automatic update polling stops once when runtime shutdown begins', async () => {
+  let stops = 0;
+  const f = fixture({ updatesService: { stopAutomaticUpdates() { stops++; } } });
+  await f.run();
+  await f.run();
+  assert.equal(stops, 1);
 });

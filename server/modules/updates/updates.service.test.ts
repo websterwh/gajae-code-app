@@ -283,3 +283,30 @@ test('a busy package lock suppresses stale candidates until provisioning release
   assert.equal(check.busy, undefined);
   assert.equal(check.candidates[0]?.key, 'gjc');
 });
+
+test('automatic updates queue once per confirmed release set and respect pending restart', async t => {
+  const root = await workspace(t);
+  const service = new UpdatesService(baseOptions(root));
+  const candidate = { key: 'uv:test-tool', kind: 'package' as const, manager: 'uv' as const, name: 'test-tool', label: 'Test tool', currentVersion: '1.0.0', latestVersion: '2.0.0' };
+  let attempts = 0;
+  service.check = async () => ({ checkedAt: '', candidates: [candidate], gjc: null, warnings: [] });
+  service.apply = async () => { attempts++; return service.jobView(); };
+  await service.applyAutomatically();
+  await service.applyAutomatically();
+  assert.equal(attempts, 1, 'polls do not repeatedly install an unchanged release');
+  candidate.latestVersion = '3.0.0';
+  await service.applyAutomatically();
+  assert.equal(attempts, 2, 'a newly confirmed release can install');
+  service.jobView().restartRequired = true;
+  candidate.latestVersion = '4.0.0';
+  assert.equal(await service.applyAutomatically(), null);
+  assert.equal(attempts, 2);
+});
+
+test('automatic updates wait while the provisioner owns the package lock', async t => {
+  const root = await workspace(t);
+  const service = new UpdatesService(baseOptions(root));
+  service.check = async () => ({ checkedAt: '', candidates: [], gjc: null, warnings: [], busy: true });
+  service.apply = async () => { throw new Error('must not install'); };
+  assert.equal(await service.applyAutomatically(), null);
+});

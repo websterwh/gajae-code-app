@@ -133,8 +133,8 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 
 /**
  * Reads the installed packages and the CLI, then names only what has a newer
- * release. It never installs: the popup asks the user first, and `apply` runs
- * the same upgrade paths Settings -> Packages uses.
+ * release. Automatic installs and explicit retries share the same upgrade
+ * paths and package lock as Settings -> Packages.
  */
 export class UpdatesService {
   private readonly env: NodeJS.ProcessEnv;
@@ -189,6 +189,46 @@ export class UpdatesService {
 
   restartAvailable(): boolean {
     return this.restartAvailableFn();
+  }
+
+  private automaticSignature = '';
+  private automaticTimer: ReturnType<typeof setTimeout> | undefined;
+  private automaticStopped = true;
+
+  /** One attempt per confirmed release set; a failed install needs an explicit retry. */
+  async applyAutomatically(): Promise<UpdateJob | null> {
+    if (this.job.status === 'running' || this.job.restartRequired) return null;
+    const check = await this.check();
+    if (check.busy || !check.candidates.length) return null;
+    const signature = check.candidates.map(item => `${item.key}@${item.latestVersion}`).sort().join('|');
+    if (signature === this.automaticSignature) return null;
+    this.automaticSignature = signature;
+    try { return await this.apply(); }
+    catch (error) {
+      if (error instanceof PackageLockBusyError) this.automaticSignature = '';
+      throw error;
+    }
+  }
+
+  /** Container-owned polling also works when no web client is open. No restart is forced. */
+  startAutomaticUpdates(): void {
+    if (!this.automaticStopped || !this.restartAvailable()) return;
+    this.automaticStopped = false;
+    const tick = async () => {
+      try { await this.applyAutomatically(); }
+      catch (error) { console.warn('[Updates] Automatic update could not start:', error instanceof Error ? error.message : String(error)); }
+      if (!this.automaticStopped) {
+        this.automaticTimer = setTimeout(() => { void tick(); }, CHECK_TTL_MS);
+        this.automaticTimer.unref?.();
+      }
+    };
+    this.automaticTimer = setTimeout(() => { void tick(); }, 30_000);
+    this.automaticTimer.unref?.();
+  }
+
+  stopAutomaticUpdates(): void {
+    this.automaticStopped = true;
+    clearTimeout(this.automaticTimer);
   }
 
   async check(force = false): Promise<UpdateCheck> {

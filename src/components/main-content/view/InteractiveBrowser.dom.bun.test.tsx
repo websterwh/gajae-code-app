@@ -7,7 +7,7 @@ import InteractiveBrowser from './InteractiveBrowser';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
-const state = { sessionId: 'qa', activeTabId: 'target', tabs: [{ id: 'target', title: 'QA', url: 'about:blank', loading: false, canGoBack: false, canGoForward: false }], binding: { windowEpoch: 'epoch', documentEpoch: 1, origin: null }, profileMode: 'persistent' };
+const state = { sessionId: 'qa', activeTabId: 'target', tabs: [{ id: 'target', title: 'QA', url: 'https://example.org/', loading: false, canGoBack: false, canGoForward: false }], binding: { windowEpoch: 'epoch', documentEpoch: 1, origin: null }, profileMode: 'persistent' };
 
 test('failed startup stops the opening indicator and offers retry', async () => {
   let attempts = 0;
@@ -39,6 +39,7 @@ test('failed text input is retained for review and retry', async () => {
   }) as typeof fetch;
   render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
+  fireEvent.click(screen.getByRole('button', { name: 'Keyboard controls' }));
   const field = screen.getByLabelText('Type into focused browser field') as HTMLInputElement;
   fireEvent.change(field, { target: { value: 'keep this text' } });
   fireEvent.submit(field.closest('form')!);
@@ -63,12 +64,12 @@ test('reopened pages and history navigation synchronize the address field', asyn
   const address = screen.getByLabelText('Browser address') as HTMLInputElement;
   await waitFor(() => assert.equal(address.value, 'https://example.org/'));
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-  await waitFor(() => assert.equal(address.value, 'about:blank'));
+  await waitFor(() => assert.equal(address.value, ''));
   fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
   await waitFor(() => assert.equal(address.value, 'https://example.org/'));
   fireEvent.change(address, { target: { value: 'https://example.net/' } });
   fireEvent.submit(address.closest('form')!);
-  await waitFor(() => assert.match(screen.getByText(/QA · https:\/\/example.net\//).textContent ?? '', /example.net/));
+  await waitFor(() => assert.equal(address.value, 'https://example.net/'));
   assert.equal(address.value, 'https://example.net/');
 });
 
@@ -82,6 +83,7 @@ test('frame refreshes and delayed navigation cannot replace a newer address edit
   await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
   const address = screen.getByLabelText('Browser address') as HTMLInputElement;
   fireEvent.change(address, { target: { value: 'https://example.org/' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Keyboard controls' }));
   fireEvent.click(screen.getByRole('button', { name: 'Tab' }));
   await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Go' }).hasAttribute('disabled'), false));
   assert.equal(address.value, 'https://example.org/');
@@ -91,4 +93,27 @@ test('frame refreshes and delayed navigation cannot replace a newer address edit
   resolveNavigation!(Response.json(state));
   await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Go' }).hasAttribute('disabled'), false));
   assert.equal(address.value, 'https://example.net/new-draft');
+});
+
+test('the new-tab landing opens websites and searches without exposing typing controls', async () => {
+  const destinations: string[] = [];
+  let currentUrl = 'about:blank';
+  globalThis.fetch = (async (input, init = {}) => {
+    if (String(input).endsWith('/command')) { currentUrl = JSON.parse(String(init.body)).command.url; destinations.push(currentUrl); }
+    const current = { ...state, tabs: [{ ...state.tabs[0], url: currentUrl }] };
+    return Response.json(String(input).endsWith('/frame') ? { state: current, image: 'fixture', width: 1280, height: 800 } : current);
+  }) as typeof fetch;
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  await waitFor(() => assert.ok(screen.getByRole('heading', { name: 'Browse the web' })));
+  assert.equal(screen.queryByLabelText('Type into focused browser field'), null);
+  const search = screen.getByLabelText('Search the web or enter a URL');
+  fireEvent.change(search, { target: { value: 'example.org' } });
+  fireEvent.submit(search.closest('form')!);
+  await waitFor(() => assert.equal(destinations[0], 'https://example.org'));
+  await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
+  fireEvent.click(screen.getByRole('button', { name: 'New tab page' }));
+  await waitFor(() => assert.ok(screen.getByRole('heading', { name: 'Browse the web' })));
+  fireEvent.change(screen.getByLabelText('Search the web or enter a URL'), { target: { value: 'browser design' } });
+  fireEvent.submit(screen.getByLabelText('Search the web or enter a URL').closest('form')!);
+  await waitFor(() => assert.equal(destinations.at(-1), 'https://duckduckgo.com/?q=browser%20design'));
 });
