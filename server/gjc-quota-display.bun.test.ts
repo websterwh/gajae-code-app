@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { collapseUsageLimitsForDisplay, type UsageLimit, type UsageReport } from '@gajae-code/ai/usage';
 
-import { prepareQuotaDisplayReport } from './gjc-quota-display.js';
+import { prepareQuotaDisplayReport, selectModelQuotaReport } from './gjc-quota-display.js';
 import { normalizeQuotaWindows } from './gjc-provider-quota.js';
 
 const now = Date.UTC(2026, 10, 30);
@@ -52,4 +52,25 @@ test('a distinct Gemini Argon weekly quota stays separate and the tighter pool w
 test('other providers are not collapsed or relabeled', () => {
   const raw: UsageReport = { provider: 'anthropic', fetchedAt: now, limits: [] };
   assert.equal(prepareQuotaDisplayReport(raw, () => { throw new Error('unexpected collapse'); }), raw);
+});
+
+test('model quota uses raw model scope, including separate Argon and unrelated exhausted pools', () => {
+  const raw = report([
+    bucket('claude-sonnet', '7d', 0), bucket('gemini-pro', '5h', 0),
+    bucket('gemini-pro', '7d', .5), bucket('gemini-flash', '5h', .8), bucket('gemini-argon', '7d', 0),
+  ]);
+  const selected = selectModelQuotaReport(raw, 'google-antigravity/gemini-pro');
+  assert.deepEqual(selected.limits.map(limit => limit.scope.modelId), ['gemini-pro', 'gemini-pro']);
+  assert.equal(selected.limits[0]?.window?.resetsAt, raw.limits[1]?.window?.resetsAt);
+  assert.equal(selectModelQuotaReport(raw, 'google-antigravity/unknown').limits.length, 0);
+  assert.equal(raw.limits.length, 5);
+});
+
+test('Google model scopes are exact; unknown models do not borrow another model’s reset', () => {
+  const raw: UsageReport = { provider: 'google', fetchedAt: now, limits: [
+    { ...bucket('gemini-2.5-pro', '7d', 0), scope: { provider: 'google', modelId: 'gemini-2.5-pro' } },
+    { ...bucket('gemini-2.5-flash', '7d', 1), scope: { provider: 'google', modelId: 'gemini-2.5-flash' } },
+  ] };
+  assert.equal(selectModelQuotaReport(raw, 'google/gemini-2.5-flash').limits[0]?.amount.remainingFraction, 1);
+  assert.equal(selectModelQuotaReport(raw, 'google/gemini-unknown').limits.length, 0);
 });

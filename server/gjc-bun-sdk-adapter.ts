@@ -51,7 +51,7 @@ import { forwardPromptTerminal, forwardSdkEvent, normalizeBuiltinCommandStdout, 
 import { parseGjcRunPermissions, type GjcRunPermissions } from './gjc-permission-policy.js';
 import { GjcModelResolutionError } from './gjc-model-resolution.js';
 import { buildProviderQuotaSnapshot, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
-import { prepareQuotaDisplayReport } from './gjc-quota-display.js';
+import { prepareQuotaDisplayReport, selectModelQuotaReport } from './gjc-quota-display.js';
 import {
   isGjcBrowserBackend,
   probeEgoBrowserCli,
@@ -988,8 +988,9 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
    * Only the normalized DTO leaves this method. Credentials, tokens, account
    * identities and raw provider responses stay inside the worker.
    */
-  async providerQuota(refresh = false): Promise<JsonObject> {
+  async providerQuota(refresh = false, model?: string): Promise<JsonObject> {
     this.#assertAdmission();
+    if (model) return this.#withOperation(() => this.#providerQuota(refresh, model));
     // Coalesce explicit refreshes too, but never let a passive cache read
     // consume a manual request. Serialize the live check behind any poll.
     const inFlight = this.#providerQuotaInFlight;
@@ -1007,13 +1008,15 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
 
   #providerQuotaInFlight: { promise: Promise<JsonObject>; refresh: boolean } | undefined;
 
-  async #providerQuota(refresh: boolean): Promise<JsonObject> {
+  async #providerQuota(refresh: boolean, model?: string): Promise<JsonObject> {
     // The SDK's Bun source types are not fully resolved by the Node build.
     // Both inventory and fetch reports carry the complete UsageLimit scope at runtime.
-    const displayReport = (report: ProviderUsageReportLike): ProviderUsageReportLike =>
-      report.provider === 'google-antigravity'
+    const displayReport = (raw: ProviderUsageReportLike): ProviderUsageReportLike => {
+      const report = model ? selectModelQuotaReport(raw, model) : raw;
+      return !model && report.provider === 'google-antigravity'
         ? prepareQuotaDisplayReport(report as UsageReport, collapseUsageLimitsForDisplay)
         : report;
+    };
     const inventory = () => buildAccountInventorySnapshot({
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
@@ -1026,7 +1029,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       // report/health in the SDK cache; fetchUsageReports alone honors its TTL.
       // Do not clear credentials, refresh tokens unconditionally or reset rate
       // limit state. The SDK handles expired OAuth and per-request timeouts.
-      const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled).map((row) => row.provider))];
+      const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled && (!model || model.startsWith(`${row.provider}/`))).map((row) => row.provider))];
       await Promise.all(providers.map(async (provider) => {
         try {
           const results: Array<{ ok: boolean | null; report?: ProviderUsageReportLike }> = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
@@ -1042,7 +1045,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // holds no `undefined` member and is genuinely JSON; only its static type
     // carries the optionality the protocol's JsonObject cannot express.
     const quota: ProviderQuotaSnapshot = await buildProviderQuotaSnapshot({
-      rows: (snapshot.rows as readonly ProviderQuotaInventoryRow[]).map(row => row.usage ? { ...row, usage: { ...row.usage, report: displayReport(row.usage.report) } } : row),
+      rows: (snapshot.rows as readonly ProviderQuotaInventoryRow[]).filter(row => !model || model.startsWith(`${row.provider}/`)).map(row => row.usage ? { ...row, usage: { ...row.usage, report: displayReport(row.usage.report) } } : row),
       fetchProviderUsage: async (provider) => {
         const result = checked.get(provider);
         if (result?.failed) throw new Error('Provider usage check failed.');

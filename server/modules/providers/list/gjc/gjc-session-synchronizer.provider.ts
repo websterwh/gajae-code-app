@@ -1,10 +1,11 @@
 import os from 'node:os';
 import path from 'node:path';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 
 import { appConfigDb, sessionsDb } from '@/modules/database/index.js';
+import { isSessionRelocating } from '@/modules/providers/services/session-relocations.js';
 import { readGjcTranscriptMessage } from '@/modules/providers/list/gjc/gjc-transcript-message.js';
 import {
   deriveSessionTitle,
@@ -16,6 +17,11 @@ import {
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import type { AnyRecord } from '@/shared/types.js';
+
+function canPublishTranscript(providerSessionId: string, transcriptPath: string): boolean {
+  const current = sessionsDb.getSessionByProviderSessionId('gjc', providerSessionId) ?? sessionsDb.getSessionById(providerSessionId);
+  return !isSessionRelocating(current?.session_id ?? providerSessionId) && existsSync(transcriptPath);
+}
 
 const UNTITLED_GJC_SESSION = 'Untitled gjc Session';
 const GJC_INITIAL_SCAN_DONE_KEY = 'gjc_initial_scan_done';
@@ -330,6 +336,7 @@ export class GjcSessionSynchronizer implements IProviderSessionSynchronizer {
 
       const timestamps = await readFileTimestamps(resolvedFile);
       signal?.throwIfAborted();
+      if (!canPublishTranscript(parsed.sessionId, resolvedFile)) continue;
       sessionsDb.createSession(
         parsed.sessionId,
         this.provider,
@@ -383,6 +390,7 @@ export class GjcSessionSynchronizer implements IProviderSessionSynchronizer {
 
     const timestamps = await readFileTimestamps(resolvedFile);
     signal?.throwIfAborted();
+    if (!canPublishTranscript(parsed.sessionId, resolvedFile)) return null;
     return sessionsDb.createSession(
       parsed.sessionId,
       this.provider,

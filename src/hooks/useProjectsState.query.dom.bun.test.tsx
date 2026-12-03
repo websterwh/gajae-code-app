@@ -547,3 +547,19 @@ test('a late sidebar refresh cannot restore the project or session the viewer le
     globalThis.fetch = originalFetch;
   }
 });
+
+test('a relocation event removes the old sidebar row and follows the viewed session to its destination', async () => {
+  const first = project([{ id: 'moving', summary: 'Keep this conversation' }]);
+  const second = { ...project(), projectId: 'destination', displayName: 'Destination', path: '/destination', fullPath: '/destination' };
+  const server = installFetch([{ body: [first, second] }]);
+  try {
+    const harness = renderHarness();
+    await waitFor(() => assert.equal(harness.getState().projects.length, 2));
+    act(() => harness.getState().handleSessionSelect(first.sessions![0]!));
+    act(() => harness.emit({ kind: 'session_upserted', sessionId: 'moving', provider: 'gjc', session: { id: 'moving', summary: 'Keep this conversation' }, project: second, timestamp: new Date().toISOString() } as ServerEvent));
+    await waitFor(() => assert.equal(harness.getState().selectedProject?.projectId, 'destination'));
+    assert.equal(harness.getState().projects[0]?.sessions?.length, 0);
+    assert.equal(harness.getState().projects[1]?.sessions?.[0]?.id, 'moving');
+    assert.equal(harness.getState().selectedSession?.id, 'moving');
+  } finally { server.restore(); }
+});

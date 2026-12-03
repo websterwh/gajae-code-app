@@ -12,6 +12,9 @@ import { exportSessionTranscript } from '@/modules/providers/services/session-ex
 import { fetchCompleteHistory, sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 
+import { beginSessionRelocation } from '../services/session-relocations.js';
+
+
 const patchHomeDir = (nextHomeDir: string) => {
   const original = os.homedir;
   (os as any).homedir = () => nextHomeDir;
@@ -1344,4 +1347,26 @@ test('tool image previews are recreated for selected history rows only when enab
     restoreHomeDir();
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+
+test('a watcher cannot publish an old transcript while the app is relocating it', { concurrency: false }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gjc-moving-index-'));
+  const restoreHome = patchHomeDir(root);
+  const restoreLive = patchLiveSessionDir(path.join(root, 'live'));
+  try {
+    const transcript = await writeGjcTranscript(root, 'native-moving', root, { firstUserMessage: 'Keep this prompt' });
+    await withIsolatedDatabase(async () => {
+      const synchronizer = new GjcSessionSynchronizer();
+      await synchronizer.synchronizeFile(transcript);
+      const appId = sessionsDb.getSessionByProviderSessionId('gjc', 'native-moving')!.session_id;
+      const finish = beginSessionRelocation(appId)!;
+      try {
+        assert.equal(await synchronizer.synchronizeFile(transcript), null);
+        assert.equal((await synchronizer.reconcile()).processed, 0);
+        assert.ok(sessionsDb.getSessionById(appId));
+      } finally { finish(); }
+      assert.ok(await synchronizer.synchronizeFile(transcript));
+    });
+  } finally { restoreLive(); restoreHome(); await rm(root, { recursive: true, force: true }); }
 });

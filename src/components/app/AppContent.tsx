@@ -148,12 +148,17 @@ export default function AppContent() {
     () => selectedProject && handleNewSession(selectedProject),
     [handleNewSession, selectedProject],
   );
+  const newSessionFromTabs = useCallback(() => {
+    if (selectedProject) handleNewSession(selectedProject, null);
+  }, [handleNewSession, selectedProject]);
   const navigateToSession = useCallback(
     (targetSessionId: string, options?: { replace?: boolean }) => {
       setDraftTabId(null);
-      navigate(`/session/${targetSessionId}`, { replace: options?.replace === true });
+      const existing = projects.flatMap(project => project.sessions ?? []).find(session => session.id === targetSessionId);
+      if (existing && !options?.replace) sidebarSharedProps.onSessionSelect(existing);
+      else navigate(`/session/${targetSessionId}`, { replace: options?.replace === true });
     },
-    [navigate, setDraftTabId],
+    [navigate, projects, setDraftTabId, sidebarSharedProps],
   );
   const establishSession = useCallback<MainContentProps['onSessionEstablished']>(
     (targetSessionId, context) => {
@@ -185,7 +190,7 @@ export default function AppContent() {
   return (
     <SessionTabsProvider projects={projects} project={selectedProject} session={selectedSession}
       activeId={draftTabId ?? activeSessionId} draftId={draftTabId} promotedDraft={promotedDraft} openDraft={handleNewSession} processing={processingSessions} available={!showingStats && !showingAcp && !isLoadingProjects}
-      navigate={navigateToSession} newSession={() => { if (selectedProject) handleNewSession(selectedProject, null); }}>
+      navigate={navigateToSession} newSession={newSessionFromTabs}>
     <div className="fixed inset-0 flex bg-background">
       <SidebarLayer
         isMobile={isMobile}

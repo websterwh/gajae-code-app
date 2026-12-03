@@ -17,6 +17,8 @@ import type { FetchHistoryOptions, FetchHistoryResult, LLMProvider, NormalizedMe
 import { boundToolResultDetails, prepareMessagesForTransport } from '@/shared/tool-output-transport.js';
 import { AppError } from '@/shared/utils.js';
 
+import { beginSessionRelocation } from './session-relocations.js';
+
 type SessionProjectResult = { projectId: string; path: string; fullPath: string; displayName: string; isStarred: boolean; origin: 'legacy' | 'explicit' | 'auto'; conversationMode?: 'chat' | 'code' };
 type CreateAppSessionResult = { sessionId: string; provider: LLMProvider; projectPath: string; project?: SessionProjectResult };
 type ArchivedSessionListItem = { sessionId: string; provider: LLMProvider; projectId: string | null; projectPath: string | null; projectDisplayName: string; sessionTitle: string; createdAt: string | null; updatedAt: string | null; lastActivity: string | null; isStarred: boolean; isProjectArchived: boolean };
@@ -229,7 +231,7 @@ export const sessionsService = {
    * it so the sidebar and the next turn read the new project. A session without
    * a transcript yet has nothing to relocate and only changes its binding.
    */
-  async moveSession(sessionId: string, targetPath: string): Promise<{ sessionId: string; projectPath: string; moved: boolean }> {
+  async moveSession(sessionId: string, targetPath: string): Promise<{ sessionId: string; projectPath: string; moved: boolean; project: SessionProjectResult }> {
     const row = requiredSession(sessionId);
     if (row.provider !== 'gjc') {
       throw new AppError('Only Gajae Code sessions can be moved between folders.', { code: 'UNSUPPORTED_PROVIDER', statusCode: 400 });
@@ -237,7 +239,7 @@ export const sessionsService = {
     const requested = targetPath.trim();
     if (!requested) throw new AppError('A destination folder is required.', { code: 'INVALID_MOVE_TARGET', statusCode: 400 });
     const expanded = requested.startsWith('~') ? path.join(os.homedir(), requested.slice(1)) : requested;
-    const target = path.resolve(row.project_path?.trim() || process.cwd(), expanded);
+    const target = await resolveSessionProjectPath(path.resolve(row.project_path?.trim() || process.cwd(), expanded));
     if (isChatWorkspace(row.project_path) || isChatWorkspace(target)) throw new AppError('Chat conversations cannot be moved into or out of code workspaces.', { code: 'CHAT_MODE_MOVE_DISABLED', statusCode: 400 });
     let metadata;
     try {
@@ -255,31 +257,37 @@ export const sessionsService = {
       throw new AppError('Wait for the current turn to finish before moving this session.', { code: 'RUN_IN_PROGRESS', statusCode: 409 });
     }
 
-    // An older transcript may still sit in the app's own flat store, which the
-    // SDK cannot relocate across roots. Bring it to the CLI-visible store first.
-    await relocateLiveGjcTranscript(row.session_id).catch(() => undefined);
-    const current = requiredSession(sessionId);
-    let transcriptPath: string | undefined;
-    let movedCwd: string | undefined;
-    if (current.provider_session_id && current.jsonl_path) {
-      try {
-        const result = await getGjcWorkerSupervisor().moveSession({
-          appSessionId: current.session_id,
-          cwd: current.project_path ?? target,
-          owner: `session:${current.session_id}`,
-        }, current.provider_session_id, target);
-        transcriptPath = result.transcriptPath;
-        movedCwd = result.cwd;
-      } catch (error) {
-        throw new AppError(error instanceof Error ? error.message : 'The session could not be moved.', {
-          code: 'SESSION_MOVE_FAILED', statusCode: 409,
-        });
+    const finishRelocation = beginSessionRelocation(sessionId);
+    if (!finishRelocation) throw new AppError('This session is already moving.', { code: 'SESSION_MOVE_IN_PROGRESS', statusCode: 409 });
+    try {
+      // An older transcript may still sit in the app's own flat store, which the
+      // SDK cannot relocate across roots. Bring it to the CLI-visible store first.
+      await relocateLiveGjcTranscript(row.session_id).catch(() => undefined);
+      const current = requiredSession(sessionId);
+      let transcriptPath: string | undefined;
+      let movedCwd: string | undefined;
+      if (current.provider_session_id && current.jsonl_path) {
+        try {
+          const result = await getGjcWorkerSupervisor().moveSession({
+            appSessionId: current.session_id,
+            cwd: current.project_path ?? target,
+            owner: `session:${current.session_id}`,
+          }, current.provider_session_id, target);
+          transcriptPath = result.transcriptPath;
+          movedCwd = result.cwd;
+        } catch (error) {
+          throw new AppError(error instanceof Error ? error.message : 'The session could not be moved.', {
+            code: 'SESSION_MOVE_FAILED', statusCode: 409,
+          });
+        }
       }
-    }
-    const projectPath = movedCwd ?? target;
-    projectsDb.ensureProjectPathForSession(projectPath);
-    sessionsDb.updateSessionProjectPath(sessionId, projectPath, transcriptPath);
-    return { sessionId, projectPath, moved: true };
+      const projectPath = await resolveSessionProjectPath(movedCwd ?? target);
+      projectsDb.ensureProjectPathForSession(projectPath);
+      sessionsDb.updateSessionProjectPath(sessionId, projectPath, transcriptPath);
+      const project = projectsDb.getProjectPath(projectPath)!;
+      if (project.isArchived) projectsDb.updateProjectIsArchivedById(project.project_id, false);
+      return { sessionId, projectPath, moved: true, project: { projectId: project.project_id, path: projectPath, fullPath: projectPath, displayName: project.custom_project_name || path.basename(projectPath), isStarred: Boolean(project.isStarred), origin: project.origin } };
+    } finally { finishRelocation(); }
   },
 
   async fetchUserPrompts(sessionId: string): Promise<NormalizedMessage[]> {

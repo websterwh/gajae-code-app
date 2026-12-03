@@ -17,7 +17,7 @@ type SidebarModalsProps = {
   onCloseSettings: () => void;
   showNewProject: boolean;
   onCloseNewProject: () => void;
-  onProjectCreated: () => void;
+  onProjectCreated: (project?: Record<string, unknown>) => void;
   /** The workspace the clone form should default its target inside. */
   workspaceRoot?: string;
   sessionDeleteConfirmation: SessionDeleteConfirmation | null;

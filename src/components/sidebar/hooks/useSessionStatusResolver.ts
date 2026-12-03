@@ -1,3 +1,5 @@
+import { useCallback } from 'react';
+
 import type { SessionActivityMap } from '../../../hooks/useSessionProtection';
 import { deriveSessionStatus, type SessionStatus } from '../../../stores/sessionStatusModel';
 import { useSessionAttentionStore } from '../../../stores/useSessionAttentionStore';
@@ -14,7 +16,7 @@ export function useSessionStatusResolver(activeSessions: SessionActivityMap, vie
   const lastViewedAt = useSessionAttentionStore((state) => state.lastViewedAt);
   const pendingInput = useSessionAttentionStore((state) => state.pendingInput);
 
-  return (sessionId) => {
+  return useCallback((sessionId: string) => {
     const activity = activeSessions.get(sessionId);
     return deriveSessionStatus({
       running: activity !== undefined,
@@ -23,5 +25,5 @@ export function useSessionStatusResolver(activeSessions: SessionActivityMap, vie
       lastViewedAt: lastViewedAt[sessionId] ?? null,
       isViewed: sessionId === viewedSessionId,
     });
-  };
+  }, [activeSessions, lastViewedAt, outcomes, pendingInput, viewedSessionId]);
 }

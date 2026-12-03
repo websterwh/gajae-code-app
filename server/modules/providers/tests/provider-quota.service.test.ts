@@ -122,3 +122,18 @@ test('an unusable worker payload is refused rather than surfaced', async () => {
 
   assert.deepEqual((await providerQuotaService.getProviderQuota()).providers, []);
 });
+
+test('model quota never reuses the display memo or another model and propagates refresh failures', async () => {
+  providerQuotaService.resetProviderQuotaCache();
+  const requests: Array<[boolean | undefined, string | undefined]> = [];
+  registerGjcRuntimeProviderQuotaLoader(async (refresh, model) => {
+    requests.push([refresh, model]);
+    if (model === 'google/unavailable') throw new Error('offline');
+    return { ok: true, result: snapshot(model ? 10 : 80) };
+  });
+  await providerQuotaService.getProviderQuota();
+  await providerQuotaService.getModelQuota('google/gemini-pro');
+  await providerQuotaService.getModelQuota('google/gemini-flash');
+  assert.deepEqual(requests, [[false, undefined], [true, 'google/gemini-pro'], [true, 'google/gemini-flash']]);
+  await assert.rejects(providerQuotaService.getModelQuota('google/unavailable'), /offline/);
+});

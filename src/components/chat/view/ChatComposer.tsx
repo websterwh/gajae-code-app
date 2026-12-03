@@ -38,6 +38,7 @@ import {
   Button,
 } from '../../../shared/view/ui';
 
+import { ChatLink, githubRepository, LinkedText, textLinks } from './LinkedText';
 import CommandMenu from './CommandMenu';
 import { CommandText } from './CommandText';
 import ImageAttachment from './ImageAttachment';
@@ -540,7 +541,7 @@ export default function ChatComposer({
             <div className={`relative flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
               <div className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent ${showEditorToggle ? 'pr-12' : ''}`}>
-                <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={renderInputWithMentions} />
+                <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={text => <LinkedText text={text} overlay renderText={renderInputWithMentions} />} />
               </div>
             </div>
 
@@ -563,6 +564,9 @@ export default function ChatComposer({
             </div>
         </PromptInputBody>
 
+        {textLinks(input).some(link => githubRepository(link.href)) && <div aria-label="Linked repositories" className="flex flex-wrap gap-1.5 px-4 pb-2 text-xs">
+          {[...new Set(textLinks(input).filter(link => githubRepository(link.href)).map(link => link.href))].map(href => <ChatLink key={href} href={href} />)}
+        </div>}
         <PromptInputFooter className="shrink-0 flex-wrap items-end gap-y-1">
           {/*
             Wraps rather than clips. This row carries attach, voice, two model
