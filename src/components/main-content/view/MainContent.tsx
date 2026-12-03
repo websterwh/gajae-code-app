@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isChatProject } from '../../../../shared/conversationMode';
@@ -13,6 +13,7 @@ import { MIN_AGENT_SIDEBAR_CHAT_WIDTH } from '../../agent-sidebar/agentSidebarSt
 import { api } from '../../../utils/api';
 import { openBrowserUrl } from '../../../utils/externalLink';
 import { hasBuiltinBrowserBridge, builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as requestBuiltinBrowser, type BuiltinBrowserFailure } from '../../../utils/builtinBrowser';
+import { useGoalControls } from '../../chat/hooks/useGoalControls';
 import { useSessionLocation } from '../../chat/hooks/useSessionLocation';
 
 import MainContentHeader from './MainContentHeader';
@@ -54,6 +55,19 @@ function MainContent({
   // session, the project itself. The sidebar's Environment block reads git
   // from here.
   const chatMode = isChatProject(selectedProject);
+  const sourceProvider = selectedSession?.provider ?? selectedSession?.__provider;
+  const goalControls = useGoalControls(chatMode || (sourceProvider && sourceProvider !== 'gjc') ? null : selectedSession?.id ?? null, selectedProject?.projectId ?? null);
+  const shownGoals = useRef(new Set<string>());
+  const goal = goalControls.snapshot?.goal;
+  const openGoalSidebar = agentSidebar.open;
+  useEffect(() => {
+    if (chatMode || !goal) return;
+    const identity = JSON.stringify([selectedSession?.id, goal.id, goal.status, goalControls.snapshot?.resumeRequired]);
+    if (shownGoals.current.has(identity)) return;
+    shownGoals.current.add(identity);
+    openGoalSidebar();
+  }, [chatMode, goal, goalControls.snapshot?.resumeRequired, openGoalSidebar, selectedSession?.id]);
+
   const executionPath = selectedSession ? sessionLocation.data?.cwd ?? undefined : selectedProject?.fullPath;
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
   const automationSessionIdRef = useRef(automationSessionId);
@@ -184,6 +198,8 @@ function MainContent({
               projectPath={executionPath}
               sessionId={selectedSession?.id}
               sessionStore={sessionStore}
+              goalControls={goalControls}
+              cliResumeCommand={sessionLocation.data?.cliResumeCommand}
               blocks={agentSidebar.blocks}
               onToggleBlock={agentSidebar.toggleBlock}
               onMoveBlock={agentSidebar.moveBlock}

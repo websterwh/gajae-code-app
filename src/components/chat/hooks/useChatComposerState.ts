@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChangeEvent, ClipboardEvent, Dispatch, FormEvent, KeyboardEvent, MouseEvent, MutableRefObject, RefObject, SetStateAction, TouchEvent } from 'react';
 import { useDropzone } from 'react-dropzone';
 import type { DropEvent } from 'react-dropzone';
@@ -26,6 +26,7 @@ import type { ComposerAttachmentRejection } from '../utils/composerAttachmentInt
 import { MAX_COMPOSER_IMAGES, MAX_COMPOSER_IMAGE_BYTES, chooseComposerAttachments, composerFilesFromEvent, partitionComposerAttachments } from '../utils/composerAttachmentIntake';
 import { formatShellRun, type ShellRunOutput } from '../utils/shellRunFormat';
 import { decodePastedTextDraft, encodePastedTextDraft, fullPastedText, shouldCollapsePaste } from '../utils/pastedTextDraft';
+import { VoiceDraftInsertion, type VoiceRange } from '../utils/voiceDraft';
 
 import { useFileMentions } from './useFileMentions';
 import { useMoveFolderSuggestions } from './useMoveFolderSuggestions';
@@ -120,12 +121,15 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const [queuePulse, setQueuePulse] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const inputHighlightRef = useRef<HTMLDivElement>(null);
+  const composerOwner = JSON.stringify([projectId, draftConversation]);
+  const voiceInsertion = useMemo(() => new VoiceDraftInsertion(composerOwner), [composerOwner]);
+  const [voicePaint, setVoicePaint] = useState<{ owner: string; range: VoiceRange } | null>(null);
+  const voiceRange = voicePaint?.owner === composerOwner ? voicePaint.range : undefined;
   const inputRef = useRef(input);
   const liveImages = useRef(attachedImages);
   const lineHeight = useRef<number | null>(null);
   const resized = useRef<string | null>(null);
   const submitRef = useRef<((event: FormEvent<HTMLFormElement> | MouseEvent | TouchEvent | KeyboardEvent<HTMLTextAreaElement>, queued?: QueuedDraft) => Promise<void>) | null>(null);
-  const composerOwner = JSON.stringify([projectId, draftConversation]);
   const queueOwner = useRef(composerOwner);
   const queueInFlight = useRef(false);
   /** The session whose turn the user stopped, until they start another one. */
@@ -645,7 +649,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   };
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'] }, maxSize: MAX_COMPOSER_IMAGE_BYTES, maxFiles: MAX_COMPOSER_IMAGES, getFilesFromEvent, onError: attachmentError, noClick: true, noKeyboard: true });
   const open = () => chooseComposerAttachments(handleImageFiles, attachmentError);
-  const handleInputChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.target.value = inputRef.current; return; } const value = event.target.value; const position = event.target.selectionStart; setInput(value); inputRef.current = value; setCursorPosition(position); if (!value.trim()) { event.target.style.height = 'auto'; setExpanded(false); resetCommandMenuState(); } else handleCommandInputChange(value, position); }, [handleCommandInputChange, resetCommandMenuState, setCursorPosition, setInput]);
+  const handleInputChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.target.value = inputRef.current; return; } const value = event.target.value; const position = event.target.selectionStart; if (voiceInsertion.active) voiceInsertion.anchor(value, position, event.target.selectionEnd, true); setVoicePaint(null); setInput(value); inputRef.current = value; setCursorPosition(position); if (!value.trim()) { event.target.style.height = 'auto'; setExpanded(false); resetCommandMenuState(); } else handleCommandInputChange(value, position); }, [handleCommandInputChange, resetCommandMenuState, setCursorPosition, setInput, voiceInsertion]);
   // Only clipboard entries that really are files reach the attachment path: a
   // text entry yields null here, so pasted text is never reported as a refused
   // attachment. A pasted non-image file is refused out loud like any other.
@@ -693,39 +697,39 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       void handleSubmit(event);
     }
   }, [handleCommandInputChange, handleCommandMenuKeyDown, handleFileMentionsKeyDown, handleMoveSuggestionsKeyDown, handleSubmit, resize, sendByCtrlEnter, setCursorPosition, setInput, syncInputOverlayScroll]);
-  // Live streaming replaces one phrase at a time. The baseline is what the
-  // composer held when speech started, so partials never stack up and the final
-  // transcript replaces the last partial rather than repeating it.
-  const voiceStreamBaseline = useRef<string | null>(null);
-  const handleVoicePartial = useCallback((text: string) => {
+  const handleVoiceStart = useCallback(() => {
+    voiceInsertion.committed = '';
+    voiceInsertion.transcript = '';
+    voiceInsertion.anchor(inputRef.current, textareaRef.current?.selectionStart, textareaRef.current?.selectionEnd);
+    setVoicePaint(null);
+  }, [voiceInsertion]);
+  const applyVoiceText = useCallback((text: string) => {
     if (isComposerSealed()) return;
-    const baseline = voiceStreamBaseline.current ?? inputRef.current;
-    voiceStreamBaseline.current = baseline;
-    const next = text.trim() ? (baseline.trim() ? `${baseline.trim()} ${text.trim()}` : text.trim()) : baseline;
-    setInput(next);
-    inputRef.current = next;
-  }, [setInput]);
+    const visible = queueOwner.current === composerOwner;
+    const next = voiceInsertion.insert(visible ? inputRef.current : voiceInsertion.value, text);
+    setInput(next.value);
+    if (visible) { inputRef.current = next.value; setVoicePaint({ owner: composerOwner, range: next.range }); }
+  }, [composerOwner, setInput, voiceInsertion]);
+  const handleVoicePartial = applyVoiceText;
   const handleVoicePartialReset = useCallback(() => {
-    if (voiceStreamBaseline.current === null) return;
-    const baseline = voiceStreamBaseline.current;
-    voiceStreamBaseline.current = null;
-    setInput(baseline);
-    inputRef.current = baseline;
-  }, [setInput]);
+    const visible = queueOwner.current === composerOwner;
+    const restored = voiceInsertion.reset(visible ? inputRef.current : voiceInsertion.value);
+    setInput(restored);
+    if (visible) { inputRef.current = restored; setVoicePaint(null); }
+  }, [composerOwner, setInput, voiceInsertion]);
   const handleVoiceTranscript = useCallback((text: string, send?: boolean) => {
     if (isComposerSealed()) return;
     const isCurrent = queueOwner.current === composerOwner && submissionOwner.current !== null;
     const shouldSend = send && isCurrent && !isComposerFrozen();
-    const baseline = voiceStreamBaseline.current;
-    voiceStreamBaseline.current = null;
-    setInput((previous) => {
-      const base = baseline ?? previous;
-      const next = base.trim() ? `${base.trim()} ${text}` : text;
-      if (isCurrent) inputRef.current = next;
-      return next;
-    });
+    applyVoiceText(text);
+    voiceInsertion.active = false;
     if (shouldSend) void submitRef.current?.(syntheticSubmit());
-  }, [composerOwner, setInput]);
+  }, [applyVoiceText, composerOwner, voiceInsertion]);
+  const handleTextareaClick = useCallback((event: MouseEvent<HTMLTextAreaElement>) => {
+    const element = event.currentTarget;
+    setCursorPosition(element.selectionStart);
+    if (voiceInsertion.active) voiceInsertion.anchor(inputRef.current, element.selectionStart, element.selectionEnd, true);
+  }, [setCursorPosition, voiceInsertion]);
   const editQueuedDraft = useCallback((index: number) => {
     if (!draftReady || isComposerSealed()) return;
     const item = queuedDrafts[index];
@@ -754,5 +758,5 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     } finally { finishOperation(); }
   }, [sendMessage, setPendingPermissionRequests]);
   const handleInputFocusChange = useCallback((focused: boolean) => { setFocused(focused); onInputFocusChange?.(focused); }, [onInputFocusChange]);
-  return { useWorktree, setUseWorktree: setWorktreeChoice, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => setCursorPosition(event.currentTarget.selectionStart), handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
+  return { useWorktree, setUseWorktree: setWorktreeChoice, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
 }

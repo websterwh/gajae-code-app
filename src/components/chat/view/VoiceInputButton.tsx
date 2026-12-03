@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Mic, Square, Loader2 } from 'lucide-react';
 
+import { modShortcutLabel } from '../../../utils/shortcutLabel';
 import { PromptInputButton } from '../../../shared/view/ui';
 import type { VoiceInputState } from '../hooks/useVoiceInput';
 
@@ -43,8 +44,8 @@ export default function VoiceInputButton({ state, level = 0, onToggle, errorMsg,
           {BAR_SCALES.map((scale, index) => (
             <span
               key={index}
-              className="w-[2px] rounded-full bg-destructive"
-              style={{ height: `${Math.max(2, Math.round(visualLevel * 18 * scale))}px` }}
+              className="h-[18px] w-[2px] origin-center rounded-full bg-destructive motion-safe:transition-transform motion-safe:duration-120 motion-safe:ease-out"
+              style={{ transform: `scaleY(${Math.max(0.12, visualLevel * scale)})` }}
             />
           ))}
         </span>
@@ -57,7 +58,8 @@ export default function VoiceInputButton({ state, level = 0, onToggle, errorMsg,
       <PromptInputButton
         disabled={state !== 'recording' && (disabled || state !== 'idle')}
         aria-label={state === 'recording' ? t('voice.stopRecording') : t('voice.input')}
-        tooltip={{ content: state === 'recording' ? t('voice.stopRecording') : t('voice.input') }}
+        tooltip={{ content: `${state === 'recording' ? t('voice.stopRecording') : t('voice.input')} (${modShortcutLabel('D', { shift: true })} / Alt+Shift+V)` }}
+        aria-keyshortcuts="Control+Shift+D Meta+Shift+D Alt+Shift+V"
         onClick={(e: { preventDefault: () => void }) => {
           e.preventDefault();
           onToggle();

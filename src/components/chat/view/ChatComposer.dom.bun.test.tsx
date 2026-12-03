@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { createElement, type ComponentProps } from 'react';
 import type { DropzoneInputProps, DropzoneRootProps } from 'react-dropzone';
@@ -319,4 +319,39 @@ test('GitHub draft previews retain the original editable URL and do not submit',
   const badge = view.getByRole('link', { name: 'websterwh/gajae-code-app' });
   assert.equal(badge.getAttribute('href'), 'https://github.com/websterwh/gajae-code-app/pull/67');
   assert.ok(badge.querySelector('svg'));
+});
+
+test('speech paints new words immediately in the mirror while keeping the real editable text', () => {
+  const view = render(composer(composerProps({ input: 'before spoken after', voiceRange: { start: 7, end: 13, revision: 1 } })));
+  assert.equal(view.getByPlaceholderText('Message Gajae Code').textContent, 'before spoken after');
+  assert.equal(view.container.querySelector('[data-voice-words]')?.textContent, 'spoken');
+  view.rerender(composer(composerProps({ input: 'before spoken words after', voiceRange: { start: 7, end: 19, revision: 2 } })));
+  assert.equal(view.container.querySelector('[data-voice-words]')?.textContent, 'words');
+});
+
+test('the speech shortcut captures delivered browser keys and provides an alternate chord', async () => {
+  const previousFetch = globalThis.fetch;
+  const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  let starts = 0;
+  localStorage.setItem('uiPreferences', JSON.stringify({ voiceEnabled: true }));
+  globalThis.fetch = (async () => new Response(JSON.stringify({ configured: true }))) as typeof fetch;
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new Error('fixture permission denied'); } } });
+  try {
+    const view = render(composer(composerProps({ onVoiceTranscript() {}, onVoiceStart() { starts++; } })));
+    await waitFor(() => assert.ok(view.getByRole('button', { name: english.voice.input })));
+    const primary = new KeyboardEvent('keydown', { key: 'D', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    act(() => { window.dispatchEvent(primary); });
+    assert.equal(primary.defaultPrevented, true);
+    await waitFor(() => assert.equal(starts, 1));
+    await act(async () => {});
+    const alternate = new KeyboardEvent('keydown', { key: 'V', altKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    act(() => { window.dispatchEvent(alternate); });
+    assert.equal(alternate.defaultPrevented, true);
+    assert.equal(starts, 2);
+  } finally {
+    cleanup();
+    globalThis.fetch = previousFetch;
+    if (previousMedia) Object.defineProperty(navigator, 'mediaDevices', previousMedia);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+  }
 });

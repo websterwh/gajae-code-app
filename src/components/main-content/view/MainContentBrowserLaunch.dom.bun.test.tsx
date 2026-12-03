@@ -12,8 +12,14 @@ import englishSettings from '../../../i18n/locales/en/settings.json';
 import { markDesktopShell } from '../../../utils/externalLink';
 import type { Project, ProjectSession } from '../../../types/app';
 import type { MainContentProps } from '../types/types';
+import { AuthProvider } from '../../auth/context/AuthContext';
+import { WebSocketProvider } from '../../../contexts/WebSocketContext';
 
-import MainContent from './MainContent';
+import MainContentView from './MainContent';
+
+function MainContent(props: MainContentProps) {
+  return createElement(AuthProvider, null, createElement(WebSocketProvider, null, createElement(MainContentView, props)));
+}
 
 const originalFetch = globalThis.fetch;
 const originalWindowOpen = window.open;
@@ -190,4 +196,19 @@ test('native launch failures are visible only for the session that made the requ
   assert.equal(externalOpens, 0);
 
   client.clear();
+});
+
+test('a goal opens the agent sidebar once and token updates respect a manual close', async () => {
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const goal = { id: 'goal-one', objective: 'Existing objective', status: 'active', tokensUsed: 1, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1 };
+  const key = ['gjc-goal', project.projectId, session.id];
+  client.setQueryData(key, { supported: true, goal, runId: null, canControl: false, resumeRequired: true });
+  render(createElement(QueryClientProvider, { client }, createElement(MainContent, props(session))));
+  await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, true));
+  act(() => usePaletteOps().toggleAgentPanel());
+  await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false));
+  act(() => { client.setQueryData(key, { supported: true, goal: { ...goal, tokensUsed: 20 }, runId: null, canControl: false, resumeRequired: true }); });
+  await act(async () => {});
+  assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false);
 });

@@ -168,7 +168,7 @@ test('without a project nothing is fetched and there is nothing to refresh', () 
   assert.equal(screen.queryByText('agentSidebar.environment.changes'), null);
 });
 
-test('the runtime-reported directory wins over the execution path once the session reports one', async () => {
+test('the authoritative execution path wins over a stale runtime directory after moving', async () => {
   answer(status());
   const snapshot: SessionStatusSnapshot = { ...EMPTY_SESSION_STATUS, sessionId: 'session-1', cwd: '/work/alpha/.gjc-worktrees/job-one/' };
   render(createElement(SessionStatusProvider, null,
@@ -176,9 +176,9 @@ test('the runtime-reported directory wins over the execution path once the sessi
 
   await screen.findByText('main');
 
-  const directory = screen.getByTitle('/work/alpha/.gjc-worktrees/job-one/');
-  assert.match(directory.textContent ?? '', /: job-one$/);
-  assert.equal(screen.queryByTitle('/work/alpha'), null);
+  const directory = screen.getByTitle('/work/alpha');
+  assert.match(directory.textContent ?? '', /: alpha$/);
+  assert.equal(screen.queryByTitle('/work/alpha/.gjc-worktrees/job-one/'), null);
 });
 
 /*
@@ -216,10 +216,19 @@ test('a conversation worktree reads as its repository and a short branch, with t
   answer(status({ branch: 'job/job-session-a03ab805-5770-4245-9517-f9c1d2e3a4b5' }));
   const snapshot: SessionStatusSnapshot = { ...EMPTY_SESSION_STATUS, sessionId: 'session-1', cwd: worktree };
   render(createElement(SessionStatusProvider, null,
-    createElement(Publisher, { snapshot }, environment())));
+    createElement(Publisher, { snapshot }, environment({ projectPath: worktree }))));
 
   const directory = await screen.findByTitle(worktree);
   assert.match(directory.textContent ?? '', /agentSidebar\.environment\.worktreeOf$/);
   const branch = await screen.findByTitle('job/job-session-a03ab805-5770-4245-9517-f9c1d2e3a4b5');
   assert.match(branch.textContent ?? '', /: job\/a03ab805$/);
+});
+
+ test('terminal resume guidance uses the native session command supplied by the location service', async () => {
+  answer(status());
+  const command = "cd -- '/work/alpha/.gjc-worktrees/job-one' && gjc --resume 'native-session'";
+  render(environment({ cliResumeCommand: command }));
+  await screen.findByText('main');
+  assert.equal(screen.getByText(command).textContent, command);
+  assert.ok(screen.getByText(/Tab.*all folders/));
 });

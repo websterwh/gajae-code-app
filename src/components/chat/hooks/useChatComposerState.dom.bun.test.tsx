@@ -730,3 +730,20 @@ test('a late shell command result cannot appear in another conversation', async 
     assert.ok(!messages.some(message => message.content?.includes('late shell output')));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('speech inserts at the clicked selection and a later click redirects subsequent words', () => {
+  const view = composer({ selectedSession: session('voice-caret') });
+  const textarea = document.createElement('textarea');
+  view.result.current.textareaRef.current = textarea;
+  act(() => view.result.current.setInput('first last'));
+  textarea.value = 'first last'; textarea.setSelectionRange(6, 6);
+  act(() => view.result.current.handleVoiceStart());
+  act(() => view.result.current.handleVoicePartial('middle'));
+  assert.equal(view.result.current.input, 'first middle last');
+  textarea.value = view.result.current.input; textarea.setSelectionRange(0, 0);
+  act(() => view.result.current.handleTextareaClick({ currentTarget: textarea } as never));
+  act(() => view.result.current.handleVoicePartial('middle hello'));
+  assert.equal(view.result.current.input, 'hello first middle last');
+  act(() => view.result.current.handleVoiceTranscript('middle hello'));
+  assert.equal(view.result.current.input, 'hello first middle last');
+});

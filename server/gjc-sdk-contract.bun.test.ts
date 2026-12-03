@@ -1203,6 +1203,22 @@ test('model catalog honors registry availability and credential changes independ
   }
 });
 
+test('model catalog restores the registered OpenRouter free router without exposing uncredentialed providers', async () => {
+  const concrete = { id: 'vendor/model:free', name: 'Concrete model', provider: 'openrouter' };
+  const router = { id: 'openrouter/free', name: 'Free Models Router', provider: 'openrouter' };
+  const f = await fixture('openrouter/vendor/model:free', undefined, [concrete, router]);
+  try {
+    f.modelRegistry.getAvailable = () => [concrete];
+    f.authStorage.resolvableProviders.add('openrouter');
+    const values = (await f.adapter.modelCatalog()).models.map(model => model.value);
+    assert.deepEqual(values, ['openrouter/vendor/model:free', 'openrouter/openrouter/free']);
+    f.authStorage.resolvableProviders.clear();
+    assert.deepEqual((await f.adapter.modelCatalog()).models, []);
+  } finally {
+    await f.close();
+  }
+});
+
 test('model catalog refreshes OAuth-discovered models before filtering providers', async () => {
   const antigravity = { id: 'gemini-3.8-flash-tiered', provider: 'google-antigravity' };
   const f = await fixture('google-antigravity/gemini-3.8-flash-tiered', undefined, antigravity);

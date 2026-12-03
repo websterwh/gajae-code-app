@@ -57,7 +57,7 @@ const aliasesFor = (event: SessionUpsert) => {
 
 const applySessionUpsert = (project: Project, event: SessionUpsert): Project => {
   const aliases = aliasesFor(event);
-  const replacement: ProjectSession = { ...event.session, id: event.sessionId, __provider: event.provider };
+  const replacement: ProjectSession = { ...event.session, id: event.sessionId, __provider: event.provider, __projectId: project.projectId };
   const eventArchived = event.project?.isArchived;
   const withArchiveState = typeof eventArchived === 'boolean' && eventArchived !== project.isArchived
     ? { ...project, isArchived: eventArchived }
@@ -299,9 +299,9 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     for (const project of projects) {
       const session = rowsOf(project).find((candidate) => candidate.id === sessionId);
       if (!session) continue;
-      const normalized = withProvider(session);
+      const normalized = { ...withProvider(session), __projectId: project.projectId };
       if (selectedProject?.projectId !== project.projectId) setSelectedProject(project);
-      if (selectedSession?.id !== sessionId || selectedSession.__provider !== normalized.__provider) setSelectedSession(normalized);
+      if (selectedSession?.id !== sessionId || selectedSession.__provider !== normalized.__provider || selectedSession.__projectId !== normalized.__projectId) setSelectedSession(normalized);
       restoredFromUrlRef.current = sessionId;
       return;
     }
@@ -334,7 +334,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     selectingRoute.current = { id: session.id, from: route.current, at: Date.now() };
     const owner = projects.find(project => rowsOf(project).some(row => row.id === session.id));
     if (owner) setSelectedProject(owner);
-    setSelectedSession(session);
+    setSelectedSession({ ...withProvider(session), ...(owner ? { __projectId: owner.projectId } : {}) });
     if (isMobile && session.__projectId !== selectedProject?.projectId) setSidebarOpen(false);
     navigate(`/session/${session.id}`);
   }, [isMobile, navigate, projects, selectedProject?.projectId, setSelectedProject, setSelectedSession, setSidebarOpen]);

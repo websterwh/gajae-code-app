@@ -1161,3 +1161,34 @@ test('raw login commands are rejected before a provider run starts', async () =>
   assert.equal(socket.sent[0]?.kind, 'protocol_error');
   assert.equal(socket.sent[0]?.code, 'LOGIN_UI_REQUIRED');
 });
+
+test('a stopped handoff retries the handoff with the newly selected model after reconnect', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('handoff-retry', 'gjc', '/workspace/retry');
+    const calls: Array<{ command: string; model: unknown; retry: unknown }> = [];
+    let model = 'provider/first';
+    const dependencies = {
+      spawnFns: { gjc: (command: string, options: Record<string, unknown>, rawWriter: unknown) => {
+        calls.push({ command, model: options.model, retry: options.retryLastTurn });
+        const writer = rawWriter as { sendComplete(input: { exitCode: number; aborted?: boolean }): void };
+        writer.sendComplete({ exitCode: 0, ...(calls.length === 1 ? { aborted: true } : {}) });
+        return Promise.resolve();
+      } },
+      abortFns: { gjc: async () => false }, resolveToolApproval() {}, getPendingApprovalsForSession: () => [], resolveSessionModel: async () => model,
+    };
+    let socket = new FakeWebSocket();
+    handleChatConnection(socket as unknown as WebSocket, { user: { id: 'user-1' } } as never, dependencies);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: 'handoff-retry', content: '/handoff preserve my Firefox work', options: {} }));
+    await flushMessages(); await flushMessages();
+    chatRunRegistry.clearAll();
+    model = 'provider/second';
+    socket = new FakeWebSocket();
+    handleChatConnection(socket as unknown as WebSocket, { user: { id: 'user-1' } } as never, dependencies);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: 'handoff-retry', content: '', options: { retryLastTurn: true } }));
+    await flushMessages(); await flushMessages();
+    assert.deepEqual(calls[1], { command: '/handoff preserve my Firefox work', model: 'provider/second', retry: false });
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: 'handoff-retry', content: '', options: { retryLastTurn: true } }));
+    await flushMessages(); await flushMessages();
+    assert.deepEqual(calls[2], { command: '', model: 'provider/second', retry: true }, 'successful command clears the retry intent');
+  });
+});

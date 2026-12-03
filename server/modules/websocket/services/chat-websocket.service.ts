@@ -17,6 +17,7 @@ import { isChatRuntimeCommandAllowed } from '../../../../shared/conversationMode
 import type { GjcGoalCommand } from '../../../../shared/gjc-goal.js';
 import type { SessionWorktreeRuntime } from '../../../../shared/session-worktree-protocol.js';
 
+import { readRetryCommand, retryableCommand, saveRetryCommand } from './retry-command.js';
 import { handleChatGoal, type GoalSupervisor } from './chat-goal.service.js';
 
 type ProviderSpawnFn = (command: string, options: AnyRecord, writer: unknown) => Promise<unknown>;
@@ -132,7 +133,7 @@ async function resolveRequestedModel(dependencies: ChatWebSocketDependencies, pr
 }
 
 async function sendChat(ws: WebSocket, userId: string | number | null, data: AnyRecord, dependencies: ChatWebSocketDependencies, goalCommand?: GjcGoalCommand, expectedModel?: string): Promise<void> {
-  const content = typeof data.content === 'string' ? data.content : '';
+  let content = typeof data.content === 'string' ? data.content : '';
   if (/^\/(?:login|logout)(?:\s|$)/i.test(content.trim())) {
     protocolFailure(ws, 'LOGIN_UI_REQUIRED', 'Account authentication commands must be completed in the app login dialog.', typeof data.sessionId === 'string' ? data.sessionId : undefined);
     return;
@@ -149,6 +150,10 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     return;
   }
 
+  const requestOptions = (data.options ?? {}) as AnyRecord;
+  const retryCommand = requestOptions.retryLastTurn === true
+    ? readRetryCommand(sessionId) ?? retryableCommand(requestOptions.retryCommand) : null;
+  if (retryCommand) content = retryCommand;
   const chatMode = isChatWorkspace(storedSession.project_path);
   if (chatMode && (goalCommand || !isChatRuntimeCommandAllowed(content))) {
     protocolFailure(ws, 'CHAT_MODE_COMMAND_DISABLED', 'This command is available in Code mode only.', sessionId);
@@ -173,7 +178,6 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   const worktreeRun = provider === 'gjc' ? dependencies.sessionWorktrees?.prepare(sessionId) : null;
   if (worktreeRun) run.writer.setAbortHandle(worktreeRun.abortHandle);
 
-  const requestOptions = (data.options ?? {}) as AnyRecord;
   const requestedModel = typeof requestOptions.model === 'string' ? requestOptions.model : null;
   // A session with no provider id yet is on its first turn: an explicit model
   // chosen for it becomes its pin (see resolveResumeModel).
@@ -194,6 +198,10 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   // policy read from the project and the stored session. The browser only
   // contributes the few UI choices below; anything else it sends is dropped.
   const acceptedOptions = clientChatOptions(requestOptions);
+  if (retryCommand) acceptedOptions.retryLastTurn = false;
+  const commandIntent = retryableCommand(content);
+  saveRetryCommand(sessionId, commandIntent);
+
   const options: AnyRecord = {
     ...acceptedOptions,
     ...(!chatMode && dependencies.goalSupervisor && userId !== null && requestOptions.goalUiVersion === 1 ? { goalUiVersion: 1 } : {}),
@@ -231,6 +239,10 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     else if (run.status === 'running') run.writer.send(createNormalizedMessage({ kind: 'error', provider, sessionId: storedSession.provider_session_id ?? sessionId, content: message }));
   } finally {
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: worktreeRun?.aborted ? 0 : 1, ...(worktreeRun?.aborted ? { aborted: true } : {}) });
+    if (commandIntent) {
+      const terminal = [...run.events].reverse().find(event => event.kind === 'complete');
+      if (terminal?.exitCode === 0 && terminal.aborted !== true && readRetryCommand(sessionId) === commandIntent) saveRetryCommand(sessionId, null);
+    }
     worktreeRun?.dispose();
   }
 }

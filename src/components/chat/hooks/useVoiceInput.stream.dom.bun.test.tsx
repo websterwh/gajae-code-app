@@ -147,3 +147,20 @@ test('a backend error clears the live phrase and releases the microphone', async
   assert.deepEqual(finals, []);
   assert.equal(device.track.stops, 1);
 });
+
+test('the stream connects while microphone acquisition is pending and retains an early ready frame', async () => {
+  let resolve!: (stream: MediaStream) => void;
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => new Promise<MediaStream>(done => { resolve = done; }) } });
+  const view = renderHook(() => useVoiceInput(() => {}, undefined, 'parallel', { streaming: true }));
+  act(() => view.result.current.toggle());
+  assert.equal(FakeSocket.instances.length, 1);
+  const socket = FakeSocket.instances[0]!;
+  act(() => { socket.open(); socket.emit({ type: 'ready' }); });
+  await act(async () => resolve(device.stream));
+  await waitFor(() => assert.equal(view.result.current.state, 'recording'));
+  act(() => FakeContext.processor!.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(1024) } }));
+  assert.equal(socket.frames().length, 1, 'early ready is retained');
+  assert.equal(socket.sent.filter(frame => typeof frame === 'string' && JSON.parse(frame).type === 'config').length, 1);
+  act(() => { view.result.current.stop(); socket.emit({ type: 'done', text: 'complete' }); });
+  await waitFor(() => assert.equal(view.result.current.state, 'idle'));
+});

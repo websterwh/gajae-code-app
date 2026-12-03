@@ -131,9 +131,9 @@ export const collapsibleStartsOpen = (rules: ToolOutputDensityRules, configDefau
   rules.collapsibleOpen === 'config' ? Boolean(configDefault) : rules.collapsibleOpen;
 
 /**
- * The quick-toggle shortcut: Cmd/Ctrl+Shift+D ("density"). Cmd/Ctrl+K is the
+ * The quick-toggle shortcut: Cmd/Ctrl+Alt+Shift+D ("density"). Cmd/Ctrl+K is the
  * palette and Escape stops a run; this is the third global chord and, like
  * the palette's, it carries a modifier so it can never collide with typing.
  */
 export const cyclesToolOutputDensity = (event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'repeat'>): boolean =>
-  (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && !event.repeat && event.key.toLowerCase() === 'd';
+  (event.metaKey || event.ctrlKey) && event.shiftKey && event.altKey && !event.repeat && event.key.toLowerCase() === 'd';
