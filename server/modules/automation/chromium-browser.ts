@@ -14,7 +14,7 @@ import { automationOrigin, normalizeAutomationUrl } from './automation-url.js';
 
 type Data = Record<string, unknown>;
 type Reply = { id?: number; result?: Data; error?: { message?: string }; method?: string; sessionId?: string; params?: Data };
-type Page = { target: string; cdp: string; epoch: string; document: number; root?: string; url: string };
+type Page = { target: string; cdp: string; epoch: string; document: number; root?: string; url: string; width: number; height: number };
 const WIDTH = 1280;
 const HEIGHT = 800;
 const MAX_PAGES = 16;
@@ -54,6 +54,8 @@ export class ChromiumBrowser {
   private queue: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private stopping = false;
+  private userAgent = '';
+  private identity?: Data;
   available(): boolean { return process.env.GJC_DESKTOP !== '1' && (process.env.GJC_WEB_CHROMIUM === '1' || Boolean(process.env.GJC_CHROMIUM_PATH)) && Boolean(executable()); }
   isOpen(id: string): boolean { return this.pages.has(id); }
 
@@ -132,7 +134,7 @@ export class ChromiumBrowser {
     await mkdir(profile, { recursive: true, mode: 0o700 });
     await chmod(profile, 0o700);
     if (root) await chown(profile, uid, gid);
-    const args = ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
+    const args = ['--headless=new', '--disable-blink-features=AutomationControlled', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-dev-shm-usage', '--disable-background-networking', '--window-size=1280,800', '--user-data-dir=' + profile, 'about:blank'];
     if (process.env.GJC_CHROMIUM_NO_SANDBOX === '1') args.unshift('--no-sandbox');
     const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true,
       ...(root ? { uid, gid, env: { HOME: profile, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8', XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: join(profile, 'cache') } } : {}) });
@@ -151,9 +153,27 @@ export class ChromiumBrowser {
     child.once('exit', () => this.fail(child, new Error('browser_process_exited')));
     try {
       // A cold browser launch can take longer on heavily loaded CI or low-power hosts.
-      await this.send('Browser.getVersion', {}, undefined, 45_000);
+      const version = await this.send('Browser.getVersion', {}, undefined, 45_000);
+      this.userAgent = String(version.userAgent ?? '').replace(/HeadlessChrome\//gu, 'Chrome/');
       await this.send('Browser.setDownloadBehavior', { behavior: 'deny' });
       await this.send('Target.setDiscoverTargets', { discover: true });
+      this.identity = undefined;
+      // UA client hints are unavailable on about:blank. Read the installed
+      // browser's native identity from a local secure internal page instead.
+      // This probe never contacts a website or enters a session's history.
+      const probe = String((await this.send('Target.createTarget', { url: 'chrome://version' })).targetId);
+      try {
+        const cdp = String((await this.send('Target.attachToTarget', { targetId: probe, flatten: true })).sessionId);
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const identity = await this.send('Runtime.evaluate', {
+            expression: `(async()=>({platform:navigator.platform,metadata:navigator.userAgentData?await navigator.userAgentData.getHighEntropyValues(['architecture','bitness','model','platformVersion','fullVersionList','wow64']):undefined}))()`,
+            returnByValue: true, awaitPromise: true,
+          }, cdp);
+          this.identity = (identity.result as Data | undefined)?.value as Data | undefined;
+          if (this.identity?.metadata) break;
+          await delay(100);
+        }
+      } finally { await this.send('Target.closeTarget', { targetId: probe }); }
       started = true;
     } catch (error) {
       child.kill();
@@ -212,9 +232,17 @@ export class ChromiumBrowser {
         const target = String((await this.send('Target.createTarget', { url: 'about:blank' })).targetId);
         try {
           const cdp = String((await this.send('Target.attachToTarget', { targetId: target, flatten: true })).sessionId);
-          page = { target, cdp, epoch: randomUUID(), document: 0, url: 'about:blank' };
+          page = { target, cdp, epoch: randomUUID(), document: 0, url: 'about:blank', width: WIDTH, height: HEIGHT };
           this.pages.set(id, page);
           await this.send('Page.enable', {}, cdp);
+          // Keep the installed Chromium's platform/version/client hints consistent;
+          // only remove the headless product marker for the interactive browser.
+          const native = this.identity;
+          if (this.userAgent && native?.metadata) await this.send('Emulation.setUserAgentOverride', {
+            userAgent: this.userAgent,
+            ...(typeof native?.platform === 'string' ? { platform: native.platform } : {}),
+            ...(native?.metadata ? { userAgentMetadata: native.metadata } : {}),
+          }, cdp);
           await this.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false }, cdp);
           const tree = (await this.send('Page.getFrameTree', {}, cdp)).frameTree as { frame: { id: string; url: string } };
           page.root = tree.frame.id; page.url = tree.frame.url;
@@ -275,20 +303,29 @@ export class ChromiumBrowser {
       return this.stateFor(id);
     });
   }
-  frame(id: string) {
+  frame(id: string, viewport?: { width: number; height: number }) {
     return this.serial(async () => {
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      if (viewport) {
+        const { width, height } = viewport;
+        if (!Number.isInteger(width) || !Number.isInteger(height) || width < 32 || height < 32 || width > 4096 || height > 4096 || width * height > 8_388_608) throw new Error('invalid_browser_viewport');
+        if (page.width !== width || page.height !== height) {
+          await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, page.cdp);
+          page.width = width; page.height = height;
+        }
+      }
       await this.activate(page);
       const before = binding(page);
       const result = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 65, fromSurface: true }, page.cdp);
       check(page, before);
-      return { state: await this.stateFor(id), image: result.data, width: WIDTH, height: HEIGHT };
+      return { state: await this.stateFor(id), image: result.data, width: page.width, height: page.height };
     });
   }
   input(id: string, input: Data, expected: BuiltinBrowserBinding) {
     return this.serial(async () => {
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
       check(page, expected);
+      if (input.viewport && (typeof input.viewport !== 'object' || (input.viewport as Data).width !== page.width || (input.viewport as Data).height !== page.height)) throw new Error('browser_viewport_changed');
       await this.activate(page);
       check(page, expected);
       if (input.kind === 'text' && typeof input.text === 'string' && Buffer.byteLength(input.text) <= 8192) {
@@ -299,7 +336,7 @@ export class ChromiumBrowser {
         const params = { key, code: key, windowsVirtualKeyCode: codes[key], nativeVirtualKeyCode: codes[key] };
         await this.send('Input.dispatchKeyEvent', { type: 'keyDown', ...params, ...(key === 'Enter' ? { text: '\r' } : {}) }, page.cdp);
         await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params }, page.cdp);
-      } else if ((input.kind === 'click' || input.kind === 'scroll') && typeof input.x === 'number' && typeof input.y === 'number' && input.x >= 0 && input.x < WIDTH && input.y >= 0 && input.y < HEIGHT) {
+      } else if ((input.kind === 'click' || input.kind === 'scroll') && typeof input.x === 'number' && typeof input.y === 'number' && input.x >= 0 && input.x < page.width && input.y >= 0 && input.y < page.height) {
         const { x, y } = input;
         if (input.kind === 'click') {
           await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, page.cdp);

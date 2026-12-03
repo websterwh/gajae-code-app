@@ -14,7 +14,7 @@ import { parseAutomationGrantFilter } from './automation-grants.js';
 
 function errorResponse(response: Response, error: unknown): Response {
   const message = error instanceof Error ? error.message : 'Automation request failed.';
-  const status = /not installed|browser_in_use|browser_busy|observation_required|document_changed|binding_changed|stale/iu.test(message)
+  const status = /not installed|browser_in_use|browser_busy|observation_required|document_changed|viewport_changed|binding_changed|stale/iu.test(message)
     ? 409
     : /not found/iu.test(message)
       ? 404
@@ -66,7 +66,7 @@ function registerBrowserRoutes(router: Router, prefix: string, service: Automati
     const id = sessionId(request, response);
     if (!id) return;
     if (!service.chromium?.available()) { response.sendStatus(404); return; }
-    try { response.setHeader('Cache-Control', 'no-store'); response.json(await service.chromium.frame(id)); }
+    try { response.setHeader('Cache-Control', 'no-store'); response.json(await service.chromium.frame(id, request.query.width === undefined && request.query.height === undefined ? undefined : { width: Number(request.query.width), height: Number(request.query.height) })); }
     catch (error) { errorResponse(response, error); }
   }));
   router.post(`${prefix}/:sessionId/input`, asyncHandler(async (request, response) => {

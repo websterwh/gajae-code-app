@@ -117,3 +117,44 @@ test('the new-tab landing opens websites and searches without exposing typing co
   fireEvent.submit(screen.getByLabelText('Search the web or enter a URL').closest('form')!);
   await waitFor(() => assert.equal(destinations.at(-1), 'https://duckduckgo.com/?q=browser%20design'));
 });
+
+
+test('panel resize requests a matching Chromium viewport and clicks use frame dimensions', async () => {
+  const originalObserver = globalThis.ResizeObserver;
+  let resize: (() => void) | undefined;
+  let observed: Element | undefined;
+  class Observer {
+    constructor(callback: () => void) { resize = callback; }
+    observe(element: Element) { observed = element; }
+    disconnect() {}
+    unobserve() {}
+  }
+  globalThis.ResizeObserver = Observer as unknown as typeof ResizeObserver;
+  const requests: string[] = [];
+  let click: Record<string, unknown> | undefined;
+  globalThis.fetch = (async (input, init = {}) => {
+    const path = String(input);
+    if (path.includes('/frame')) {
+      requests.push(path);
+      const query = new URL(path, 'http://localhost').searchParams;
+      return Response.json({ state, image: 'fixture', width: Number(query.get('width')) || 1280, height: Number(query.get('height')) || 800 });
+    }
+    if (path.endsWith('/input')) click = JSON.parse(String(init.body)).input;
+    return Response.json(state);
+  }) as typeof fetch;
+  try {
+    render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+    await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
+    assert.ok(observed && resize);
+    observed.getBoundingClientRect = () => ({ width: 400, height: 650 }) as DOMRect;
+    resize();
+    await waitFor(() => assert.ok(requests.some(path => path.endsWith('/frame?width=400&height=650'))));
+    const image = screen.getByRole('img', { name: 'Interactive Chromium page' });
+    image.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 650 }) as DOMRect;
+    fireEvent.click(image, { clientX: 200, clientY: 600 });
+    await waitFor(() => assert.deepEqual(click, { kind: 'click', x: 200, y: 600, viewport: { width: 400, height: 650 } }));
+    observed.getBoundingClientRect = () => ({ width: 1000, height: 500 }) as DOMRect;
+    resize();
+    await waitFor(() => assert.ok(requests.some(path => path.endsWith('/frame?width=1000&height=500'))));
+  } finally { cleanup(); globalThis.ResizeObserver = originalObserver; }
+});

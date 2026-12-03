@@ -286,3 +286,17 @@ for an explicit retry rather than repeating continuously.
 A CLI update can still require a server restart; the updater does not force
 that restart during active work. Container image updates are managed by Docker
 or MOS, separately from installed-tool updates.
+
+### Interactive browser sizing and website compatibility
+
+The built-in Chromium page follows the visible browser panel's width and height,
+including sidebar resizing, expansion, and the typing drawer. Each conversation
+keeps its own viewport. Large panels are capped at 4096 pixels per axis and
+8 megapixels to bound screenshot work.
+
+The interactive browser uses the installed Chromium version and native client
+hints, with the headless user-agent marker and automation indicator suppressed
+for ordinary website compatibility. Persistent profile cookies remain available.
+This does not guarantee access to sites that reject shared/server IP addresses,
+require CAPTCHA completion, or apply their own browser checks. No proxy or CAPTCHA
+service is included.
