@@ -57,7 +57,7 @@ export default function VoiceInputButton({ state, level = 0, onToggle, errorMsg,
       <PromptInputButton
         disabled={state !== 'recording' && (disabled || state !== 'idle')}
         aria-label={state === 'recording' ? t('voice.stopRecording') : t('voice.input')}
-        tooltip={{ content: `${state === 'recording' ? t('voice.stopRecording') : t('voice.input')} (Ctrl+D or ⌘D / Alt+Shift+V; Firefox may reserve browser shortcuts)` }}
+        tooltip={{ content: 'Ctrl+D' }}
         aria-keyshortcuts="Control+D Meta+D Alt+Shift+V"
         onClick={(e: { preventDefault: () => void }) => {
           e.preventDefault();

@@ -125,6 +125,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const voiceInsertion = useMemo(() => new VoiceDraftInsertion(composerOwner), [composerOwner]);
   const [voicePaint, setVoicePaint] = useState<{ owner: string; range: VoiceRange } | null>(null);
   const voiceRange = voicePaint?.owner === composerOwner ? voicePaint.range : undefined;
+  const voiceCaret = useRef<{ owner: string; value: string; position: number } | null>(null);
   const inputRef = useRef(input);
   const liveImages = useRef(attachedImages);
   const lineHeight = useRef<number | null>(null);
@@ -304,6 +305,18 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
 
   const { slashCommands, slashCommandsCount, filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, handleCommandInputChange, handleCommandMenuKeyDown } = useSlashCommands({ selectedProject, executionCwd, provider: 'gjc', sessionId: conversation, input, setInput, textareaRef, onLoginCommand: login, onAppCommand: (command) => { const app = findAppUiCommand(command.name); if (app) applyAppCommand(app); } });
   const { showFileDropdown, fileMentionStatus, filteredFiles, selectedFileIndex, renderInputWithMentions, selectFile, setCursorPosition, handleFileMentionsKeyDown } = useFileMentions({ selectedProject, executionCwd, sessionId: conversation, input, setInput, textareaRef });
+  useLayoutEffect(() => {
+    const pending = voiceCaret.current;
+    if (!pending) return;
+    voiceCaret.current = null;
+    const textarea = textareaRef.current;
+    // React assigns the controlled value before this effect, which otherwise
+    // leaves the browser caret at the end. Consume once so a later click or
+    // session switch cannot reapply an old dictation position or steal focus.
+    if (!textarea || pending.owner !== composerOwner || pending.value !== input || textarea.value !== input) return;
+    textarea.setSelectionRange(pending.position, pending.position);
+    setCursorPosition(pending.position);
+  });
   // `/move` takes a folder, so typing it lists the folders the argument can be.
   const { showSuggestions: showMoveDropdown, suggestions: moveSuggestions, selectedIndex: selectedMoveIndex, selectSuggestion: selectMoveFolder, handleMoveSuggestionsKeyDown } = useMoveFolderSuggestions({ input, setInput, basePath: executionCwd ?? selectedProject?.fullPath ?? null });
   const clearComposer = useCallback(() => { setAttachmentNotice(null); resetBox(replaceInput, inputRef, setAttachedImages, resetCommandMenuState, setExpanded, textareaRef); }, [resetCommandMenuState, setAttachedImages, replaceInput]);
@@ -708,7 +721,11 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const visible = queueOwner.current === composerOwner;
     const next = voiceInsertion.insert(visible ? inputRef.current : voiceInsertion.value, text);
     setInput(next.value);
-    if (visible) { inputRef.current = next.value; setVoicePaint({ owner: composerOwner, range: next.range }); }
+    if (visible) {
+      inputRef.current = next.value;
+      voiceCaret.current = { owner: composerOwner, value: next.value, position: next.range.end };
+      setVoicePaint({ owner: composerOwner, range: next.range });
+    }
   }, [composerOwner, setInput, voiceInsertion]);
   const handleVoicePartial = applyVoiceText;
   const handleVoicePartialReset = useCallback(() => {
