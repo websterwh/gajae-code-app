@@ -48,7 +48,7 @@ test('exact replace-once edits reproduce every full post-hash from published sou
   const version = app.dependencies['@gajae-code/coding-agent'];
   assert.match(version, /^\d+\.\d+\.\d+$/u, 'the SDK dependency is an exact release');
   assert.deepEqual(manifest.packages, { '@gajae-code/coding-agent': version, '@gajae-code/agent-core': version, '@gajae-code/ai': version });
-  assert.equal(manifest.files.length, 32, 'exact reviewed producer/leaf/host source closure');
+  assert.equal(manifest.files.length, 35, 'exact reviewed producer/leaf/host source closure');
   for (const file of manifest.files) {
     let source = await original(file);
     for (const edit of file.replacements) source = replaceOnce(source, edit.before, edit.after);

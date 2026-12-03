@@ -1,3 +1,4 @@
+import './resume-picker.bun.test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, rename, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
