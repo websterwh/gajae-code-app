@@ -309,9 +309,16 @@ only observe progress and may explicitly retry failures. APT candidate ordering
 comes from APT, Python package versions use PEP 440, and npm/GitHub releases use
 SemVer. These changes do not update or patch the embedded GJC SDK.
 
-Quota-reset scheduling is refused for Google's model-specific quota pools because
-the current display report cannot unambiguously authorize the selected model.
-Use date/time or idle scheduling for those providers.
+Quota-reset scheduling uses the selected provider/model's original scoped quota
+limits, before display pools are collapsed. It waits for every exhausted window
+for that model to reset, then refreshes the same model's quota before sending.
+Unknown or stale model quota never borrows another model's reset time.
+
+On the first startup after the session-move repair, the app checks its managed
+transcript stores for intact conversations missing from the index or pointing
+to a removed transcript. It restores those rows without changing healthy rows
+and records completion so later starts keep their incremental scan. If the old
+app row was deleted, the recovered conversation uses the transcript's native ID.
 
 ACP history is loaded on demand and persisted using asynchronous incremental
 event journals. Existing snapshots remain readable and migrate on their next

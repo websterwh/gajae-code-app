@@ -310,3 +310,13 @@ test('known slash commands are highlighted in the composer without changing the 
   view.rerender(composer({ ...props, input: '/btw quick question' }));
   assert.equal(view.container.querySelector('[data-command-chip]')?.textContent, '/btw');
 });
+
+
+test('GitHub draft previews retain the original editable URL and do not submit', () => {
+  const input = 'Review https://github.com/websterwh/gajae-code-app/pull/67';
+  const view = render(composer(composerProps({ input })));
+  assert.equal((view.container.querySelector('textarea') as HTMLTextAreaElement).value, input);
+  const badge = view.getByRole('link', { name: 'websterwh/gajae-code-app' });
+  assert.equal(badge.getAttribute('href'), 'https://github.com/websterwh/gajae-code-app/pull/67');
+  assert.ok(badge.querySelector('svg'));
+});

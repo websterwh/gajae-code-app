@@ -90,3 +90,13 @@ test('reconcileSelectedProject preserves expanded session pages during metadata 
   assert.equal(reconciled?.displayName, 'Renamed project');
   assert.deepEqual(reconciled?.sessions?.map((session) => session.id), ['session-1', 'session-2']);
 });
+
+
+test('an expanded workspace does not retain a session moved into another workspace', () => {
+  const selected: Project = { ...autoProject, sessions: [{ id: 'moved' }, { id: 'kept' }], sessionMeta: { total: 2, hasMore: false } };
+  const incoming: Project[] = [
+    { ...autoProject, sessions: [{ id: 'kept' }], sessionMeta: { total: 1, hasMore: false } },
+    { ...autoProject, projectId: 'target', fullPath: '/target', sessions: [{ id: 'moved' }] },
+  ];
+  assert.deepEqual(reconcileSelectedProject(selected, incoming)?.sessions?.map(session => session.id), ['kept']);
+});

@@ -20,8 +20,8 @@ let inFlight: { promise: Promise<ProviderQuotaSnapshot>; refresh: boolean } | nu
 
 const emptySnapshot = (): ProviderQuotaSnapshot => ({ providers: [], fetchedAt: new Date().toISOString() });
 
-async function readSnapshot(refresh: boolean): Promise<ProviderQuotaSnapshot> {
-  const payload = await loadGjcRuntimeProviderQuota(refresh);
+async function readSnapshot(refresh: boolean, model?: string): Promise<ProviderQuotaSnapshot> {
+  const payload = await loadGjcRuntimeProviderQuota(refresh, model);
   const response = payload as { ok?: boolean; result?: unknown; error?: { message?: string } } | null;
   if (response && response.ok === false) {
     throw new Error(response.error?.message ?? 'Provider quota is unavailable.');
@@ -65,6 +65,11 @@ export const providerQuotaService = {
 
     inFlight = { promise: request, refresh };
     return request;
+  },
+
+  /** Model-scoped snapshots bypass the display memo and never fall back to a stale success. */
+  async getModelQuota(model: string): Promise<ProviderQuotaSnapshot> {
+    return readSnapshot(true, model);
   },
 
   /** Test seam; production state is process-lifetime. */

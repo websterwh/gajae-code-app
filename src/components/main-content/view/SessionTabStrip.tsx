@@ -35,6 +35,20 @@ export default function SessionTabStrip() {
   moveRef.current = context?.move;
   const visible = context?.visible === true;
   useEffect(() => {
+    const strip = stripRef.current;
+    if (!visible || !strip) return;
+    const scroll = (event: WheelEvent) => {
+      if (event.ctrlKey || strip.scrollWidth <= strip.clientWidth) return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      const pixels = delta * (event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? strip.clientWidth : 1);
+      const before = strip.scrollLeft;
+      strip.scrollLeft += pixels;
+      if (strip.scrollLeft !== before) event.preventDefault();
+    };
+    strip.addEventListener('wheel', scroll, { passive: false });
+    return () => strip.removeEventListener('wheel', scroll);
+  }, [visible]);
+  useEffect(() => {
     if (!visible) return;
     const track = (event: MouseEvent) => {
       const current = gesture.current;

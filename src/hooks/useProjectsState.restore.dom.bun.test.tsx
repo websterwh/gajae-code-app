@@ -252,3 +252,21 @@ test('opening a session cancels a fresh chat that has not landed yet', async () 
     restore();
   }
 });
+
+
+test('switching tabs immediately selects the destination workspace while the old route is still committed', async () => {
+  const projects = [
+    { ...twoProjects[0], sessions: [{ id: 'first', summary: 'First', __provider: 'gjc' as const }] },
+    { ...twoProjects[1], sessions: [{ id: 'second', summary: 'Second', __provider: 'gjc' as const }] },
+  ];
+  const restore = serveProjects(projects);
+  try {
+    const app = mountApp({ sessionId: 'first' });
+    await waitFor(() => assert.equal(app.getState().selectedSession?.id, 'first'));
+    act(() => app.getState().handleSessionSelect(projects[1]!.sessions[0]!));
+    assert.equal(app.getState().selectedSession?.id, 'second');
+    assert.equal(app.getState().selectedProject?.projectId, 'project-2');
+    act(() => app.setRouteSessionId('second'));
+    assert.equal(app.getState().selectedSession?.id, 'second');
+  } finally { restore(); }
+});

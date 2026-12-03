@@ -150,7 +150,13 @@ function Sidebar(props: SidebarProps) {
         onCloseSettings={() => setShowSettings(false)}
         showNewProject={controller.showNewProject}
         onCloseNewProject={() => controller.setShowNewProject(false)}
-        onProjectCreated={() => { void palette.refreshProjects(); }}
+        onProjectCreated={(created) => {
+          void (async () => {
+            const current = await projectQuery.refetch();
+            const destination = current?.data?.find(project => project.projectId === created?.projectId || project.fullPath === (created?.fullPath ?? created?.path));
+            if (destination) onProjectSelect(destination);
+          })();
+        }}
         sessionDeleteConfirmation={controller.sessionDeleteConfirmation}
         onCancelDeleteSession={() => controller.setSessionDeleteConfirmation(null)}
         onConfirmDeleteSession={controller.confirmDeleteSession}

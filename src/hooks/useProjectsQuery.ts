@@ -86,6 +86,7 @@ export const mergeExpandedSessionPages = (previousProjects: Project[], incomingP
     return incomingProjects;
   }
 
+  const incomingOwner = new Map(incomingProjects.flatMap(project => (project.sessions ?? []).map(session => [session.id, project.projectId] as const)));
   const previousByProjectId = new Map(previousProjects.map((project) => [project.projectId, project]));
 
   return incomingProjects.map((incomingProject) => {
@@ -102,7 +103,7 @@ export const mergeExpandedSessionPages = (previousProjects: Project[], incomingP
 
     const mergedProject: Project = {
       ...incomingProject,
-      sessions: mergeSessionProviderLists(incomingProject.sessions ?? [], previousProject.sessions ?? []),
+      sessions: mergeSessionProviderLists(incomingProject.sessions ?? [], (previousProject.sessions ?? []).filter(session => !incomingOwner.has(session.id) || incomingOwner.get(session.id) === incomingProject.projectId)),
     };
 
     const totalSessions = Number(incomingProject.sessionMeta?.total ?? previousLoadedCount);

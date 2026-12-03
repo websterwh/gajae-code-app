@@ -30,6 +30,7 @@ export const PROVIDER_QUOTA_FRESH_MS = 5 * 60_000;
 
 /** Structural narrowing of the runtime's `UsageLimit`; nothing secret is read. */
 export type ProviderUsageLimitLike = {
+  scope?: { modelId?: string; shared?: boolean };
   id?: unknown;
   label?: unknown;
   window?: { id?: unknown; label?: unknown; durationMs?: unknown; resetsAt?: unknown } | null;

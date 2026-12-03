@@ -97,6 +97,10 @@ function enqueue(kind: WatcherEventType, provider: LLMProvider, sessionId: strin
   activityChanged();
 }
 
+export function notifySessionRelocated(sessionId: string): void {
+  enqueue('change', 'gjc', sessionId);
+}
+
 function armFlush(): void {
   if (!queued) return;
   const now = Date.now();

@@ -9,6 +9,7 @@ import { providerQuotaService } from '@/modules/providers/services/provider-quot
 import { providerSkillsService } from '@/modules/providers/services/provider-skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { exportSessionTranscript } from '@/modules/providers/services/session-export.service.js';
+import { notifySessionRelocated } from '@/modules/providers/services/sessions-watcher.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { createBtwStream, parseBtwRequest } from '@/modules/providers/services/btw.service.js';
 import { sessionsDb } from '@/modules/database/index.js';
@@ -265,7 +266,9 @@ router.post('/sessions/:sessionId/branch', asyncHandler(async (req: Request, res
 router.post('/sessions/:sessionId/move', asyncHandler(async (req: Request, res: Response) => {
   const target = queryText(objectBody(req.body).path);
   if (!target) return invalid('A destination folder is required.', 'INVALID_MOVE_TARGET');
-  res.json(createApiSuccessResponse(await sessionsService.moveSession(sessionFrom(req.params.sessionId), target)));
+  const moved = await sessionsService.moveSession(sessionFrom(req.params.sessionId), target);
+  notifySessionRelocated(moved.sessionId);
+  res.json(createApiSuccessResponse(moved));
 }));
 
 // A quick chat allocates the session and its disposable folder together; the

@@ -16,8 +16,8 @@ type CommandTextProps = {
 export function CommandText({ text, commands, overlay = false, renderRest = value => value }: CommandTextProps) {
   const parsed = text.startsWith('/') ? parseCommandName(text) : null;
   const canonical = parsed && resolveCommandAlias(parsed.commandName);
-  if (!parsed || !canonical || getLocalCommandNotice(parsed.commandName, parsed.args)
-      || (!findAppUiCommand(canonical) && !commands?.some(command => command.name === canonical || command.name === parsed.commandName))) {
+  if (!parsed || !canonical
+      || (!getLocalCommandNotice(parsed.commandName, parsed.args) && !findAppUiCommand(canonical) && !commands?.some(command => command.name === canonical || command.name === parsed.commandName))) {
     return <>{renderRest(text)}</>;
   }
 

@@ -4,8 +4,11 @@ import { tmpdir as temporaryDirectoryRoot } from 'node:os';
 import { join as composePath } from 'node:path';
 import { test } from 'node:test';
 
-import { closeConnection as releaseDatabaseConnection, initializeDatabase as initializeSessionSchema, sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
+import { closeConnection as releaseDatabaseConnection, initializeDatabase as initializeSessionSchema, projectsDb, sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
 import { pruneSessionsWithMissingTranscripts } from '@/modules/providers/index.js';
+
+import { beginSessionRelocation } from '../services/session-relocations.js';
+
 
 /*
  * The forward session scan only ever discovers transcripts; nothing used to
@@ -79,5 +82,26 @@ test('a worktree-bound session keeps its row even if its transcript path is miss
 
     assert.equal(pruned, 0);
     assert.ok(sessionsDb.getSessionById('session-worktree'));
+  });
+});
+
+test('a list refresh during relocation retains the row and reads the new transcript afterwards', async () => {
+  await withSessionDatabase(async storeDir => {
+    const oldPath = composePath(storeDir, 'old.jsonl');
+    const newPath = composePath(storeDir, 'new.jsonl');
+    await writeFile(oldPath, '{}\n');
+    sessionsDb.createSession('moving', 'gjc', '/old', 'preserve me', undefined, undefined, oldPath);
+    const finish = beginSessionRelocation('moving')!;
+    try {
+      assert.equal(beginSessionRelocation('moving'), null, 'concurrent move rejected');
+      await discardEphemeralDirectory(oldPath);
+      assert.equal(pruneSessionsWithMissingTranscripts(), 0);
+      assert.ok(sessionsDb.getSessionById('moving'));
+      await writeFile(newPath, '{}\n');
+      projectsDb.ensureProjectPathForSession('/new');
+      sessionsDb.updateSessionProjectPath('moving', '/new', newPath);
+    } finally { finish(); }
+    assert.equal(pruneSessionsWithMissingTranscripts(), 0);
+    assert.equal(sessionsDb.getSessionById('moving')?.project_path, '/new');
   });
 });

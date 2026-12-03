@@ -1,8 +1,12 @@
 import { existsSync } from 'node:fs';
 
-import { scanStateDb, sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
+import { appConfigDb, scanStateDb, sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { LLMProvider } from '@/shared/types.js';
+
+import { isSessionRelocating } from './session-relocations.js';
+
+const MOVE_RECOVERY_KEY = 'session_move_row_recovery_v1';
 
 type SessionSynchronizeResult = { processedByProvider: Record<LLMProvider, number>; failures: string[]; pruned: number };
 type ProviderScan = { provider: LLMProvider; processed: number };
@@ -20,7 +24,7 @@ type TranscriptRow = { session_id: string; jsonl_path: string | null };
 function deleteRowsWithMissingTranscripts(rows: readonly TranscriptRow[]): string[] {
   const removed: string[] = [];
   for (const row of rows) {
-    if (!row.jsonl_path || existsSync(row.jsonl_path)) continue;
+    if (isSessionRelocating(row.session_id) || !row.jsonl_path || existsSync(row.jsonl_path)) continue;
     if (sessionWorktreesDb.get(row.session_id)) continue;
     if (sessionsDb.deleteSessionById(row.session_id)) removed.push(row.session_id);
   }
@@ -47,8 +51,9 @@ function failureMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-async function scanProvider(provider: ReturnType<typeof providerRegistry.listProviders>[number], since: Date | undefined): Promise<ProviderScan> {
-  return { provider: provider.id, processed: await provider.sessionSynchronizer.synchronize(since) };
+async function scanProvider(provider: ReturnType<typeof providerRegistry.listProviders>[number], since: Date | undefined, recover: boolean): Promise<ProviderScan> {
+  const repaired = recover ? await provider.sessionSynchronizer.recoverMissingSessions?.() ?? 0 : 0;
+  return { provider: provider.id, processed: repaired + await provider.sessionSynchronizer.synchronize(since) };
 }
 
 function scanSummary(results: PromiseSettledResult<ProviderScan>[], pruned: number): SessionSynchronizeResult {
@@ -65,10 +70,12 @@ export const sessionSynchronizerService = {
   async synchronizeSessions(): Promise<SessionSynchronizeResult> {
     const since = scanStateDb.getLastScannedAt() ?? undefined;
     const completedAt = new Date();
-    const outcomes = await Promise.allSettled(providerRegistry.listProviders().map((provider) => scanProvider(provider, since)));
+    const recover = appConfigDb.get(MOVE_RECOVERY_KEY) !== 'true';
+    const outcomes = await Promise.allSettled(providerRegistry.listProviders().map((provider) => scanProvider(provider, since, recover)));
     const summary = scanSummary(outcomes, pruneSessionsWithMissingTranscripts());
     if (summary.failures.length === 0) {
       scanStateDb.updateLastScannedAt(completedAt);
+      if (recover) appConfigDb.set(MOVE_RECOVERY_KEY, 'true');
     } else {
       console.warn(`[Sessions] Skipping scan_state cursor advance because ${summary.failures.length} provider sync(s) failed.`);
     }

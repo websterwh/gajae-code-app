@@ -43,7 +43,7 @@ export const reconcileSelectedProject = (selected: Project | null, incoming: Pro
   if (!selected) return null;
   const replacement = incoming.find((project) => project.projectId === selected.projectId);
   if (!replacement) return selected;
-  const merged = mergeExpandedSessionPages([selected], [replacement])[0];
+  const merged = mergeExpandedSessionPages([selected], incoming).find(project => project.projectId === selected.projectId)!;
   return projectsHaveChanges([selected], [merged]) ? merged : selected;
 };
 
@@ -102,6 +102,7 @@ const withoutSession = (project: Project, sessionId: string): Project => {
 
 const updateProjectCache = (projects: Project[], event: SessionUpsert): Project[] => {
   const projectId = event.project?.projectId;
+  if (projectId) projects = projects.map(project => project.projectId !== projectId && rowsOf(project).some(session => session.id === event.sessionId) ? withoutSession(project, event.sessionId) : project);
   const found = projects.find((project) => projectId
     ? project.projectId === projectId
     : rowsOf(project).some((session) => session.id === event.sessionId));
@@ -152,11 +153,13 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   // more - and again on every projects-cache update a still-running session
   // pushes in - which is how the URL-restore effect below used to undo the
   // click and make a second one necessary.
+  const selectingRoute = useRef<{ id: string; from: string | null; at: number } | null>(null);
   const leavingRoute = useRef<{ fromSessionId: string | null; at: number } | null>(null);
   viewed.current = selectedSession;
   active.current = activeSessions;
 
   const leaveSessionRoute = useCallback(() => {
+    selectingRoute.current = null;
     leavingRoute.current = { fromSessionId: route.current, at: Date.now() };
     navigate('/');
   }, [navigate]);
@@ -221,7 +224,11 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
         void client.invalidateQueries({ queryKey: ['messages', update.sessionId] });
       }
       client.setQueryData<Project[]>(PROJECTS_QUERY_KEY, (cached) => updateProjectCache(cached ?? [], update));
+      void client.invalidateQueries({ queryKey: ['session-location', update.sessionId] });
       setSelectedProject((project) => {
+        if (current?.id === update.sessionId && update.project && project?.projectId !== update.project.projectId) {
+          return client.getQueryData<Project[]>(PROJECTS_QUERY_KEY)?.find(candidate => candidate.projectId === update.project!.projectId) ?? project;
+        }
         if (!project) return project;
         const applies = update.project ? project.projectId === update.project.projectId : rowsOf(project).some((session) => session.id === update.sessionId);
         return applies ? applySessionUpsert(project, update) : project;
@@ -268,6 +275,9 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
 
   const restoredFromUrlRef = useRef<string | null>(null);
   useEffect(() => {
+    const selecting = selectingRoute.current;
+    if (selecting && selecting.id !== sessionId && selecting.from === (sessionId ?? null) && Date.now() - selecting.at < 5_000) return;
+    selectingRoute.current = null;
     const leaving = leavingRoute.current;
     if (!sessionId) {
       leavingRoute.current = null;
@@ -321,10 +331,13 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     // landed yet is cancelled, and the URL owns the context again.
     leavingRoute.current = null;
     setDraftTabId(null);
+    selectingRoute.current = { id: session.id, from: route.current, at: Date.now() };
+    const owner = projects.find(project => rowsOf(project).some(row => row.id === session.id));
+    if (owner) setSelectedProject(owner);
     setSelectedSession(session);
     if (isMobile && session.__projectId !== selectedProject?.projectId) setSidebarOpen(false);
     navigate(`/session/${session.id}`);
-  }, [isMobile, navigate, selectedProject?.projectId, setSelectedSession, setSidebarOpen]);
+  }, [isMobile, navigate, projects, selectedProject?.projectId, setSelectedProject, setSelectedSession, setSidebarOpen]);
 
   const handleNewSession = useCallback((project: Project, draftId?: string | null) => {
     const tabsEnabled = useSessionTabsPreferences.getState().enabled && !useQuickChatStore.getState().quickChat;

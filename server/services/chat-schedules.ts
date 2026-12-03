@@ -32,23 +32,21 @@ function directProvider(model: string): string | null {
 
 export async function quotaResetAt(model: string): Promise<number | null> {
   const provider = directProvider(model);
-  // The display DTO merges model pools; it cannot authorize a model-specific run.
-  if (provider === 'google-antigravity' || provider === 'google') return null;
-  const snapshot = await providerQuotaService.getProviderQuota({ refresh: true });
+  const snapshot = await providerQuotaService.getModelQuota(model);
   const entry = snapshot.providers.find(row => row.provider === provider);
-  if (!entry || entry.stale || entry.status !== 'ok' || entry.accounts !== 1) return null;
-  const known = entry.windows.filter(window => typeof window.remainingPercent === 'number' && window.resetAt);
-  const exhausted = known.filter(window => window.remainingPercent === 0);
-  const candidates = exhausted.length ? exhausted : [...known].sort((a,b) => a.remainingPercent! - b.remainingPercent!).slice(0,1);
+  if (!entry || entry.stale || entry.status !== 'ok') return null;
+  if (!entry.windows.length || entry.windows.some(window => typeof window.remainingPercent !== 'number')) return null;
+  const exhausted = entry.windows.filter(window => window.remainingPercent === 0);
+  const candidates = exhausted.length ? exhausted : [...entry.windows].sort((a,b) => a.remainingPercent! - b.remainingPercent!).slice(0,1);
+  if (candidates.some(window => !window.resetAt)) return null;
   const reset = Math.max(...candidates.map(window => Date.parse(window.resetAt!)));
   return Number.isFinite(reset) && reset > Date.now() ? reset : null;
 }
 
-async function quotaAvailable(schedule: Schedule): Promise<boolean> {
-  if (['google-antigravity', 'google'].includes(directProvider(schedule.model) ?? '')) return false;
-  const snapshot = await providerQuotaService.getProviderQuota({ refresh: true });
+export async function quotaAvailable(schedule: Pick<Schedule, 'model' | 'dueAt'>): Promise<boolean> {
+  const snapshot = await providerQuotaService.getModelQuota(schedule.model);
   const entry = snapshot.providers.find(row => row.provider === directProvider(schedule.model));
-  return Boolean(entry && entry.status === 'ok' && !entry.stale && entry.accounts === 1
+  return Boolean(entry && entry.status === 'ok' && !entry.stale
     && Date.parse(entry.fetchedAt) >= schedule.dueAt && entry.windows.length
     && entry.windows.every(window => typeof window.remainingPercent === 'number' && window.remainingPercent > 0));
 }
@@ -85,7 +83,7 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     const now = Date.now();
     const dueAt = mode === 'quota' ? await quotaResetAt(model) : mode === 'idle' ? now : body.dueAt;
     if (typeof dueAt !== 'number' || !Number.isSafeInteger(dueAt) || dueAt < now || dueAt > now + 31_536_000_000) {
-      return res.status(400).json({ error: mode === 'quota' ? 'No unambiguous provider-wide quota reset is available. Model-specific quota pools require date/time or idle scheduling.' : 'Choose a future time within one year.' });
+      return res.status(400).json({ error: mode === 'quota' ? 'No fresh quota reset time is available for the selected model. Refresh its quota and try again.' : 'Choose a future time within one year.' });
     }
     return res.status(201).json(await requestProductionSchedule('create', { id: randomUUID(), owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }));
   }));

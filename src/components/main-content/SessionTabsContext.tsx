@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { Project, ProjectSession } from '../../types/app';
 import { useRenameSession } from '../../hooks/useRenameSession';
@@ -47,9 +47,12 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     draftEmptiness.current.set(id, empty);
   }, []);
   const getStatus = useSessionStatusResolver(processing, activeId);
-  const lookup = new Map<string, SessionTab>();
-  for (const item of projects) for (const entry of item.sessions ?? []) lookup.set(entry.id, describe(entry, item));
-  if (project && session && (!activeId || session.id === activeId)) lookup.set(session.id, describe(session, project));
+  const lookup = useMemo(() => {
+    const result = new Map<string, SessionTab>();
+    for (const item of projects) for (const entry of item.sessions ?? []) result.set(entry.id, describe(entry, item));
+    if (project && session && (!activeId || session.id === activeId)) result.set(session.id, describe(session, project));
+    return result;
+  }, [projects, project, session, activeId]);
   const selected = activeId ? lookup.get(activeId) : undefined;
   const draftProjectId = draftId === activeId ? project?.projectId : undefined;
   const draftProjectName = draftId === activeId ? project?.displayName : undefined;
@@ -96,11 +99,11 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   useEffect(() => {
     try { sessionStorage.setItem(key, JSON.stringify(state)); } catch { /* optional persistence */ }
   }, [state]);
-  const decorate = (tab: SessionTab): VisibleTab => ({ ...tab, ...lookup.get(tab.id), pinned: tab.pinned, status: getStatus(tab.id) });
-  const tabs = state.tabs.map(decorate);
-  const background = [...processing.keys()].filter((id) => !state.tabs.some((tab) => tab.id === id))
-    .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false }));
-  const select = (id: string) => {
+  const decorate = useCallback((tab: SessionTab): VisibleTab => ({ ...tab, ...lookup.get(tab.id), pinned: tab.pinned, status: getStatus(tab.id) }), [getStatus, lookup]);
+  const tabs = useMemo(() => state.tabs.map(decorate), [state.tabs, decorate]);
+  const background = useMemo(() => [...processing.keys()].filter((id) => !state.tabs.some((tab) => tab.id === id))
+    .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false })), [processing, state.tabs, decorate, lookup]);
+  const select = useCallback((id: string) => {
     setState((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
     const draft = state.tabs.find((tab) => tab.id === id && tab.draftProjectId);
     if (draft) {
@@ -109,14 +112,14 @@ export function SessionTabsProvider({ children, projects, project, session, acti
       return;
     }
     navigate(id);
-  };
-  const rename = async (id: string, title: string) => {
+  }, [lookup, navigate, openDraft, project, projects, state.tabs]);
+  const rename = useCallback(async (id: string, title: string) => {
     if (!state.tabs.some((tab) => tab.id === id && tab.draftProjectId)) await renameSession(id, title);
     // A restored tab may refer to a session outside the currently loaded
     // project pages; update its fallback label as well as the shared cache.
     setState((current) => renameTab(current, id, title.trim()));
-  };
-  const close = (ids: string[]) => {
+  }, [renameSession, state.tabs]);
+  const close = useCallback((ids: string[]) => {
     const remaining = state.tabs.filter((tab) => !ids.includes(tab.id));
     setState((current) => closeTabs(current, ids));
     // The only side effect is changing the viewed route; there is deliberately
@@ -127,13 +130,14 @@ export function SessionTabsProvider({ children, projects, project, session, acti
       if (next) select(next.id);
       else newSession();
     }
-  };
-  const createTab = () => {
+  }, [activeId, newSession, select, state.tabs]);
+  const createTab = useCallback(() => {
     if (!project || !openDraft) { newSession(); return; }
     openDraft(project, 'draft-tab:' + randomUUID());
-  };
-  return <Context.Provider value={{ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename, reportDraft,
-    pin: (id) => setState((current) => togglePin(current, id)),
-    move: (from, to) => setState((current) => moveTab(current, from, to)),
-  }}>{children}</Context.Provider>;
+  }, [newSession, openDraft, project]);
+  const pin = useCallback((id: string) => setState(current => togglePin(current, id)), []);
+  const move = useCallback((from: string, to: string) => setState(current => moveTab(current, from, to)), []);
+  const value = useMemo(() => ({ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename, reportDraft, pin, move }),
+    [visible, style, activeId, tabs, background, select, close, createTab, rename, reportDraft, pin, move]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }

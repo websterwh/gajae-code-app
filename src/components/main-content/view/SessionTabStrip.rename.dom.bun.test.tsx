@@ -62,8 +62,8 @@ test('double-click renames a pinned tab and keeps its new label after reload', a
   fireEvent.submit(input.closest('form')!);
   await waitFor(() => assert.ok(view.getByRole('tab', { name: 'Renamed chat' })));
   assert.deepEqual(calls, [{ path: '/api/providers/sessions/a', method: 'PUT', body: { summary: 'Renamed chat' } }]);
+  await waitFor(() => assert.equal(JSON.parse(sessionStorage.getItem('session-tabs-v1')!).tabs[0].title, 'Renamed chat'));
   const stored = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
-  assert.equal(stored.tabs[0].title, 'Renamed chat');
   assert.equal(stored.tabs[0].pinned, true);
   client.clear();
 });
@@ -213,4 +213,21 @@ test('leaving a mode closes verified empty drafts even with the tab strip disabl
     assert.deepEqual(saved.tabs.map((tab: { id: string }) => tab.id), ['typed', 'real']);
   });
   client.clear();
+});
+
+test('the mouse wheel scrolls overflowing session tabs horizontally and preserves zoom gestures', async () => {
+  const { view, calls } = await mount('compact');
+  const strip = view.getByRole('tablist');
+  Object.defineProperties(strip, { scrollWidth: { value: 1000 }, clientWidth: { value: 300 } });
+  fireEvent.wheel(strip, { deltaY: 120 });
+  assert.equal(strip.scrollLeft, 120);
+  fireEvent.wheel(strip, { deltaX: 60, deltaY: 0 });
+  assert.equal(strip.scrollLeft, 180);
+  fireEvent.wheel(strip, { deltaY: 1, deltaMode: 1 });
+  assert.equal(strip.scrollLeft, 212);
+  const zoom = new WheelEvent('wheel', { deltaY: 100 });
+  Object.defineProperty(zoom, 'ctrlKey', { value: true });
+  fireEvent(strip, zoom);
+  assert.equal(strip.scrollLeft, 212);
+  assert.equal(calls.length, 0, 'scrolling never sends or starts work');
 });

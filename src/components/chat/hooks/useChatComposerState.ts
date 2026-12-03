@@ -279,7 +279,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     }
     void api.moveSession(target, trimmed)
       .then(async (response) => {
-        const payload = await response.json().catch(() => ({})) as { data?: { projectPath?: unknown }; error?: string | { message?: string } };
+        const payload = await response.json().catch(() => ({})) as { data?: { projectPath?: unknown; project?: Project }; error?: string | { message?: string } };
         if (!response.ok) {
           const error = payload.error;
           throw new Error(typeof error === 'string' ? error : error?.message ?? `Request failed (${response.status})`);
@@ -287,11 +287,15 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
         const movedTo = typeof payload.data?.projectPath === 'string' ? payload.data.projectPath : trimmed;
         addMessage({ type: 'assistant', content: `Session moved to ${movedTo}.`, timestamp: Date.now() });
         await palette.refreshProjects();
+        if (payload.data?.project && useAppShellStore.getState().selectedSession?.id === target) {
+          useAppShellStore.getState().setSelectedProject(payload.data.project);
+          useAppShellStore.getState().setSelectedSession({ ...selectedSession, id: target, __provider: 'gjc', __projectId: payload.data.project.projectId });
+        }
       })
       .catch((error: unknown) => {
         addMessage({ type: 'error', content: `/move failed: ${error instanceof Error ? error.message : 'unknown error'}`, timestamp: Date.now() });
       });
-  }, [addMessage, currentSessionId, palette, selectedSession?.id]);
+  }, [addMessage, currentSessionId, palette, selectedSession]);
   const applyAppCommand = useCallback((command: AppUiCommand, commandArgs = '') => { if (isComposerSealed()) return; if (isChatProject(selectedProject) && ['move-session','run-shell-command','run-mempalace'].includes(command.actionId)) return; return runAppUiCommand(command, { openSessionPicker: palette.openSessionPicker, startNewChat: palette.startNewChat, openSettings: () => onShowSettings ? onShowSettings() : palette.openSettings(), openMemorySettings: () => palette.openSettings('memory'), runMempalace: (args: string) => runShellCommand(`mempalace ${args}`), openModelPicker: () => setModelPickerTrigger((n) => n + 1), openCostModal: showCostModal, forkSession, retryLastTurn: () => onRetryLastTurn?.(), runShellCommand, renameSession, moveSession, openSideChat: (question: string) => onOpenSideChat?.(question), openSessionTree: (query: string) => onOpenSessionTree?.(query) }, commandArgs); }, [forkSession, moveSession, onOpenSessionTree, onOpenSideChat, onRetryLastTurn, onShowSettings, palette, renameSession, runShellCommand, selectedProject, showCostModal]);
 
   const { slashCommands, slashCommandsCount, filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, handleCommandInputChange, handleCommandMenuKeyDown } = useSlashCommands({ selectedProject, executionCwd, provider: 'gjc', sessionId: conversation, input, setInput, textareaRef, onLoginCommand: login, onAppCommand: (command) => { const app = findAppUiCommand(command.name); if (app) applyAppCommand(app); } });
