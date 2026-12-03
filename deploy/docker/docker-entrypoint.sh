@@ -483,6 +483,17 @@ provision_gjc_cli() {
     # Create /data/bin/gjc wrapper that runs standalone or fallback
     cat > /data/bin/gjc <<'EOF'
 #!/bin/sh
+# Add the app-owned picker to interactive CLI launches without modifying the SDK.
+app_picker=/opt/gajae-app/dist-server/server/cli-web-sessions-extension.js
+app_picker_enabled=true
+for app_arg in "$@"; do
+    if [ "$app_arg" = "--no-extensions" ]; then app_picker_enabled=false; fi
+done
+if [ "$app_picker_enabled" = true ] && [ -f "$app_picker" ]; then
+    case "${1:-}" in
+        ""|launch|-*) set -- "$@" --extension "$app_picker" ;;
+    esac
+fi
 if [ -x "/data/bin/gjc-standalone" ]; then
     exec /data/bin/gjc-standalone "$@"
 fi

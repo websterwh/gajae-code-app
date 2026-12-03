@@ -10,7 +10,7 @@ export interface MainContentProps {
 
 export interface MainContentHeaderProps {
   isMobile: boolean; selectedProject: Project; selectedSession: ProjectSession | null; sidebarOpen: boolean;
-  onMenuClick: () => void; onToggleSidebar: () => void; chatMode?: boolean; onOpenBrowser?: () => void;
+  onMenuClick: () => void; onToggleSidebar: () => void; chatMode?: boolean; onOpenBrowser?: () => void; browserOpen?: boolean;
 }
 
 export interface MainContentStateViewProps { isMobile: boolean; mode: 'loading' | 'empty'; onMenuClick: () => void; onNewSession: (project: Project) => void; }

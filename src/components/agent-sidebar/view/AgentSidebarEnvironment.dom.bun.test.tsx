@@ -230,5 +230,5 @@ test('a conversation worktree reads as its repository and a short branch, with t
   render(environment({ cliResumeCommand: command }));
   await screen.findByText('main');
   assert.equal(screen.getByText(command).textContent, command);
-  assert.ok(screen.getByText(/Tab.*all folders/));
+  assert.ok(screen.getByText(/web-resume.*workspaces/));
 });

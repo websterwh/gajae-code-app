@@ -66,6 +66,7 @@ export default function VoiceSettingsTab() {
     <div className="space-y-8">
       <SettingsSection title={t('voiceSettings.title')} description={t('voiceSettings.description')}>
         <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">Speech shortcut: Ctrl+D (also ⌘D on macOS), or Alt+Shift+V. If Firefox opens bookmarks, use Alt+Shift+V or clear its bookmark shortcut in <span className="font-mono">about:keyboard</span>. A website cannot change Firefox’s reserved shortcuts.</p>
           <div className="flex items-center justify-between rounded-lg border border-border p-3">
             <div className="pr-3">
               <div className="text-sm font-medium text-foreground">{t('voiceSettings.enable')}</div>

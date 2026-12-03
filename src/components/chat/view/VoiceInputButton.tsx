@@ -43,7 +43,7 @@ export default function VoiceInputButton({ state, level = 0, onToggle, errorMsg,
           {BAR_SCALES.map((scale, index) => (
             <span
               key={index}
-              className="h-[18px] w-[2px] origin-center rounded-full bg-destructive motion-safe:transition-transform motion-safe:duration-120 motion-safe:ease-out"
+              className="h-[18px] w-[2px] origin-center rounded-full bg-destructive motion-safe:transition-transform motion-safe:duration-50 motion-safe:ease-out"
               style={{ transform: `scaleY(${Math.max(0.12, visualLevel * scale)})` }}
             />
           ))}
@@ -57,8 +57,8 @@ export default function VoiceInputButton({ state, level = 0, onToggle, errorMsg,
       <PromptInputButton
         disabled={state !== 'recording' && (disabled || state !== 'idle')}
         aria-label={state === 'recording' ? t('voice.stopRecording') : t('voice.input')}
-        tooltip={{ content: `${state === 'recording' ? t('voice.stopRecording') : t('voice.input')} (Ctrl+D / Alt+Shift+V)` }}
-        aria-keyshortcuts="Control+D Alt+Shift+V"
+        tooltip={{ content: `${state === 'recording' ? t('voice.stopRecording') : t('voice.input')} (Ctrl+D or ⌘D / Alt+Shift+V; Firefox may reserve browser shortcuts)` }}
+        aria-keyshortcuts="Control+D Meta+D Alt+Shift+V"
         onClick={(e: { preventDefault: () => void }) => {
           e.preventDefault();
           onToggle();

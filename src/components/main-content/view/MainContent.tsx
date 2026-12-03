@@ -17,7 +17,7 @@ import { useGoalControls } from '../../chat/hooks/useGoalControls';
 import { useSessionLocation } from '../../chat/hooks/useSessionLocation';
 
 import MainContentHeader from './MainContentHeader';
-import InteractiveBrowser from './InteractiveBrowser';
+import BrowserPanel from './BrowserPanel';
 import MainContentStateView from './MainContentStateView';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -147,7 +147,8 @@ function MainContent({
         sidebarOpen={!chatMode && agentSidebar.isOpen}
         chatMode={chatMode}
         onToggleSidebar={agentSidebar.toggle}
-        onOpenBrowser={!hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView({ id: selectedSession.id }) : undefined}
+        browserOpen={browserView?.id === automationSessionId}
+        onOpenBrowser={!hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView(current => current?.id === selectedSession.id ? null : { id: selectedSession.id }) : undefined}
       />
       {browserFailureNotice}
 
@@ -189,7 +190,7 @@ function MainContent({
           </div>
         </div>
 
-        {browserView && browserView.id === automationSessionId && <div className="absolute inset-0 z-40 min-w-0 bg-background md:static md:z-auto md:w-1/2 md:max-w-200 md:min-w-65"><InteractiveBrowser key={browserView.id + (browserView.url ?? '')} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} /></div>}
+        {browserView && browserView.id === automationSessionId && <BrowserPanel key={browserView.id + (browserView.url ?? '')} isMobile={isMobile} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} />}
         {!chatMode && agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar

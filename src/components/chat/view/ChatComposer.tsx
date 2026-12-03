@@ -310,11 +310,12 @@ export default function ChatComposer({
   );
   useEffect(() => {
     const shortcut = (event: globalThis.KeyboardEvent) => {
-      const primary = event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd';
+      const primary = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.code === 'KeyD' || event.key.toLowerCase() === 'd');
       const alternate = event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'v';
-      if ((!primary && !alternate) || event.repeat || event.isComposing || event.defaultPrevented || !voiceAvailable || sealed || (voiceState !== 'idle' && voiceState !== 'recording')) return;
+      if ((!primary && !alternate) || event.isComposing || event.defaultPrevented || !voiceAvailable || sealed) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat || (voiceState !== 'idle' && voiceState !== 'recording')) return;
       voiceToggle();
     };
     window.addEventListener('keydown', shortcut, true);

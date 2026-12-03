@@ -103,7 +103,7 @@ export default function AgentSidebarEnvironment({ projectId, projectPath, sessio
       {cliResumeCommand && <details className="mx-2 my-1 rounded-md border border-border/60 p-2">
         <summary className="cursor-pointer text-[11px] text-muted-foreground">Resume in terminal</summary>
         <code className="mt-2 block text-[11px] leading-relaxed break-all select-all">{cliResumeCommand}</code>
-        <p className="mt-2 text-[11px] text-muted-foreground">In the CLI session picker, press Tab to show all folders, including worktrees.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">In the container CLI, use /web-resume to find web conversations across workspaces, including worktrees.</p>
       </details>}
       {status.serviceTier && (
         <Row icon={Gauge} title={status.serviceTier}>

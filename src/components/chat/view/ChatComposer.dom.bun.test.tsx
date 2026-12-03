@@ -341,25 +341,58 @@ test('the speech shortcut captures delivered browser keys and provides an altern
     await waitFor(() => assert.ok(view.getByRole('button', { name: english.voice.input })));
     // Availability renders the button before React installs the new global listener.
     await act(async () => {});
-    for (const modifiers of [{ ctrlKey: true, shiftKey: true }, { metaKey: true }]) {
+    for (const modifiers of [{ ctrlKey: true, shiftKey: true }, { metaKey: true, shiftKey: true }]) {
       const other = new KeyboardEvent('keydown', { key: 'd', ...modifiers, bubbles: true, cancelable: true });
       act(() => { window.dispatchEvent(other); });
       assert.equal(other.defaultPrevented, false);
       assert.equal(starts, 0);
     }
-    assert.equal(view.getByRole('button', { name: english.voice.input }).getAttribute('aria-keyshortcuts'), 'Control+D Alt+Shift+V');
+    assert.equal(view.getByRole('button', { name: english.voice.input }).getAttribute('aria-keyshortcuts'), 'Control+D Meta+D Alt+Shift+V');
     const primary = new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true });
     act(() => { window.dispatchEvent(primary); });
     assert.equal(primary.defaultPrevented, true);
     await waitFor(() => assert.equal(starts, 1));
     await act(async () => {});
+    const mac = new KeyboardEvent('keydown', { key: 'd', metaKey: true, bubbles: true, cancelable: true });
+    act(() => { window.dispatchEvent(mac); });
+    assert.equal(mac.defaultPrevented, true);
+    assert.equal(starts, 2);
+    await act(async () => {});
     const alternate = new KeyboardEvent('keydown', { key: 'V', altKey: true, shiftKey: true, bubbles: true, cancelable: true });
     act(() => { window.dispatchEvent(alternate); });
     assert.equal(alternate.defaultPrevented, true);
-    assert.equal(starts, 2);
+    assert.equal(starts, 3);
   } finally {
     cleanup();
     globalThis.fetch = previousFetch;
+    if (previousMedia) Object.defineProperty(navigator, 'mediaDevices', previousMedia);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+  }
+});
+
+test('speech keys stay consumed while microphone permission is pending and while the key repeats', async () => {
+  const previousFetch = globalThis.fetch;
+  const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  let rejectMicrophone!: (error: Error) => void;
+  let starts = 0;
+  localStorage.setItem('uiPreferences', JSON.stringify({ voiceEnabled: true }));
+  globalThis.fetch = (async () => Response.json({ configured: true })) as typeof fetch;
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => new Promise((_resolve, reject) => { rejectMicrophone = reject; }) } });
+  try {
+    const view = render(composer(composerProps({ onVoiceTranscript() {}, onVoiceStart() { starts++; } })));
+    await waitFor(() => assert.ok(view.getByRole('button', { name: english.voice.input })));
+    await act(async () => {});
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, cancelable: true })); });
+    await act(async () => {});
+    for (const repeat of [false, true]) {
+      const key = new KeyboardEvent('keydown', { code: 'KeyD', key: 'd', ctrlKey: true, repeat, cancelable: true });
+      act(() => { window.dispatchEvent(key); });
+      assert.equal(key.defaultPrevented, true);
+    }
+    assert.equal(starts, 1);
+    await act(async () => { rejectMicrophone(new Error('fixture cancellation')); });
+  } finally {
+    cleanup(); globalThis.fetch = previousFetch;
     if (previousMedia) Object.defineProperty(navigator, 'mediaDevices', previousMedia);
     else Reflect.deleteProperty(navigator, 'mediaDevices');
   }
