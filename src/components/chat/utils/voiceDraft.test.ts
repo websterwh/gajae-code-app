@@ -32,10 +32,12 @@ test('speech preserves whitespace and an error restores only the uncommitted sel
   assert.equal(draft.reset(next.value), 'one\n\ntwo');
 });
 
-test('the meter envelope rejects frame-sized jumps and decays more gently than it attacks', () => {
+test('the meter preserves short speech peaks and smooths the release without changing sensitivity', () => {
   const attack = smoothVoiceLevel(0, 1, 16);
   const release = 1 - smoothVoiceLevel(1, 0, 16);
-  assert.ok(attack > 0 && attack < .25);
-  assert.ok(release > 0 && release < attack);
-  assert.ok(smoothVoiceLevel(0, 1, 1000) > .99);
+  assert.ok(attack > .9 && attack < 1);
+  assert.ok(release > 0 && release < .25 && release < attack);
+  assert.ok(smoothVoiceLevel(0, 1, 32) > .99);
+  assert.ok(smoothVoiceLevel(1, 0, 250) < .03);
+  assert.ok(Math.abs(smoothVoiceLevel(0, .4, 1000) - .4) < .001);
 });

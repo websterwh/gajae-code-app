@@ -17,6 +17,7 @@ export default function MainContentHeader({
   sidebarOpen,
   onToggleSidebar,
   onOpenBrowser,
+  browserOpen = false,
   chatMode = false,
 }: MainContentHeaderProps) {
   const { t } = useTranslation();
@@ -41,7 +42,7 @@ export default function MainContentHeader({
             segmented control read as a mode the user could leave. */}
         <div className="flex shrink-0 items-center gap-1.5">
           <ToolOutputDensityToggle />
-          {onOpenBrowser && <button type="button" onClick={onOpenBrowser} aria-label="Open interactive browser" title="Open interactive browser" className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><Globe className="size-4" /></button>}
+          {onOpenBrowser && <button type="button" onClick={onOpenBrowser} aria-expanded={browserOpen} aria-label={browserOpen ? "Hide interactive browser" : "Open interactive browser"} title={browserOpen ? "Hide interactive browser" : "Open interactive browser"} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><Globe className="size-4" /></button>}
           {!chatMode && <button
             type="button"
             onClick={onToggleSidebar}

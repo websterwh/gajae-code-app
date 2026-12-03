@@ -53,9 +53,9 @@ export class VoiceDraftInsertion {
 }
 
 /** RMS is time-domain data: AnalyserNode.smoothingTimeConstant does not smooth
- * it. Use a time-based envelope with a gentle attack and slower release. */
+ * it. Use a time-based envelope with a near-immediate attack and a short, smooth release. */
 export function smoothVoiceLevel(previous: number, target: number, elapsedMs: number): number {
   const bounded = Math.max(0, Math.min(1, target));
-  const time = bounded > previous ? 75 : 240;
+  const time = bounded > previous ? 6 : 65;
   return previous + (bounded - previous) * (1 - Math.exp(-Math.max(0, elapsedMs) / time));
 }

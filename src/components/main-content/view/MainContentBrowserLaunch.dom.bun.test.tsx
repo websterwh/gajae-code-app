@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { createElement } from 'react';
 import { I18nextProvider } from 'react-i18next';
@@ -211,4 +211,30 @@ test('a goal opens the agent sidebar once and token updates respect a manual clo
   act(() => { client.setQueryData(key, { supported: true, goal: { ...goal, tokensUsed: 20 }, runId: null, canControl: false, resumeRequired: true }); });
   await act(async () => {});
   assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false);
+});
+
+test('browser button toggles the same panel and its resize handle persists an independent width', async () => {
+  const state = { sessionId: session.id, activeTabId: 'target', tabs: [{ id: 'target', title: 'QA', url: 'https://example.org/', loading: false, canGoBack: false, canGoForward: false }], binding: { windowEpoch: 'epoch', documentEpoch: 1, origin: null }, profileMode: 'persistent' };
+  globalThis.fetch = (async input => {
+    const url = String(input);
+    if (url.endsWith('/open')) return Response.json(state);
+    if (url.includes('/frame')) return Response.json({ state, image: 'fixture', width: 560, height: 500 });
+    if (url.includes('projects?')) return Response.json([]);
+    if (url.endsWith('/location')) return Response.json({ data: { mode: 'project', cwd: '/work/alpha' } });
+    return Response.json({});
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(createElement(QueryClientProvider, { client }, createElement(MainContent, { ...props(session), isLoading: false })));
+  fireEvent.click(view.getByRole('button', { name: 'Open interactive browser' }));
+  await waitFor(() => assert.ok(view.getByRole('region', { name: 'Interactive browser' })));
+  const handle = view.getByRole('separator', { name: 'Resize browser' });
+  assert.equal(handle.getAttribute('aria-valuenow'), '560');
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+  assert.equal(handle.getAttribute('aria-valuenow'), '570');
+  assert.equal(localStorage.getItem('interactive-browser-width'), '570');
+  assert.equal(localStorage.getItem('agent-sidebar-width'), null);
+  fireEvent.click(view.getByRole('button', { name: 'Hide interactive browser' }));
+  assert.equal(view.queryByRole('region', { name: 'Interactive browser' }), null);
+  fireEvent.click(view.getByRole('button', { name: 'Open interactive browser' }));
+  await waitFor(() => assert.equal(view.getByRole('separator', { name: 'Resize browser' }).getAttribute('aria-valuenow'), '570'));
 });
