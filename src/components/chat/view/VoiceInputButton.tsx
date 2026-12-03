@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Mic, Square, Loader2 } from 'lucide-react';
 
-import { modShortcutLabel } from '../../../utils/shortcutLabel';
 import { PromptInputButton } from '../../../shared/view/ui';
 import type { VoiceInputState } from '../hooks/useVoiceInput';
 
@@ -58,8 +57,8 @@ export default function VoiceInputButton({ state, level = 0, onToggle, errorMsg,
       <PromptInputButton
         disabled={state !== 'recording' && (disabled || state !== 'idle')}
         aria-label={state === 'recording' ? t('voice.stopRecording') : t('voice.input')}
-        tooltip={{ content: `${state === 'recording' ? t('voice.stopRecording') : t('voice.input')} (${modShortcutLabel('D', { shift: true })} / Alt+Shift+V)` }}
-        aria-keyshortcuts="Control+Shift+D Meta+Shift+D Alt+Shift+V"
+        tooltip={{ content: `${state === 'recording' ? t('voice.stopRecording') : t('voice.input')} (Ctrl+D / Alt+Shift+V)` }}
+        aria-keyshortcuts="Control+D Alt+Shift+V"
         onClick={(e: { preventDefault: () => void }) => {
           e.preventDefault();
           onToggle();

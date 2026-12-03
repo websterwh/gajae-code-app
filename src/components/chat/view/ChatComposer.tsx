@@ -310,7 +310,7 @@ export default function ChatComposer({
   );
   useEffect(() => {
     const shortcut = (event: globalThis.KeyboardEvent) => {
-      const primary = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd';
+      const primary = event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd';
       const alternate = event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'v';
       if ((!primary && !alternate) || event.repeat || event.isComposing || event.defaultPrevented || !voiceAvailable || sealed || (voiceState !== 'idle' && voiceState !== 'recording')) return;
       event.preventDefault();
