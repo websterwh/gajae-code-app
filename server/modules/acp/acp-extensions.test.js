@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { AcpClient } from './acp-client.js';
 import { createAcpHistory } from './acp-history.js';
 import { registryCatalog, registryAgent } from './acp-registry.js';
-import { binaryChoice, installBinary } from './acp-binary.js';
+import { binaryChoice, installBinary, pruneManagedBinaries } from './acp-binary.js';
 import { createTerminalLogin, terminalLaunch } from './acp-terminal-auth.js';
 import { expandAcpWorkflow, listAcpWorkflows } from './acp-workflows.js';
 
@@ -18,13 +18,14 @@ test('history persists bounded events and registry selections across store insta
   t.after(() => rm(directory, { recursive: true, force: true }));
   const store = createAcpHistory(directory);
   const record = { id: 'aabbccdd-1111-2222-3333-444444444444', owner: '1', agentId: 'test', cwd: '/workspace', remoteId: 'remote', seq: 1, eventBytes: 10, touched: Date.now(), events: [{ item: { seq: 1, kind: 'user', payload: { text: 'hello' } }, bytes: 10 }] };
-  store.save({ ...record, client: { secret: 'not persisted' }, permissions: new Map() });
+  await store.save({ ...record, client: { secret: 'not persisted' }, permissions: new Map() });
   store.saveAgents([{ id: 'test', command: 'npx', args: ['test@1.0.0'] }]);
   const restored = createAcpHistory(directory);
-  assert.deepEqual(restored.list(), [record]);
+  assert.deepEqual((await restored.list()).map(row => row.id), [record.id]);
+  assert.deepEqual((await restored.read(record.id)).events, record.events);
   assert.equal(restored.listAgents()[0].id, 'test');
-  restored.delete(record.id);
-  assert.deepEqual(store.list(), []);
+  await restored.delete(record.id);
+  assert.deepEqual(await store.list(), []);
 });
 
 test('registry accepts pinned distributions only and rejects unsafe binary paths', () => {
@@ -62,6 +63,13 @@ test('verified ZIP installs executable and rejects traversal members', { timeout
   makeZip('agent');
   const agent = await install();
   assert.equal(await readFile(agent.command, 'utf8'), 'hello');
+  const newer = await install();
+  const installed = path.join(directory, 'installed');
+  assert.equal((await readdir(installed)).length, 2);
+  await pruneManagedBinaries(installed, [newer.command]);
+  assert.equal((await readdir(installed)).length, 1);
+  await pruneManagedBinaries(installed, []);
+  assert.deepEqual(await readdir(installed), []);
   makeZip('../escaped');
   await assert.rejects(install(), /extraction failed/);
 });
@@ -134,4 +142,23 @@ test('workflow bridge prefers advertised commands and adapts unavailable workflo
   assert.match(portable, /Do not start implementation until the user approves/);
   assert.match(portable, /User goal:\nbuild it/);
   await assert.rejects(expandAcpWorkflow('../outside', 'test'), /Unknown/);
+});
+
+
+test('legacy snapshots migrate to incremental journals without losing events', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'acp-migrate-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const id = 'aabbccdd-1111-2222-3333-444444444444';
+  const first = { item: { seq: 1, kind: 'user', payload: { text: 'legacy' } }, bytes: 50 };
+  const record = { id, owner: '1', agentId: 'test', cwd: '/workspace', remoteId: 'remote', seq: 1, eventBytes: 50, touched: Date.now(), events: [first] };
+  await writeFile(path.join(directory, id + '.json'), JSON.stringify(record));
+  const store = createAcpHistory(directory);
+  assert.deepEqual((await store.read(id)).events, [first]);
+  await store.save(record);
+  const second = { item: { seq: 2, kind: 'update', payload: { text: 'new' } }, bytes: 50 };
+  await store.save({ ...record, seq: 2, eventBytes: 100, events: [first, second] });
+  assert.equal(JSON.parse(await readFile(path.join(directory, id + '.json'), 'utf8')).events, undefined);
+  assert.deepEqual((await store.read(id)).events, [first, second]);
+  await store.save({ ...record, seq: 2, events: [second] });
+  assert.deepEqual((await store.read(id)).events, [second], 'trimmed events remain excluded from replay');
 });

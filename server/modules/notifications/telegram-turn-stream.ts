@@ -28,6 +28,8 @@ const MAX_TOOL_MESSAGES = 200;
 
 export type TelegramTurnStreamOptions = {
   ensureTopic: (sessionId: string, provider: string | null) => Promise<SessionTelegramTopic | null>;
+  /** Read again immediately before a queued send, after any rate-limit wait. */
+  readDelivery?: () => Pick<SessionTelegramTopic, 'botToken' | 'chatId'> | null;
   /** Test seam; production calls the Bot API. */
   callApi?: (input: {
     botToken: string;
@@ -46,7 +48,7 @@ type SessionState = {
   messageId: number | null;
   sentText: string;
   textTimer: ReturnType<typeof setTimeout> | null;
-  topic: Promise<SessionTelegramTopic | null> | null;
+  topic: SessionTelegramTopic | null;
   tools: Map<string, ToolRow>;
   anonymousTools: number;
 };
@@ -92,11 +94,15 @@ export function createTelegramTurnStream(options: TelegramTurnStreamOptions): {
       timer.unref?.();
     });
 
-  const api = async (botToken: string, method: string, body: Record<string, unknown>): Promise<TelegramApiResult<unknown>> => {
+  const api = async (topic: SessionTelegramTopic, method: string, body: Record<string, unknown>): Promise<TelegramApiResult<unknown>> => {
     const wait = lastCallAt + callSpacingMs - Date.now();
     if (wait > 0) await sleep(wait);
     lastCallAt = Date.now();
-    return caller({ botToken, method, body });
+    if (options.readDelivery) {
+      const current = options.readDelivery();
+      if (!current || current.botToken !== topic.botToken || current.chatId !== topic.chatId) return { ok: false, description: 'Delivery settings changed.' };
+    }
+    return caller({ botToken: topic.botToken, method, body });
   };
 
   const stateFor = (sessionId: string): SessionState => {
@@ -121,18 +127,25 @@ export function createTelegramTurnStream(options: TelegramTurnStreamOptions): {
       .then(task)
       .catch((error) => log(`delivery failed: ${error instanceof Error ? error.message : String(error)}`));
     queues.set(sessionId, next);
+    void next.finally(() => { if (queues.get(sessionId) === next) queues.delete(sessionId); });
   };
 
   const topicFor = async (state: SessionState, sessionId: string, provider: string | null): Promise<SessionTelegramTopic | null> => {
-    state.topic ??= Promise.resolve(options.ensureTopic(sessionId, provider)).catch((error) => {
+    const topic = await options.ensureTopic(sessionId, provider).catch((error) => {
       log(`could not resolve a topic: ${error instanceof Error ? error.message : String(error)}`);
       return null;
     });
-    return state.topic;
+    if (topic?.botToken !== state.topic?.botToken || topic?.chatId !== state.topic?.chatId || topic?.threadId !== state.topic?.threadId) {
+      state.messageId = null;
+      state.sentText = '';
+      for (const row of state.tools.values()) row.messageId = null;
+    }
+    state.topic = topic;
+    return topic;
   };
 
   const sendHtml = async (topic: SessionTelegramTopic, text: string): Promise<number | null> => {
-    const result = await api(topic.botToken, 'sendMessage', {
+    const result = await api(topic, 'sendMessage', {
       chat_id: topic.chatId,
       message_thread_id: Number(topic.threadId),
       text,
@@ -148,7 +161,7 @@ export function createTelegramTurnStream(options: TelegramTurnStreamOptions): {
   };
 
   const editHtml = async (topic: SessionTelegramTopic, messageId: number, text: string): Promise<void> => {
-    const result = await api(topic.botToken, 'editMessageText', {
+    const result = await api(topic, 'editMessageText', {
       chat_id: topic.chatId,
       message_id: messageId,
       text,
@@ -335,6 +348,8 @@ export function createTelegramTurnStream(options: TelegramTurnStreamOptions): {
         return;
       }
       case 'complete': {
+        // A following turn owns a new state even while this turn drains.
+        sessions.delete(sessionId);
         // The answer's final edit has to land before the turn is retired.
         enqueue(sessionId, async () => {
           if (state.textTimer) {

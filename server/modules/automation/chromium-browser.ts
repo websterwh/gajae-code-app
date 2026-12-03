@@ -54,6 +54,7 @@ export class ChromiumBrowser {
   private queue: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private stopping = false;
+  private frameReads = new Map<string, Promise<{ state: BuiltinBrowserState; image: unknown; width: number; height: number }>>();
   private userAgent = '';
   private identity?: Data;
   available(): boolean { return process.env.GJC_DESKTOP !== '1' && (process.env.GJC_WEB_CHROMIUM === '1' || Boolean(process.env.GJC_CHROMIUM_PATH)) && Boolean(executable()); }
@@ -304,7 +305,10 @@ export class ChromiumBrowser {
     });
   }
   frame(id: string, viewport?: { width: number; height: number }) {
-    return this.serial(async () => {
+    const key = JSON.stringify([id, viewport?.width, viewport?.height]);
+    const existing = this.frameReads.get(key);
+    if (existing) return existing;
+    const read = this.serial(async () => {
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
       if (viewport) {
         const { width, height } = viewport;
@@ -320,6 +324,9 @@ export class ChromiumBrowser {
       check(page, before);
       return { state: await this.stateFor(id), image: result.data, width: page.width, height: page.height };
     });
+    this.frameReads.set(key, read);
+    void read.finally(() => { if (this.frameReads.get(key) === read) this.frameReads.delete(key); }).catch(() => {});
+    return read;
   }
   input(id: string, input: Data, expected: BuiltinBrowserBinding) {
     return this.serial(async () => {

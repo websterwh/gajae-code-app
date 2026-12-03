@@ -1,3 +1,4 @@
+import { hasSessionCookie } from '../modules/oidc/index.js';
 import { apiKeysDb, userDb } from '../modules/database/index.js';
 
 import { isDesktopMode, secureEqual } from './desktop-auth.js';
@@ -44,7 +45,7 @@ const isKnownApiKey = (value) => {
 // key configured keeps the implicit-owner behaviour; a deployment with one
 // requires it (or a revocable per-user key) on every API request.
 export const hasValidApiKey = (req) => {
-  if (isDesktopMode()) return true;
+  if (isDesktopMode() || hasSessionCookie(req.headers.cookie)) return true;
   const provided = providedApiKey(req);
   if (provided) {
     return (Boolean(process.env.API_KEY) && secureEqual(provided, process.env.API_KEY))

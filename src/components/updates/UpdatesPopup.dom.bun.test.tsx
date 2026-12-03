@@ -104,21 +104,21 @@ function installFetch(state: { candidates: Candidate[]; job: Job }, extra?: Inst
 const button = (name: string): HTMLButtonElement => screen.getByRole('button', { name }) as HTMLButtonElement;
 
 test('confirmed updates start automatically and only show a small progress popup', async () => {
-  const state = { candidates: [serena, gjc], job: idleJob() };
+  const state = { candidates: [serena, gjc], job: jobWith([serena, gjc].map(item => ({ ...item, status: 'pending', updatedVersion: null })), 'running') };
   const installed = installFetch(state);
   const view = await mount();
   assert.ok(view.container.querySelector('[data-updates-popup="running"]'));
   assert.ok(screen.getByText('Updating'));
   assert.equal(screen.queryByRole('button', { name: 'Update' }), null);
   assert.equal(screen.queryByRole('dialog'), null);
-  assert.deepEqual(installed.calls.filter(call => call.method === 'POST'), [{ url: '/api/updates/apply', method: 'POST' }]);
+  assert.deepEqual(installed.calls.filter(call => call.method === 'POST'), []);
   act(() => { fireEvent.click(button('Dismiss')); });
   assert.equal(view.container.querySelector('[data-updates-popup]'), null);
-  assert.equal(installed.calls.filter(call => call.method === 'POST').length, 1);
+  assert.equal(installed.calls.filter(call => call.method === 'POST').length, 0);
 });
 
 test('dismiss hides automatic progress while the run keeps going', async () => {
-  const state = { candidates: [serena, gjc], job: idleJob() };
+  const state = { candidates: [serena, gjc], job: jobWith([serena, gjc].map(item => ({ ...item, status: 'pending', updatedVersion: null })), 'running') };
   const installed = installFetch(state);
   const view = await mount();
 
@@ -126,7 +126,7 @@ test('dismiss hides automatic progress while the run keeps going', async () => {
 
   assert.equal(screen.queryByRole('dialog'), null);
   assert.ok(screen.getAllByText('Updating').length > 0);
-  assert.deepEqual(installed.calls.filter((call) => call.method === 'POST'), [{ url: '/api/updates/apply', method: 'POST' }]);
+  assert.deepEqual(installed.calls.filter((call) => call.method === 'POST'), []);
 
   act(() => { fireEvent.click(button('Dismiss')); });
   assert.equal(screen.queryByRole('dialog'), null);
@@ -145,7 +145,7 @@ test('dismiss hides automatic progress while the run keeps going', async () => {
 });
 
 test('a finished CLI update brings the notice back as a restart prompt', async () => {
-  const state = { candidates: [gjc], job: idleJob() };
+  const state = { candidates: [gjc], job: jobWith([{ ...gjc, status: 'pending', updatedVersion: null }], 'running') };
   const installed = installFetch(state);
   const view = await mount();
 
@@ -183,9 +183,10 @@ test('a rejected update displays the server error and never claims completion', 
     if (String(input) === '/api/updates/apply' && init?.method === 'POST') {
       return json({ success: false, error: { message: 'Package provisioning is still running; try again when it finishes.' } }, 409);
     }
-    return json({ success: true, data: overview([gjc]) });
+    return json({ success: true, data: overview([gjc], jobWith([{ ...gjc, status: 'failed', updatedVersion: null, error: 'Previous failure' }], 'failed')) });
   }) as typeof fetch;
   await mount();
+  act(() => { fireEvent.click(button('Try again')); });
   await flush();
   assert.ok(screen.getAllByText('Update failed').length > 0);
   assert.ok(screen.getByText('Package provisioning is still running; try again when it finishes.'));
@@ -211,4 +212,15 @@ test('a partial failure stays visible even when the next check has no candidates
   assert.ok(view.container.querySelector('[data-updates-popup="failed"]'));
   assert.ok(screen.getByText('Registry unavailable'));
   assert.equal(screen.queryByText('Everything that was out of date is updated.'), null);
+});
+
+
+test('opening and remounting the UI never starts an update or retries a failure', async () => {
+  const state = { candidates: [serena], job: idleJob() };
+  const installed = installFetch(state);
+  const first = await mount();
+  assert.equal(first.container.querySelector('[data-updates-popup]'), null);
+  first.unmount();
+  await mount();
+  assert.deepEqual(installed.calls.filter(call => call.method === 'POST'), []);
 });

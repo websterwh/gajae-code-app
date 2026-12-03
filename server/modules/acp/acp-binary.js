@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, stat, chmod, rename } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat, chmod, rename, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -110,8 +110,9 @@ export async function installBinary(entry, choice, directory, fetcher = fetch) {
     if (hash.digest('hex') !== choice.sha256) throw new Error('ACP archive checksum mismatch');
     await mkdir(unpacked, { mode: 0o700 });
     await extract(archive, unpacked, choice.archiveType);
-    const executable = await realpath(path.resolve(unpacked, choice.cmd));
-    const relative = path.relative(unpacked, executable);
+    const canonicalRoot = await realpath(unpacked);
+    const executable = await realpath(path.resolve(canonicalRoot, choice.cmd));
+    const relative = path.relative(canonicalRoot, executable);
     if (relative.startsWith('..') || path.isAbsolute(relative) || !(await stat(executable)).isFile()) throw new Error('Invalid ACP executable');
     await chmod(executable, 0o700);
     const destination = path.join(directory, entry.id + '-' + randomUUID());
@@ -119,5 +120,24 @@ export async function installBinary(entry, choice, directory, fetcher = fetch) {
     return { id: entry.id, name: entry.name, version: entry.version, source: 'registry', command: path.join(destination, relative), args: choice.args };
   } finally {
     await rm(staging, { recursive: true, force: true });
+  }
+}
+
+
+/** Only UUID installation directories owned by this manager are removable. */
+export async function pruneManagedBinaries(directory, commands) {
+  let root;
+  try { root = await realpath(directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const retained = new Set();
+  for (const command of commands) {
+    let canonical;
+    try { canonical = await realpath(command); } catch { continue; }
+    const relative = path.relative(root, canonical);
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+    retained.add(relative.split(path.sep)[0]);
+  }
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || retained.has(entry.name) || !/^[\w.-]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry.name)) continue;
+    await rm(path.join(root, entry.name), { recursive: true, force: true });
   }
 }

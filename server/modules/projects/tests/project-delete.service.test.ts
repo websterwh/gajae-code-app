@@ -110,3 +110,13 @@ test('a workspace that holds another project cannot be erased underneath it', as
     assert.equal(await missing(parentPath), false, 'the refused folder is still there');
   });
 });
+
+test('application data and ancestors of protected paths cannot be erased', async () => {
+  await withDatabase(async directory => {
+    const created = projectsDb.createProjectPath(directory);
+    assert.ok(created.project);
+    await assert.rejects(deleteProject(created.project.project_id, { deleteFiles: true }), (error: unknown) => error instanceof AppError && error.code === 'PROJECT_PATH_PROTECTED');
+    assert.ok(projectsDb.getProjectById(created.project.project_id));
+    assert.ok(await access(path.join(directory, 'app.sqlite')).then(() => true));
+  });
+});

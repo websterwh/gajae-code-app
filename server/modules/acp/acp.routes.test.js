@@ -53,7 +53,7 @@ test('interactive ACP API enforces configured agents, workspace, ownership and a
   app.use(acp.router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(() => { acp.shutdown(); server.close(); server.closeAllConnections(); });
+  t.after(async () => { await acp.shutdown(); server.close(); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + server.address().port;
   const call = async (route, method = 'GET', body, user = 'owner') => {
     const response = await fetch(base + route, { signal: AbortSignal.timeout(5000), method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -125,7 +125,7 @@ test('web settings persist and interactive login reconnects the same agent witho
   app.use(acp.router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(async () => { acp.shutdown(); server.close(); server.closeAllConnections(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await acp.shutdown(); server.close(); server.closeAllConnections(); await rm(root, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + server.address().port;
   async function call(route, method = 'GET', body, user = 'owner') {
     const response = await fetch(base + route, { signal: AbortSignal.timeout(5000), method, headers: { 'content-type': 'application/json', 'x-test-user': user }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -154,7 +154,7 @@ test('web settings persist and interactive login reconnects the same agent witho
   assert.equal((await call(url + '/prompt', 'POST', { text: 'plan a fix', workflow: 'ralplan' })).status, 202);
   const finished = (await call(url)).data;
   assert.equal(finished.events.at(-1).payload.stopReason, 'end_turn');
-  assert.equal(JSON.stringify(history.list()).includes('private login code'), false);
+  assert.equal(JSON.stringify(await history.list()).includes('private login code'), false);
   assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 409);
   assert.equal((await call(url + '/archive', 'POST')).status, 200);
   assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 200);

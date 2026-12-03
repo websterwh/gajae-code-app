@@ -31,6 +31,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const [homeQuery, setHomeQuery] = useState('');
   const latest = useRef<Frame | null>(null);
   const inFlight = useRef(false);
+  const unchangedFrames = useRef(0);
   const surface = useRef<HTMLDivElement>(null);
   const viewport = useRef<{ width: number; height: number } | null>(null);
   const root = '/api/browser/' + encodeURIComponent(sessionId);
@@ -62,6 +63,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
       const size = viewport.current;
       const value = await request('/frame' + (size ? '?width=' + size.width + '&height=' + size.height : ''), 'GET', undefined, signal) as Frame;
       if (!signal?.aborted) {
+        unchangedFrames.current = latest.current?.image === value.image ? unchangedFrames.current + 1 : 0;
         latest.current = value; setFrame(value); setError('');
         if (!addressDirty.current) setAddress(value.state.tabs[0]?.url === 'about:blank' ? '' : value.state.tabs[0]?.url ?? '');
       }
@@ -71,10 +73,14 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    const tick = () => { if (!document.hidden) void refresh(controller.signal); };
-    tick();
-    const timer = setInterval(tick, 900);
-    return () => { controller.abort(); clearInterval(timer); };
+    let timer: ReturnType<typeof setTimeout>;
+    let disposed = false;
+    const tick = async () => {
+      if (!document.hidden) await refresh(controller.signal);
+      if (!disposed) timer = setTimeout(() => { void tick(); }, unchangedFrames.current >= 3 ? 2_000 : 900);
+    };
+    void tick();
+    return () => { disposed = true; controller.abort(); clearTimeout(timer); };
   }, [ready, refresh]);
   useEffect(() => {
     const element = surface.current;
@@ -95,6 +101,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   async function action(suffix: string, body: unknown) {
     const expected = latest.current?.state.binding;
     if (!expected || busy) return false;
+    unchangedFrames.current = 0;
     setBusy(true);
     try { await request(suffix, 'POST', { ...(body as object), expected }); await refresh(); return true; }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Browser action failed.'); return false; }

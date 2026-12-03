@@ -54,7 +54,9 @@ test('interactive Chromium isolates session tabs, shares durable profile state a
     await browser.command('two', { action: 'fill', selector: '#field', text: 'hello browser' }, second.binding);
     await browser.command('two', { action: 'click', selector: '#button' }, second.binding);
     await waitForText(browser, 'two', 'hello browser');
-    const frame = await browser.frame('two');
+    const pendingFrame = browser.frame('two');
+    assert.equal(browser.frame('two'), pendingFrame, 'concurrent observers share one screenshot capture');
+    const frame = await pendingFrame;
     assert.equal(frame.width, 1280);
     assert.ok(typeof frame.image === 'string' && frame.image.length > 100);
     const identity = await browser.command('two', { action: 'extract', selector: '#identity' }, (await browser.state('two')).binding!) as { text: string };
