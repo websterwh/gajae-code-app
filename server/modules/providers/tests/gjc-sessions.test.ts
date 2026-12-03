@@ -1370,3 +1370,26 @@ test('a watcher cannot publish an old transcript while the app is relocating it'
     });
   } finally { restoreLive(); restoreHome(); await rm(root, { recursive: true, force: true }); }
 });
+
+test('one-time relocation repair restores intact orphaned transcripts without rewriting healthy app rows', { concurrency: false }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gjc-move-repair-'));
+  const restoreHome = patchHomeDir(root);
+  const restoreLive = patchLiveSessionDir(path.join(root, 'live'));
+  try {
+    await writeGjcTranscript(root, 'lost-moving', root, { firstUserMessage: 'Restore this conversation', withConversation: true });
+    await writeGjcTranscript(root, 'healthy', root, { firstUserMessage: 'Do not rename me' });
+    await withIsolatedDatabase(async () => {
+      const synchronizer = new GjcSessionSynchronizer();
+      await synchronizer.reconcile();
+      sessionsDb.updateSessionCustomName('healthy', 'User chosen title', 'user');
+      sessionsDb.deleteSessionById('lost-moving');
+      assert.equal(await synchronizer.synchronize(new Date(Date.now() + 60_000)), 0, 'incremental scan has passed the old transcript');
+      assert.equal(await synchronizer.recoverMissingSessions(), 1);
+      const restored = sessionsDb.getSessionById('lost-moving')!;
+      assert.ok(restored);
+      assert.match(fs.readFileSync(restored.jsonl_path!, 'utf8'), /Restore this conversation/u);
+      assert.equal(sessionsDb.getSessionById('healthy')?.custom_name, 'User chosen title');
+      assert.equal(await synchronizer.recoverMissingSessions(), 0, 'repair is idempotent');
+    });
+  } finally { restoreLive(); restoreHome(); await rm(root, { recursive: true, force: true }); }
+});

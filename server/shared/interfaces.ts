@@ -60,6 +60,8 @@ export interface IProviderSessions {
 /** Full scans and individual-file scans have compatible but distinct progress contracts. */
 export interface IProviderSessionSynchronizer {
   synchronize(since?: Date): Promise<number>;
+  /** One-time repair of intact transcripts whose app row was lost during relocation. */
+  recoverMissingSessions?(): Promise<number>;
   reconcile?(since?: Date, signal?: AbortSignal): Promise<{ processed: number; sessionIds: string[] }>;
   synchronizeFile(filePath: string, signal?: AbortSignal): Promise<string | null>;
   /** Derives a fresh title from the provider's transcript; null when it holds nothing to derive from. */

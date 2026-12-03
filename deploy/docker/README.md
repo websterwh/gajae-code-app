@@ -314,6 +314,12 @@ limits, before display pools are collapsed. It waits for every exhausted window
 for that model to reset, then refreshes the same model's quota before sending.
 Unknown or stale model quota never borrows another model's reset time.
 
+On the first startup after the session-move repair, the app checks its managed
+transcript stores for intact conversations missing from the index or pointing
+to a removed transcript. It restores those rows without changing healthy rows
+and records completion so later starts keep their incremental scan. If the old
+app row was deleted, the recovered conversation uses the transcript's native ID.
+
 ACP history is loaded on demand and persisted using asynchronous incremental
 event journals. Existing snapshots remain readable and migrate on their next
 save; a one-time `.json.legacy` copy preserves each original snapshot. Keep the

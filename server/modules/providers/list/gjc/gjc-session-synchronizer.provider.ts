@@ -255,10 +255,15 @@ export class GjcSessionSynchronizer implements IProviderSessionSynchronizer {
     return this.synchronizeInternal(since, true, signal);
   }
 
+  async recoverMissingSessions(): Promise<number> {
+    return (await this.synchronizeInternal(undefined, true, undefined, true)).processed;
+  }
+
   private async synchronizeInternal(
     since: Date | undefined,
     includeModifiedFiles: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    missingOnly = false
   ): Promise<{ processed: number; sessionIds: string[] }> {
     signal?.throwIfAborted();
     const initialScanDone = appConfigDb.get(GJC_INITIAL_SCAN_DONE_KEY) === 'true';
@@ -323,6 +328,7 @@ export class GjcSessionSynchronizer implements IProviderSessionSynchronizer {
 
       const existingSession = sessionsDb.getSessionByProviderSessionId(this.provider, parsed.sessionId)
         ?? sessionsDb.getSessionById(parsed.sessionId);
+      if (missingOnly && existingSession && (!existingSession.jsonl_path || existsSync(existingSession.jsonl_path))) continue;
       if (existingSession) {
         // If the session is still untitled and we now have a name, update it.
         if (
