@@ -114,7 +114,9 @@ export function createGjcAppFactory({
   // a password that is not the key would be refused before the form could
   // check it. Every other /api route keeps the key check.
   app.use('/api', (request, response, next) => (
-    request.path === '/auth/local/login' ? next() : validateApiKey(request, response, next)
+    (request.method === 'POST' && request.path === '/auth/local/login')
+      || (request.method === 'GET' && /^\/auth\/oidc\/(?:status|start|callback)$/u.test(request.path))
+      ? next() : validateApiKey(request, response, next)
   ));
   // Reject unauthorized API calls before allocating their body. The same
   // production gate is still applied later to pages and route dispatch.

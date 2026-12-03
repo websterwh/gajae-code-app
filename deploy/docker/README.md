@@ -300,3 +300,27 @@ for ordinary website compatibility. Persistent profile cookies remain available.
 This does not guarantee access to sites that reject shared/server IP addresses,
 require CAPTCHA completion, or apply their own browser checks. No proxy or CAPTCHA
 service is included.
+
+### Review fixes and persistence
+
+`AUTO_UPDATE=false` disables automatic package/CLI replacements both at boot and
+while the server runs. The server owns automatic update attempts; browser clients
+only observe progress and may explicitly retry failures. APT candidate ordering
+comes from APT, Python package versions use PEP 440, and npm/GitHub releases use
+SemVer. These changes do not update or patch the embedded GJC SDK.
+
+Quota-reset scheduling is refused for Google's model-specific quota pools because
+the current display report cannot unambiguously authorize the selected model.
+Use date/time or idle scheduling for those providers.
+
+ACP history is loaded on demand and persisted using asynchronous incremental
+event journals. Existing snapshots remain readable and migrate on their next
+save; a one-time `.json.legacy` copy preserves each original snapshot. Keep the
+history directory together in backups. Older application versions cannot read
+the new journal format without restoring the saved legacy snapshot (which does
+not contain messages written after migration). Unreferenced UUID-named managed
+ACP binary installations are cleaned while no installation is in flight.
+
+Desktop tool catalogs are generated from `shared/desktopToolNames.json` with
+`node scripts/generate-desktop-tools.mjs`; tests reject drift between the server,
+worker and companion copies. Runtime authorization remains independent.

@@ -105,3 +105,29 @@ test('reasoning, errors and approvals are their own rows', async () => {
   assert.match(String(calls[1].body.text), /bash/u);
   assert.match(String(calls[2].body.text), /run failed/u);
 });
+
+test('delivery toggles and destination changes apply to existing sessions', async () => {
+  let current: typeof topic | null = topic;
+  const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+  const stream = createTelegramTurnStream({ ensureTopic: async () => current, readDelivery: () => current,
+    callApi: async ({ method, body }) => { calls.push({ method, body }); return { ok: true, result: { message_id: calls.length } }; }, callSpacingMs: 0 });
+  const send = async (content: string) => {
+    stream.observe({ sessionId: 'toggle', provider: 'gjc', event: { kind: 'stream_end', content } as NormalizedMessage });
+    await stream.waitForIdle();
+  };
+  await send('first');
+  current = null;
+  await send('disabled');
+  assert.equal(calls.length, 1);
+  current = { ...topic, chatId: '-200' };
+  await send('new destination');
+  assert.equal(calls[1].method, 'sendMessage', 'old message IDs must not be edited in a new chat');
+  assert.equal(calls[1].body.chat_id, '-200');
+  current = null;
+  const second = createTelegramTurnStream({ ensureTopic: async () => current, callApi: async () => { calls.push({ method: 'new', body: {} }); return { ok: true, result: { message_id: 1 } }; }, callSpacingMs: 0 });
+  const event = { kind: 'stream_end', content: 'enabled later' } as NormalizedMessage;
+  second.observe({ sessionId: 'later', provider: 'gjc', event }); await second.waitForIdle();
+  current = topic;
+  second.observe({ sessionId: 'later', provider: 'gjc', event }); await second.waitForIdle();
+  assert.equal(calls.at(-1)?.method, 'new');
+});

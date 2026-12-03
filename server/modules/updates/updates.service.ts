@@ -16,6 +16,9 @@ import {
   type InstallManager,
 } from '../mcp/index.js';
 
+import { isNewerRelease } from './update-version.js';
+
+
 /**
  * The release the container's entrypoint installs the standalone CLI from.
  * `INSTALL_GJC_CLI` creates `/data/bin/gjc`, and this module keeps that binary
@@ -94,31 +97,7 @@ export type UpdatesServiceOptions = {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** `v1.2.3`, `1.2.3-beta.1` and a bare tag all compare by their numeric parts. */
-function versionParts(value: string | null | undefined): number[] | null {
-  if (!value) return null;
-  const text = String(value).trim().replace(/^v/iu, '').split(/[+-]/u)[0] ?? '';
-  if (!text) return null;
-  const parts = text.split('.').map((part) => Number.parseInt(part, 10));
-  return parts.length > 0 && parts.every((part) => Number.isFinite(part)) ? parts : null;
-}
-
-/**
- * Unknown formats are never reported as an update: a date tag or a git hash
- * would otherwise compare as "newer" and offer an install that changes nothing.
- */
-export function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
-  const next = versionParts(latest);
-  const installed = versionParts(current);
-  if (!next || !installed) return false;
-  for (let index = 0; index < Math.max(next.length, installed.length); index += 1) {
-    const left = next[index] ?? 0;
-    const right = installed[index] ?? 0;
-    if (left > right) return true;
-    if (left < right) return false;
-  }
-  return false;
-}
+export const isNewerVersion = isNewerRelease;
 
 function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -196,14 +175,17 @@ export class UpdatesService {
   private automaticStopped = true;
 
   /** One attempt per confirmed release set; a failed install needs an explicit retry. */
+  automaticEnabled(): boolean { return !['false', '0'].includes(String(this.env.AUTO_UPDATE ?? 'true').trim().toLowerCase()); }
+
   async applyAutomatically(): Promise<UpdateJob | null> {
+    if (!this.automaticEnabled()) return null;
     if (this.job.status === 'running' || this.job.restartRequired) return null;
     const check = await this.check();
     if (check.busy || !check.candidates.length) return null;
     const signature = check.candidates.map(item => `${item.key}@${item.latestVersion}`).sort().join('|');
     if (signature === this.automaticSignature) return null;
     this.automaticSignature = signature;
-    try { return await this.apply(); }
+    try { return this.queueUpdates(check); }
     catch (error) {
       if (error instanceof PackageLockBusyError) this.automaticSignature = '';
       throw error;
@@ -212,7 +194,7 @@ export class UpdatesService {
 
   /** Container-owned polling also works when no web client is open. No restart is forced. */
   startAutomaticUpdates(): void {
-    if (!this.automaticStopped || !this.restartAvailable()) return;
+    if (!this.automaticStopped || !this.restartAvailable() || !this.automaticEnabled()) return;
     this.automaticStopped = false;
     const tick = async () => {
       try { await this.applyAutomatically(); }
@@ -265,7 +247,7 @@ export class UpdatesService {
         tasks.push((async () => {
           try {
             const latest = await this.latestFor(manager, name, entry, apt);
-            if (!latest || !isNewerVersion(latest, entry.version)) return;
+            if (!latest || !(manager === 'apt' ? latest !== entry.version : await this.newerFor(manager, latest, entry.version!))) return;
             candidates.push({
               key: `${manager}:${name}`,
               kind: 'package',
@@ -302,6 +284,15 @@ export class UpdatesService {
       : a.kind === 'gjc' ? -1 : 1));
 
     return { checkedAt: this.nowIso(), candidates, gjc, warnings };
+  }
+
+  private async newerFor(manager: InstallManager, latest: string, current: string): Promise<boolean> {
+    if (manager !== 'pip' && manager !== 'uv') return isNewerVersion(latest, current);
+    // PEP 440 includes epochs, post/dev releases and spellings SemVer cannot order.
+    const result = await within(this.runner('python3', ['-c',
+      'import sys\ntry: from packaging.version import Version\nexcept ImportError: from pip._vendor.packaging.version import Version\nprint("newer" if Version(sys.argv[1]) > Version(sys.argv[2]) else "current")', latest, current]), 5_000);
+    if (!result || result.code !== 0) throw new Error('Python package version comparison is unavailable.');
+    return result.stdout.trim() === 'newer';
   }
 
   private async latestFor(
@@ -402,6 +393,10 @@ export class UpdatesService {
     // Do not hold an HTTP request open behind a long boot install. A retry
     // after provisioning gets a fresh candidate list under the same lock.
     const check = await this.check(true);
+    return this.queueUpdates(check);
+  }
+
+  private queueUpdates(check: UpdateCheck): UpdateJob {
     if (check.busy) throw new PackageLockBusyError();
     if (this.jobView().status === 'running') throw new Error('An update is already running.');
     if (check.candidates.length === 0) {

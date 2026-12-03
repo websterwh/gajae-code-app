@@ -32,6 +32,8 @@ function directProvider(model: string): string | null {
 
 export async function quotaResetAt(model: string): Promise<number | null> {
   const provider = directProvider(model);
+  // The display DTO merges model pools; it cannot authorize a model-specific run.
+  if (provider === 'google-antigravity' || provider === 'google') return null;
   const snapshot = await providerQuotaService.getProviderQuota({ refresh: true });
   const entry = snapshot.providers.find(row => row.provider === provider);
   if (!entry || entry.stale || entry.status !== 'ok' || entry.accounts !== 1) return null;
@@ -43,6 +45,7 @@ export async function quotaResetAt(model: string): Promise<number | null> {
 }
 
 async function quotaAvailable(schedule: Schedule): Promise<boolean> {
+  if (['google-antigravity', 'google'].includes(directProvider(schedule.model) ?? '')) return false;
   const snapshot = await providerQuotaService.getProviderQuota({ refresh: true });
   const entry = snapshot.providers.find(row => row.provider === directProvider(schedule.model));
   return Boolean(entry && entry.status === 'ok' && !entry.stale && entry.accounts === 1
@@ -82,7 +85,7 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     const now = Date.now();
     const dueAt = mode === 'quota' ? await quotaResetAt(model) : mode === 'idle' ? now : body.dueAt;
     if (typeof dueAt !== 'number' || !Number.isSafeInteger(dueAt) || dueAt < now || dueAt > now + 31_536_000_000) {
-      return res.status(400).json({ error: mode === 'quota' ? 'No reliable future quota reset is available for this provider/account.' : 'Choose a future time within one year.' });
+      return res.status(400).json({ error: mode === 'quota' ? 'No unambiguous provider-wide quota reset is available. Model-specific quota pools require date/time or idle scheduling.' : 'Choose a future time within one year.' });
     }
     return res.status(201).json(await requestProductionSchedule('create', { id: randomUUID(), owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }));
   }));

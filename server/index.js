@@ -371,6 +371,7 @@ const telegramInbound = startTelegramInbound({
 // The topic is a live transcript of the turn - reasoning, tool calls and their
 // results, and the answer - which is what the CLI's threaded daemon renders.
 const telegramTurnStream = createTelegramTurnStream({
+    readDelivery: () => daemonOwnsTelegram() ? null : readTelegramDelivery(),
     ensureTopic: (sessionId, provider) => ensureSessionTelegramTopic({ sessionId, provider }),
     logger: (message) => console.warn('[Telegram]', message),
 });
@@ -1678,7 +1679,7 @@ async function startServer() {
             return;
         }
         shutdownStarted = true;
-        acp.shutdown();
+        await acp.shutdown();
         updatesService.stopAutomaticUpdates();
         // Normal quit is not a restart-idle observation. Once this path
         // starts, no reversible preparation may certify an idle runtime.

@@ -33,6 +33,7 @@ type UpdatesOverview = {
   check: { checkedAt: string; candidates: UpdateCandidate[]; warnings: string[]; busy?: boolean };
   job: UpdateJob;
   restartAvailable: boolean;
+  automaticEnabled?: boolean;
 };
 
 type ApiEnvelope<T> = { success?: boolean; data?: T; error?: { message?: string } };
@@ -102,35 +103,35 @@ export default function UpdatesPopup() {
 
   const job = overview?.job ?? null;
   const running = job?.status === 'running';
+  const canObserve = overview !== null && (running || overview.automaticEnabled !== false);
 
   // While a run is in progress the popup shows second-by-second progress;
   // that read is cheap and never re-runs the registry/GitHub check.
   useEffect(() => {
-    if (!running) return undefined;
+    if (!canObserve) return undefined;
     let cancelled = false;
     let pending = false;
     const timer = window.setInterval(() => {
-      if (pending) return;
+      if (pending || document.visibilityState === 'hidden') return;
       pending = true;
       void (async () => {
         const next = await readEnvelope<{ job: UpdateJob; restartAvailable: boolean }>('/api/updates/job').catch(() => null);
         if (!next || cancelled) return;
-        if (next.job.status !== 'running') {
-          window.clearInterval(timer);
+        if (next.job.id === job?.id && next.job.status === job?.status && next.job.status !== 'running') return;
+        if (next.job.status !== 'running' && next.job.id !== 'idle') {
           const settled = await readEnvelope<UpdatesOverview>('/api/updates').catch(() => null);
           if (!cancelled && settled) { setOverview(settled); return; }
         }
         if (!cancelled) setOverview((current) => (current ? { ...current, job: next.job, restartAvailable: next.restartAvailable } : current));
       })().finally(() => { pending = false; });
-    }, JOB_POLL_MS);
+    }, running ? JOB_POLL_MS : 3_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [running]);
+  }, [canObserve, running, job?.id, job?.status]);
 
   const candidates = busy ? [] : (overview?.check.candidates ?? []);
-  const signature = candidates.map((candidate) => `${candidate.key}@${candidate.latestVersion}`).join('|');
   // A dismissed notice stays dismissed only for the exact thing it announced.
   // A new release, or the same run finishing with a restart to do, is a new
   // reason to appear, so a dismissal never hides the restart prompt.
@@ -139,10 +140,9 @@ export default function UpdatesPopup() {
     : job && (job.status === 'failed' || job.items.some(item => item.status === 'failed')) ? `failed:${job.id}`
       : job && job.status !== 'idle' && job.restartRequired
       ? `restart:${job.id}`
-      : candidates.length > 0 ? `available:${signature}` : null;
+      : null;
   const showCard = noticeKey !== null && dismissedKey !== noticeKey;
 
-  const attemptedSignature = useRef<string | null>(null);
   const startUpdate = useCallback(async () => {
     setError('');
     if (running) return;
@@ -160,13 +160,6 @@ export default function UpdatesPopup() {
     }
   }, [refresh, running, t]);
 
-  useEffect(() => {
-    if (!signature || busy || running || starting || job?.restartRequired || attemptedSignature.current === signature) return;
-    // One automatic attempt per confirmed candidate set. The server serializes
-    // competing tabs; failures stay visible instead of becoming a retry loop.
-    attemptedSignature.current = signature;
-    void startUpdate();
-  }, [busy, job?.restartRequired, running, signature, starting, startUpdate]);
 
   const dismiss = () => {
     setDismissedKey(noticeKey);

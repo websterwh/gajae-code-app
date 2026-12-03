@@ -23,6 +23,7 @@ export function createUpdatesRouter(service: UpdatesService = updatesService): R
           check: await service.check(),
           job: service.jobView(),
           restartAvailable: service.restartAvailable(),
+          automaticEnabled: service.automaticEnabled(),
         },
       });
     } catch (error) {

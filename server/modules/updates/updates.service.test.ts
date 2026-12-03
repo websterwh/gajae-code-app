@@ -15,6 +15,7 @@ function scripted(replies: Record<string, Reply>, calls: string[]): CommandRunne
   return async (command, args) => {
     const line = [command, ...args].join(' ');
     calls.push(line);
+    if (command === 'python3') return { code: 0, stdout: isNewerVersion(args.at(-2), args.at(-1)) ? 'newer' : 'current', stderr: '' };
     const reply = replies[line] ?? { code: 1, stdout: '', stderr: `unexpected command: ${line}` };
     return { code: reply.code, stdout: reply.stdout ?? '', stderr: reply.stderr ?? '' };
   };
@@ -284,23 +285,24 @@ test('a busy package lock suppresses stale candidates until provisioning release
   assert.equal(check.candidates[0]?.key, 'gjc');
 });
 
-test('automatic updates queue once per confirmed release set and respect pending restart', async t => {
+test('automatic updates queue once per confirmed release set and respect opt-out', async t => {
   const root = await workspace(t);
-  const service = new UpdatesService(baseOptions(root));
-  const candidate = { key: 'uv:test-tool', kind: 'package' as const, manager: 'uv' as const, name: 'test-tool', label: 'Test tool', currentVersion: '1.0.0', latestVersion: '2.0.0' };
   let attempts = 0;
-  service.check = async () => ({ checkedAt: '', candidates: [candidate], gjc: null, warnings: [] });
-  service.apply = async () => { attempts++; return service.jobView(); };
-  await service.applyAutomatically();
-  await service.applyAutomatically();
-  assert.equal(attempts, 1, 'polls do not repeatedly install an unchanged release');
-  candidate.latestVersion = '3.0.0';
-  await service.applyAutomatically();
-  assert.equal(attempts, 2, 'a newly confirmed release can install');
-  service.jobView().restartRequired = true;
-  candidate.latestVersion = '4.0.0';
-  assert.equal(await service.applyAutomatically(), null);
-  assert.equal(attempts, 2);
+  const service = new UpdatesService(baseOptions(root, { packages: { upgrade: async () => { attempts++; throw new Error('fixture failure'); } } }));
+  const candidate = { key: 'uv:test-tool', kind: 'package' as const, manager: 'uv' as const, name: 'test-tool', label: 'Test tool', currentVersion: '1.0.0', latestVersion: '2.0.0' };
+  let checks = 0;
+  service.check = async () => { checks++; return { checkedAt: '', candidates: [candidate], gjc: null, warnings: [] }; };
+  const settle = async () => { while (service.jobView().status === 'running') await new Promise(resolve => setTimeout(resolve, 5)); };
+  await service.applyAutomatically(); await settle();
+  assert.equal(checks, 1, 'automatic apply reuses its confirmed check');
+  await service.applyAutomatically(); await settle();
+  assert.equal(attempts, 1, 'failed releases require explicit retry');
+  await service.apply(); await settle();
+  assert.equal(attempts, 2, 'manual retry is available');
+  const disabled = new UpdatesService(baseOptions(root, { env: { AUTO_UPDATE: 'false' } }));
+  disabled.check = async () => { throw new Error('disabled automatic work must not probe'); };
+  assert.equal(await disabled.applyAutomatically(), null);
+  assert.equal(isNewerVersion('1.2.3', '1.2.3-beta.1'), true);
 });
 
 test('automatic updates wait while the provisioner owns the package lock', async t => {
@@ -309,4 +311,23 @@ test('automatic updates wait while the provisioner owns the package lock', async
   service.check = async () => ({ checkedAt: '', candidates: [], gjc: null, warnings: [], busy: true });
   service.apply = async () => { throw new Error('must not install'); };
   assert.equal(await service.applyAutomatically(), null);
+});
+
+test('APT revision updates use apt ordering and Python releases use PEP 440', async t => {
+  const root = await workspace(t);
+  const ledger = ledgerWith(draft => {
+    recordInstalled(draft, 'apt', 'jq', { spec: 'jq', version: '1.2.3-2' });
+    recordInstalled(draft, 'pip', 'fixture', { spec: 'fixture', version: '1.0rc1' });
+  });
+  await writeLedger(join(root, 'ledger.json'), ledger);
+  let pythonComparison = false;
+  const service = new UpdatesService(baseOptions(root, {
+    runner: async (command: string, args: string[]) => {
+      if (command === 'apt-get') return { code: 0, stdout: 'Inst jq [1.2.3-2] (1.2.3-2+deb13u1 stable [amd64])\n', stderr: '' };
+      if (command === 'python3') { pythonComparison = true; assert.deepEqual(args.slice(-2), ['1.0.post1', '1.0rc1']); return { code: 0, stdout: 'newer', stderr: '' }; }
+      return { code: 1, stdout: '', stderr: '' };
+    }, registry: { latestVersion: async () => '1.0.post1' }, fetchImpl: fetcher({}),
+  }));
+  assert.deepEqual((await service.check()).candidates.map(row => row.key).sort(), ['apt:jq', 'pip:fixture']);
+  assert.equal(pythonComparison, true);
 });

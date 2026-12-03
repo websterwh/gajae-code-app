@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { isManagedWorktreePath, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { getDatabasePath, isManagedWorktreePath, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { resetProjectPermissions } from '@/modules/projects/services/project-permissions.service.js';
 import { AppError, normalizeProjectPath, WORKSPACES_ROOT } from '@/shared/utils.js';
 
@@ -17,7 +17,7 @@ type DeleteProjectOptions = { deleteFiles?: boolean };
 
 function isInside(candidate: string, parent: string): boolean {
   const relative = path.relative(parent, candidate);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 /**
@@ -26,23 +26,37 @@ function isInside(candidate: string, parent: string): boolean {
  * root, the home directory, the root every workspace lives under, and any
  * directory that contains another registered project.
  */
-function assertErasable(projectPath: string, projectId: string): void {
-  const target = normalizeProjectPath(projectPath);
-  const protectedPaths = [
+async function canonicalPath(value: string): Promise<string> {
+  let parent = path.resolve(value);
+  for (;;) {
+    try { return path.join(await fs.realpath(parent), path.relative(parent, path.resolve(value))); }
+    catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '') || parent === path.dirname(parent)) throw error;
+      parent = path.dirname(parent);
+    }
+  }
+}
+
+async function assertErasable(projectPath: string, projectId: string): Promise<void> {
+  const target = await canonicalPath(projectPath);
+  const protectedPaths = await Promise.all([
     path.parse(target).root,
     normalizeProjectPath(os.homedir()),
     normalizeProjectPath(WORKSPACES_ROOT),
-  ].map(normalizeProjectPath);
-  if (protectedPaths.includes(target)) {
+    path.dirname(getDatabasePath()),
+    process.env.GJC_WORKER_AGENT_DIR || path.join(os.homedir(), '.gjc', 'agent'),
+    process.env.GJC_CHROMIUM_PROFILE || path.join(path.dirname(getDatabasePath()), 'chromium-profile'),
+  ].map(canonicalPath));
+  if (protectedPaths.some(protectedPath => protectedPath === target || isInside(protectedPath, target))) {
     throw new AppError('This workspace path is protected and cannot be deleted.', {
       code: 'PROJECT_PATH_PROTECTED',
       statusCode: 409,
     });
   }
 
-  const nested = [...projectsDb.getProjectPaths(), ...projectsDb.getArchivedProjectPaths()]
-    .filter((row) => row.project_id !== projectId)
-    .find((row) => isInside(row.project_path, target));
+  const otherProjects = [...projectsDb.getProjectPaths(), ...projectsDb.getArchivedProjectPaths()].filter(row => row.project_id !== projectId);
+  const canonicalProjects = await Promise.all(otherProjects.map(async row => ({ ...row, canonical: await canonicalPath(row.project_path) })));
+  const nested = canonicalProjects.find(row => isInside(row.canonical, target));
   if (nested) {
     throw new AppError(`"${nested.project_path}" is inside this workspace; delete it first.`, {
       code: 'PROJECT_CONTAINS_OTHER_PROJECTS',
@@ -82,7 +96,7 @@ export async function deleteProject(projectId: string, options: DeleteProjectOpt
 
   const deleteFiles = options.deleteFiles === true;
   // Checked before anything is dropped: a refusal has to leave the project whole.
-  if (deleteFiles) assertErasable(projectPath, id);
+  if (deleteFiles) await assertErasable(projectPath, id);
 
   const sessions = sessionsDb.deleteSessionsByProjectPath(projectPath);
   for (const session of sessions) await unlinkQuietly(session.jsonl_path);

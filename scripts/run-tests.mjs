@@ -19,6 +19,14 @@ if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) ||
   throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client|server-node|server-bun|client-node|client-bun|server-bun-1|server-bun-2|client-bun-1|client-bun-2]');
 }
 
+// Only server suites execute the native jobs authority. Client lanes keep their
+// SDK/layout preflight without compiling an unused Rust executable.
+if (group === 'all' || group === 'server' || group.startsWith('server-')) {
+  const build = spawnSync(process.execPath, ['scripts/build-rust-core.mjs'], { stdio: 'inherit' });
+  if (build.error) throw build.error;
+  if (build.status !== 0) process.exit(build.status ?? 1);
+}
+
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.(?:js|mjs|ts|tsx)$/;
 // `.tsx` too: component tests that need a DOM run on Bun as well, under
 // `*.dom.bun.test.tsx`.

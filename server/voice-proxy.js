@@ -12,12 +12,12 @@ import { Readable, Writable } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { spawn } from 'node:child_process';
 
 import express from 'express';
 import { WebSocket } from 'ws';
 
 import { asyncHandler } from './shared/utils.js';
+import { transcriptionAudio } from './services/transcription-audio.js';
 
 const CONFIG_PATH = join(
   dirname(process.env.DATABASE_PATH || join(process.env.HOME || '/root', '.gajae-app', 'auth.db')),
@@ -226,42 +226,6 @@ async function receiveAudio(req, res) {
  */
 function authHeader(apiKey) {
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-}
-
-/**
- * Phonon accepts WAV reliably while browser MediaRecorder output is usually
- * WebM/Opus. Convert in memory so the frontend remains browser-native and no
- * temporary audio files are retained on disk. A missing FFmpeg falls back to
- * the original bytes for backends that accept browser audio directly.
- * @param {Buffer} input
- * @returns {Promise<{ bytes: Buffer, type: string, filename: string }>}
- */
-async function transcriptionAudio(input) {
-  try {
-    const result = await new Promise((resolve, reject) => {
-      const process = spawn('ffmpeg', [
-        '-hide_banner', '-loglevel', 'error',
-        '-i', 'pipe:0',
-        '-ar', '16000', '-ac', '1',
-        '-f', 'wav', 'pipe:1',
-      ], { stdio: ['pipe', 'pipe', 'pipe'] });
-      const chunks = [];
-      const errors = [];
-      process.stdout.on('data', (chunk) => chunks.push(chunk));
-      process.stderr.on('data', (chunk) => errors.push(chunk));
-      process.once('error', reject);
-      process.once('close', (code) => {
-        if (code === 0) resolve(Buffer.concat(chunks));
-        else reject(new Error(Buffer.concat(errors).toString('utf8').trim() || 'Audio conversion failed.'));
-      });
-      process.stdin.end(input);
-    });
-    return { bytes: result, type: 'audio/wav', filename: 'recording.wav' };
-  } catch {
-    // A backend that accepts a browser-native codec should receive the source
-    // bytes rather than being blocked by a failed optional conversion.
-    return { bytes: input, type: 'audio/webm', filename: 'recording.webm' };
-  }
 }
 
 /**
