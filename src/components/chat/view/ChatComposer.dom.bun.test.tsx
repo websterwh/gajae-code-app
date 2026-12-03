@@ -341,7 +341,14 @@ test('the speech shortcut captures delivered browser keys and provides an altern
     await waitFor(() => assert.ok(view.getByRole('button', { name: english.voice.input })));
     // Availability renders the button before React installs the new global listener.
     await act(async () => {});
-    const primary = new KeyboardEvent('keydown', { key: 'D', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    for (const modifiers of [{ ctrlKey: true, shiftKey: true }, { metaKey: true }]) {
+      const other = new KeyboardEvent('keydown', { key: 'd', ...modifiers, bubbles: true, cancelable: true });
+      act(() => { window.dispatchEvent(other); });
+      assert.equal(other.defaultPrevented, false);
+      assert.equal(starts, 0);
+    }
+    assert.equal(view.getByRole('button', { name: english.voice.input }).getAttribute('aria-keyshortcuts'), 'Control+D Alt+Shift+V');
+    const primary = new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true });
     act(() => { window.dispatchEvent(primary); });
     assert.equal(primary.defaultPrevented, true);
     await waitFor(() => assert.equal(starts, 1));
