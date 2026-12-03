@@ -339,6 +339,8 @@ test('the speech shortcut captures delivered browser keys and provides an altern
   try {
     const view = render(composer(composerProps({ onVoiceTranscript() {}, onVoiceStart() { starts++; } })));
     await waitFor(() => assert.ok(view.getByRole('button', { name: english.voice.input })));
+    // Availability renders the button before React installs the new global listener.
+    await act(async () => {});
     const primary = new KeyboardEvent('keydown', { key: 'D', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
     act(() => { window.dispatchEvent(primary); });
     assert.equal(primary.defaultPrevented, true);
