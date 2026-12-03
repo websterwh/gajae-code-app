@@ -339,6 +339,10 @@ test('the speech shortcut captures delivered browser keys and provides an altern
   try {
     const view = render(composer(composerProps({ onVoiceTranscript() {}, onVoiceStart() { starts++; } })));
     await waitFor(() => assert.ok(view.getByRole('button', { name: english.voice.input })));
+    const mic = view.getByRole('button', { name: english.voice.input });
+    fireEvent.mouseEnter(mic.parentElement!);
+    await waitFor(() => assert.ok(view.getByText('Ctrl+D', { exact: true })));
+    fireEvent.mouseLeave(mic.parentElement!);
     // Availability renders the button before React installs the new global listener.
     await act(async () => {});
     for (const modifiers of [{ ctrlKey: true, shiftKey: true }, { metaKey: true, shiftKey: true }]) {

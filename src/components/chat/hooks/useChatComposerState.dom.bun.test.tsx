@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 
 import type { Project, ProjectSession } from '../../../types/app';
 import { resetComposerFreezeForTests } from '../../../shared/composerFreeze';
@@ -746,4 +746,54 @@ test('speech inserts at the clicked selection and a later click redirects subseq
   assert.equal(view.result.current.input, 'hello first middle last');
   act(() => view.result.current.handleVoiceTranscript('middle hello'));
   assert.equal(view.result.current.input, 'hello first middle last');
+});
+
+
+for (const streaming of [false, true]) {
+  test(`dictation keeps the caret after inserted words in the middle (${streaming ? 'streaming final' : 'upload final'})`, () => {
+    let current!: ReturnType<typeof useChatComposerState>;
+    function ControlledComposer() {
+      current = useChatComposerState({ ...baseArgs, selectedSession: session('voice-final-caret') });
+      return <textarea aria-label="Dictation draft" ref={current.textareaRef} value={current.input} onChange={current.handleInputChange} onClick={current.handleTextareaClick} />;
+    }
+    const view = render(<ControlledComposer />);
+    const textarea = view.getByRole('textbox', { name: 'Dictation draft' }) as HTMLTextAreaElement;
+    act(() => current.setInput('before OLD after'));
+    textarea.focus();
+    textarea.setSelectionRange(7, 10);
+    act(() => current.handleVoiceStart());
+    if (streaming) act(() => current.handleVoicePartial('new'));
+    act(() => current.handleVoiceTranscript('new words'));
+    assert.equal(textarea.value, 'before new words after');
+    assert.equal(textarea.selectionStart, 'before new words'.length);
+    assert.equal(textarea.selectionEnd, textarea.selectionStart);
+    assert.equal(document.activeElement, textarea);
+    const typed = textarea.value.slice(0, textarea.selectionStart) + '!' + textarea.value.slice(textarea.selectionEnd);
+    fireEvent.change(textarea, { target: { value: typed, selectionStart: 17, selectionEnd: 17 } });
+    assert.equal(current.input, 'before new words! after');
+  });
+}
+
+test('a click after the last partial remains the caret when the final transcript is unchanged', () => {
+  let current!: ReturnType<typeof useChatComposerState>;
+  function ControlledComposer() {
+    current = useChatComposerState({ ...baseArgs, selectedSession: session('voice-final-click') });
+    return <textarea aria-label="Dictation draft" ref={current.textareaRef} value={current.input} onChange={current.handleInputChange} onClick={current.handleTextareaClick} />;
+  }
+  const view = render(<ControlledComposer />);
+  const textarea = view.getByRole('textbox', { name: 'Dictation draft' }) as HTMLTextAreaElement;
+  act(() => current.setInput('first last'));
+  textarea.focus(); textarea.setSelectionRange(6, 6);
+  act(() => current.handleVoiceStart());
+  act(() => current.handleVoicePartial('middle'));
+  textarea.setSelectionRange(2, 2);
+  fireEvent.click(textarea);
+  act(() => current.handleVoiceTranscript('middle'));
+  assert.equal(textarea.value, 'first middle last');
+  assert.equal(textarea.selectionStart, 2);
+  assert.equal(textarea.selectionEnd, 2);
+  textarea.setSelectionRange(4, 4);
+  fireEvent.click(textarea);
+  act(() => current.setUseWorktree(true));
+  assert.equal(textarea.selectionStart, 4, 'later renders must not reapply the dictation caret');
 });
