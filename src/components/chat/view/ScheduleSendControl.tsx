@@ -1,6 +1,7 @@
 import { CalendarClock } from 'lucide-react';
 import { useState } from 'react';
 
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../../../shared/view/ui/Dialog';
 import { authenticatedFetch } from '../../../utils/api';
 
 export default function ScheduleSendControl({ sessionId, model, effort, prompt, disabled }: { sessionId: string; model: string; effort: string; prompt: string; disabled?: boolean }) {
@@ -27,10 +28,12 @@ export default function ScheduleSendControl({ sessionId, model, effort, prompt, 
     finally { setBusy(false); }
   }
 
-  return <div className="relative">
-    <button type="button" title="Schedule send" aria-label="Schedule send" disabled={disabled} onClick={() => { setOpen(!open); setMessage(''); }} className="flex size-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-primary disabled:opacity-40"><CalendarClock className="size-4" /></button>
-    {open && <div role="dialog" aria-label="Schedule send" className="absolute right-0 bottom-full z-50 mb-2 w-72 space-y-3 rounded-lg border border-border bg-popover p-3 text-sm shadow-lg">
-      <div className="flex items-center justify-between font-medium">Schedule send<button type="button" onClick={() => setOpen(false)} aria-label="Close schedule">×</button></div>
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger asChild>
+    <button type="button" title="Schedule send" aria-label="Schedule send" disabled={disabled} onClick={() => { setMessage(''); }} className="flex size-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-primary disabled:opacity-40"><CalendarClock className="size-4" /></button>
+    </DialogTrigger>
+    <DialogContent aria-label="Schedule send" className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm space-y-3 overflow-y-auto p-4">
+      <div className="flex items-center justify-between font-medium"><DialogTitle className="not-sr-only text-base font-semibold">Schedule send</DialogTitle><button type="button" onClick={() => setOpen(false)} aria-label="Close schedule" className="flex size-8 items-center justify-center rounded-md hover:bg-accent">×</button></div>
       <p style={{ overflowWrap: 'anywhere' }} className="text-xs text-muted-foreground">{model} · {effort}</p>
       <label className="block">When<select className="mt-1 w-full rounded border border-border bg-background p-2" value={mode} onChange={event => setMode(event.target.value as typeof mode)}><option value="time">Date and time</option><option value="quota">When this model’s quota resets</option><option value="idle">When session is idle</option></select></label>
       {mode === 'time' && <>
@@ -41,6 +44,6 @@ export default function ScheduleSendControl({ sessionId, model, effort, prompt, 
       {message && <p role="status" className="text-xs">{message}</p>}
       <button type="button" disabled={busy || !authorized || disabled || (mode === 'time' && !when) || !model.includes('/')} onClick={() => { void save(); }} className="w-full rounded bg-primary p-2 text-primary-foreground disabled:opacity-50">{busy ? 'Scheduling…' : 'Schedule'}</button>
       {!model.includes('/') && <p className="text-xs text-muted-foreground">Select an explicit provider/model rather than a preset.</p>}
-    </div>}
-  </div>;
+    </DialogContent>
+  </Dialog>;
 }
