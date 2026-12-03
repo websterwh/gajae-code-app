@@ -19,7 +19,7 @@ import ToolOutputDensityToggle from './ToolOutputDensityToggle';
 const STORAGE_KEY = 'uiPreferences';
 const storedDensity = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}').toolOutputDensity;
 const chord = (overrides: Partial<KeyboardEventInit> = {}) =>
-  fireEvent.keyDown(document, { key: 'D', metaKey: true, shiftKey: true, ...overrides });
+  fireEvent.keyDown(document, { key: 'D', metaKey: true, shiftKey: true, altKey: true, ...overrides });
 
 beforeEach(() => {
   localStorage.clear();
@@ -50,13 +50,13 @@ test('the label names the current level and the chord that changes it', () => {
   render(createElement(ToolOutputDensityToggle));
   const button = screen.getByRole('button');
 
-  assert.match(button.getAttribute('aria-label') ?? '', /Tool output: Balanced \((⌘⇧D|Ctrl\+Shift\+D)\)/);
+  assert.match(button.getAttribute('aria-label') ?? '', /Tool output: Balanced \((⌘⌥⇧D|Ctrl\+Alt\+Shift\+D)\)/);
 
   fireEvent.click(button);
   assert.match(button.getAttribute('aria-label') ?? '', /Tool output: Detailed/);
 });
 
-test('Cmd/Ctrl+Shift+D cycles the level from anywhere while the header is mounted', () => {
+test('Cmd/Ctrl+Alt+Shift+D cycles the level from anywhere while the header is mounted', () => {
   render(createElement(ToolOutputDensityToggle));
   const button = screen.getByRole('button');
 

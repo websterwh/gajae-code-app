@@ -13,6 +13,7 @@ import type {
 import type { DropzoneInputProps, DropzoneRootProps } from 'react-dropzone';
 import { PlusIcon, Loader2, ArrowUpIcon, ForwardIcon, AlertTriangleIcon, XIcon, Maximize2Icon, Minimize2Icon } from 'lucide-react';
 
+import type { VoiceRange } from '../utils/voiceDraft';
 import { classifyCommandInput, isAutoSendable } from '../commandDispatchPolicy';
 import { isComposerSealed, registerComposerInputValue, subscribeComposerFreeze } from '../../../shared/composerFreeze';
 import { useVoiceInput } from '../hooks/useVoiceInput';
@@ -38,6 +39,7 @@ import {
   Button,
 } from '../../../shared/view/ui';
 
+import { VoiceDraftText } from './VoiceDraftText';
 import { ChatLink, githubRepository, LinkedText, textLinks } from './LinkedText';
 import CommandMenu from './CommandMenu';
 import { CommandText } from './CommandText';
@@ -75,6 +77,8 @@ interface ChatComposerProps {
   scheduleSessionId?: string;
   chatMode?: boolean;
   voiceOwnerKey?: string;
+  onVoiceStart?: () => void;
+  voiceRange?: VoiceRange;
   draftPersistence?: DraftPersistenceStatus;
   onRetryDraftPersistence?: () => Promise<boolean>;
   pendingPermissionRequests: PendingPermissionRequest[];
@@ -173,6 +177,8 @@ export default function ChatComposer({
   composerFrozen = false,
   chatMode = false,
   voiceOwnerKey,
+  onVoiceStart,
+  voiceRange,
   draftPersistence,
   onRetryDraftPersistence,
   pendingPermissionRequests,
@@ -300,8 +306,20 @@ export default function ChatComposer({
     onVoiceTranscript ?? noopTranscript,
     handleVoiceError,
     voiceOwnerKey,
-    { streaming: voiceStreaming, onPartial: onVoicePartial, onStreamReset: onVoiceReset },
+    { streaming: voiceStreaming, onStart: onVoiceStart, onPartial: onVoicePartial, onStreamReset: onVoiceReset },
   );
+  useEffect(() => {
+    const shortcut = (event: globalThis.KeyboardEvent) => {
+      const primary = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd';
+      const alternate = event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'v';
+      if ((!primary && !alternate) || event.repeat || event.isComposing || event.defaultPrevented || !voiceAvailable || sealed || (voiceState !== 'idle' && voiceState !== 'recording')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      voiceToggle();
+    };
+    window.addEventListener('keydown', shortcut, true);
+    return () => window.removeEventListener('keydown', shortcut, true);
+  }, [sealed, voiceAvailable, voiceState, voiceToggle]);
   const isRecording = voiceState === 'recording';
   const isVoiceBusy = voiceState !== 'idle' && !isRecording;
 
@@ -540,8 +558,8 @@ export default function ChatComposer({
             )}
             <div className={`relative flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
-              <div className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent ${showEditorToggle ? 'pr-12' : ''}`}>
-                <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={text => <LinkedText text={text} overlay renderText={renderInputWithMentions} />} />
+              <div className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap ${voiceRange ? 'text-foreground' : 'text-transparent'} ${showEditorToggle ? 'pr-12' : ''}`}>
+                {voiceRange ? <VoiceDraftText text={input} range={voiceRange} renderText={text => <LinkedText text={text} overlay />} /> : <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={text => <LinkedText text={text} overlay renderText={renderInputWithMentions} />} />}
               </div>
             </div>
 
@@ -549,6 +567,7 @@ export default function ChatComposer({
               ref={attachInput}
               className={`min-h-0 overscroll-contain ${showEditorToggle ? 'pr-12' : ''} ${largeEditor ? 'max-h-none flex-1 sm:max-h-none' : 'max-h-[40dvh] shrink sm:max-h-[40dvh]'}`}
               readOnly={sealed}
+              style={voiceRange ? { color: 'transparent', WebkitTextFillColor: 'transparent', caretColor: 'var(--foreground)' } : undefined}
               dir="auto"
               value={input}
               onChange={onInputChange}

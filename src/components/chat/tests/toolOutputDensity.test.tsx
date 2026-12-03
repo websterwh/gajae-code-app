@@ -132,15 +132,15 @@ test('the quick toggle cycles through every level and back', () => {
   assert.equal(isToolOutputDensity(true), false);
 });
 
-test('the shortcut is Cmd/Ctrl+Shift+D and nothing looser', () => {
-  const chord = { key: 'd', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: false };
+test('the shortcut is Cmd/Ctrl+Alt+Shift+D and nothing looser', () => {
+  const chord = { key: 'd', metaKey: false, ctrlKey: false, shiftKey: false, altKey: true, repeat: false };
 
   assert.equal(cyclesToolOutputDensity({ ...chord, metaKey: true, shiftKey: true, key: 'D' }), true);
   assert.equal(cyclesToolOutputDensity({ ...chord, ctrlKey: true, shiftKey: true }), true);
   // Plain Cmd+D is the browser's bookmark key; leave it alone.
   assert.equal(cyclesToolOutputDensity({ ...chord, metaKey: true }), false);
   assert.equal(cyclesToolOutputDensity({ ...chord, shiftKey: true }), false);
-  assert.equal(cyclesToolOutputDensity({ ...chord, metaKey: true, shiftKey: true, altKey: true }), false);
+  assert.equal(cyclesToolOutputDensity({ ...chord, metaKey: true, shiftKey: true, altKey: false }), false);
   // Holding the key must not spin through all three levels.
   assert.equal(cyclesToolOutputDensity({ ...chord, metaKey: true, shiftKey: true, repeat: true }), false);
 });

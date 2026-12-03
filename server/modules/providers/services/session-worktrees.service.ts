@@ -18,7 +18,13 @@ function requireServices(): Services {
   if (!services) throw new AppError('Session worktrees are unavailable.', { code: 'SESSION_WORKTREES_UNAVAILABLE', statusCode: 503 });
   return services;
 }
-export function readSessionLocation(sessionId: string): SessionLocation { return requireServices().readLocation(sessionId); }
+export function readSessionLocation(sessionId: string): SessionLocation {
+  const location = requireServices().readLocation(sessionId);
+  const row = sessionsDb.getSessionById(sessionId);
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  return row?.provider === 'gjc' && row.provider_session_id && location.cwd
+    ? { ...location, cliResumeCommand: `cd -- ${quote(location.cwd)} && gjc --resume ${quote(row.provider_session_id)}` } : location;
+}
 /** Transcript reads stay available even when a checkout has been removed. */
 export function sessionTranscriptWorkspace(sessionId: string, projectPath: string): string {
   const binding = sessionWorktreesDb.get(sessionId);

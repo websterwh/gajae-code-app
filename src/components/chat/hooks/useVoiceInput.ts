@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { smoothVoiceLevel } from '../utils/voiceDraft';
 import { beginComposerOperation } from '../../../shared/composerFreeze';
 import { transcribeVoice, voiceStreamAddress, voiceStreamHandshake } from '../../../utils/voiceApi';
 
@@ -31,8 +32,8 @@ function extensionFor(type: string): string {
 }
 
 const STREAM_SAMPLE_RATE = 16_000;
-const STREAM_BUFFER_SIZE = 4096;
-const STREAM_PENDING_LIMIT = 64;
+const STREAM_BUFFER_SIZE = 1024;
+const STREAM_PENDING_LIMIT = 256;
 const STREAM_DONE_TIMEOUT_MS = 15_000;
 
 /**
@@ -60,6 +61,7 @@ export type VoiceInputState = 'idle' | 'starting' | 'recording' | 'stopping' | '
 export type VoiceInputOptions = {
   /** Capture live and use the backend's partial/final stream instead of one upload. */
   streaming?: boolean;
+  onStart?: () => void;
   /** The current phrase while speaking, so the composer can show it as it forms. */
   onPartial?: (text: string) => void;
   /** Streaming ended without a transcript; put the composer back the way it was. */
@@ -100,6 +102,10 @@ export function useVoiceInput(
     if (!visit || recording.current) return;
     const finishOperation = beginComposerOperation('voice');
     if (!finishOperation) return;
+    let preparedSocket: WebSocket | null = null;
+    let earlyMessages: MessageEvent[] = [];
+    let earlyFailure = false;
+    let configuredSocket = false;
     let stream: MediaStream | null = null;
     let recorder: MediaRecorder | null = null;
     let chunks: Blob[] = [];
@@ -123,7 +129,15 @@ export function useVoiceInput(
       if (audioContext) { void audioContext.close().catch(() => {}); audioContext = null; }
       if (isVisible()) setLevel(0);
     };
-    const releaseMicrophone = () => { stopCapture(); releaseMeter(); stream?.getTracks().forEach((track) => track.stop()); stream = null; };
+    const releaseMicrophone = () => { try { preparedSocket?.close(); } catch { /* already closed */ } preparedSocket = null; earlyMessages = []; stopCapture(); releaseMeter(); stream?.getTracks().forEach((track) => track.stop()); stream = null; };
+    let smoothedLevel = 0;
+    let levelAt = performance.now();
+    const reportLevel = (target: number) => {
+      const now = performance.now();
+      smoothedLevel = smoothVoiceLevel(smoothedLevel, target, now - levelAt);
+      levelAt = now;
+      if (isVisible()) setLevel(smoothedLevel);
+    };
     const startMeter = (captured: MediaStream) => {
       if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
       const Ctor = window.AudioContext
@@ -151,7 +165,7 @@ export function useVoiceInput(
           const centered = (sample - 128) / 128;
           power += centered * centered;
         }
-        if (isVisible()) setLevel(Math.min(1, Math.sqrt(power / samples.length) * 4));
+        reportLevel(Math.min(1, Math.sqrt(power / samples.length) * 4));
         meterFrame = requestAnimationFrame(tick);
       };
       meterFrame = requestAnimationFrame(tick);
@@ -265,6 +279,7 @@ export function useVoiceInput(
         }
         if (!text) {
           report('No speech detected');
+          options.onStreamReset?.();
           finish();
           return;
         }
@@ -281,7 +296,7 @@ export function useVoiceInput(
       };
       const connect = () => {
         try {
-          socket = new WebSocket(voiceStreamAddress());
+          socket = preparedSocket ?? new WebSocket(voiceStreamAddress());
         } catch {
           report('Streaming transcription failed.');
           finish();
@@ -290,7 +305,7 @@ export function useVoiceInput(
         const live = socket;
         live.binaryType = 'arraybuffer';
         live.onopen = () => {
-          try { live.send(JSON.stringify({ type: 'config', ...voiceStreamHandshake() })); } catch { /* close follows */ }
+          if (!configuredSocket) { configuredSocket = true; try { live.send(JSON.stringify({ type: 'config', ...voiceStreamHandshake() })); } catch { /* close follows */ } }
         };
         live.onmessage = (event) => {
           if (settled) return;
@@ -340,12 +355,15 @@ export function useVoiceInput(
           settle();
         };
       };
+      // The transport can become ready while the microphone permission/device
+      // request is pending. Its control frames are replayed after handlers attach.
       streamStop = (send = false) => {
         if (finished || settled) return;
         sendWhenDone = send;
         requestedEnd = true;
         phase('stopping');
         stopCapture();
+        stream?.getTracks().forEach(track => track.stop()); stream = null;
         if (socket && ready && socket.readyState === WebSocket.OPEN) {
           try { socket.send(JSON.stringify({ type: 'end' })); } catch { settle(); return; }
         } else if (!socket) {
@@ -363,18 +381,37 @@ export function useVoiceInput(
         const input = event.inputBuffer.getChannelData(0);
         let power = 0;
         for (const sample of input) power += sample * sample;
-        if (isVisible()) setLevel(Math.min(1, Math.sqrt(power / input.length) * 4));
+        reportLevel(Math.min(1, Math.sqrt(power / input.length) * 4));
         const frame = pcmFrame(input, context.sampleRate);
         if (socket?.readyState === WebSocket.OPEN && ready) socket.send(frame);
         else if (pending.length < STREAM_PENDING_LIMIT) pending.push(frame);
       };
       connect();
       phase('recording');
+      const connectedSocket = socket as WebSocket | null;
+      for (const event of earlyMessages.splice(0)) connectedSocket?.onmessage?.call(connectedSocket, event);
+      if (earlyFailure) connectedSocket?.onerror?.call(connectedSocket, new Event('error'));
+      void context.resume?.().catch(() => {});
     };
     recording.current = session;
     phase('starting');
 
     try {
+      options.onStart?.();
+      // Overlap connection setup with microphone acquisition, only after the
+      // user's explicit start gesture. Capture remains bounded until ready.
+      if (options.streaming && typeof WebSocket !== 'undefined') {
+        const socket = new WebSocket(voiceStreamAddress());
+        preparedSocket = socket;
+        socket.binaryType = 'arraybuffer';
+        socket.onopen = () => {
+          configuredSocket = true;
+          try { socket.send(JSON.stringify({ type: 'config', ...voiceStreamHandshake() })); } catch { earlyFailure = true; socket.close(); }
+        };
+        socket.onmessage = event => { if (earlyMessages.length < 32) earlyMessages.push(event); else { earlyFailure = true; socket.close(); } };
+        socket.onerror = () => { earlyFailure = true; };
+        socket.onclose = () => { earlyFailure = true; };
+      }
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });

@@ -9,13 +9,13 @@ import { cyclesToolOutputDensity, nextToolOutputDensity } from '../utils/toolOut
 import { TOOL_OUTPUT_DENSITY_ICONS } from './ToolOutputDensityPicker';
 
 /** The chord as the keyboard in front of the user labels it. */
-export const toolOutputDensityShortcutLabel = (): string => modShortcutLabel('D', { shift: true });
+export const toolOutputDensityShortcutLabel = (): string => modShortcutLabel('D', { shift: true, alt: true });
 
 /**
  * One icon button in the chat header that walks compact -> balanced ->
  * detailed. The level is a reading preference that changes several times in a
  * session - folded while the agent works, open while checking what it did -
- * which is too often for a trip to Settings. The same chord (Cmd/Ctrl+Shift+D)
+ * which is too often for a trip to Settings. The same chord (Cmd/Ctrl+Alt+Shift+D)
  * cycles it from the keyboard while the header is mounted.
  */
 export default function ToolOutputDensityToggle({ className = '' }: { className?: string }) {

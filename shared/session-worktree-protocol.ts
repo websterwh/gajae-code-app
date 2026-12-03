@@ -1,4 +1,4 @@
-export type SessionLocation = { mode: 'project' | 'worktree'; cwd: string | null; projectPath: string; jobId: string | null };
+export type SessionLocation = { mode: 'project' | 'worktree'; cwd: string | null; projectPath: string; jobId: string | null; cliResumeCommand?: string };
 type Writer = { send(value: unknown): void; setSessionId?(id: string): void; getAppSessionId?(): string | undefined; userId?: string | number | null };
 export type SessionWorktreeRun = {
   abortHandle: string;

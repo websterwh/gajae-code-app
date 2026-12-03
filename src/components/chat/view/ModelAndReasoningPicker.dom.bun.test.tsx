@@ -185,7 +185,7 @@ for (const optionName of ['ChatGPT', 'Astra', 'Extra high']) {
 test('Escape outside the search restores trigger focus even when the filter has no matches', async () => {
   const { trigger, search } = await openPicker();
   fireEvent.change(search, { target: { value: 'no-such-model' } });
-  assert.equal(trigger.hasAttribute('disabled'), true);
+  assert.equal(trigger.hasAttribute('disabled'), false);
   const defaultOption = screen.getByRole('button', { name: /Keep current configuration/ });
   defaultOption.focus();
   assert.equal(document.activeElement === defaultOption, true);
@@ -265,4 +265,22 @@ test('other keys leave the popup open and outside clicks dismiss without stealin
   assert.equal(trigger.getAttribute('aria-expanded'), 'false');
   assert.equal(screen.queryByRole('textbox', { name: searchName }) === null, true);
   assert.equal(document.activeElement === outside, true);
+});
+
+test('search spans all providers and prioritizes the provider explicitly chosen before searching', async () => {
+  const view = renderPicker({ value: 'openai-codex/astra', modelOptions: [
+    { value: 'openai-codex/astra', label: 'Astra' },
+    { value: 'openrouter/vendor/astra', label: 'Astra router' },
+  ] });
+  fireEvent.click(view.getByRole('button', { name: 'Model and reasoning settings' }));
+  const search = view.getByRole('textbox', { name: searchName });
+  fireEvent.change(search, { target: { value: 'astra' } });
+  let results = view.getByRole('listbox', { name: 'Conversation model' });
+  assert.equal(results.querySelectorAll('[role="option"]').length, 2);
+  fireEvent.change(search, { target: { value: '' } });
+  fireEvent.click(view.getByRole('listbox', { name: 'Provider' }).querySelector('[role="option"]:last-of-type')!);
+  fireEvent.change(search, { target: { value: 'astra' } });
+  results = view.getByRole('listbox', { name: 'Conversation model' });
+  assert.equal(results.querySelector('[role="option"]')?.getAttribute('title'), 'openrouter/vendor/astra');
+  assert.equal(results.querySelectorAll('[role="option"]').length, 2);
 });

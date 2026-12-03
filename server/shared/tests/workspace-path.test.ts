@@ -10,7 +10,7 @@ import { validateWorkspacePath, workspacesRoot } from '@/shared/utils.js';
  * This decides what a project, a session or a background job uses as its
  * working directory. Like the GJC CLI, which runs in whatever directory it is
  * started in, any directory on the machine is accepted; the answer is its
- * canonical path. WORKSPACES_ROOT is only where browsing starts.
+ * canonical path. WORKSPACES_ROOT is where browsing and relative directory names start.
  */
 
 async function inWorkspaceRoot(action: (root: string) => Promise<void>): Promise<void> {
@@ -81,4 +81,12 @@ test('an empty path is refused', async () => {
   for (const candidate of ['', '   ']) {
     assert.deepEqual(await validateWorkspacePath(candidate), { valid: false, error: 'Workspace path is required' });
   }
+});
+
+test('relative workspace names resolve inside the current persistent workspace root', async () => {
+  await inWorkspaceRoot(async (root) => {
+    assert.deepEqual(await validateWorkspacePath('couponly'), { valid: true, resolvedPath: path.join(root, 'couponly') });
+    await mkdir(path.join(root, 'existing'));
+    assert.deepEqual(await validateWorkspacePath('existing'), { valid: true, resolvedPath: path.join(root, 'existing') });
+  });
 });

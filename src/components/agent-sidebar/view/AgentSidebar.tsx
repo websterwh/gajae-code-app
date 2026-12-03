@@ -10,6 +10,7 @@ import {
   type AgentSidebarBlock,
   type AgentSidebarLayoutEntry,
 } from '../agentSidebarState';
+import GoalControls, { type GoalControlsProps } from '../../chat/view/GoalControls';
 
 import AgentSidebarEnvironment, { type AgentSidebarEnvironmentProps } from './AgentSidebarEnvironment';
 import AgentSidebarGit from './AgentSidebarGit';
@@ -27,6 +28,7 @@ export type AgentSidebarProps = AgentSidebarEnvironmentProps & {
   sessionStore: SessionStore;
   /** Block order and visibility; defaults to every block, exports last. */
   blocks?: AgentSidebarLayoutEntry[];
+  goalControls?: GoalControlsProps;
   onToggleBlock?: (block: AgentSidebarBlock) => void;
   onMoveBlock?: (block: AgentSidebarBlock, toIndex: number) => void;
 };
@@ -59,6 +61,8 @@ export default function AgentSidebar({
   onClose,
   sessionStore,
   blocks = DEFAULT_AGENT_SIDEBAR_LAYOUT,
+  goalControls,
+  cliResumeCommand,
   onToggleBlock = () => undefined,
   onMoveBlock = () => undefined,
 }: AgentSidebarProps) {
@@ -74,7 +78,7 @@ export default function AgentSidebar({
   }, [refreshGit]);
 
   const sections: Record<AgentSidebarBlock, ReactNode> = {
-    environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} gitSummary={git} />,
+    environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} cliResumeCommand={cliResumeCommand} gitSummary={git} />,
     git: git.state.kind === 'ready' && !git.state.summary.projectFallback ? <AgentSidebarGit key={JSON.stringify([projectId, sessionId])} projectId={projectId} sessionId={sessionId} summary={git.state.summary} /> : null,
     stats: <AgentSidebarStats projectId={projectId} projectPath={projectPath} sessionId={sessionId} />,
     work: <AgentSidebarWork sessionId={sessionId} sessionStore={sessionStore} />,
@@ -82,9 +86,9 @@ export default function AgentSidebar({
     exports: <AgentSidebarExports projectId={projectId} sessionId={sessionId} />,
   };
   const visible = blocks.filter((entry) => entry.visible);
-  const content = visible.map((entry) => (
+  const content = <>{goalControls && <GoalControls {...goalControls} compact />}{visible.map((entry) => (
     <Fragment key={entry.block}>{sections[entry.block]}</Fragment>
-  ));
+  ))}</>;
   const layout = (
     <AgentSidebarLayoutPanel blocks={blocks} onToggleBlock={onToggleBlock} onMoveBlock={onMoveBlock} />
   );

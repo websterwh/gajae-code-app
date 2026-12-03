@@ -13,7 +13,7 @@ import type { WebSocket } from 'ws';
 import type { GjcWorkerOutcome, GjcWorkerSpawnRun } from '../gjc-worker-client.js';
 import { closeConnection, initializeDatabase, projectPermissionsDb, projectsDb, sessionsDb, sessionWorktreesDb } from '../modules/database/index.js';
 import type { SessionWorktreeRow } from '../modules/database/repositories/session-worktrees.db.js';
-import { configureSessionWorktrees, createWorktreeSession } from '../modules/providers/services/session-worktrees.service.js';
+import { configureSessionWorktrees, createWorktreeSession, readSessionLocation as readAppSessionLocation } from '../modules/providers/services/session-worktrees.service.js';
 import providerRoutes from '../modules/providers/provider.routes.js';
 import { createProviderCommandsService, providerCommandsService } from '../modules/providers/services/provider-commands.service.js';
 import { exportSessionTranscript } from '../modules/providers/services/session-export.service.js';
@@ -145,6 +145,21 @@ function worktreeDesktopAuthority(t: test.TestContext, orchestrator: JobOrchestr
   return { authority, reader };
 }
 const worktreeDesktopTick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test('terminal resume uses native identity and shell-quotes the actual worktree directory', async (t) => {
+  const f = await fixture(t);
+  sessionsDb.assignProviderSessionId(f.created.sessionId, 'gjc', 'native-resume-id');
+  const cwd = `${f.repository}/owner's worktree`;
+  configureSessionWorktrees({ validateRepository: validateSessionRepository,
+    readLocation: () => ({ mode: 'worktree', cwd, projectPath: f.repository, jobId: 'job' }),
+    resolveWorkspace: resolveSessionWorkspacePath,
+    release: async () => ({ released: false, branchRetained: true }),
+  });
+  const command = readAppSessionLocation(f.created.sessionId).cliResumeCommand!;
+  assert.ok(command.endsWith(" && gjc --resume 'native-resume-id'"));
+  const { stdout } = await execFile('sh', ['-c', command.split(' && ')[0].replace('cd -- ', 'printf %s ')]);
+  assert.equal(stdout, cwd);
+});
 
 test('desktop worktree reader is pure and unused ticket disposal closes its single-use admission', async (t) => {
   const f = await fixture(t);

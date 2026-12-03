@@ -28,10 +28,8 @@ import { hasOpenDialog, shouldFocusComposer } from '../utils/composerAutoFocus';
 import { deriveLiveActivity } from '../utils/toolActivity';
 import { getIntrinsicMessageKey } from '../utils/messageKeys';
 import OAuthLoginDialog from '../OAuthLoginDialog';
-import { useGoalControls } from '../hooks/useGoalControls';
 
 import SessionWorktreePicker from './SessionWorktreePicker';
-import GoalControls from './GoalControls';
 import ChatComposer from './ChatComposer';
 import ChatMessagesPane from './ChatMessagesPane';
 import CommandResultModal from './CommandResultModal';
@@ -172,7 +170,9 @@ function ChatInterface({
     // than the connection. Say what actually happened.
     retryPendingRef.current = true;
     setRetryPending(true);
-    const accepted = sendMessage({ type: 'chat.send', sessionId, content: '', options: { retryLastTurn: true } });
+    const lastRequest = [...transcriptMessages].reverse().find(message => message.type === 'user');
+    const command = typeof lastRequest?.content === 'string' && /^\/(?:handoff|compact)(?:[ \t].*)?$/u.test(lastRequest.content.trim()) ? lastRequest.content.trim() : undefined;
+    const accepted = sendMessage({ type: 'chat.send', sessionId, content: '', options: { retryLastTurn: true, ...(command ? { retryCommand: command } : {}) } });
     if (accepted === false) {
       retryPendingRef.current = false;
       setRetryPending(false);
@@ -185,7 +185,7 @@ function ChatInterface({
     const answered = trailingFailureIds(transcriptMessages);
     for (const id of answered) dismissedFailures.current.add(id);
     if (answered.length) dismissMessages(answered);
-    notice('Retrying the last turn.');
+    notice(command ? `Retrying ${command.split(/\s/u)[0]}.` : 'Retrying the last turn.');
   }, [appendSessionMessage, dismissMessages, selectedSession?.id, sendMessage, session.currentSessionId, session.isProcessing, transcriptMessages]);
 
   const openSideChat = useCallback((question: string) => {
@@ -467,7 +467,6 @@ function ChatInterface({
   usePublishSessionStatus(sessionStatusSnapshot);
 
   const historicalSession = isHistoricalNonGjcReadOnlySession(selectedSession);
-  const goalControls = useGoalControls(historicalSession ? null : session.currentSessionId ?? selectedSession?.id ?? null, selectedProject?.projectId ?? null);
   const showLanding = !historicalSession
     && !selectedSession
     && !session.currentSessionId
@@ -589,6 +588,8 @@ function ChatInterface({
       renderInputWithMentions={composer.renderInputWithMentions}
       textareaRef={composer.textareaRef}
       input={composer.input}
+      onVoiceStart={composer.handleVoiceStart}
+      voiceRange={composer.voiceRange}
       onVoiceTranscript={composer.handleVoiceTranscript}
       onVoicePartial={composer.handleVoicePartial}
       onVoiceReset={composer.handleVoicePartialReset}
@@ -625,7 +626,6 @@ function ChatInterface({
   return (
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
-        {!chatMode && !historicalSession && (session.currentSessionId || selectedSession?.id) && <GoalControls key={`${selectedProject.projectId}:${session.currentSessionId ?? selectedSession?.id}`} {...goalControls} />}
         {showLanding ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[10vh] sm:px-6">
             <div className="w-full max-w-184">

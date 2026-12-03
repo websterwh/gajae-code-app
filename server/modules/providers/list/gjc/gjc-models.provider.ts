@@ -493,7 +493,7 @@ function configuredModelOptions(
   }
   for (const model of custom.models) selectors.add(model);
   return [...selectors]
-    .filter((selector) => /^[^\s/]+\/[^\s/]+$/u.test(selector))
+    .filter((selector) => /^[^\s/]+\/[^\s]+$/u.test(selector))
     .map((selector) => ({
       value: selector,
       label: selector.slice(selector.indexOf('/') + 1),

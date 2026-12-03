@@ -178,7 +178,7 @@ async function resolveCandidatePath(absolutePath: string): Promise<string> {
 async function evaluateWorkspacePath(requestedPath: string): Promise<WorkspacePathValidationResult> {
   const requested = normalizeProjectPath(requestedPath);
   if (!requested) return { valid: false, error: 'Workspace path is required' };
-  return { valid: true, resolvedPath: await resolveCandidatePath(path.resolve(requested)) };
+  return { valid: true, resolvedPath: await resolveCandidatePath(path.resolve(workspacesRoot(), requested)) };
 }
 
 /**

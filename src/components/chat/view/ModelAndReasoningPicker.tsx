@@ -288,7 +288,10 @@ export default function ModelAndReasoningPicker({
     () => deriveSessionModelOptions(modelOptions, presetOptions, availabilityKnown),
     [modelOptions, presetOptions, availabilityKnown],
   );
-  const groups = useMemo(() => filterSessionModelGroups(allGroups, query), [allGroups, query]);
+  const groups = useMemo(() => {
+    const matches = filterSessionModelGroups(allGroups, query);
+    return activeProvider ? [...matches].sort((left, right) => Number(right.group === activeProvider) - Number(left.group === activeProvider)) : matches;
+  }, [allGroups, query, activeProvider]);
   const displayModel = chosenModel
     ? resolveDisplayModel(chosenModel, undefined, presetOptions)
     : resolveDisplayModel(value, currentModel, presetOptions);
@@ -300,11 +303,11 @@ export default function ModelAndReasoningPicker({
   /** Model id the check mark in the model column belongs to. */
   const selectedModelId = isRawSelection ? stripEffortSuffix(value) : displayModel;
   const selectedProvider = selectedModelId ? providerOf(selectedModelId) : null;
-  const shownProvider = activeProvider
+  const shownProvider = (activeProvider && groups.some(group => group.group === activeProvider) ? activeProvider : null)
     ?? (selectedProvider && groups.some((entry) => entry.group === selectedProvider)
       ? selectedProvider
       : groups[0]?.group ?? null);
-  const shownModels = groups.find((entry) => entry.group === shownProvider)?.models ?? [];
+  const shownModels = query.trim() ? groups.flatMap(group => group.models) : groups.find((entry) => entry.group === shownProvider)?.models ?? [];
   const reasoningModelId = activeModel === DEFAULT_MODEL_VALUE
     ? displayModel
     : activeModel ?? selectedModelId;
@@ -393,7 +396,7 @@ export default function ModelAndReasoningPicker({
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((current) => !current)}
-        disabled={loading || selecting || groups.length === 0}
+        disabled={loading || selecting || allGroups.length === 0}
         className="flex h-8 w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
         aria-label={t('input.modelReasoning.label')}
         aria-busy={loading || selecting}
@@ -439,7 +442,7 @@ export default function ModelAndReasoningPicker({
             <input
               ref={searchRef}
               value={query}
-              onChange={(event) => { setQuery(event.target.value); setActiveProvider(null); }}
+              onChange={(event) => { setQuery(event.target.value); }}
               onKeyDown={(event) => {
                 if (event.key !== 'Escape' || event.defaultPrevented || !query) return;
                 event.preventDefault();
@@ -522,7 +525,7 @@ export default function ModelAndReasoningPicker({
                     >
                       {/* Two lines instead of one truncated one: model ids stay
                           distinguishable in a column this narrow. */}
-                      <span className="line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word">{model.label}</span>
+                      <span className="line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word">{model.label}{query.trim() && <span className="block text-[10px] text-muted-foreground">{providerDisplayLabel(providerOf(model.value))}</span>}</span>
                       {isSelected && <Check className="size-3.5 shrink-0 text-primary" />}
                     </button>
                   );
