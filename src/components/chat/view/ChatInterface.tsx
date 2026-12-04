@@ -311,7 +311,11 @@ function ChatInterface({
    * requested; the retry loop waits for it to render.
    */
   const jumpRequest = useRef(0);
-  useEffect(() => { jumpRequest.current++; return () => { jumpRequest.current++; }; }, [treeSessionId]);
+  useEffect(() => {
+    const requests = jumpRequest;
+    requests.current++;
+    return () => { requests.current++; };
+  }, [treeSessionId]);
   const jumpToPrompt = useCallback(async (anchor: string) => {
     const ticket = ++jumpRequest.current;
     const selector = `[data-message-anchor="${anchor.replace(/["\\]/gu, '\\$&')}"]`;

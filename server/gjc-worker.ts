@@ -1,3 +1,4 @@
+import { Console } from 'node:console';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -851,6 +852,10 @@ export function createGjcWorkerHost(options: GjcWorkerHostOptions): GjcWorkerHos
 export function claimProtocolStdout(output: Writable, diagnostics: Writable, stdout: Writable = process.stdout): (frame: string) => void {
   if (output !== stdout) return (frame) => { output.write(frame); };
   const protocolWrite = stdout.write.bind(stdout);
+  // Bun's built-in console writes directly to fd1, bypassing stdout.write.
+  // The SDK is loaded after this claim, so route its console through the
+  // diagnostic Writable before it can capture any console methods.
+  if (stdout === process.stdout) globalThis.console = new Console({ stdout: diagnostics, stderr: diagnostics });
   stdout.write = ((chunk: string | Uint8Array, encoding?: unknown, callback?: unknown): boolean => {
     const done = typeof encoding === 'function' ? encoding : callback;
     try { diagnostics.write(chunk as string | Uint8Array); } catch { /* diagnostics are best-effort */ }
