@@ -20,10 +20,12 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   useSessionTabsPreferences.setState({ enabled: false, style: 'compact' });
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 async function mount(style: 'compact' | 'browser') {
   useSessionTabsPreferences.setState({ enabled: true, style });
+  localStorage.removeItem('session-tabs-v1');
   sessionStorage.setItem('session-tabs-v1', JSON.stringify({
     tabs: [{ id: 'a', title: 'First chat', project: 'Test project', pinned: true }, { id: 'b', title: 'Second chat', project: 'Test project', pinned: false }],
     closed: [],
@@ -62,8 +64,8 @@ test('double-click renames a pinned tab and keeps its new label after reload', a
   fireEvent.submit(input.closest('form')!);
   await waitFor(() => assert.ok(view.getByRole('tab', { name: 'Renamed chat' })));
   assert.deepEqual(calls, [{ path: '/api/providers/sessions/a', method: 'PUT', body: { summary: 'Renamed chat' } }]);
-  await waitFor(() => assert.equal(JSON.parse(sessionStorage.getItem('session-tabs-v1')!).tabs[0].title, 'Renamed chat'));
-  const stored = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
+  await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('session-tabs-v1')!).tabs[0].title, 'Renamed chat'));
+  const stored = JSON.parse(localStorage.getItem('session-tabs-v1')!);
   assert.equal(stored.tabs[0].pinned, true);
   client.clear();
 });
@@ -106,7 +108,7 @@ test('dragging the tab title reorders without opening the session and persists t
     assert.equal(view.getAllByRole('tab')[0], second);
     assert.deepEqual(navigations, []);
     assert.deepEqual(calls, []);
-    assert.deepEqual(JSON.parse(sessionStorage.getItem('session-tabs-v1')!).tabs.map((entry: { id: string }) => entry.id), ['b', 'a']);
+    assert.deepEqual(JSON.parse(localStorage.getItem('session-tabs-v1')!).tabs.map((entry: { id: string }) => entry.id), ['b', 'a']);
     // A new ordinary click still selects the tab, and a double click still edits.
     fireEvent.mouseDown(second, { button: 0, clientX: 30, clientY: 16 });
     fireEvent.mouseUp(window, { clientX: 30, clientY: 16 });
@@ -168,7 +170,7 @@ test('empty session tabs remain selectable, independent and promote without a du
   assert.equal(drafts[0].getAttribute('aria-selected'), 'true');
   fireEvent.click(view.getByRole('button', { name: 'Establish session' }));
   await waitFor(() => assert.equal(view.getAllByRole('tab', { name: 'New session' }).length, 2));
-  const stored = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
+  const stored = JSON.parse(localStorage.getItem('session-tabs-v1')!);
   assert.equal(stored.tabs.filter((tab: { draftProjectId?: string }) => tab.draftProjectId).length, 1);
   assert.equal(stored.tabs.filter((tab: { id: string }) => tab.id === 'real-session').length, 1);
   client.clear();
@@ -209,7 +211,7 @@ test('leaving a mode closes verified empty drafts even with the tab strip disabl
   const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
   fireEvent.click(view.getByRole('button', { name: 'Switch to empty Code mode' }));
   await waitFor(() => {
-    const saved = JSON.parse(sessionStorage.getItem('session-tabs-v1')!);
+    const saved = JSON.parse(localStorage.getItem('session-tabs-v1')!);
     assert.deepEqual(saved.tabs.map((tab: { id: string }) => tab.id), ['typed', 'real']);
   });
   client.clear();
@@ -230,4 +232,33 @@ test('the mouse wheel scrolls overflowing session tabs horizontally and preserve
   fireEvent(strip, zoom);
   assert.equal(strip.scrollLeft, 212);
   assert.equal(calls.length, 0, 'scrolling never sends or starts work');
+});
+
+
+test('shared tabs apply another browser tab’s order, pins and closures without navigating this window', async () => {
+  const { view, client, navigations, calls } = await mount('compact');
+  const remote = JSON.stringify({ tabs: [
+    { id: 'c', title: 'Third chat', project: 'Other project', pinned: true },
+    { id: 'b', title: 'Second chat', project: 'Test project', pinned: false },
+  ], closed: ['a'] });
+  localStorage.setItem('session-tabs-v1', remote);
+  fireEvent(window, new StorageEvent('storage', { key: 'session-tabs-v1', newValue: remote, storageArea: localStorage }));
+  await waitFor(() => assert.deepEqual(view.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')), ['Third chat', 'Second chat']));
+  assert.equal(view.queryByRole('tab', { name: 'First chat' }), null);
+  assert.deepEqual(navigations, []);
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.parse(localStorage.getItem('session-tabs-v1')!).tabs[0].pinned, true);
+  client.clear();
+});
+
+test('a local close preserves another tab’s new entry even before its storage event arrives', async () => {
+  const { view, client, navigations } = await mount('compact');
+  const state = JSON.parse(localStorage.getItem('session-tabs-v1')!);
+  state.tabs.push({ id: 'c', title: 'Third chat', project: 'Other project', pinned: false });
+  localStorage.setItem('session-tabs-v1', JSON.stringify(state));
+  fireEvent.click(view.getByRole('button', { name: 'Close tab: Second chat' }));
+  await waitFor(() => assert.ok(view.getByRole('tab', { name: 'Third chat' })));
+  assert.deepEqual(JSON.parse(localStorage.getItem('session-tabs-v1')!).tabs.map((tab: { id: string }) => tab.id), ['a', 'c']);
+  assert.deepEqual(navigations, []);
+  client.clear();
 });

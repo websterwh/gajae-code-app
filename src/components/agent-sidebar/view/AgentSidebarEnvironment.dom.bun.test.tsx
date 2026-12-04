@@ -224,11 +224,11 @@ test('a conversation worktree reads as its repository and a short branch, with t
   assert.match(branch.textContent ?? '', /: job\/a03ab805$/);
 });
 
- test('terminal resume guidance uses the native session command supplied by the location service', async () => {
+ test('terminal resume guidance is not rendered in the sidebar', async () => {
   answer(status());
   const command = "cd -- '/work/alpha/.gjc-worktrees/job-one' && gjc --resume 'native-session'";
   render(environment({ cliResumeCommand: command }));
   await screen.findByText('main');
-  assert.equal(screen.getByText(command).textContent, command);
-  assert.ok(screen.getByText(/exact conversation.*execution folder/));
+  assert.equal(screen.queryByText(command), null);
+  assert.equal(screen.queryByText("Resume in terminal"), null);
 });

@@ -43,6 +43,7 @@ type MessageComponentProps = {
   selectedProject?: Project | null;
   recognizedCommands?: readonly { name: string }[];
   provider: Provider | string;
+  runActive?: boolean;
   /** Present only on the failure that ends the transcript: resends the turn. */
   onRetryFailedTurn?: () => void;
 };
@@ -80,7 +81,7 @@ const NOTICE_STYLES = {
   },
 } as const;
 
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, density, showImagePreviews = true, selectedProject, recognizedCommands, provider, onRetryFailedTurn }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, density, showImagePreviews = true, selectedProject, recognizedCommands, provider, runActive, onRetryFailedTurn }: MessageComponentProps) => {
   const densityRules = toolOutputDensityRules(density);
   // Remounting the cards on a level change is what discards the folds and
   // unfolds the reader made by hand under the previous level.
@@ -301,6 +302,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
                     toolInput={message.toolInput}
                     toolResult={effectiveToolResult}
                     toolId={message.toolId}
+                    runActive={runActive}
                     mode="input"
                     onFileOpen={onFileOpen}
                     createDiff={createDiff}

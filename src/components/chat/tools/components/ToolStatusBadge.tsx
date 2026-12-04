@@ -3,12 +3,13 @@ import type { LucideIcon } from 'lucide-react';
 
 import { cn } from '../../../../utils/cn';
 
-export type ToolStatus = 'running' | 'completed' | 'error' | 'denied';
+export type ToolStatus = 'running' | 'interrupted' | 'completed' | 'error' | 'denied';
 
 type StatusPresentation = { label: string; className: string; Icon: LucideIcon };
 
 const statusPresentation: Record<ToolStatus, StatusPresentation> = {
   running: { label: 'Running', className: 'text-muted-foreground', Icon: Loader2 },
+  interrupted: { label: 'Interrupted', className: 'text-muted-foreground', Icon: Ban },
   completed: { label: 'Completed', className: 'text-muted-foreground', Icon: Check },
   error: { label: 'Error', className: 'text-destructive', Icon: X },
   denied: { label: 'Denied', className: 'text-muted-foreground', Icon: Ban },

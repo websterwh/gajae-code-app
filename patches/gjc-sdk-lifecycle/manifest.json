@@ -1147,11 +1147,11 @@
       "package": "@gajae-code/coding-agent",
       "path": "src/session/session-manager.ts",
       "beforeSha256": "0e2735900e2dce73dc416a20fd7e3b1e60733084ba36456029737266c6df45ba",
-      "afterSha256": "15408e127efd4bff6925f8bd1cb424ddb045bedaf521bac5b1ea6c37b9e1ee2a",
+      "afterSha256": "54f193a762aa9bef8207751dc02add7d74c080f4fa2ef5c4bed86f982f585080",
       "replacements": [
         {
           "before": "\t/** Lists picker candidates within this manager's captured destination authority. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
-          "after": "\t/** Read-only picker inventory, including sibling web worktrees in this workspace. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\tif (this.destination.kind !== \"managed\")\n\t\t\treturn await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t\tconst agentDir = this.destination.securityContext.agentDir;\n\t\tconst scoped = await SessionManager.listManagedForResumePickerReadOnly(this.cwd, agentDir, this.#storage);\n\t\t// Web sessions keep their real execution cwd in a workspace's .gjc-worktrees.\n\t\t// Discovery must not move transcripts or weaken selection-time ownership checks.\n\t\tconst marker = path.sep + \".gjc-worktrees\" + path.sep;\n\t\tconst cwd = path.resolve(this.cwd);\n\t\tconst markerIndex = cwd.indexOf(marker);\n\t\tconst workspace = markerIndex < 0 ? cwd : cwd.slice(0, markerIndex);\n\t\tconst worktrees = workspace + marker;\n\t\tconst related = (await SessionManager.listAll(this.#storage, agentDir)).filter(session => {\n\t\t\tconst candidateCwd = path.resolve(session.cwd);\n\t\t\treturn candidateCwd === workspace || candidateCwd.startsWith(worktrees);\n\t\t});\n\t\treturn mergeSessionInventories(scoped, related);\n\t}"
+          "after": "\t/** Read-only picker inventory, including sibling web worktrees in this workspace. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listWorkspaceForResumePickerReadOnly(this.cwd, this.destination.securityContext.agentDir, this.#storage)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}\n\n\t/** Shared by the in-session picker and bare --resume; explicit directories stay exact. */\n\tstatic async listWorkspaceForResumePickerReadOnly(\n\t\tcwd: string,\n\t\tmanagedAgentDir?: string,\n\t\tstorage: SessionStorage = new FileSessionStorage(),\n\t): Promise<SessionInfo[]> {\n\t\tconst scoped = await SessionManager.listManagedForResumePickerReadOnly(cwd, managedAgentDir, storage);\n\t\t// Web sessions keep their real execution cwd in a workspace's .gjc-worktrees.\n\t\t// Discovery must not move transcripts or weaken selection-time ownership checks.\n\t\tconst marker = path.sep + \".gjc-worktrees\" + path.sep;\n\t\tconst resolvedCwd = path.resolve(cwd);\n\t\tconst markerIndex = resolvedCwd.indexOf(marker);\n\t\tconst workspace = markerIndex < 0 ? resolvedCwd : resolvedCwd.slice(0, markerIndex);\n\t\tconst worktrees = workspace + marker;\n\t\tconst related = (await SessionManager.listAll(storage, managedAgentDir)).filter(session => {\n\t\t\tconst candidateCwd = path.resolve(session.cwd);\n\t\t\treturn candidateCwd === workspace || candidateCwd.startsWith(worktrees);\n\t\t});\n\t\tconst sessions = mergeSessionInventories(scoped, related);\n\t\tif (process.env.GJC_APP_PATCHED_CLI !== \"1\" || typeof process.send !== \"function\") return sessions;\n\t\t// The app launcher owns its database; the SDK only accepts display aliases\n\t\t// for identities already discovered in this profile's read-only inventory.\n\t\tconst titles = await new Promise<Map<string, string>>(resolve => {\n\t\t\tconst requestId = crypto.randomUUID();\n\t\t\tconst finish = (titles: Map<string, string>) => {\n\t\t\t\tclearTimeout(timer);\n\t\t\t\tprocess.off(\"message\", receive);\n\t\t\t\tresolve(titles);\n\t\t\t};\n\t\t\tconst receive = (message: unknown) => {\n\t\t\t\tif (!message || typeof message !== \"object\") return;\n\t\t\t\tconst result = message as { type?: string; requestId?: string; titles?: { id?: unknown; title?: unknown }[] };\n\t\t\t\tif (result.type !== \"gajae-app.resume-titles\" || result.requestId !== requestId || !Array.isArray(result.titles)) return;\n\t\t\t\tfinish(new Map(result.titles.filter(row => row && typeof row.id === \"string\" && typeof row.title === \"string\" && row.title.trim())\n\t\t\t\t\t.map(row => [row.id as string, row.title as string])));\n\t\t\t};\n\t\t\tconst timer = setTimeout(() => finish(new Map()), 1_000);\n\t\t\tprocess.on(\"message\", receive);\n\t\t\ttry {\n\t\t\t\tprocess.send!({ type: \"gajae-app.resume-titles\", requestId, ids: sessions.map(session => session.id) }, error => {\n\t\t\t\t\tif (error) finish(new Map());\n\t\t\t\t});\n\t\t\t} catch { finish(new Map()); }\n\t\t});\n\t\treturn sessions.map(session => titles.has(session.id) ? { ...session, title: titles.get(session.id)! } : session);\n\t}"
         }
       ]
     },
@@ -1159,11 +1159,15 @@
       "package": "@gajae-code/coding-agent",
       "path": "src/modes/components/session-selector.ts",
       "beforeSha256": "9935bdcc905ceceeb259505c2960b0cb48d980b05deecade317570028b25ce3e",
-      "afterSha256": "7a25065cc31afaa9ca5ed8f78922066b167002da38090653dad7000d065fe17f",
+      "afterSha256": "47a4cde698a96974a16ea8bb708d345251399e18184e503bd2f4aa744813985d",
       "replacements": [
         {
           "before": "this.#sessionList = new SessionList([...sessions]);",
           "after": "this.#sessionList = new SessionList([...sessions], true);"
+        },
+        {
+          "before": "\t\t\tlines.push(\n\t\t\t\ttheme.fg(\n\t\t\t\t\t\"dim\",",
+          "after": "\t\t\tif (this.showCwd && session.cwd)\n\t\t\t\tlines.push(theme.fg(\"muted\", truncateToWidth(`  ${sessionRowText(session.cwd)}`, width)));\n\t\t\tlines.push(\n\t\t\t\ttheme.fg(\n\t\t\t\t\t\"dim\","
         }
       ]
     },
@@ -1176,6 +1180,18 @@
         {
           "before": "\t\t\t\t\tdone();\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {",
           "after": "\t\t\t\t\tdone();\n\t\t\t\t\tconst selected = sessions.find(session => session.path === sessionPath);\n\t\t\t\t\tif (selected && path.resolve(selected.cwd) !== path.resolve(this.ctx.sessionManager.getCwd())) {\n\t\t\t\t\t\t// An in-place switch retains cwd-bound tools/settings. Re-enter normal\n\t\t\t\t\t\t// startup only after graceful shutdown, preserving native resume guards.\n\t\t\t\t\t\tif (process.env.GJC_APP_PATCHED_CLI !== \"1\" || typeof process.send !== \"function\") {\n\t\t\t\t\t\t\tthis.ctx.showError(\"This launcher cannot change execution folders. Restart gjc from this session’s execution folder to resume it safely.\");\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tprocess.send({ type: \"gajae-app.resume-worktree\", cwd: selected.cwd, sessionPath }, error => {\n\t\t\t\t\t\t\tif (error) this.ctx.showError(`Could not open worktree session: ${error.message}`);\n\t\t\t\t\t\t\telse void this.ctx.shutdown().catch(error => this.ctx.showError(String(error)));\n\t\t\t\t\t\t});\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/main.ts",
+      "beforeSha256": "1d553ec96702064144ba54c76d59778823780d2d06dd684c0bb5822fed7ddec8",
+      "afterSha256": "1526c3ca08d51fb8fccad6a1fc9eea40eef4652508f3c3bf22b3c525a6754eb9",
+      "replacements": [
+        {
+          "before": "deps.listManagedForResumePickerReadOnly ?? SessionManager.listManagedForResumePickerReadOnly",
+          "after": "deps.listManagedForResumePickerReadOnly ?? SessionManager.listWorkspaceForResumePickerReadOnly"
         }
       ]
     }

@@ -501,6 +501,7 @@ export const SERVER_BUNDLE_INPUTS = [
   'scripts/fix-node-pty.js',
   'scripts/gajae-app-runtime.mjs',
   'scripts/gjc-sdk-cli.mjs',
+  'scripts/gjc-resume-titles.mjs',
   'scripts/apply-sdk-lifecycle-patch.mjs',
   'patches/gjc-sdk-lifecycle/manifest.json',
   'packaging/systemd/gajae-app.service',

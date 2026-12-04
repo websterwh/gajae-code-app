@@ -350,7 +350,7 @@ test('entrypoint fails closed on malformed input and emits protocol-only stdout'
     output.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); }); errors.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
     runGjcWorkerEntrypoint(input, output, errors, { runtime: async () => fakeRuntime().runtime });
     input.end('{not json}\n'); await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(stdout, ''); assert.equal(stderr.includes('GJC worker protocol failure.'), true);
+    assert.equal(stdout, ''); assert.equal(stderr.includes('GJC worker protocol failure: malformed_frame.'), true);
     assert.doesNotThrow(() => stdout.split('\n').filter(Boolean).forEach((line) => parseGjcWorkerFrame(line)));
   } finally { process.exitCode = previousExitCode; }
 });

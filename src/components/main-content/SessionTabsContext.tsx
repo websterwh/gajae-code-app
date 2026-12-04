@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 
 import type { Project, ProjectSession } from '../../types/app';
 import { useRenameSession } from '../../hooks/useRenameSession';
@@ -9,7 +9,8 @@ import { useQuickChatStore } from '../../stores/useQuickChatStore';
 import { useSessionStatusResolver } from '../sidebar/hooks/useSessionStatusResolver';
 import type { SessionStatus } from '../../stores/sessionStatusModel';
 
-import { closeEmptyDraftTabs, closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, restoreTabs, togglePin, type SessionTab } from './sessionTabsModel';
+import { closeEmptyDraftTabs, closeTabs, emptyTabs, moveTab, openTab, promoteDraftTab, renameTab, togglePin, type SessionTab } from './sessionTabsModel';
+import { getSessionTabsSnapshot, subscribeSessionTabs, updateSessionTabs } from './sessionTabsStore';
 
 type VisibleTab = SessionTab & { status: SessionStatus };
 type TabsContext = {
@@ -21,10 +22,6 @@ type TabsContext = {
 };
 const Context = createContext<TabsContext | null>(null);
 export const useSessionTabs = () => useContext(Context);
-const key = 'session-tabs-v1';
-function initial() {
-  try { return restoreTabs(sessionStorage.getItem(key)); } catch { return emptyTabs; }
-}
 function describe(session: ProjectSession, project: Project): SessionTab {
   return { id: session.id, title: session.summary || session.name || session.title || 'New session', project: project.displayName, pinned: false };
 }
@@ -41,7 +38,7 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   const renameSession = useRenameSession();
   const quickChat = useQuickChatStore((state) => state.quickChat);
   const visible = enabled && available && Boolean(project) && !quickChat;
-  const [state, setState] = useState(initial);
+  const state = useSyncExternalStore(subscribeSessionTabs, getSessionTabsSnapshot, () => emptyTabs);
   const draftEmptiness = useRef(new Map<string, boolean | undefined>());
   const reportDraft = useCallback((id: string, empty: boolean | undefined) => {
     draftEmptiness.current.set(id, empty);
@@ -62,7 +59,7 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   // the active tab must not reopen it while the old route is still committed.
   useEffect(() => {
     if (!visible || !activeId) return;
-    setState((current) => {
+    updateSessionTabs((current) => {
       if (promotedDraft?.sessionId === activeId && current.tabs.some((tab) => tab.id === promotedDraft.draftId)) {
         return promoteDraftTab(current, promotedDraft.draftId, { id: activeId, title: selectedTitle || 'New session', project: selectedProject || '', pinned: false });
       }
@@ -81,11 +78,11 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     // Mode changes can leave the last draft without a replacement active tab.
     // The mounted composer reports its live draft, including unsaved edits.
     // Unknown/restored drafts are retained until their contents are known.
-    setState((current) => closeEmptyDraftTabs(current, activeId, draftEmptiness.current, promotedDraft?.draftId));
+    updateSessionTabs((current) => closeEmptyDraftTabs(current, activeId, draftEmptiness.current, promotedDraft?.draftId));
   }, [activeId, promotedDraft?.draftId, visible]);
   useEffect(() => {
     if (!visible) return;
-    setState((current) => {
+    updateSessionTabs((current) => {
       let next = current;
       for (const id of processing.keys()) {
         if (next.closed.includes(id) || next.tabs.some((tab) => tab.id === id)) continue;
@@ -96,15 +93,12 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     // The registry, not title updates, determines when a new background run opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processing, visible]);
-  useEffect(() => {
-    try { sessionStorage.setItem(key, JSON.stringify(state)); } catch { /* optional persistence */ }
-  }, [state]);
   const decorate = useCallback((tab: SessionTab): VisibleTab => ({ ...tab, ...lookup.get(tab.id), pinned: tab.pinned, status: getStatus(tab.id) }), [getStatus, lookup]);
   const tabs = useMemo(() => state.tabs.map(decorate), [state.tabs, decorate]);
   const background = useMemo(() => [...processing.keys()].filter((id) => !state.tabs.some((tab) => tab.id === id))
     .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false })), [processing, state.tabs, decorate, lookup]);
   const select = useCallback((id: string) => {
-    setState((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
+    updateSessionTabs((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
     const draft = state.tabs.find((tab) => tab.id === id && tab.draftProjectId);
     if (draft) {
       const owner = projects.find((item) => item.projectId === draft.draftProjectId) ?? (project?.projectId === draft.draftProjectId ? project : undefined);
@@ -117,11 +111,11 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     if (!state.tabs.some((tab) => tab.id === id && tab.draftProjectId)) await renameSession(id, title);
     // A restored tab may refer to a session outside the currently loaded
     // project pages; update its fallback label as well as the shared cache.
-    setState((current) => renameTab(current, id, title.trim()));
+    updateSessionTabs((current) => renameTab(current, id, title.trim()));
   }, [renameSession, state.tabs]);
   const close = useCallback((ids: string[]) => {
     const remaining = state.tabs.filter((tab) => !ids.includes(tab.id));
-    setState((current) => closeTabs(current, ids));
+    updateSessionTabs((current) => closeTabs(current, ids));
     // The only side effect is changing the viewed route; there is deliberately
     // no stop, archive, delete, queue mutation, or WebSocket command.
     if (activeId && ids.includes(activeId)) {
@@ -135,8 +129,8 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     if (!project || !openDraft) { newSession(); return; }
     openDraft(project, 'draft-tab:' + randomUUID());
   }, [newSession, openDraft, project]);
-  const pin = useCallback((id: string) => setState(current => togglePin(current, id)), []);
-  const move = useCallback((from: string, to: string) => setState(current => moveTab(current, from, to)), []);
+  const pin = useCallback((id: string) => updateSessionTabs(current => togglePin(current, id)), []);
+  const move = useCallback((from: string, to: string) => updateSessionTabs(current => moveTab(current, from, to)), []);
   const value = useMemo(() => ({ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename, reportDraft, pin, move }),
     [visible, style, activeId, tabs, background, select, close, createTab, rename, reportDraft, pin, move]);
   return <Context.Provider value={value}>{children}</Context.Provider>;

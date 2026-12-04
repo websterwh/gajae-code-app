@@ -49,6 +49,7 @@ for (const shutdownCode of [0, 1]) {
     await Promise.all([fs.mkdir(scripts, { recursive: true }), fs.mkdir(sdkDir, { recursive: true }),
       fs.mkdir(path.join(root, 'dist-native')), fs.mkdir(worktree, { recursive: true })]);
     await fs.copyFile(new URL('./gjc-sdk-cli.mjs', import.meta.url), path.join(scripts, 'gjc-sdk-cli.mjs'));
+    await fs.copyFile(new URL('./gjc-resume-titles.mjs', import.meta.url), path.join(scripts, 'gjc-resume-titles.mjs'));
     await fs.symlink(fileURLToPath(new URL('../dist-native/bun', import.meta.url)), path.join(root, 'dist-native/bun'));
     await fs.writeFile(path.join(sdkDir, 'gjc.js'), `
       const fs = require('node:fs');

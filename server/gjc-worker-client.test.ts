@@ -907,6 +907,7 @@ test('malformed worker output fails active work once and starts a fresh generati
   const children = [first, second];
   let spawnCalls = 0;
   const sent: unknown[] = [];
+  const diagnostics: string[] = [];
   const ownedProcessKills: number[] = [];
   const supervisor = new GjcWorkerSupervisor({
     ...runtime(first),
@@ -915,7 +916,8 @@ test('malformed worker output fails active work once and starts a fresh generati
     notifyRunFailed: () => {
       throw new Error('notification unavailable');
     },
-    diagnostic: () => {
+    diagnostic: (message) => {
+      diagnostics.push(message);
       throw new Error('diagnostic unavailable');
     },
   });
@@ -928,6 +930,8 @@ test('malformed worker output fails active work once and starts a fresh generati
   // merely spoke something the protocol does not allow.
   await assert.rejects(run, /GJC worker protocol failure\. Send the message again to restart it\./);
   assert.equal(first.killed, true);
+  assert.ok(diagnostics.includes('GJC worker protocol rejected: malformed_frame.'));
+  assert.equal(diagnostics.some(line => line.includes('not-json')), false);
   assert.equal(sent.filter((value) => (value as { kind?: string }).kind === 'complete').length, 1);
   assert.deepEqual(ownedProcessKills, [4_242]);
 

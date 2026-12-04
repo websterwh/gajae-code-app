@@ -1,7 +1,6 @@
 import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 
 import { SessionTabsProvider } from '../main-content/SessionTabsContext';
 import Sidebar from '../sidebar/view/Sidebar';
@@ -17,7 +16,6 @@ import { useSessionProtection } from '../../hooks/useSessionProtection';
 import { useProjectsState } from '../../hooks/useProjectsState';
 import { useQueuedMessageAutoSend } from '../../hooks/useQueuedMessageAutoSend';
 import { useSessionAttentionSync } from '../../hooks/useSessionAttentionSync';
-import { authenticatedFetch } from '../../utils/api';
 
 import AcpPage from './AcpPage';
 import { hiddenKeyboardHeight } from './appContentUtils';
@@ -75,17 +73,6 @@ function SidebarLayer({ isMobile, isOpen, onClose, closeLabel, sidebarProps }: S
 
 export default function AppContent() {
   const navigate = useNavigate();
-  const acpEnabled = useQuery({
-    queryKey: ['acp-agents-available'],
-    queryFn: async () => {
-      const response = await authenticatedFetch('/api/acp/agents');
-      if (!response.ok) return false;
-      const data = await response.json();
-      return data.registryEnabled === true || (Array.isArray(data.agents) && data.agents.length > 0);
-    },
-    staleTime: 60_000,
-    retry: false,
-  }).data === true;
   // The usage dashboard is a route of the same shell, so the sidebar and the
   // socket survive the visit instead of the page reloading around it.
   const pathname = useLocation().pathname.replace(/\/+$/, '');
@@ -209,7 +196,6 @@ export default function AppContent() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {acpEnabled && !showingAcp && <Link to="/acp" className="self-end px-3 py-1 text-xs underline">ACP agents (experimental)</Link>}
         {showingAcp ? <AcpPage workspace={selectedProject?.fullPath} onMenuClick={showSidebar} onSettings={() => openSettings('acp')} /> : showingStats ? <StatsPage /> : <MainContent
           selectedProject={selectedProject}
           selectedSession={selectedSession}
