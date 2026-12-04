@@ -83,6 +83,7 @@
     "server/gjc-session-worktree-contract.bun.test.ts",
     "server/gjc-ssh-host.test.ts",
     "server/gjc-windows-job.test.ts",
+    "server/gjc-worker-console.bun.test.ts",
     "server/gjc-worker-protocol.test.ts",
     "server/gjc-worker.test.ts"
   ],

@@ -17,8 +17,8 @@ import { useChatFollowScroll } from './useChatFollowScroll';
 
 const PAGE_SIZE = 20;
 // The server refuses an unbounded history request once a transcript passes its
-// record cap, so the "get all messages" paths ask for one bounded page. Older
-// rows stay reachable through the paged scroll path.
+// record cap. Each request stays bounded; load-all drains the remaining
+// pages instead of treating the first page as the complete conversation.
 export const LOAD_ALL_LIMIT = 1000;
 const FIRST_VISIBLE_COUNT = 100;
 // Recent turns can contain hundreds of folded tool rows. Widen the open
@@ -890,15 +890,26 @@ export function useChatSessionState({
         setHistoryLoadError(true);
         return;
       }
-      setHasMoreMessages(Boolean(window.hasMore));
-      setTotalMessages(window.total);
-      ignoredOffsetRef.current = window.total;
+      let hasMore = Boolean(window.hasMore);
+      let total = window.total;
+      while (hasMore) {
+        const page = await sessionStore.fetchMore(requestId, { limit: LOAD_ALL_LIMIT, includeImages: showImagePreviews });
+        if (requestViewRef.current !== requestView) return;
+        if (!page || page.failed || (page.hasMore && page.addedCount === 0)) throw new Error('History pagination did not advance.');
+        hasMore = page.hasMore;
+        total = page.total;
+      }
+      historyLoadErrorRef.current = false;
+      setHistoryLoadError(false);
+      setHasMoreMessages(false);
+      setTotalMessages(total);
+      ignoredOffsetRef.current = total;
       if (reveal) setVisibleMessageCount(Infinity);
-      loadedAllRef.current = !window.hasMore;
-      setAllMessagesLoaded(!window.hasMore);
-      setLoadAllJustFinished(reveal && !window.hasMore);
+      loadedAllRef.current = true;
+      setAllMessagesLoaded(true);
+      setLoadAllJustFinished(reveal);
       clearTimer(finishedTimerRef);
-      if (reveal && !window.hasMore) {
+      if (reveal) {
         finishedTimerRef.current = setTimeout(() => {
           setLoadAllJustFinished(false);
           finishedTimerRef.current = null;

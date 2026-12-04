@@ -1,3 +1,6 @@
+const acpId = (id: string) => id.startsWith('acp:') ? id.slice(4) : null;
+const sessionEndpoint = (id: string) => acpId(id) ? `/api/acp/sessions/${encodeURIComponent(acpId(id)!)}` : `/api/providers/sessions/${encodeURIComponent(id)}`;
+
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 10_000;
 
 /** Anything that survives `JSON.stringify`. Request bodies are not inspected here. */
@@ -136,6 +139,7 @@ export const api = {
       params.set('discardWorktree', 'true');
     }
     const qs = params.toString();
+    if (acpId(sessionId)) return authenticatedFetch(sessionEndpoint(sessionId) + (hardDelete ? '' : '/hide'), { method: hardDelete ? 'DELETE' : 'POST' });
     return authenticatedFetch(`/api/providers/sessions/${sessionId}${qs ? `?${qs}` : ''}`, {
       method: 'DELETE',
     });
@@ -158,11 +162,11 @@ export const api = {
   runningSessions: () =>
     authenticatedFetch('/api/providers/sessions/running'),
   restoreSession: (sessionId: string) =>
-    authenticatedFetch(`/api/providers/sessions/${sessionId}/restore`, {
+    authenticatedFetch(sessionEndpoint(sessionId) + '/restore', {
       method: 'POST',
     }),
   renameSession: (sessionId: string, summary: string) =>
-    authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}`, {
+    authenticatedFetch(sessionEndpoint(sessionId), {
       method: 'PUT',
       body: JSON.stringify({ summary }),
     }),
@@ -174,18 +178,18 @@ export const api = {
     }),
   // Replaces the stored title with one derived afresh from the transcript.
   regenerateSessionTitle: (sessionId: string) =>
-    authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/regenerate-title`, {
+    authenticatedFetch(sessionEndpoint(sessionId) + '/regenerate-title', {
       method: 'POST',
     }),
   toggleSessionStar: (sessionId: string) =>
-    authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/toggle-star`, {
+    authenticatedFetch(sessionEndpoint(sessionId) + '/toggle-star', {
       method: 'POST',
     }),
   // Returns the Markdown file itself rather than the usual JSON envelope, so the
   // caller reads the body as a blob. It goes through authenticatedFetch because
   // a plain link cannot carry the auth header.
   exportSession: (sessionId: string) =>
-    authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/export`),
+    authenticatedFetch(sessionEndpoint(sessionId) + '/export'),
   // Hides the workspace behind the archive screen. Sessions, transcripts and the
   // project row all survive, and `restoreProject` is the exact inverse. Removing
   // it for good is the separate, explicit `deleteProject` below.

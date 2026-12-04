@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 
 import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
+import { showErrorToast } from '../../../stores/useToastStore';
+import { revealMessageAnchor } from '../utils/revealMessageAnchor';
 import { authenticatedFetch } from '../../../utils/api';
 import type { NormalizedMessage } from '../../../stores/useSessionStore';
 import { normalizedToChatMessages } from '../hooks/useChatMessages';
@@ -308,29 +310,30 @@ function ChatInterface({
    * than that window has no element to scroll to until the full history is
    * requested; the retry loop waits for it to render.
    */
-  const jumpToPrompt = useCallback((anchor: string) => {
+  const jumpRequest = useRef(0);
+  useEffect(() => {
+    const requests = jumpRequest;
+    requests.current++;
+    return () => { requests.current++; };
+  }, [treeSessionId]);
+  const jumpToPrompt = useCallback(async (anchor: string) => {
+    const ticket = ++jumpRequest.current;
     const selector = `[data-message-anchor="${anchor.replace(/["\\]/gu, '\\$&')}"]`;
-    if (!document.querySelector(selector)) {
-      revealLoadedMessages();
-      if (!allMessagesLoaded) void loadAllMessages();
-    }
-    let remaining = 25;
-    const scroll = () => {
-      const element = document.querySelector<HTMLElement>(selector);
-      if (element) {
-        element.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        element.classList.add('search-highlight-flash');
-        window.setTimeout(() => element.classList.remove('search-highlight-flash'), 4000);
-        return;
-      }
-      if (remaining <= 0) return;
-      remaining -= 1;
-      window.setTimeout(scroll, 120);
-    };
-    // One frame for the dialog's overlay to leave, so the scroll is what the
-    // user sees rather than something that happens behind it.
-    window.setTimeout(scroll, 40);
-  }, [allMessagesLoaded, loadAllMessages, revealLoadedMessages]);
+    const element = await revealMessageAnchor({
+      selector,
+      root: () => session.scrollContainerRef.current,
+      isCurrent: () => ticket === jumpRequest.current,
+      load: async () => {
+        revealLoadedMessages();
+        if (!session.scrollContainerRef.current?.querySelector(selector) && !allMessagesLoaded) await loadAllMessages();
+        if (ticket === jumpRequest.current) revealLoadedMessages();
+      },
+    });
+    if (ticket !== jumpRequest.current) return;
+    if (!element) { showErrorToast('Could not load the selected message. Please try again.'); return; }
+    element.classList.add('search-highlight-flash');
+    window.setTimeout(() => element.classList.remove('search-highlight-flash'), 4000);
+  }, [allMessagesLoaded, loadAllMessages, revealLoadedMessages, session.scrollContainerRef]);
 
   // Stop is offered by the composer's button and by Escape; both are routed
   // through here so the transcript can offer the retry control for the turn

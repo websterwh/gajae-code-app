@@ -270,3 +270,14 @@ test('switching tabs immediately selects the destination workspace while the old
     assert.equal(app.getState().selectedSession?.id, 'second');
   } finally { restore(); }
 });
+
+test('an archived ACP deep link restores its own workspace even when absent from the active list', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => Response.json(String(input).includes('/api/acp/sessions/qa') ? { id: 'qa', cwd: '/workspace/private', title: 'Saved ACP', agentId: 'agent' } : []);
+  try {
+    const app = mountApp({ sessionId: 'acp:qa' });
+    await waitFor(() => assert.equal(app.getState().selectedSession?.summary, 'Saved ACP'));
+    assert.equal(app.getState().selectedSession?.__provider, 'acp');
+    assert.equal(app.getState().selectedProject?.fullPath, '/workspace/private');
+  } finally { globalThis.fetch = originalFetch; }
+});

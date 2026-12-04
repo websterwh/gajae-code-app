@@ -356,13 +356,20 @@ async function setup(options: { pane?: boolean; density?: 'compact' | 'balanced'
       rows = next;
       await act(async () => { pageResolve!({ failed: false, addedCount, hasMore: false, total: next.length }); });
     },
-    async all(next: NormalizedMessage[] | null, hasMore = false, reveal = true) {
+    async all(next: NormalizedMessage[] | null, hasMore = false, reveal = true, remaining?: NormalizedMessage[]) {
       let request: Promise<void>;
       act(() => { request = state!.loadAllMessages(reveal); });
       assert.ok(allResolve);
       await act(async () => {
         if (next) rows = next;
         allResolve!(next ? { serverMessages: rows, hasMore, total: rows.length + (hasMore ? 20 : 0) } : null);
+        if (remaining) {
+          await Promise.resolve();
+          assert.ok(pageResolve, 'load-all starts the next bounded history page');
+          const addedCount = remaining.length - rows.length;
+          rows = remaining;
+          pageResolve!({ failed: false, addedCount, hasMore: false, total: rows.length });
+        }
         await request!;
       });
     },
@@ -453,15 +460,15 @@ test('the load-all pill follows the reader, not the transcript', async () => {
   } finally { harness.close(); }
 });
 
-test('a bounded load-all response leaves older pages reachable', async () => {
+test('load-all follows bounded pages until the oldest message is included', async () => {
   const harness = await setup();
   try {
-    await harness.all([message('older', 10), ...harness.rows()], true);
-    assert.equal(harness.state().allMessagesLoaded, false);
-    assert.equal(harness.state().loadAllJustFinished, false);
-    await harness.page([message('oldest', 0), ...harness.rows()]);
+    const first = [message('older', 10), ...harness.rows()];
+    const all = [message('oldest', 0), ...first];
+    await harness.all(first, true, true, all);
     assert.equal(harness.pageRequests(), 1);
     assert.equal(harness.state().allMessagesLoaded, true);
+    assert.equal(harness.state().chatMessages[0].id, 'oldest');
   } finally { harness.close(); }
 });
 

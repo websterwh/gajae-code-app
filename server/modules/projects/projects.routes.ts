@@ -1,5 +1,6 @@
 import express from 'express';
 
+
 import { archiveProject, restoreArchivedProject } from '@/modules/projects/services/project-archive.service.js';
 import { createCloneProgressStream, readCloneProgress, type CloneProgressEvent } from '@/modules/projects/services/clone-progress-registry.service.js';
 import { githubTokensDb } from '@/modules/database/index.js';
@@ -18,6 +19,8 @@ import {
 import { applyLegacyStarredProjectIds, toggleProjectStar } from '@/modules/projects/services/project-star.service.js';
 import { getArchivedProjectsWithSessions, getProjectSessionsPage, getProjectsWithSessions, listProjectSummaries } from '@/modules/projects/services/projects-with-sessions-fetch.service.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
+
+import { withAcpSessions } from '../acp/index.js';
 
 const router = express.Router();
 type AuthenticatedRequest = express.Request & { user?: { id?: number | string } };
@@ -75,7 +78,7 @@ router.get('/', asyncHandler(async (request, response) => {
   const skipSynchronization = ['skipSynchronization', 'skipSync'].some((key) => queryText(request.query[key]).trim() === '1');
   const sessionsLimit = queryNumber(request.query.sessionsLimit) ?? undefined;
   const sessionsOffset = queryNumber(request.query.sessionsOffset) ?? undefined;
-  response.json(await getProjectsWithSessions({ skipSynchronization, sessionsLimit, sessionsOffset }));
+  response.json(await withAcpSessions(await getProjectsWithSessions({ skipSynchronization, sessionsLimit, sessionsOffset }), String((request as AuthenticatedRequest).user?.id ?? '')));
 }));
 
 router.get('/archived', asyncHandler(async (request, response) => {

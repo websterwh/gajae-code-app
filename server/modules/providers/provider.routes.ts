@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+
 import { readGjcContextPreview } from '@/modules/providers/list/gjc/gjc-context-preview.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -19,6 +20,7 @@ import { getHomeDir, getHomeDirSuggestions } from '@/modules/providers/services/
 import type { LLMProvider, ProviderChangeActiveModelInput } from '@/shared/types.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
 
+import { runningAcpSessions, archivedAcpSessions } from '../acp/index.js';
 import { abortGjcRun, isGjcSessionActive, spawnGjcRun, spawnLiveGjcBtw } from '../../gjc-worker-client.js';
 
 const router = express.Router();
@@ -290,12 +292,14 @@ router.get('/sessions/:sessionId/location', asyncHandler(async (req: Request, re
   res.json(createApiSuccessResponse(readSessionLocation(sessionFrom(req.params.sessionId))));
 }));
 
-router.get('/sessions/running', asyncHandler(async (_req: Request, res: Response) => {
-  res.json(createApiSuccessResponse({ sessions: sessionsService.listRunningSessions() }));
+router.get('/sessions/running', asyncHandler(async (req: Request, res: Response) => {
+  const owner = String((req as Request & { user?: { id: string } }).user?.id ?? '');
+  res.json(createApiSuccessResponse({ sessions: [...sessionsService.listRunningSessions(), ...await runningAcpSessions(owner)] }));
 }));
 
-router.get('/sessions/archived', asyncHandler(async (_req: Request, res: Response) => {
-  res.json(createApiSuccessResponse({ sessions: sessionsService.listArchivedSessions() }));
+router.get('/sessions/archived', asyncHandler(async (req: Request, res: Response) => {
+  const owner = String((req as Request & { user?: { id: string } }).user?.id ?? '');
+  res.json(createApiSuccessResponse({ sessions: [...sessionsService.listArchivedSessions(), ...await archivedAcpSessions(owner)] }));
 }));
 
 router.post('/sessions/archive-idle', asyncHandler(async (req: Request, res: Response) => {

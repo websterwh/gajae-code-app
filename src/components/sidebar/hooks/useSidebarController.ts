@@ -280,7 +280,7 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
 
   const handleProjectSelect = useCallback((project: Project | null) => onProjectSelect(project), [onProjectSelect]);
   const openArchivedSession = useCallback((session: ArchivedSessionListItem) => {
-    const project = session.projectId ? projects.find((candidate) => candidate.projectId === session.projectId) ?? archivedProjects.find((candidate) => candidate.projectId === session.projectId) ?? null : null;
+    const project = (session.projectId ? projects.find((candidate) => candidate.projectId === session.projectId) ?? archivedProjects.find((candidate) => candidate.projectId === session.projectId) : projects.find(candidate => candidate.fullPath === session.projectPath)) ?? (session.provider === 'acp' && session.projectPath ? { projectId: 'acp-workspace:' + encodeURIComponent(session.projectPath), fullPath: session.projectPath, displayName: session.projectDisplayName, sessions: [] } : null);
     if (project) handleProjectSelect(project);
     onSessionSelect({ id: session.sessionId, summary: session.sessionTitle, __provider: session.provider, __projectId: project?.projectId ?? session.projectId ?? undefined });
   }, [archivedProjects, handleProjectSelect, onSessionSelect, projects]);

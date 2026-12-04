@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Loader2, Pin, Plus, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Loader2, Pin, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useSessionTabs } from '../SessionTabsContext';
@@ -205,7 +205,7 @@ export default function SessionTabStrip() {
             }}
             style={{ cursor: drag?.source === tab.id ? 'grabbing' : 'grab', userSelect: 'none' }}
             className="flex min-w-0 items-center gap-1.5 rounded py-1 text-xs focus-visible:outline-2 focus-visible:outline-primary">
-            <Status status={tab.status} />{tab.pinned && <Pin className="size-3 shrink-0" />}
+            <Status status={tab.status} />{tab.id.startsWith('acp:') && <Bot className="size-3 shrink-0 text-muted-foreground" aria-label="ACP agent" />}{tab.pinned && <Pin className="size-3 shrink-0" />}
             <span className="flex min-w-0 flex-col text-left">
               <span className="truncate">{tab.title}</span>
               {style === 'compact' && tab.project && <span className="truncate text-[10px] leading-3 text-muted-foreground">{tab.project}</span>}

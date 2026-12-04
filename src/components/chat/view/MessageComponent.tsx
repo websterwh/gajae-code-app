@@ -93,7 +93,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
 
   // A transcript stored by another agent still needs its name; the live GJC
   // session does not, because every turn in it comes from the same agent.
-  const isForeignProviderTurn = provider !== 'gjc' && message.type !== 'tool';
+  const isForeignProviderTurn = provider !== 'gjc' && provider !== 'acp' && message.type !== 'tool';
   const { t } = useTranslation('chat');
   const isGrouped = prevMessage && prevMessage.type === message.type &&
     ((prevMessage.type === 'assistant') ||
@@ -124,7 +124,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
     !message.isThinking;
 
 
-  const formattedTime = useMemo(() => new Date(message.timestamp).toLocaleTimeString(), [message.timestamp]);
+  const formattedTime = useMemo(() => provider === 'acp' && message.timestamp === 0 ? '' : new Date(message.timestamp).toLocaleTimeString(), [message.timestamp, provider]);
   const shouldHideThinkingMessage = Boolean(message.isThinking && !densityRules.showReasoning);
 
   const [fullToolResult, setFullToolResult] = useState<ToolResult | null>(null);

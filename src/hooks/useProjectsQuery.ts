@@ -103,7 +103,7 @@ export const mergeExpandedSessionPages = (previousProjects: Project[], incomingP
 
     const mergedProject: Project = {
       ...incomingProject,
-      sessions: mergeSessionProviderLists(incomingProject.sessions ?? [], (previousProject.sessions ?? []).filter(session => !incomingOwner.has(session.id) || incomingOwner.get(session.id) === incomingProject.projectId)),
+      sessions: mergeSessionProviderLists(incomingProject.sessions ?? [], (previousProject.sessions ?? []).filter(session => ((session.__provider ?? session.provider) !== 'acp' || incomingOwner.has(session.id)) && (!incomingOwner.has(session.id) || incomingOwner.get(session.id) === incomingProject.projectId))),
     };
 
     const totalSessions = Number(incomingProject.sessionMeta?.total ?? previousLoadedCount);

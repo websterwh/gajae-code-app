@@ -1,3 +1,5 @@
+import { Bot } from 'lucide-react';
+
 import type { LLMProvider } from '../../types/app';
 
 import ClaudeLogo from './ClaudeLogo';
@@ -15,6 +17,7 @@ export default function SessionProviderLogo({
   provider = 'claude',
   className = 'w-5 h-5',
 }: SessionProviderLogoProps) {
+  if (provider === 'acp') return <Bot className={className} aria-label="ACP agent" />;
   if (provider === 'cursor') {
     return <CursorLogo className={className} />;
   }
