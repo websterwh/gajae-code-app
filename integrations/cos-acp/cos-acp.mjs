@@ -140,10 +140,12 @@ async function load(p) {
   if (sessions.has(s.id)) throw new Error('ACP session is already loaded');
   if (s.pending) {
     // Never resend an uncertain input. A recorded matching turn end is the recovery proof.
-    let turn;
+    let turn, candidate, matched = false;
     let ended = false;
     await pages(s.id,0,e=>{
-      if (e.kind === 'user_message' && e.inputId === s.pending) turn = e.turnId;
+      if (e.kind === 'turn_start') candidate = e.turnId;
+      if (e.kind === 'user_message' && e.inputId === s.pending) { matched = true; turn = e.turnId || candidate; }
+      if (matched && !turn && e.kind === 'turn_start') turn = e.turnId;
       if (turn && e.kind === 'turn_end' && e.turnId === turn) ended = true;
     });
     if (!ended) throw new Error('Prior CoS input has no confirmed end; inspect the original CoS chat. No message was resent.');
@@ -212,8 +214,9 @@ async function prompt(p) {
             catch (e) { if (!(e instanceof ApiError && e.status===404)) throw e; }
           }
           await save(s);
+          if (!s.started) { s.pending = inputId; await save(s); }
           if (op.cancel) return {stopReason:'cancelled'};
-          throw new Error('CoS input was not delivered; inspect its outbox');
+          throw new Error('CoS input was not delivered; inspect its outbox or create a new ACP session');
         }
       }
       try {
@@ -247,7 +250,8 @@ async function prompt(p) {
       }
       if (op.cancel && !stopped) {
         if (turnId) {
-          await api(sessionRoute(s.id)+'/stop',{turnId});
+          try { await api(sessionRoute(s.id)+'/stop',{turnId}); }
+          catch(e) { if (!(e instanceof ApiError && e.code==='turn_not_running')) throw e; }
           stopped = true;
         } else if (!op.cancelAttempted) {
           op.cancelAttempted = true;
