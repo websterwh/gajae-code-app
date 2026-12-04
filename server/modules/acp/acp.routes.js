@@ -39,7 +39,7 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, skillRoot, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, skillRoot, registerWorkspace = () => {}, workspaceId = () => undefined, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
   let enabled = settingsManaged ? history?.readSettings().enabled === true : Boolean(registryEnabled || agents.length);
@@ -51,6 +51,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   const installing = new Set();
   let pruning = false;
   const archived = new Map();
+  const reconnecting = new Set();
   let loadingArchive;
   let archiveLoaded = false;
   async function loadArchive() {
@@ -84,7 +85,10 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   }
 
   function append(session, kind, payload) {
-    const item = { seq: ++session.seq, kind, payload };
+    const update = payload?.update;
+    if (update?.sessionUpdate === 'session_info_update' && typeof update.title === 'string' && update.title.trim() && !session.customTitle) session.title = update.title.slice(0, 500);
+    if (kind === 'user' && !session.title) session.title = String(payload.text || '').slice(0, 100);
+    const item = { seq: ++session.seq, timestamp: new Date().toISOString(), kind, payload };
     const bytes = Buffer.byteLength(JSON.stringify(item));
     if (bytes > MAX_EVENT_BYTES) {
       append(session, 'error', { message: 'An oversized ACP event was omitted.' });
@@ -125,8 +129,8 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       session.client = null;
       session.busy = false;
       await persist(session);
-      const { id, owner, agentId, cwd, remoteId, eventBytes, seq, touched } = session;
-      archived.set(id, { id, owner, agentId, cwd, remoteId, eventBytes, seq, touched, events: [], busy: false, client: null, permissions: new Map(), info: null, configuration: null });
+      const { id, owner, agentId, cwd, remoteId, eventBytes, seq, touched, title, customTitle, hidden, isStarred, projectId } = session;
+      archived.set(id, { id, owner, agentId, cwd, remoteId, eventBytes, seq, touched, title, customTitle, hidden, isStarred, projectId, events: [], busy: false, client: null, permissions: new Map(), info: null, configuration: null });
     }
   }
 
@@ -164,8 +168,8 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   }
 
   const snapshot = (session, includeLogin = false) => ({
-    id: session.id, agentId: session.agentId, cwd: session.cwd,
-    busy: session.busy, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info ? { ...session.info, authMethods: (session.info.authMethods ?? []).map(({ id, name, description, type, args, env }) => ({ id, name, description, type, args, envNames: Array.isArray(env) ? env.map((item) => item.name) : Object.keys(env ?? {}) })) } : null, login: includeLogin && session.login ? session.login.read() : null, configuration: session.configuration, usage: session.usage ?? null,
+    id: session.id, projectId: session.projectId, agentId: session.agentId, agentName: available().find(agent => agent.id === session.agentId)?.name ?? session.agentId, cwd: session.cwd, title: session.title, hidden: Boolean(session.hidden), isStarred: Boolean(session.isStarred), touched: session.touched,
+    busy: session.busy, startedAt: session.runStartedAt, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info ? { ...session.info, authMethods: (session.info.authMethods ?? []).map(({ id, name, description, type, args, env }) => ({ id, name, description, type, args, envNames: Array.isArray(env) ? env.map((item) => item.name) : Object.keys(env ?? {}) })) } : null, login: includeLogin && session.login ? session.login.read() : null, configuration: session.configuration, usage: session.usage ?? null,
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
 
@@ -234,7 +238,20 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
   }));
   router.get('/sessions', asyncHandler(async (req, res) => { await loadArchive(); return res.json({ sessions: [...sessions.values(), ...archived.values()].filter((s) => s.owner === String(req.user?.id)).map((session) => snapshot(session)) }); }));
 
-  router.post('/sessions', asyncHandler(async (req, res) => {
+  router.post('/sessions', asyncHandler((req, res) => createSession(req, res)));
+  router.post('/sessions/:id/reconnect', asyncHandler(async (req, res) => {
+    const previous = await lookup(req, res, true);
+    if (!previous) return;
+    if (sessions.has(previous.id)) return res.json(snapshot(previous));
+    if (reconnecting.has(previous.id)) return res.status(409).json({ error: 'Agent is reconnecting.' });
+    reconnecting.add(previous.id);
+    try {
+      const record = await history.read(previous.id);
+      return await createSession({ user: req.user, body: { agentId: record.agentId, cwd: record.cwd, resumeId: record.remoteId } }, res, record);
+    } finally { reconnecting.delete(previous.id); }
+  }));
+
+  async function createSession(req, res, restored) {
     if (installing.has(req.body?.agentId)) return res.status(409).json({ error: 'Agent installation in progress' });
     const agent = available().find((entry) => entry.id === req.body?.agentId);
     if (!agent) return res.status(400).json({ error: 'Unknown or disabled ACP agent' });
@@ -251,7 +268,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       return res.status(400).json({ error: 'Choose an existing directory inside the ACP workspace' });
     }
     if (closing || !enabled || installing.has(agent.id) || sessions.size >= MAX_SESSIONS) return res.status(409).json({ error: 'ACP session limit reached or server is shutting down' });
-    const session = { id: randomUUID(), owner: String(req.user?.id), agentId: agent.id, cwd, busy: true, remoteId: null, info: null, configuration: null, events: [], eventBytes: 0, seq: 0, permissions: new Map(), touched: Date.now() };
+    const session = { ...restored, id: restored?.id ?? randomUUID(), owner: String(req.user?.id), agentId: agent.id, cwd, busy: true, runStartedAt: Date.now(), replaying: Boolean(restored), remoteId: null, info: null, configuration: null, events: restored?.events ?? [], eventBytes: restored?.eventBytes ?? 0, seq: restored?.seq ?? 0, permissions: new Map(), touched: Date.now() };
     sessions.set(session.id, session);
     try {
       let supportsTerminalAuth = true;
@@ -259,6 +276,9 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       session.clientOptions = {
         command: agent.command, args: agent.args, cwd, protocolVersion: agent.protocolVersion, mcpServers: agent.mcpServers ?? [], env: childEnvironment(), terminalAuth: supportsTerminalAuth, timeoutMs: agent.source === 'registry' ? 180_000 : 30_000,
         onUpdate: (update) => {
+          // session/load replays already saved messages. Keep the original
+          // journal instead of appending a second copy on every reconnect.
+          if (session.replaying && /^(?:user_message|agent_message|agent_thought|tool_call)/u.test(update?.update?.sessionUpdate ?? '')) return;
           if (update?.update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.update.availableCommands)) {
             session.configuration = { ...session.configuration, availableCommands: update.update.availableCommands };
           }
@@ -281,7 +301,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       if (closing) throw new Error('Server shutting down');
       // Authentication may be required before session/new; allow the user
       // to choose an advertised method first.
-      if (!session.info.authMethods?.length) {
+      if (!session.info.authMethods?.length || restored) {
         const resumeId = req.body?.resumeId;
         if (typeof resumeId === 'string' && resumeId && session.info.agentCapabilities?.loadSession) {
           session.configuration = { ...session.configuration, ...await session.client.loadSession(resumeId, cwd) };
@@ -293,14 +313,18 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
           session.remoteId = session.configuration.sessionId;
         }
       }
+      session.replaying = false;
       session.busy = false;
+      session.projectId = await registerWorkspace(cwd) ?? session.projectId;
+      if (restored) archived.delete(session.id);
       if (session.remoteId) await persist(session);
       return res.status(201).json(snapshot(session));
     } catch (error) {
-      await dispose(session);
+      if (restored) { session.client?.close(); sessions.delete(session.id); }
+      else await dispose(session);
       return res.status(502).json({ error: String(error.message || 'ACP initialization failed') });
     }
-  }));
+  }
 
   router.get('/sessions/:id', asyncHandler(async (req, res) => {
     const session = await lookup(req, res, true);
@@ -413,6 +437,7 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     const text = req.body?.text;
     if (typeof text !== 'string' || !text.trim() || text.length > 200_000) return res.status(400).json({ error: 'Invalid prompt' });
     session.busy = true;
+    session.runStartedAt = Date.now();
     let outgoing = text;
     const workflow = req.body?.workflow;
     if (workflow !== undefined) {
@@ -435,6 +460,55 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
       }
     })();
   }));
+
+  router.get('/sessions/:id/export', asyncHandler(async (req, res) => {
+    const session = await lookup(req, res, true);
+    if (!session) return;
+    const record = sessions.has(session.id) ? session : await history.read(session.id);
+    const text = record.events.map(({ item }) => {
+      const update = item.payload?.update;
+      const content = update?.content;
+      const value = item.payload?.text ?? (typeof content?.text === 'string' ? content.text : Array.isArray(content) ? content.map(part => part.text ?? '').join('') : '');
+      return value ? `## ${update?.sessionUpdate ?? item.kind}\n\n${value}\n` : '';
+    }).filter(Boolean).join('\n');
+    return res.type('text/markdown').attachment('conversation.md').send(text);
+  }));
+  router.post('/sessions/:id/regenerate-title', asyncHandler(async (req, res) => {
+    const session = await lookup(req, res, true);
+    if (!session) return;
+    const record = sessions.has(session.id) ? session : await history.read(session.id);
+    const first = record.events.find(({ item }) => item.kind === 'user');
+    session.title = String(first?.item.payload?.text || session.agentId).slice(0, 100);
+    session.customTitle = false;
+    await persistMetadata(session);
+    return res.json({ ok: true });
+  }));
+
+  router.put('/sessions/:id', asyncHandler(async (req, res) => {
+    const session = await lookup(req, res, true);
+    if (!session) return;
+    const title = req.body?.summary;
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 500) return res.status(400).json({ error: 'Enter a title between 1 and 500 characters.' });
+    session.title = title.trim(); session.customTitle = true;
+    await persistMetadata(session);
+    return res.json({ ok: true });
+  }));
+  for (const operation of ['hide', 'restore', 'toggle-star']) router.post('/sessions/:id/' + operation, asyncHandler(async (req, res) => {
+    const session = await lookup(req, res, true);
+    if (!session) return;
+    if (operation === 'hide' && session.busy) return res.status(409).json({ error: 'Stop the session before archiving it.' });
+    if (operation === 'toggle-star') session.isStarred = !session.isStarred;
+    else session.hidden = operation === 'hide';
+    await persistMetadata(session);
+    return res.json({ ok: true });
+  }));
+  async function persistMetadata(session) {
+    // An unloaded history summary must never overwrite its saved journal.
+    if (!sessions.has(session.id) && history) {
+      const record = await history.read(session.id);
+      await history.save({ ...record, title: session.title, customTitle: session.customTitle, hidden: session.hidden, isStarred: session.isStarred, projectId: session.projectId });
+    } else await persist(session);
+  }
 
   router.post('/sessions/:id/permission', asyncHandler(async (req, res) => {
     const session = await lookup(req, res);
@@ -481,5 +555,13 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     return res.json({ ok: true });
   }));
 
-  return { router, shutdown };
+  return { router, shutdown, listSessions: async (owner) => {
+    await loadArchive();
+    const owned = [...sessions.values(), ...archived.values()].filter(session => session.owner === owner);
+    for (const session of owned) if (!session.projectId) {
+      const existing = workspaceId(session.cwd.split('/.gjc-worktrees/')[0]);
+      if (existing) { session.projectId = existing; await persistMetadata(session); }
+    }
+    return owned.map(session => snapshot(session));
+  } };
 }

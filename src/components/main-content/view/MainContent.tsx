@@ -21,6 +21,7 @@ import BrowserPanel from './BrowserPanel';
 import MainContentStateView from './MainContentStateView';
 import ErrorBoundary from './ErrorBoundary';
 
+const AcpConversation = lazy(() => import('../../acp/AcpConversation'));
 const ChatInterface = lazy(() => import('../../chat/view/ChatInterface'));
 const AgentSidebar = lazy(() => import('../../agent-sidebar/view/AgentSidebar'));
 
@@ -55,7 +56,7 @@ function MainContent({
   // session, the project itself. The sidebar's Environment block reads git
   // from here.
   const chatMode = isChatProject(selectedProject);
-  const sourceProvider = selectedSession?.provider ?? selectedSession?.__provider;
+  const sourceProvider = selectedSession?.id.startsWith('acp:') ? 'acp' : selectedSession?.provider ?? selectedSession?.__provider;
   const goalControls = useGoalControls(chatMode || (sourceProvider && sourceProvider !== 'gjc') ? null : selectedSession?.id ?? null, selectedProject?.projectId ?? null);
   const shownGoals = useRef(new Set<string>());
   const goal = goalControls.snapshot?.goal;
@@ -144,11 +145,11 @@ function MainContent({
         selectedSession={selectedSession}
         isMobile={isMobile}
         onMenuClick={onMenuClick}
-        sidebarOpen={!chatMode && agentSidebar.isOpen}
-        chatMode={chatMode}
+        sidebarOpen={!chatMode && sourceProvider !== 'acp' && agentSidebar.isOpen}
+        chatMode={chatMode || sourceProvider === 'acp'}
         onToggleSidebar={agentSidebar.toggle}
         browserOpen={browserView?.id === automationSessionId}
-        onOpenBrowser={!hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView(current => current?.id === selectedSession.id ? null : { id: selectedSession.id }) : undefined}
+        onOpenBrowser={sourceProvider !== 'acp' && !hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView(current => current?.id === selectedSession.id ? null : { id: selectedSession.id }) : undefined}
       />
       {browserFailureNotice}
 
@@ -165,7 +166,7 @@ function MainContent({
           <div className="h-full">
             <ErrorBoundary showDetails>
               <Suspense fallback={null}>
-                <ChatInterface
+                {sourceProvider === 'acp' && selectedSession ? <AcpConversation key={selectedSession.id} session={selectedSession} project={selectedProject} /> : <ChatInterface
                   sessionStore={sessionStore}
                   selectedProject={selectedProject}
                   selectedSession={selectedSession}
@@ -184,14 +185,14 @@ function MainContent({
                   sendByCtrlEnter={sendByCtrlEnter}
                   newSessionTrigger={newSessionTrigger}
                   draftTabId={draftTabId}
-                />
+                />}
               </Suspense>
             </ErrorBoundary>
           </div>
         </div>
 
         {browserView && browserView.id === automationSessionId && <BrowserPanel key={browserView.id + (browserView.url ?? '')} isMobile={isMobile} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} />}
-        {!chatMode && agentSidebar.isOpen && (
+        {!chatMode && sourceProvider !== 'acp' && agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar
               isMobile={isMobile}

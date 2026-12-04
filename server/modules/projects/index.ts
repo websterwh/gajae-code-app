@@ -23,3 +23,5 @@ export {
   archiveWorkspace as archiveProject,
   renameProject as updateProjectDisplayName,
 };
+
+export type { ProjectListItem } from './services/projects-with-sessions-fetch.service.js';

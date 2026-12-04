@@ -563,3 +563,22 @@ test('a relocation event removes the old sidebar row and follows the viewed sess
     assert.equal(harness.getState().selectedSession?.id, 'moving');
   } finally { server.restore(); }
 });
+
+test('ACP entries do not advance the native session-page offset or reduce its total', async () => {
+  const originalFetch = globalThis.fetch;
+  const first = { ...project([{ id: 'native-1', provider: 'gjc' }, { id: 'acp:one', provider: 'acp' }]), sessionMeta: { total: 3, hasMore: true } };
+  const urls: string[] = [];
+  globalThis.fetch = async input => {
+    const url = String(input); urls.push(url);
+    return Response.json(url.includes('/sessions?') ? { sessions: [{ id: 'native-2', provider: 'gjc' }], sessionMeta: { total: 2, hasMore: false } } : [first]);
+  };
+  try {
+    const harness = renderHarness();
+    await waitFor(() => assert.equal(harness.getState().projects[0]?.sessions?.length, 2));
+    await act(async () => { await harness.getState().loadMoreProjectSessions(first.projectId); });
+    assert.ok(urls.some(url => url.includes('offset=1')));
+    assert.equal(harness.getState().projects[0].sessionMeta?.total, 3);
+    assert.equal(harness.getState().projects[0].sessions?.length, 3);
+    assert.equal(harness.getState().projects[0].sessionMeta?.hasMore, false);
+  } finally { globalThis.fetch = originalFetch; }
+});

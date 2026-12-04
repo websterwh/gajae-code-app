@@ -1,4 +1,4 @@
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'gjc';
+export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'gjc' | 'acp';
 
 type ProviderRole = 'default' | 'planner' | 'executor' | 'architect' | 'critic';
 interface ModelEffortValue { value: string; description?: string; }

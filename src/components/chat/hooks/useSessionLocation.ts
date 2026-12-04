@@ -8,7 +8,7 @@ export type { SessionLocation };
 export function useSessionLocation(sessionId?: string | null) {
   return useQuery({
     queryKey: ['session-location', sessionId],
-    enabled: Boolean(sessionId),
+    enabled: Boolean(sessionId) && !sessionId?.startsWith('acp:'),
     queryFn: async ({ signal }): Promise<SessionLocation> => {
       const response = await authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId!)}/location`, { signal });
       if (!response.ok) throw new Error('Session location is unavailable.');

@@ -22,6 +22,7 @@ function decodeToolData(value: unknown): unknown {
 }
 
 function statusFor(result: any, runActive?: boolean): ToolStatus {
+  if (result?.interrupted === true) return 'interrupted';
   if (!result || result.isFinal === false) return runActive === false ? 'interrupted' : 'running';
   if (!result.isError) return 'completed';
   const message = String(result.content || '').toLowerCase().trim();

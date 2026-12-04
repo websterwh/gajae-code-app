@@ -73,7 +73,7 @@ export function createAcpHistory(directory) {
     },
     save(session) {
       // Capture before queuing: later events belong to a later atomic metadata commit.
-      const { id, owner, agentId, cwd, remoteId, eventBytes, seq, touched } = session;
+      const { id, owner, agentId, cwd, remoteId, eventBytes, seq, touched, title, customTitle, hidden, isStarred, projectId } = session;
       const events = [...session.events];
       const firstSeq = events[0]?.item.seq ?? seq + 1;
       return serial(id, async () => {
@@ -95,7 +95,7 @@ export function createAcpHistory(directory) {
           if (text) await appendFile(journal, text, { mode: 0o600 });
           cursors.set(id, { seq, bytes: cursor.bytes + Buffer.byteLength(text) });
         }
-        await atomicText(file(id), JSON.stringify({ id, owner, agentId, cwd, remoteId, eventBytes, seq, touched, firstSeq }));
+        await atomicText(file(id), JSON.stringify({ id, owner, agentId, cwd, remoteId, eventBytes, seq, touched, title, customTitle, hidden, isStarred, projectId, firstSeq }));
       });
     },
     delete(id) {

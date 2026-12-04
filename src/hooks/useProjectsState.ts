@@ -295,18 +295,35 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     if (leaving && leaving.fromSessionId === sessionId && Date.now() - leaving.at < 5_000) return;
     leavingRoute.current = null;
     setDraftTabId(null);
-    if (!projects.length) return;
+    if (!projects.length && !sessionId.startsWith('acp:')) return;
     for (const project of projects) {
       const session = rowsOf(project).find((candidate) => candidate.id === sessionId);
       if (!session) continue;
       const normalized = { ...withProvider(session), __projectId: project.projectId };
       if (selectedProject?.projectId !== project.projectId) setSelectedProject(project);
-      if (selectedSession?.id !== sessionId || selectedSession.__provider !== normalized.__provider || selectedSession.__projectId !== normalized.__projectId) setSelectedSession(normalized);
+      if (selectedSession?.id !== sessionId || selectedSession.__provider !== normalized.__provider || selectedSession.__projectId !== normalized.__projectId || (normalized.__provider === 'acp' && selectedSession.summary !== normalized.summary)) setSelectedSession(normalized);
       restoredFromUrlRef.current = sessionId;
       return;
     }
+    if (sessionId.startsWith('acp:')) {
+      if (selectedSession?.id === sessionId && selectedSession.__acpResolved) return;
+      if (selectedSession?.id !== sessionId) setSelectedSession({ id: sessionId, __provider: 'acp', summary: 'Agent chat' });
+      if (!selectedProject) setSelectedProject({ projectId: 'acp-loading', fullPath: '', displayName: 'Agent chat', sessions: [] });
+      const controller = new AbortController();
+      void authenticatedFetch('/api/acp/sessions/' + encodeURIComponent(sessionId.slice(4)), { signal: controller.signal }).then(async response => {
+        if (!response.ok) return;
+        const detail = await response.json() as { cwd?: string; title?: string; agentId?: string };
+        if (controller.signal.aborted || route.current !== sessionId || typeof detail.cwd !== 'string') return;
+        const cwd = detail.cwd.split('/.gjc-worktrees/')[0];
+        const owner = projects.find(project => project.fullPath === cwd) ?? { projectId: 'acp-workspace:' + encodeURIComponent(cwd), fullPath: cwd, displayName: cwd.split('/').pop() || cwd, sessions: [] };
+        setSelectedProject(owner);
+        setSelectedSession({ id: sessionId, __provider: 'acp', __projectId: owner.projectId, __acpResolved: true, summary: detail.title || detail.agentId || 'Agent chat' });
+        restoredFromUrlRef.current = sessionId;
+      }).catch(() => {});
+      return () => controller.abort();
+    }
     if (selectedSession?.id !== sessionId && selectedProject) {
-      setSelectedSession({ id: sessionId, __provider: fallbackProvider, __projectId: selectedProject.projectId, summary: '' });
+      setSelectedSession({ id: sessionId, __provider: sessionId.startsWith('acp:') ? 'acp' : fallbackProvider, __projectId: selectedProject.projectId, summary: '' });
       restoredFromUrlRef.current = sessionId;
     }
   }, [projects, selectedProject, selectedSession, sessionId, setSelectedProject, setSelectedSession]);
@@ -387,8 +404,10 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   const loadMoreProjectSessions = useCallback(async (projectId: string) => {
     const project = projects.find((candidate) => candidate.projectId === projectId);
     if (!project) return;
-    const offset = rowCount(project);
-    if (Number(project.sessionMeta?.total ?? 0) > 0 && offset >= Number(project.sessionMeta?.total)) return;
+    const loaded = rowCount(project);
+    if (Number(project.sessionMeta?.total ?? 0) > 0 && loaded >= Number(project.sessionMeta?.total)) return;
+    const acpCount = rowsOf(project).filter(session => providerOf(session) === 'acp').length;
+    const offset = loaded - acpCount;
     const response = await api.projectSessions(projectId, { limit: 20, offset });
     if (!response.ok) {
       const body = await response.json().catch(() => ({})) as { error?: string | { message?: string } };
@@ -396,6 +415,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
       throw new Error(typeof error === 'string' ? error : error?.message ?? `Failed to load more sessions for project ${projectId}`);
     }
     const page = await response.json() as ProjectSessionPage;
+    if (page.sessionMeta && acpCount) page.sessionMeta = { ...page.sessionMeta, total: Number(page.sessionMeta.total ?? 0) + acpCount };
     let selected: Project | null = null;
     client.setQueryData<Project[]>(PROJECTS_QUERY_KEY, (cached) => (cached ?? []).map((candidate) => {
       if (candidate.projectId !== projectId) return candidate;

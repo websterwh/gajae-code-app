@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Archive, Bug, Check, Download, Edit2, MoreHorizontal, Pin, RefreshCw, Trash2, X, type LucideIcon } from 'lucide-react';
+import { Archive, Bot, Bug, Check, Download, Edit2, MoreHorizontal, Pin, RefreshCw, Trash2, X, type LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import ActionMenu, { type ActionMenuItem } from '../../../shared/view/ui/ActionMenu';
@@ -395,6 +395,7 @@ export default function SidebarSessionItem({
       {contextMenu.menu}
       {/* After the stretched link so the dot keeps its own tooltip. */}
       <SessionStatusDot status={status} t={t} />
+      {session.__provider === 'acp' && <span title="ACP agent" aria-label="ACP agent" className="shrink-0 text-muted-foreground"><Bot className="size-3.5" /></span>}
 
       <span className="min-w-0 flex-1 truncate text-sm font-normal text-foreground">
         {sessionView.sessionName}
