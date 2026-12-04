@@ -268,17 +268,22 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/session/session-manager.ts",
-        "sha256": "15408e127efd4bff6925f8bd1cb424ddb045bedaf521bac5b1ea6c37b9e1ee2a"
+        "sha256": "54f193a762aa9bef8207751dc02add7d74c080f4fa2ef5c4bed86f982f585080"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/modes/components/session-selector.ts",
-        "sha256": "7a25065cc31afaa9ca5ed8f78922066b167002da38090653dad7000d065fe17f"
+        "sha256": "47a4cde698a96974a16ea8bb708d345251399e18184e503bd2f4aa744813985d"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/modes/controllers/selector-controller.ts",
         "sha256": "0136078f22ecc36a950cb0c1a288297ac9a82e15a25a2a557edae3e86612ce7b"
+      },
+      {
+        "package": "@gajae-code/coding-agent",
+        "path": "src/main.ts",
+        "sha256": "1526c3ca08d51fb8fccad6a1fc9eea40eef4652508f3c3bf22b3c525a6754eb9"
       }
     ]
   }

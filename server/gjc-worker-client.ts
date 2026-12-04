@@ -1266,6 +1266,8 @@ export class GjcWorkerSupervisor {
     try {
       frame = serializeGjcWorkerFrame(request);
     } catch (error) {
+      const code = error instanceof GjcWorkerProtocolError ? error.code : 'serialization_failed';
+      this.diagnose(`GJC worker request rejected (${method}): ${code}.`);
       return Promise.reject(error);
     }
     const tracked = this.tracker.track(request);
@@ -1325,7 +1327,9 @@ export class GjcWorkerSupervisor {
         else if (frame.kind === 'event') this.handleEvent(frame);
         else throw new GjcWorkerProtocolError('unexpected_request', 'Worker emitted a request frame.');
       }
-    } catch {
+    } catch (error) {
+      const code = error instanceof GjcWorkerProtocolError ? error.code : 'event_handler_failed';
+      this.diagnose(`GJC worker protocol rejected: ${code}.`);
       // The worker spoke something the protocol does not allow. Its own log has
       // the detail; the run deserves the fact that this is what happened.
       this.generationFailure ??= PROTOCOL_FAILURE;

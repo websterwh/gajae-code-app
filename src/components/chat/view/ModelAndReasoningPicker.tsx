@@ -290,7 +290,7 @@ export default function ModelAndReasoningPicker({
   );
   const groups = useMemo(() => {
     const matches = filterSessionModelGroups(allGroups, query);
-    return activeProvider ? [...matches].sort((left, right) => Number(right.group === activeProvider) - Number(left.group === activeProvider)) : matches;
+    return activeProvider && query.trim() ? matches.filter(group => group.group === activeProvider) : matches;
   }, [allGroups, query, activeProvider]);
   const displayModel = chosenModel
     ? resolveDisplayModel(chosenModel, undefined, presetOptions)

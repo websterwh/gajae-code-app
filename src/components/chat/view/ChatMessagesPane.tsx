@@ -209,6 +209,7 @@ function ChatMessagesPane({
                     selectedProject,
                     recognizedCommands,
                     provider: displayProvider,
+                    runActive: isProcessing && (!isTurnWorkBlockItem(item) || item.isTail),
                     onRetryFailedTurn: index === outcomeIndex && !retryPending ? retryFailedTurn : undefined,
                   };
                   return (

@@ -4,7 +4,7 @@ import type { Question } from '../../../types/types';
 
 import { MarkdownContent } from './MarkdownContent';
 
-interface QuestionAnswerContentProps { questions: Question[]; answers: Record<string, string>; className?: string; }
+interface QuestionAnswerContentProps { pending?: boolean; interrupted?: boolean; questions: Question[]; answers: Record<string, string>; className?: string; }
 
 type SafeOption = Question['options'][number];
 type SafeQuestion = Question & { options?: unknown };
@@ -40,7 +40,7 @@ const SelectionIndicator = ({ selected, multiSelect }: { selected: boolean; mult
   </div>
 );
 
-export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({ questions, answers, className = '' }) => {
+export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({ questions, answers, pending = false, interrupted = false, className = '' }) => {
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
 
   if (!Array.isArray(questions) || questions.length === 0) return null;
@@ -90,7 +90,7 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({ qu
                     {labels.map((label) => <AnswerChip key={label} label={label} custom={!isKnownOption(label)} />)}
                   </div>
                 )}
-                {!expanded && skipped && hasAnyAnswer && <span className="mt-1 inline-block text-[10px] text-muted-foreground italic">Skipped</span>}
+                {!expanded && skipped && hasAnyAnswer && <span className="mt-1 inline-block text-[10px] text-muted-foreground italic">{pending ? 'Awaiting answer' : interrupted ? 'Interrupted' : 'Skipped'}</span>}
               </div>
 
               <svg
@@ -132,7 +132,7 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({ qu
           </div>
         );
       })}
-      {!hasAnyAnswer && count === 1 && <div className="text-xs text-muted-foreground italic">Skipped</div>}
+      {!hasAnyAnswer && count === 1 && <div className="text-xs text-muted-foreground italic">{pending ? 'Awaiting answer' : interrupted ? 'Interrupted' : 'Skipped'}</div>}
     </div>
   );
 };

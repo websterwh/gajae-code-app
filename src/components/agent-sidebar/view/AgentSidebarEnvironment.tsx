@@ -40,7 +40,7 @@ export type AgentSidebarEnvironmentProps = {
  * existing refresh, since a rail that stays open has no other way to notice
  * the agent changing files.
  */
-export default function AgentSidebarEnvironment({ projectId, projectPath, sessionId, gitSummary, cliResumeCommand }: AgentSidebarEnvironmentProps) {
+export default function AgentSidebarEnvironment({ projectId, projectPath, sessionId, gitSummary }: AgentSidebarEnvironmentProps) {
   const { t } = useTranslation();
   const status = useSessionStatus();
   const localGit = useProjectGitSummary(projectId, Boolean(projectId) && !gitSummary, sessionId, projectPath);
@@ -100,11 +100,6 @@ export default function AgentSidebarEnvironment({ projectId, projectPath, sessio
           {worktree ? t('agentSidebar.environment.worktreeOf', { name: worktree.repository }) : leafName(directory)}
         </Row>
       )}
-      {cliResumeCommand && <details className="mx-2 my-1 rounded-md border border-border/60 p-2">
-        <summary className="cursor-pointer text-[11px] text-muted-foreground">Resume in terminal</summary>
-        <code className="mt-2 block text-[11px] leading-relaxed break-all select-all">{cliResumeCommand}</code>
-        <p className="mt-2 text-[11px] text-muted-foreground">Use this command to open this exact conversation in its execution folder.</p>
-      </details>}
       {status.serviceTier && (
         <Row icon={Gauge} title={status.serviceTier}>
           <span className="sr-only">{t('agentSidebar.environment.serviceTier')}: </span>

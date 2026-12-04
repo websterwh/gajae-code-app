@@ -5,7 +5,7 @@ import { authenticatedFetch } from '../../utils/api';
 
 type Agent = { id: string; name: string; version?: string; source?: string };
 type Permission = { id: string; request: { title?: string; description?: string; toolCall?: { title?: string }; options: { optionId: string; name: string }[] } };
-type ConfigOption = { id?: string; configId?: string; name: string; type: string; currentValue: string; options?: { value?: string; name: string; options?: { value: string; name: string }[] }[] };
+type ConfigOption = { category?: string; id?: string; configId?: string; name: string; type: string; currentValue: string; options?: { value?: string; name: string; options?: { value: string; name: string }[] }[] };
 type Session = { id: string; agentId: string; cwd: string; busy: boolean; archived?: boolean; remoteId: string | null; info?: { authMethods?: { id: string; name: string; description?: string; type?: string; args?: string[]; envNames?: string[] }[] }; login?: { output: string; done: boolean } | null; permissions: Permission[]; usage?: { used?: number; size?: number; cost?: { amount?: number; currency?: string } }; configuration?: { configOptions?: ConfigOption[]; availableCommands?: { name: string; description?: string }[]; models?: { currentModelId: string; availableModels: { modelId: string; name: string }[] } } };
 type Event = { seq: number; kind: string; payload: { text?: string; message?: string; stopReason?: string; update?: { sessionUpdate?: string; title?: string; status?: string; messageId?: string; content?: { type?: string; text?: string } | { type?: string; text?: string }[] } } };
 type SessionView = Session & { events: Event[]; firstSeq: number };
@@ -83,6 +83,8 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
 
   const current = view?.id === selected ? view : null;
   const route = '/sessions/' + encodeURIComponent(selected);
+  const hasNativeModelOption = current?.configuration?.configOptions?.some(option => option.type === 'select'
+    && (option.category === 'model' || option.id === 'model' || option.configId === 'model' || option.name.trim().toLowerCase() === 'model'));
   const lines: { key: number; label: string; text: string; messageId?: string }[] = [];
   for (const event of current?.events ?? []) {
     const update = event.payload.update;
@@ -167,7 +169,7 @@ export default function AcpPage({ workspace, onMenuClick, onSettings }: { worksp
           </div>
         </section>}
         {current.usage && <p className="text-muted-foreground">Context: {current.usage.used ?? '—'} / {current.usage.size ?? '—'} tokens {current.usage.cost?.amount !== undefined ? ' · ' + current.usage.cost.amount + ' ' + (current.usage.cost.currency ?? '') : ''}</p>}
-        {current.configuration?.models && <label>Model{' '}
+        {current.configuration?.models && !hasNativeModelOption && <label>Model{' '}
           <select className="rounded border bg-background p-1" disabled={sending || current.busy || current.archived} value={current.configuration.models.currentModelId} onChange={(event) => {
             const modelId = event.target.value;
             void action(() => request(route + '/model', 'POST', { modelId }));

@@ -40,6 +40,34 @@ test('native resume discovers sibling web worktrees without rewriting or copying
         expect(session.path).toBe(managers.find(candidate => candidate.getSessionId() === session.id)!.getSessionFile()!);
       }
     }
+    for (const cwd of [workspace, cwds[1], path.join(root, 'temp')]) {
+      await mkdir(cwd, { recursive: true });
+      const barePicker = await SessionManager.listWorkspaceForResumePickerReadOnly(cwd, agentDir);
+      const expected = cwd.endsWith('/temp') ? [] : wanted;
+      expect(barePicker.map(session => session.id).sort()).toEqual(expected);
+    }
+    const originalSend = process.send;
+    const originalFlag = process.env.GJC_APP_PATCHED_CLI;
+    try {
+      process.env.GJC_APP_PATCHED_CLI = '1';
+      process.send = ((message: { requestId: string }, callback: (error: Error | null) => void) => {
+        queueMicrotask(() => process.emit('message', {
+          type: 'gajae-app.resume-titles', requestId: message.requestId,
+          titles: [{ id: managers[1].getSessionId(), title: 'Gmail' }, { id: 'foreign', title: 'Not an inventory candidate' }],
+        }));
+        callback(null);
+        return true;
+      }) as typeof process.send;
+      const named = await SessionManager.listWorkspaceForResumePickerReadOnly(workspace, agentDir);
+      expect(named.find(session => session.id === managers[1].getSessionId())?.title).toBe('Gmail');
+      expect(named.some(session => session.id === 'foreign')).toBe(false);
+      process.send = (() => { throw new Error('Disconnected test channel'); }) as typeof process.send;
+      expect((await SessionManager.listWorkspaceForResumePickerReadOnly(workspace, agentDir)).map(session => session.id).sort()).toEqual(wanted);
+    } finally {
+      process.send = originalSend;
+      if (originalFlag === undefined) delete process.env.GJC_APP_PATCHED_CLI;
+      else process.env.GJC_APP_PATCHED_CLI = originalFlag;
+    }
     expect(await snapshot(agentDir)).toEqual(before);
     // Static scope APIs stay narrow; only the interactive manager picker broadens.
     expect((await SessionManager.listManagedForResumePickerReadOnly(workspace, agentDir)).map(session => session.id)).toEqual([managers[0].getSessionId()]);

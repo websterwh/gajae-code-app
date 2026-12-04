@@ -267,7 +267,7 @@ test('other keys leave the popup open and outside clicks dismiss without stealin
   assert.equal(document.activeElement === outside, true);
 });
 
-test('search spans all providers and prioritizes the provider explicitly chosen before searching', async () => {
+test('search spans all providers until a provider is explicitly chosen', async () => {
   const view = renderPicker({ value: 'openai-codex/astra', modelOptions: [
     { value: 'openai-codex/astra', label: 'Astra' },
     { value: 'openrouter/vendor/astra', label: 'Astra router' },
@@ -282,5 +282,5 @@ test('search spans all providers and prioritizes the provider explicitly chosen 
   fireEvent.change(search, { target: { value: 'astra' } });
   results = view.getByRole('listbox', { name: 'Conversation model' });
   assert.equal(results.querySelector('[role="option"]')?.getAttribute('title'), 'openrouter/vendor/astra');
-  assert.equal(results.querySelectorAll('[role="option"]').length, 2);
+  assert.equal(results.querySelectorAll('[role="option"]').length, 1);
 });

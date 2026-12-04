@@ -30,6 +30,7 @@ interface ToolGroupContainerProps {
   showImagePreviews?: boolean;
   selectedProject?: Project | null;
   provider: Provider | string;
+  runActive?: boolean;
 }
 
 function parseToolInput(toolInput: unknown): unknown {
@@ -78,6 +79,7 @@ export default function ToolGroupContainer({
   showImagePreviews = true,
   selectedProject,
   provider,
+  runActive,
 }: ToolGroupContainerProps) {
   const keyOf = assignMessageKeys(group.messages);
   // A failure never hides behind a count: the row says so at every level.
@@ -155,6 +157,7 @@ export default function ToolGroupContainer({
               density={density}
               showImagePreviews={showImagePreviews}
               selectedProject={selectedProject}
+              runActive={runActive}
               provider={provider}
             />
           ))}

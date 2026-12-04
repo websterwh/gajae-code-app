@@ -927,11 +927,12 @@ export function runGjcWorkerEntrypoint(
     diagnostic: (message) => { diagnostics.write(`${message}\n`); },
     runtime: options.runtime,
   });
-  const failClosed = (): void => {
+  const failClosed = (error?: unknown): void => {
     if (failed) return;
     failed = true;
     process.exitCode = 1;
-    diagnostics.write('GJC worker protocol failure.\n');
+    const code = error instanceof GjcWorkerProtocolError ? error.code : 'dispatch_failed';
+    diagnostics.write(`GJC worker protocol failure: ${code}.\n`);
     input.pause();
     void host.close()
       .catch(() => {})
@@ -941,7 +942,7 @@ export function runGjcWorkerEntrypoint(
   input.on('data', (chunk: Buffer) => {
     if (failed) return;
     try { for (const frame of decoder.push(chunk)) { if (frame.kind !== 'request') throw new GjcWorkerProtocolError('invalid_direction', 'Worker accepts requests only.'); dispatch(frame); } }
-    catch { failClosed(); }
+    catch (error) { failClosed(error); }
   });
   input.on('end', () => {
     if (failed) return;

@@ -12,7 +12,7 @@ import { ToolStatusBadge } from './components/ToolStatusBadge';
 import type { ToolStatus } from './components/ToolStatusBadge';
 
 type DiffLine = { type: string; content: string; lineNum: number };
-interface ToolRendererProps { toolName: string; toolInput: any; toolResult?: any; toolId?: string; mode: 'input' | 'result'; onFileOpen?: (filePath: string, diffInfo?: CodeEditorDiffInfo | null) => void; createDiff?: (oldStr: string, newStr: string) => DiffLine[]; selectedProject?: Project | null; density?: ToolOutputDensity; rawToolInput?: string; isSubagentContainer?: boolean; subagentState?: { childTools: SubagentChildTool[]; currentToolIndex: number; isComplete: boolean } }
+interface ToolRendererProps { runActive?: boolean; toolName: string; toolInput: any; toolResult?: any; toolId?: string; mode: 'input' | 'result'; onFileOpen?: (filePath: string, diffInfo?: CodeEditorDiffInfo | null) => void; createDiff?: (oldStr: string, newStr: string) => DiffLine[]; selectedProject?: Project | null; density?: ToolOutputDensity; rawToolInput?: string; isSubagentContainer?: boolean; subagentState?: { childTools: SubagentChildTool[]; currentToolIndex: number; isComplete: boolean } }
 
 const deniedPhrases = ['user denied tool use', 'tool disallowed by settings', 'permission request timed out', 'permission request cancelled'];
 
@@ -21,8 +21,8 @@ function decodeToolData(value: unknown): unknown {
   try { return JSON.parse(value); } catch { return value; }
 }
 
-function statusFor(result: any): ToolStatus {
-  if (!result || result.isFinal === false) return 'running';
+function statusFor(result: any, runActive?: boolean): ToolStatus {
+  if (!result || result.isFinal === false) return runActive === false ? 'interrupted' : 'running';
   if (!result.isError) return 'completed';
   const message = String(result.content || '').toLowerCase().trim();
   return deniedPhrases.some((phrase) => message.includes(phrase)) ? 'denied' : 'error';
@@ -66,7 +66,7 @@ function CollapsibleBody({ contentType, contentProps, createDiff, onFileOpen, co
   if (contentType === 'file-list') return <FileListContent files={contentProps.files || []} onFileClick={onFileOpen} title={contentProps.title} />;
   if (contentType === 'todo-list') return contentProps.todos?.length > 0 ? <TodoListContent todos={contentProps.todos} isResult={contentProps.isResult} /> : null;
   if (contentType === 'task') return <TaskListContent content={contentProps.content || ''} />;
-  if (contentType === 'question-answer') return <QuestionAnswerContent questions={contentProps.questions || []} answers={contentProps.answers || {}} />;
+  if (contentType === 'question-answer') return <QuestionAnswerContent questions={contentProps.questions || []} answers={contentProps.answers || {}} pending={contentProps.pending} interrupted={contentProps.interrupted} />;
   if (contentType === 'text') return <TextContent content={contentProps.content || ''} format={contentProps.format || 'plain'} />;
   if (contentType === 'success-message') {
     const message = config.getMessage?.(data) || 'Success';
@@ -89,13 +89,13 @@ function DiffStats({ createDiff, oldContent, newContent, files }: { createDiff?:
   );
 }
 
-export const ToolRenderer: React.FC<ToolRendererProps> = ({ toolName, toolInput, toolResult, toolId, mode, onFileOpen, createDiff, selectedProject, density, rawToolInput, isSubagentContainer, subagentState }) => {
+export const ToolRenderer: React.FC<ToolRendererProps> = ({ toolName, toolInput, toolResult, toolId, mode, onFileOpen, createDiff, selectedProject, density, rawToolInput, isSubagentContainer, subagentState, runActive }) => {
   const rules = toolOutputDensityRules(density);
   const showRawParameters = rules.showRawParameters;
   const config = getToolConfig(toolName);
   const displayConfig: any = mode === 'input' ? config.input : getToolResultConfig(toolName);
   const parsedData = useMemo(() => decodeToolData(mode === 'input' ? toolInput : toolResult), [mode, toolInput, toolResult]);
-  const toolStatus = useMemo(() => mode === 'input' ? statusFor(toolResult) : undefined, [mode, toolResult]);
+  const toolStatus = useMemo(() => mode === 'input' ? statusFor(toolResult, toolName === 'ask' || toolName === 'AskUserQuestion' ? runActive : undefined) : undefined, [mode, toolResult, runActive, toolName]);
   const handleAction = useCallback(() => {
     if (displayConfig?.action === 'open-file' && onFileOpen) onFileOpen(displayConfig.getValue?.(parsedData) || '');
   }, [displayConfig, onFileOpen, parsedData]);
@@ -130,6 +130,10 @@ export const ToolRenderer: React.FC<ToolRendererProps> = ({ toolName, toolInput,
   if (displayConfig.type !== 'collapsible') return null;
 
   const isDiff = displayConfig.contentType === 'diff';
+  if (displayConfig.contentType === 'question-answer') {
+    contentProps.pending = toolStatus === 'running';
+    contentProps.interrupted = toolStatus === 'interrupted';
+  }
   const canOpenFile = ['edit', 'write', 'apply_patch', 'Edit', 'Write', 'ApplyPatch'].includes(toolName) && contentProps.filePath && onFileOpen;
   const onTitleClick = canOpenFile ? () => onFileOpen(contentProps.filePath, { old_string: contentProps.oldContent, new_string: contentProps.newContent }) : undefined;
   const badge = toolStatus && toolStatus !== 'completed' ? <ToolStatusBadge status={toolStatus} /> : undefined;

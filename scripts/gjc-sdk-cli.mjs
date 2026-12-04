@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readResumeTitles } from './gjc-resume-titles.mjs';
+
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bun = path.join(app, 'dist-native', 'bun');
 const cli = path.join(app, 'node_modules', '@gajae-code', 'coding-agent', 'bin', 'gjc.js');
@@ -26,6 +28,11 @@ try {
         cwd, env: { ...process.env, GJC_APP_PATCHED_CLI: '1' }, stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       });
       child.on('message', message => {
+        if (message?.type === 'gajae-app.resume-titles' && typeof message.requestId === 'string') {
+          const titles = readResumeTitles(process.env.DATABASE_PATH, message.ids);
+          child.send({ type: 'gajae-app.resume-titles', requestId: message.requestId, titles }, () => {});
+          return;
+        }
         if (resume || !message || message.type !== 'gajae-app.resume-worktree'
           || typeof message.cwd !== 'string' || !path.isAbsolute(message.cwd)
           || typeof message.sessionPath !== 'string' || !path.isAbsolute(message.sessionPath)

@@ -49,7 +49,6 @@ export default function AcpSettingsTab() {
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(event) => {
           const enabled = event.target.checked;
-          if (enabled && !window.confirm('Enable trusted external agent execution on this server?')) return;
           void action(() => request('/settings', 'PUT', { enabled, confirmed: enabled }));
         }} /> Enable ACP
       </label>

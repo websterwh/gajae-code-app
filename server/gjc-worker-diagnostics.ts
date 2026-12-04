@@ -26,7 +26,7 @@ function appendWorkerDiagnostic(message: string): void {
 const INITIALIZATION_DIAGNOSTIC = /^GJC worker initialization failed/u;
 /** A worker that dies (or crashes) is an app-level event too: the sanitized run
  * message is all the chat shows, so the reason must reach the server output. */
-const FATAL_WORKER_DIAGNOSTIC = /^GJC worker (?:exited|uncaught exception|unhandled rejection)/u;
+const FATAL_WORKER_DIAGNOSTIC = /^GJC worker (?:exited|uncaught exception|unhandled rejection|protocol rejected|request rejected|protocol failure)/u;
 
 /**
  * Worker stderr is file-only (it is noisy: terminal bells, SDK chatter), but a
