@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+
 import { AcpClient } from './acp-client.js';
 
 const executable = fileURLToPath(new URL('../../../integrations/cos-acp/cos-acp.mjs', import.meta.url));
