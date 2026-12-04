@@ -205,12 +205,12 @@ test('a busy package check does not advertise a stale update', async () => {
 });
 
 
-test('a partial failure stays visible even when the next check has no candidates', async () => {
+test('a package failure stays silent even in a mixed run after the CLI succeeded', async () => {
   const state = { candidates: [], job: jobWith([{ ...serena, status: 'failed', updatedVersion: null, error: 'Registry unavailable' }, { ...gjc, status: 'updated', updatedVersion: gjc.latestVersion }], 'done') };
   installFetch(state);
   const view = await mount();
-  assert.ok(view.container.querySelector('[data-updates-popup="failed"]'));
-  assert.ok(screen.getByText('Registry unavailable'));
+  assert.equal(view.container.querySelector('[data-updates-popup]'), null);
+  assert.equal(screen.queryByText('Registry unavailable'), null);
   assert.equal(screen.queryByText('Everything that was out of date is updated.'), null);
 });
 
@@ -223,4 +223,12 @@ test('opening and remounting the UI never starts an update or retries a failure'
   first.unmount();
   await mount();
   assert.deepEqual(installed.calls.filter(call => call.method === 'POST'), []);
+});
+
+for (const status of ['running', 'done', 'failed'] as const) test(`package-only ${status} updates have no notification popup`, async () => {
+  const state = { candidates: [serena], job: jobWith([{ ...serena, status: status === 'running' ? 'running' : status === 'failed' ? 'failed' : 'updated', updatedVersion: status === 'done' ? serena.latestVersion : null }], status) };
+  const installed = installFetch(state);
+  const view = await mount();
+  assert.equal(view.container.querySelector('[data-updates-popup]'), null);
+  assert.deepEqual(installed.calls.filter(call => call.method === 'POST'), [], 'hiding notifications never changes automatic update execution');
 });

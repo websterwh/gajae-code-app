@@ -131,14 +131,17 @@ export default function UpdatesPopup() {
     };
   }, [canObserve, running, job?.id, job?.status]);
 
-  const candidates = busy ? [] : (overview?.check.candidates ?? []);
+  const candidates = busy ? [] : (overview?.check.candidates ?? []).filter(item => item.kind === 'gjc');
+  const visibleItems = job?.items.filter(item => item.kind === 'gjc') ?? [];
+  const visibleFailure = visibleItems.some(item => item.status === 'failed');
+  const visibleRunning = running && visibleItems.some(item => item.status === 'pending' || item.status === 'running');
   // A dismissed notice stays dismissed only for the exact thing it announced.
   // A new release, or the same run finishing with a restart to do, is a new
   // reason to appear, so a dismissal never hides the restart prompt.
-  const noticeKey = running && job
+  const noticeKey = visibleRunning && job
     ? `job:${job.id}`
-    : job && (job.status === 'failed' || job.items.some(item => item.status === 'failed')) ? `failed:${job.id}`
-      : job && job.status !== 'idle' && job.restartRequired
+    : job && visibleFailure ? `failed:${job.id}`
+      : job && !running && job.status !== 'idle' && job.restartRequired && visibleItems.length > 0
       ? `restart:${job.id}`
       : null;
   const showCard = noticeKey !== null && dismissedKey !== noticeKey;
@@ -194,14 +197,14 @@ export default function UpdatesPopup() {
 
   if (!showCard) return null;
 
-  const done = job ? job.items.filter((item) => item.status === 'updated' || item.status === 'failed').length : 0;
-  const total = job?.items.length ?? 0;
+  const done = visibleItems.filter(item => item.status === 'updated' || item.status === 'failed').length;
+  const total = visibleItems.length;
   // The automatic request answers before the server has queued the run, so starting must
   // read as work in progress rather than as an empty finished job.
   const active = running || starting;
   const needsRestart = Boolean(job && job.status !== 'running' && job.status !== 'failed' && job.restartRequired);
   const restartAvailable = overview?.restartAvailable === true;
-  const failed = !active && (job?.status === 'failed' || Boolean(error) || Boolean(job?.items.some((item) => item.status === 'failed')));
+  const failed = !active && (Boolean(error) || visibleFailure);
 
 
   return (
@@ -221,7 +224,7 @@ export default function UpdatesPopup() {
               </p>
             </div>
           </div>
-          <p className="mt-1 truncate text-xs text-muted-foreground">{job.items.find(item => item.status === 'running')?.label}</p>
+          <p className="mt-1 truncate text-xs text-muted-foreground">{visibleItems.find(item => item.status === 'running')?.label}</p>
           <progress aria-label={t('updates.progressCount', { done, total })} value={done} max={total || 1} className="mt-2 h-1.5 w-full accent-primary" />
           <button type="button" aria-label={t('updates.dismiss')} title="Hide update progress" className="absolute top-2 right-2 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={dismiss}><X className="size-3.5" /></button>
         </aside>
@@ -239,7 +242,7 @@ export default function UpdatesPopup() {
               <p className="text-sm font-semibold text-foreground">{t('updates.restartTitle')}</p>
               <p role="status" aria-live="polite" className="mt-0.5 text-xs text-muted-foreground">
                 {restartAvailable ? t('updates.restartBody') : t('updates.restartManual')}
-                {error || job?.items.some(item => item.status === 'failed') ? <span role="alert" className="mt-1 block text-destructive">{error || job?.items.find(item => item.status === 'failed')?.error || t('updates.failedSummary')}</span> : null}
+                {error || visibleFailure ? <span role="alert" className="mt-1 block text-destructive">{error || visibleItems.find(item => item.status === 'failed')?.error || t('updates.failedSummary')}</span> : null}
               </p>
             </div>
           </div>
@@ -263,7 +266,7 @@ export default function UpdatesPopup() {
             {failed ? <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden /> : <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />}
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">{failed ? t('updates.failedTitle') : t('updates.workingTitle')}</p>
-              <p role="status" className="mt-1 text-xs leading-relaxed text-muted-foreground">{error || (failed ? job?.items.find(item => item.status === 'failed')?.error || t('updates.failedSummary') : t('updates.preparing'))}</p>
+              <p role="status" className="mt-1 text-xs leading-relaxed text-muted-foreground">{error || (failed ? visibleItems.find(item => item.status === 'failed')?.error || t('updates.failedSummary') : t('updates.preparing'))}</p>
             </div>
           </div>
           {failed && <div className="mt-2 flex justify-end gap-2"><button type="button" className={blackButtonClass} onClick={dismiss}>{t('updates.dismiss')}</button><button type="button" className={primaryButtonClass} disabled={starting || busy} onClick={() => { void startUpdate(); }}>{t('updates.retry')}</button></div>}
