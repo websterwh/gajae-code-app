@@ -5,8 +5,9 @@ import { revealMessageAnchor } from './revealMessageAnchor';
 
 test('message navigation waits for history before beginning DOM retries', async () => {
   let finish!: () => void;
-  let waits = 0; let scrolled = 0;
+  let waits = 0; let scrolled = 0; let handedOff = 0;
   const root = document.createElement('div');
+  root.addEventListener('chat:message-navigation', () => { assert.equal(scrolled, 1); handedOff++; });
   const navigation = revealMessageAnchor({ load: () => new Promise<void>(resolve => { finish = resolve; }), root: () => root, selector: '[data-message-anchor="first"]', isCurrent: () => true, wait: async () => { waits++; } });
   await Promise.resolve();
   assert.equal(waits, 0, 'network loading does not consume the render retry budget');
@@ -16,7 +17,7 @@ test('message navigation waits for history before beginning DOM retries', async 
     scrolled++;
   }; root.append(target);
   finish();
-  assert.equal(await navigation, target); assert.equal(scrolled, 1);
+  assert.equal(await navigation, target); assert.equal(scrolled, 1); assert.equal(handedOff, 1);
 });
 
 test('switching sessions during history loading prevents a late jump into the new session', async () => {
