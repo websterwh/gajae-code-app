@@ -112,7 +112,7 @@ type Spawn = (
     cwd?: string;
     detached?: boolean;
     env?: NodeJS.ProcessEnv;
-    stdio: ['pipe', 'pipe', 'pipe'];
+    stdio: ['pipe', 'pipe', 'pipe'] | ['pipe', 'pipe', 'pipe', 'pipe'];
     windowsHide?: boolean;
   },
 ) => Child;
@@ -120,6 +120,9 @@ type Spawn = (
 export type GjcWorkerSupervisorRuntime = {
   spawn?: Spawn;
   workerPath?: string;
+  /** POSIX production workers use a private output pipe. Custom legacy workers
+   * and the frozen Windows launcher may explicitly retain stdout framing. */
+  protocolFd?: 3 | null;
   corePath?: string;
   compiled?: boolean;
   /** Explicit test/development override; production resolves the bundled Bun first. */
@@ -432,7 +435,7 @@ export async function enrichGjcSdkRunOptions(
 
 /** Supervises the private Protocol v1 worker while preserving app-owned lifecycle state. */
 export class GjcWorkerSupervisor {
-  private readonly runtime: Required<Pick<GjcWorkerSupervisorRuntime, 'spawn' | 'initializeTimeoutMs' | 'shutdownTimeoutMs' | 'requestTimeoutMs' | 'createScope' | 'diagnostic' | 'notifyRunStopped' | 'notifyRunFailed' | 'killTree' | 'killProcessTree' | 'platform' | 'environment' | 'enrichOptions'>> & Pick<GjcWorkerSupervisorRuntime, 'corePath' | 'workerPath' | 'compiled' | 'bunPath' | 'allowDevelopmentBun'>;
+  private readonly runtime: Required<Pick<GjcWorkerSupervisorRuntime, 'spawn' | 'initializeTimeoutMs' | 'shutdownTimeoutMs' | 'requestTimeoutMs' | 'createScope' | 'diagnostic' | 'notifyRunStopped' | 'notifyRunFailed' | 'killTree' | 'killProcessTree' | 'platform' | 'environment' | 'enrichOptions'>> & Pick<GjcWorkerSupervisorRuntime, 'corePath' | 'workerPath' | 'compiled' | 'bunPath' | 'allowDevelopmentBun' | 'protocolFd'>;
   private child?: Child;
   private ready = false;
   private starting?: Promise<void>;
@@ -476,6 +479,9 @@ export class GjcWorkerSupervisor {
       spawn: runtime.spawn ?? spawnChild as unknown as Spawn,
       corePath: runtime.corePath,
       workerPath: runtime.workerPath,
+      protocolFd: runtime.protocolFd !== undefined
+        ? runtime.protocolFd
+        : (runtime.workerPath || (runtime.platform ?? process.platform) === 'win32' ? null : 3),
       compiled: runtime.compiled,
       bunPath: runtime.bunPath,
       allowDevelopmentBun: runtime.allowDevelopmentBun ?? process.env.GAJAE_ALLOW_DEVELOPMENT_BUN === '1',
@@ -1111,7 +1117,9 @@ export class GjcWorkerSupervisor {
       // In daemon mode the session must be eligible for the CLI's notification
       // daemon; in app mode it stays opted out so both never send.
       GJC_NOTIFICATIONS: workerNotificationsEnv(this.runtime.environment),
+      GJC_WORKER_PROTOCOL_FD: this.runtime.protocolFd === 3 ? '3' : undefined,
     };
+    if (this.runtime.protocolFd !== 3) delete workerEnv.GJC_WORKER_PROTOCOL_FD;
     const launch = this.runtime.platform === 'win32'
       ? createWindowsJobLaunch(
           corePath,
@@ -1127,7 +1135,7 @@ export class GjcWorkerSupervisor {
     const child = this.runtime.spawn(launch.command, launch.args, {
       detached: this.runtime.platform !== 'win32',
       env: launch.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: this.runtime.protocolFd === 3 ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
     this.child = child; this.ready = false; this.decoder = new GjcWorkerNdjsonDecoder();
@@ -1162,7 +1170,12 @@ export class GjcWorkerSupervisor {
       }, this.runtime.initializeTimeoutMs);
       guardTimer.unref?.();
     }
-    child.stdout.on('data', (chunk: Buffer) => {
+    const protocolOutput = this.runtime.protocolFd === 3 ? child.stdio?.[3] as NodeJS.ReadableStream | undefined : child.stdout;
+    if (!protocolOutput) {
+      void this.workerFailed(child);
+      throw new GjcConfigurationError(WORKER_START_FAILED);
+    }
+    protocolOutput.on('data', (chunk: Buffer) => {
       if (guardSettled) {
         this.onStdout(child, chunk);
         return;
@@ -1198,11 +1211,18 @@ export class GjcWorkerSupervisor {
       void this.workerFailed(child, guardedProcessExited);
     };
     child.stdin.on('error', () => failWorker());
-    child.stderr?.on('data', (chunk: Buffer) => {
+    const diagnosticOutput = (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       this.recentWorkerOutput = (this.recentWorkerOutput + text).slice(-2_048);
       this.diagnose(text);
-    });
+    };
+    child.stderr?.on('data', diagnosticOutput);
+    if (this.runtime.protocolFd === 3) {
+      // SDK native output can bypass both console and stdout.write overrides.
+      // Drain it as diagnostics; only the private pipe carries protocol frames.
+      child.stdout.on('data', diagnosticOutput);
+      protocolOutput.on('error', () => failWorker());
+    }
     child.on('error', () => failWorker());
     child.on('exit', (code?: number | null, signal?: NodeJS.Signals | null) => {
       this.diagnoseWorkerExit(child, code ?? null, signal ?? null);

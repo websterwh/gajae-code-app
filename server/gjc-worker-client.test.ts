@@ -286,7 +286,7 @@ class FakePeer {
   readonly #decoder = new GjcWorkerNdjsonDecoder();
   #handler: (request: GjcWorkerRequestFrame) => void = () => {};
 
-  constructor(readonly child: FakeChild, guarded = false) {
+  constructor(readonly child: FakeChild, guarded = false, readonly output = child.stdout) {
     let guardInput = Buffer.alloc(0);
     child.stdin.on('data', (chunk: Buffer) => {
       let protocolChunk = chunk;
@@ -328,7 +328,7 @@ class FakePeer {
       ...('sessionId' in request ? { sessionId: request.sessionId } : {}),
       payload,
     } as GjcWorkerResponseFrame;
-    this.child.stdout.write(serializeGjcWorkerFrame(frame));
+    this.output.write(serializeGjcWorkerFrame(frame));
   }
 
   event(
@@ -345,7 +345,7 @@ class FakePeer {
       sessionId,
       payload: { runId, ...payload },
     };
-    this.child.stdout.write(serializeGjcWorkerFrame(frame));
+    this.output.write(serializeGjcWorkerFrame(frame));
   }
 
   status(sessionId: string, runId: string, processId: number | null): void {
@@ -357,7 +357,7 @@ class FakePeer {
       sessionId,
       payload: { runId, processId },
     };
-    this.child.stdout.write(serializeGjcWorkerFrame(frame));
+    this.output.write(serializeGjcWorkerFrame(frame));
   }
 
   async waitFor(
@@ -2769,4 +2769,29 @@ test('desktop frozen Windows tree remains unaccounted even if an injected reaper
   assert.equal(snapshot.retained, 1);
   assert.equal(snapshot.complete, false);
   assert.deepEqual(snapshot.unknown, ['worker_runtime_unaccounted']);
+});
+
+
+test('private protocol pipe ignores native stdout noise but still rejects malformed private frames', async () => {
+  const child = new FakeChild(); const channel = new PassThrough();
+  Object.defineProperty(child, 'stdio', { value: [child.stdin, child.stdout, child.stderr, channel] });
+  const peer = new FakePeer(child, false, channel);
+  const diagnostics: string[] = [];
+  let stdio: unknown; let env: NodeJS.ProcessEnv | undefined;
+  const supervisor = new GjcWorkerSupervisor({ ...runtime(child), protocolFd: 3, diagnostic: message => diagnostics.push(message), spawn: (_command, _args, options) => { stdio = options.stdio; env = options.env; return child; } });
+  peer.handle(request => {
+    if (request.method === 'worker.initialize') {
+      child.stdout.write('native terminal output\n');
+      child.stderr.write('sdk diagnostic\n');
+      peer.respond(request);
+    }
+  });
+  const run = spawn(supervisor, 'hello', {}, { send() {} });
+  await peer.waitFor('session.start');
+  assert.deepEqual(stdio, ['pipe', 'pipe', 'pipe', 'pipe']);
+  assert.equal(env?.GJC_WORKER_PROTOCOL_FD, '3');
+  assert.ok(diagnostics.some(line => line.includes('native terminal output')));
+  assert.ok(diagnostics.some(line => line.includes('sdk diagnostic')));
+  channel.write('invalid private frame\n');
+  await assert.rejects(run, /GJC worker protocol failure/);
 });
