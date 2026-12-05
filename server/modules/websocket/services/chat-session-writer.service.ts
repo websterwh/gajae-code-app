@@ -28,6 +28,9 @@ export class ChatSessionWriter {
   private readonly connections = new Set<RealtimeClientConnection>();
   private providerSessionId: ProviderSessionId;
   private abortHandle: ProviderSessionId = null;
+  private promptLifecycle?: (started: boolean) => void;
+
+  setPromptLifecycleHandler(handler: (started: boolean) => void): void { this.promptLifecycle = handler; }
 
   constructor(private readonly config: ChatSessionWriterOptions) {
     this.connections.add(config.connection);
@@ -43,6 +46,12 @@ export class ChatSessionWriter {
     }
 
     const event = message as NormalizedMessage;
+    // Internal worker acknowledgements also arrive after the browser has
+    // locally completed an abort. Preserve recovery before dropping late UI events.
+    if (event.kind === 'status' && (event.text === 'prompt_started' || event.text === 'prompt_not_started')) {
+      this.promptLifecycle?.(event.text === 'prompt_started');
+      return;
+    }
     // A title is not part of the transcript stream: it lands in the sessions
     // table and reaches every viewer as a `session_upserted`, never as a message.
     if (event.kind === 'session_title') {

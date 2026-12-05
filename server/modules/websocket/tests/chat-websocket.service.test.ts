@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -11,6 +11,7 @@ import { closeConnection, initializeDatabase, projectPermissionsDb, sessionsDb }
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { saveRetryCommand } from '@/modules/websocket/services/retry-command.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 type OutboundFrame = {
@@ -1190,5 +1191,78 @@ test('a stopped handoff retries the handoff with the newly selected model after 
     socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: 'handoff-retry', content: '', options: { retryLastTurn: true } }));
     await flushMessages(); await flushMessages();
     assert.deepEqual(calls[2], { command: '', model: 'provider/second', retry: true }, 'successful command clears the retry intent');
+  });
+});
+
+
+test('worker-confirmed unsubmitted prompt retries after reconnect with images and the new model', async () => {
+  await withIsolatedDatabase(async () => {
+    const id = 'early-prompt-retry';
+    const images = [{ path: path.join(homedir(), '.gajae-app', 'assets', 'retry-qa.png') }];
+    sessionsDb.createAppSession(id, 'gjc', '/workspace/retry');
+    const calls: Array<{ content: string; options: Record<string, unknown> }> = [];
+    let model = 'provider/first';
+    const dependencies = {
+      spawnFns: { gjc: (content: string, options: Record<string, unknown>, rawWriter: unknown) => {
+        calls.push({ content, options });
+        const writer = rawWriter as { setSessionId(value: string): void; send(value: unknown): void; sendComplete(input: { exitCode: number; aborted?: boolean }): void };
+        writer.setSessionId(calls.length === 1 ? 'unpublished-first-id' : 'real-retry-id');
+        writer.send({ kind: 'status', text: calls.length <= 2 ? 'prompt_not_started' : 'prompt_started' });
+        writer.sendComplete({ exitCode: 0, aborted: true });
+        return Promise.resolve();
+      } },
+      abortFns: { gjc: async () => false }, resolveToolApproval() {}, getPendingApprovalsForSession: () => [], resolveSessionModel: async () => model,
+    };
+    let socket = new FakeWebSocket();
+    handleChatConnection(socket as unknown as WebSocket, { user: { id: 'user-1' } } as never, dependencies);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: 'the request that never started', options: { images } }));
+    await flushMessages(); await flushMessages();
+    chatRunRegistry.clearAll();
+    model = 'provider/second';
+    socket = new FakeWebSocket();
+    handleChatConnection(socket as unknown as WebSocket, { user: { id: 'user-1' } } as never, dependencies);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: '', options: { retryLastTurn: true, retryCommand: '/handoff an older visible request' } }));
+    await flushMessages(); await flushMessages();
+    assert.equal(calls[1].content, 'the request that never started');
+    assert.equal(calls[1].options.model, 'provider/second');
+    assert.equal(calls[1].options.retryLastTurn, false);
+    assert.equal(calls[1].options.resume, false, 'an unsubmitted first turn must not resume an unpublished session id');
+    assert.equal(calls[1].options.sessionId, undefined);
+    assert.equal((calls[1].options.images as { path: string }[])[0]?.path, images[0].path);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: '', options: { retryLastTurn: true } }));
+    await flushMessages(); await flushMessages();
+    assert.equal(calls[2].content, 'the request that never started');
+    assert.equal(calls[2].options.resume, false, 'repeated startup cancellations must retain first-turn recovery');
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: '', options: { retryLastTurn: true } }));
+    await flushMessages(); await flushMessages();
+    assert.equal(calls[3].content, '');
+    assert.equal(calls[3].options.retryLastTurn, true, 'once prompt starts, native retry must preserve the existing turn');
+  });
+});
+
+
+test('Stop during model resolution never dispatches the cancelled prompt and keeps it retryable', async () => {
+  await withIsolatedDatabase(async () => {
+    const id = 'abort-before-dispatch';
+    sessionsDb.createAppSession(id, 'gjc', '/workspace/retry');
+    saveRetryCommand(id, '/handoff an older request');
+    let release!: (model: string) => void;
+    const pendingModel = new Promise<string>(resolve => { release = resolve; });
+    const calls: string[] = [];
+    let resolving = false;
+    const dependencies = { spawnFns: { gjc: (content: string, _options: Record<string, unknown>, rawWriter: unknown) => { calls.push(content); (rawWriter as { sendComplete(input: { exitCode: number }): void }).sendComplete({ exitCode: 0 }); return Promise.resolve(); } }, abortFns: { gjc: async () => { assert.fail('there is no worker to abort yet'); } }, resolveToolApproval() {}, getPendingApprovalsForSession: () => [], resolveSessionModel: async () => { resolving = true; return pendingModel; } };
+    const socket = new FakeWebSocket();
+    handleChatConnection(socket as unknown as WebSocket, { user: { id: 'user-1' } } as never, dependencies);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: 'cancel before model resolves', options: {} }));
+    await flushMessages();
+    assert.equal(resolving, true);
+    socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: id }));
+    await flushMessages();
+    release('provider/model');
+    await flushMessages(); await flushMessages();
+    assert.deepEqual(calls, []);
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: '', options: { retryLastTurn: true } }));
+    await flushMessages(); await flushMessages();
+    assert.deepEqual(calls, ['cancel before model resolves']);
   });
 });

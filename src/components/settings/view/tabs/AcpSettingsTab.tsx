@@ -43,6 +43,7 @@ export default function AcpSettingsTab() {
   }
   return <section className="space-y-4 text-sm">
     <h3 className="text-lg font-semibold">ACP agents</h3>
+    <p className="text-muted-foreground">Choose ACP in the conversation model picker to start an agent chat in your workspace.</p>
     <p className="text-muted-foreground">Use external coding agents through the Agent Client Protocol. Installed agents execute with server privileges. Only enable agents you trust.</p>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {!settings ? <p>Loading…</p> : !settings.supported ? <p>ACP is unavailable on this server.</p> : <>

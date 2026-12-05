@@ -20,7 +20,6 @@ import type { SidebarProps } from '../types/types';
 
 import SidebarCollapsed from './SidebarCollapsed';
 import SidebarContent from './SidebarContent';
-import AcpNavigationLink from './AcpNavigationLink';
 import SidebarModals from './SidebarModals';
 import type { SidebarProjectListProps } from './SidebarProjectList';
 
@@ -170,7 +169,6 @@ function Sidebar(props: SidebarProps) {
         <SidebarCollapsed onExpand={controller.expandSidebar} onShowSettings={() => openSettings()} t={t} />
       ) : (
         <SidebarContent
-          acpNavigation={<AcpNavigationLink />}
           isPWA={isPWA}
           isMobile={isMobile}
           isArchiveOpen={controller.isArchiveOpen}

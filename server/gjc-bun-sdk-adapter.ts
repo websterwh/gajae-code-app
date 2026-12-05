@@ -246,6 +246,7 @@ function readSdkLifecycleOwner(owner: unknown, unavailableReason: string): GjcRe
 }
 
 type ActiveRun = {
+  promptStarted?: boolean;
   goals?: GjcGoalSession;
   goalScope?: GjcGoalScope;
   markAborted?: () => void;
@@ -903,7 +904,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
   readonly #runs = new Map<string, ActiveRun>();
   readonly #liveBtwRuns = new Map<string, { controller: AbortController; completion: Promise<void> }>();
   /** Accepted roots through settlement; pre-session aborts still reach them here. */
-  readonly #starting = new Map<string, { abortRequested: boolean }>();
+  readonly #starting = new Map<string, { abortRequested: boolean; recoverPrompt: () => void }>();
   /**
    * One provider session cannot run two turns at once. A retry pressed while
    * the stopped turn is still tearing down used to construct a second session
@@ -1073,7 +1074,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     const runId = typeof options.runHandle === 'string' && options.runHandle ? options.runHandle : '';
     const config = configFromOptions(options);
     if (!runId || this.#runs.has(runId) || this.#starting.has(runId)) throw new Error(FAILURE);
-    this.#starting.set(runId, { abortRequested: false });
+    this.#starting.set(runId, { abortRequested: false, recoverPrompt: () => writer.send({ kind: 'status', text: 'prompt_not_started' }) });
     this.#revision += 1;
     const guardedWriter: GjcWorkerWriter = {
       send: (value) => { if (!this.#cleanupFailure) writer.send(value); },
@@ -1256,6 +1257,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       const starting = this.#starting.get(sessionId);
       if (!starting || starting.abortRequested) return false;
       starting.abortRequested = true;
+      starting.recoverPrompt();
       this.#revision += 1;
       return true;
     }
@@ -1284,6 +1286,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       run.state.abortRequested = true;
       this.#revision += 1;
       run.markAborted?.();
+      if (!run.promptStarted) this.#starting.get(sessionId)?.recoverPrompt();
       await automationCleanup;
       return true;
     } catch {
@@ -2017,6 +2020,8 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
             this.#assertHealthy();
             // Attachments ride as an <images_input> block: the title above used
             // the bare user text, the model reads the files its own way.
+            activeRun.promptStarted = true;
+            writer.send({ kind: 'status', text: 'prompt_started' });
             await result.session.prompt(appendImagesInputTag(promptMessage, config.images));
             // Keep the SDK owner alive until its queued overflow recovery and
             // automatic maintenance have settled, just as for explicit retry.

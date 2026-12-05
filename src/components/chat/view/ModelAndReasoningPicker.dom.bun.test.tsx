@@ -284,3 +284,28 @@ test('search spans all providers until a provider is explicitly chosen', async (
   assert.equal(results.querySelector('[role="option"]')?.getAttribute('title'), 'openrouter/vendor/astra');
   assert.equal(results.querySelectorAll('[role="option"]').length, 1);
 });
+
+
+test('ACP agent choices use a separate launch handler and respect provider search', async () => {
+  const native: string[] = []; const agents: string[] = [];
+  renderPicker({ acpAgents: [{ id: 'antigravity-cli', name: 'Antigravity CLI' }], onSelect: value => { native.push(value); }, onSelectAcpAgent: id => { agents.push(id); } });
+  fireEvent.click(screen.getByRole('button', { name: 'Model and reasoning settings' }));
+  fireEvent.click(screen.getByRole('option', { name: 'ACP' }));
+  fireEvent.change(screen.getByRole('textbox', { name: searchName }), { target: { value: 'antigravity' } });
+  assert.equal(screen.queryByRole('option', { name: 'Astra' }), null);
+  fireEvent.click(screen.getByRole('option', { name: /Antigravity CLI/ }));
+  await waitFor(() => assert.deepEqual(agents, ['antigravity-cli']));
+  assert.deepEqual(native, [], 'ACP selections must never be stored as SDK model ids');
+});
+
+
+test('a model picker near the top opens below its trigger so choices are not clipped', () => {
+  renderPicker();
+  const trigger = screen.getByRole('button', { name: 'Model and reasoning settings' });
+  trigger.parentElement!.getBoundingClientRect = () => ({ top: 20, bottom: 52, left: 12, right: 180, width: 168, height: 32, x: 12, y: 20, toJSON() {} });
+  fireEvent.click(trigger);
+  const popup = screen.getByRole('textbox', { name: searchName }).closest('.fixed') as HTMLElement;
+  assert.equal(popup.style.top, '60px');
+  assert.equal(popup.style.bottom, '');
+  assert.ok(Number.parseFloat(popup.style.maxHeight) > 100);
+});

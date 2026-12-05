@@ -72,3 +72,13 @@ test('a session_title message is handed to the app and never published as chat',
   assert.deepEqual(titles, ['Boot order race']);
   assert.equal(sent.length, 0);
 });
+
+
+test('prompt lifecycle acknowledgements recover privately even after local completion', () => {
+  const phases: boolean[] = [];
+  const writer = new ChatSessionWriter({ connection: { readyState: 1, send() { assert.fail('internal prompt phases must not reach the browser'); } } as unknown as RealtimeClientConnection, appSessionId: 'app', userId: null, provider: 'gjc', providerSessionId: 'native', onProviderSessionId() {}, onSessionTitle() {}, decorateOutboundEvent() { assert.fail('internal acknowledgement must precede completed-run UI filtering'); } });
+  writer.setPromptLifecycleHandler(started => phases.push(started));
+  writer.send({ kind: 'status', text: 'prompt_not_started' });
+  writer.send({ kind: 'status', text: 'prompt_started' });
+  assert.deepEqual(phases, [false, true]);
+});

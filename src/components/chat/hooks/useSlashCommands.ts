@@ -277,7 +277,15 @@ export function useSlashCommands({ selectedProject, sessionId, executionCwd, pro
     }
     if (event.key === 'Tab' || event.key === 'Enter') {
       event.preventDefault();
-      invoke(filteredCommands[selectedCommandIndex >= 0 ? selectedCommandIndex : 0], false);
+      // The menu filter is debounced; Enter must use the text now under the
+      // cursor, not whichever command happened to lead the previous results.
+      const target = event.currentTarget;
+      const prefix = target.value.slice(0, target.selectionStart ?? target.value.length);
+      const token = /(?:^|\s)(\/\S*)$/.exec(prefix)?.[1];
+      const candidates = token && token.slice(1) !== commandQuery ? matchCommands(slashCommands, token) : filteredCommands;
+      const exact = token ? candidates.find(command => command.name.toLowerCase() === token.toLowerCase()) : undefined;
+      const command = selectedCommandIndex >= 0 && candidates === filteredCommands ? candidates[selectedCommandIndex] : exact ?? candidates[0];
+      if (command) invoke(command, false);
       return true;
     }
     if (event.key === 'Escape') {
@@ -286,7 +294,7 @@ export function useSlashCommands({ selectedProject, sessionId, executionCwd, pro
       return true;
     }
     return false;
-  }, [filteredCommands, invoke, resetCommandMenuState, selectedCommandIndex, showCommandMenu]);
+  }, [filteredCommands, invoke, resetCommandMenuState, selectedCommandIndex, showCommandMenu, slashCommands, commandQuery]);
 
   return { slashCommands, slashCommandsCount: slashCommands.length, filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, handleCommandInputChange, handleCommandMenuKeyDown };
 }
