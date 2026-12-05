@@ -14,6 +14,7 @@ type ChatRunStatus = 'running' | 'completed';
 type ChatRun = {
   appSessionId: string; provider: LLMProvider; providerSessionId: string | null;
   status: ChatRunStatus; replayGeneration: string; lastSeq: number; events: NormalizedMessage[];
+  pendingDispatch?: boolean;
   writer: ChatSessionWriter; startedAt: number; completedAt: number | null;
   /** Approval requests the browser has been shown and has not answered yet, by request id. */
   pendingApprovals: Map<string, PendingApproval>;

@@ -590,7 +590,7 @@ test('golden protocol order: session, stream, tool, ask, usage, terminal, respon
     // footer needs. Same method because they update at the same instant, but
     // separate payloads — the budget comes off the message, the snapshot off
     // the live session, which is the only place the context window exists.
-    assert.deepEqual(methods(f.frames), ['session.created', 'usage.updated', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'ask.presented', 'message.completed', 'usage.updated', 'usage.updated', 'turn.completed', 'worker.status']);
+    assert.deepEqual(methods(f.frames), ['session.created', 'usage.updated', 'message.completed', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'ask.presented', 'message.completed', 'usage.updated', 'usage.updated', 'turn.completed', 'worker.status']);
     assert.equal(methods(f.frames).filter((method) => method === 'turn.completed').length, 1);
     assert.equal(response(f.frames, 'golden').payload instanceof Object, true);
   } finally { await f.close(); }
@@ -3065,6 +3065,7 @@ test('Stop pressed while the session is still being built ends the run before it
     assert.equal(f.sessions.length, 0, 'the session must still be under construction');
     await f.host.handle(request('turn.abort', 'abort-early-request', { runId: 'abort-early' }));
     assert.deepEqual((response(f.frames, 'abort-early-request').payload as Record<string, unknown>).result, { runId: 'abort-early', aborted: true });
+    assert.ok(f.frames.some(frame => frame.kind === 'event' && (frame.payload as { message?: { text?: string } }).message?.text === 'prompt_not_started'), 'early cancellation must acknowledge that its original request can safely be replayed');
 
     release();
     await run;

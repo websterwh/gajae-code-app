@@ -28,8 +28,9 @@ for (const nativeConfig of [true, false]) test(`regular ACP chat renders normal 
   assert.ok(await view.findByText('Hello agent'));
   assert.equal(view.queryByText('Claude'), null);
   assert.ok(view.getByText('Normal answer').closest('strong'), 'shared Markdown renderer renders the agent answer');
-  assert.equal(view.getAllByRole('combobox', { name: 'Model' }).length, 1);
-  assert.ok(view.getByRole('option', { name: nativeConfig ? 'Native model' : 'Legacy model' }));
+  assert.equal(view.queryByRole('combobox', { name: 'Model' }), null);
+  assert.ok(view.getByRole('button', { name: 'Model and reasoning settings' }));
+  assert.ok(view.getByText(nativeConfig ? 'Native model' : 'Legacy model'));
   fireEvent.change(view.getByRole('textbox', { name: 'Message' }), { target: { value: 'Next message' } });
   fireEvent.click(view.getByRole('button', { name: 'Send' }));
   await waitFor(() => assert.ok(calls.includes('POST /api/acp/sessions/qa/prompt')));

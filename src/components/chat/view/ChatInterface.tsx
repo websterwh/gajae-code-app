@@ -1,8 +1,12 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { beginComposerOperation } from '../../../shared/composerFreeze';
+import { PROJECTS_QUERY_KEY } from '../../../hooks/useProjectsQuery';
+import { acpRequest, type Agent, type Session as AcpSession } from '../../acp/acpClient';
 import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
 import { showErrorToast } from '../../../stores/useToastStore';
@@ -77,6 +81,19 @@ function ChatInterface({
   showImagePreviews, sendByCtrlEnter, newSessionTrigger, draftTabId, sessionStore,
 }: ChatInterfaceProps) {
   const { subscribe } = useWebSocket();
+  const queryClient = useQueryClient();
+  const acpAgents = useQuery({ queryKey: ['acp-agents-available'], queryFn: async () => { try { return (await acpRequest<{ agents: Agent[] }>('/agents')).agents ?? []; } catch { return []; } }, staleTime: 60_000 }).data ?? [];
+  const selectAcpAgent = useCallback(async (agentId: string) => {
+    if (!selectedProject || !onNavigateToSession) return;
+    const release = beginComposerOperation('send');
+    if (!release) return;
+    try {
+      const created = await acpRequest<AcpSession>('/sessions', 'POST', { agentId, cwd: selectedProject.fullPath });
+      await queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
+      onNavigateToSession?.('acp:' + created.id);
+    } catch (cause) { showErrorToast(cause instanceof Error ? cause.message : 'Could not start agent chat.'); }
+    finally { release(); }
+  }, [onNavigateToSession, queryClient, selectedProject]);
   const { t } = useTranslation('chat');
   const streamTimerRef = useRef<number | null>(null);
   const accumulatedStreamRef = useRef('');
@@ -609,6 +626,8 @@ function ChatInterface({
       modelPreset={gjcModel}
       modelPresetOptions={providerModelCatalog.gjc?.OPTIONS ?? []}
       modelOptions={providerModelCatalog.gjc?.MODELS ?? []}
+      acpAgents={acpAgents}
+      onSelectAcpAgent={onNavigateToSession ? selectAcpAgent : undefined}
       availabilityKnown={Array.isArray(providerModelCatalog.gjc?.MODELS)}
       modelPresetsLoading={providerModelsLoading}
       modelPickerOpenTrigger={composer.modelPickerTrigger}

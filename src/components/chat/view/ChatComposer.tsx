@@ -152,6 +152,8 @@ interface ChatComposerProps {
   modelPreset?: string;
   modelPresetOptions?: ProviderModelOption[];
   modelOptions?: ProviderModelOption[];
+  acpAgents?: { id: string; name: string }[];
+  onSelectAcpAgent?: (agentId: string) => Promise<unknown> | unknown;
   /** Whether `modelOptions` is the runtime's answer; see ModelAndReasoningPicker. */
   availabilityKnown?: boolean;
   modelPresetsLoading?: boolean;
@@ -243,6 +245,8 @@ export default function ChatComposer({
   modelPreset = 'default',
   modelPresetOptions = [],
   modelOptions = [],
+  acpAgents,
+  onSelectAcpAgent,
   availabilityKnown = false,
   modelPresetsLoading,
   modelPickerOpenTrigger,
@@ -619,8 +623,10 @@ export default function ChatComposer({
               currentModel={displayedModel}
               presetOptions={modelPresetOptions}
               modelOptions={modelOptions}
+              acpAgents={acpAgents}
+              onSelectAcpAgent={onSelectAcpAgent}
               availabilityKnown={availabilityKnown}
-              loading={modelPresetsLoading}
+              loading={modelPresetsLoading && !acpAgents?.length}
               onSelect={onSelectModelPreset}
               reasoningEffort={reasoningEffort}
               onSelectReasoningEffort={onSelectReasoningEffort}

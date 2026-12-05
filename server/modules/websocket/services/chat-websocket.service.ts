@@ -15,9 +15,9 @@ import { createNormalizedMessage, parseIncomingJsonObject } from '@/shared/utils
 
 import { isChatRuntimeCommandAllowed } from '../../../../shared/conversationMode.js';
 import type { GjcGoalCommand } from '../../../../shared/gjc-goal.js';
-import type { SessionWorktreeRuntime } from '../../../../shared/session-worktree-protocol.js';
+import type { SessionWorktreeRuntime, SessionWorktreeRun } from '../../../../shared/session-worktree-protocol.js';
 
-import { readRetryCommand, retryableCommand, saveRetryCommand } from './retry-command.js';
+import { readRetryCommand, retryableCommand, saveRetryCommand, readUnsubmittedPrompt, saveUnsubmittedPrompt } from './retry-command.js';
 import { handleChatGoal, type GoalSupervisor } from './chat-goal.service.js';
 
 type ProviderSpawnFn = (command: string, options: AnyRecord, writer: unknown) => Promise<unknown>;
@@ -151,9 +151,14 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   }
 
   const requestOptions = (data.options ?? {}) as AnyRecord;
+  const savedCommand = requestOptions.retryLastTurn === true ? readRetryCommand(sessionId) : null;
+  const unsubmittedPrompt = requestOptions.retryLastTurn === true && !savedCommand ? readUnsubmittedPrompt(sessionId) : null;
+  // Server-confirmed recovery outranks a browser hint derived from an older
+  // visible user row after reconnect (the unsubmitted prompt is not in JSONL).
   const retryCommand = requestOptions.retryLastTurn === true
-    ? readRetryCommand(sessionId) ?? retryableCommand(requestOptions.retryCommand) : null;
+    ? savedCommand ?? (unsubmittedPrompt ? null : retryableCommand(requestOptions.retryCommand)) : null;
   if (retryCommand) content = retryCommand;
+  else if (unsubmittedPrompt) content = unsubmittedPrompt.content;
   const chatMode = isChatWorkspace(storedSession.project_path);
   if (chatMode && (goalCommand || !isChatRuntimeCommandAllowed(content))) {
     protocolFailure(ws, 'CHAT_MODE_COMMAND_DISABLED', 'This command is available in Code mode only.', sessionId);
@@ -175,13 +180,28 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     return;
   }
 
-  const worktreeRun = provider === 'gjc' ? dependencies.sessionWorktrees?.prepare(sessionId) : null;
-  if (worktreeRun) run.writer.setAbortHandle(worktreeRun.abortHandle);
+  run.pendingDispatch = true;
+  const commandIntent = retryableCommand(content);
+  saveRetryCommand(sessionId, commandIntent);
+
+  const images = filterImagesToUploadStore(unsubmittedPrompt?.images ?? requestOptions.images);
+  if (requestOptions.retryLastTurn !== true) saveUnsubmittedPrompt(sessionId, null);
+  // Keep the exact original request, including uploaded images, only when the
+  // worker confirms it never called prompt(). A started turn clears recovery
+  // before any retry can duplicate its user message or completed tool work.
+  run.writer.setPromptLifecycleHandler(started => {
+    if (chatRunRegistry.getRun(sessionId) !== run) return;
+    if (started) saveUnsubmittedPrompt(sessionId, null);
+    else if (content.trim() && !content.trimStart().startsWith('/') && !goalCommand && !requestOptions.btwHandoff) {
+      saveUnsubmittedPrompt(sessionId, { content, images });
+    }
+  });
 
   const requestedModel = typeof requestOptions.model === 'string' ? requestOptions.model : null;
   // A session with no provider id yet is on its first turn: an explicit model
   // chosen for it becomes its pin (see resolveResumeModel).
   const model = await resolveRequestedModel(dependencies, provider, sessionId, requestedModel, !storedSession.provider_session_id);
+  if (run.status !== 'running') return;
   if (model === MODEL_UNRESOLVED) {
     protocolFailure(ws, 'MODEL_UNAVAILABLE', 'The session model could not be resolved.', sessionId);
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
@@ -190,7 +210,6 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   if (expectedModel && model !== expectedModel) {
     protocolFailure(ws, 'SCHEDULE_MODEL_CHANGED', 'The session model changed after the message was scheduled.', sessionId);
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
-    worktreeRun?.dispose();
     return;
   }
   // Everything else about the run - the permission policy, the session root,
@@ -198,9 +217,7 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   // policy read from the project and the stored session. The browser only
   // contributes the few UI choices below; anything else it sends is dropped.
   const acceptedOptions = clientChatOptions(requestOptions);
-  if (retryCommand) acceptedOptions.retryLastTurn = false;
-  const commandIntent = retryableCommand(content);
-  saveRetryCommand(sessionId, commandIntent);
+  if (retryCommand || unsubmittedPrompt) acceptedOptions.retryLastTurn = false;
 
   const options: AnyRecord = {
     ...acceptedOptions,
@@ -208,7 +225,7 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     ...(userId !== null ? { goalOwner: `${typeof userId}:${userId}` } : {}),
     ...(goalCommand ? { goalCommand, goalUiVersion: 1 } : {}),
     ...(model ? { model } : {}),
-    images: filterImagesToUploadStore(requestOptions.images),
+    images,
     sessionId: storedSession.provider_session_id ?? undefined,
     resume: Boolean(storedSession.provider_session_id),
     cwd: storedSession.project_path ?? undefined,
@@ -216,7 +233,12 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     permissions: (dependencies.resolveRunPermissions ?? resolveProjectRunPermissions)(storedSession.project_path),
   };
 
+  run.pendingDispatch = false;
+  let worktreeRun: SessionWorktreeRun | null | undefined = null;
+
   try {
+    worktreeRun = provider === 'gjc' ? dependencies.sessionWorktrees?.prepare(sessionId) : null;
+    if (worktreeRun) run.writer.setAbortHandle(worktreeRun.abortHandle);
     if (worktreeRun) {
       await worktreeRun.run(content, options, run.writer);
       return;
@@ -287,6 +309,12 @@ async function abortChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSo
   const run = chatRunRegistry.getRun(sessionId);
   if (!run || run.status !== 'running') {
     protocolFailure(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
+    return;
+  }
+
+  if (run.pendingDispatch === true) {
+    run.writer.send({ kind: 'status', text: 'prompt_not_started' });
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
     return;
   }
 

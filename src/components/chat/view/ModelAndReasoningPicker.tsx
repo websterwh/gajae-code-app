@@ -8,6 +8,7 @@ import { focusSearchInputSafely } from '../../../hooks/useDeviceSettings';
 import { focusComposerTextarea } from '../utils/composerAutoFocus';
 import { isModelSelectionReference, primaryModelSelector } from '../../../../shared/model-selectors';
 import { cn } from '../../../utils/cn';
+import { showErrorToast } from '../../../stores/useToastStore';
 import type { ProviderModelOption } from '../../../types/app';
 
 import {
@@ -36,6 +37,10 @@ type ModelAndReasoningPickerProps = {
   availabilityKnown?: boolean;
   loading?: boolean;
   onSelect: (modelId: string) => Promise<unknown> | unknown;
+  showReasoning?: boolean;
+  allowDefault?: boolean;
+  acpAgents?: { id: string; name: string }[];
+  onSelectAcpAgent?: (agentId: string) => Promise<unknown> | unknown;
   reasoningEffort: ReasoningEffort;
   onSelectReasoningEffort: (value: ReasoningEffort) => void;
 };
@@ -67,6 +72,7 @@ export const stripEffortSuffix = (selector: string): string =>
 const PROVIDER_ORDER = ['openai-codex', 'cursor', 'anthropic', 'kimi-code', 'zai', 'xai', 'grok-build'];
 
 const PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  acp: 'ACP',
   'openai-codex': 'ChatGPT',
   cursor: 'Cursor',
   anthropic: 'Anthropic',
@@ -256,6 +262,10 @@ export default function ModelAndReasoningPicker({
   availabilityKnown = false,
   loading = false,
   onSelect,
+  showReasoning = true,
+  allowDefault = true,
+  acpAgents = [],
+  onSelectAcpAgent,
   reasoningEffort,
   onSelectReasoningEffort,
 }: ModelAndReasoningPickerProps) {
@@ -285,8 +295,8 @@ export default function ModelAndReasoningPicker({
   const [chosenModel, setChosenModel] = useState<string | null>(null);
 
   const allGroups = useMemo(
-    () => deriveSessionModelOptions(modelOptions, presetOptions, availabilityKnown),
-    [modelOptions, presetOptions, availabilityKnown],
+    () => deriveSessionModelOptions([...modelOptions, ...(onSelectAcpAgent ? acpAgents.map(agent => ({ value: 'acp/' + encodeURIComponent(agent.id), label: agent.name })) : [])], presetOptions, availabilityKnown),
+    [modelOptions, presetOptions, availabilityKnown, acpAgents, onSelectAcpAgent],
   );
   const groups = useMemo(() => {
     const matches = filterSessionModelGroups(allGroups, query);
@@ -326,6 +336,7 @@ export default function ModelAndReasoningPicker({
     anchorRef: rootRef,
     popupRef,
     width: POPUP_WIDTH,
+    flipBelowUnder: 320,
   });
 
   // Once the session names the chosen model, the choice is no longer pending
@@ -354,6 +365,13 @@ export default function ModelAndReasoningPicker({
   }, [open]);
 
   const chooseModel = async (modelId: string) => {
+    if (modelId.startsWith('acp/') && onSelectAcpAgent) {
+      setSelecting(true);
+      try { await onSelectAcpAgent(decodeURIComponent(modelId.slice(4))); setOpen(false); }
+      catch (cause) { showErrorToast(cause instanceof Error ? cause.message : 'Could not start agent chat.'); }
+      finally { setSelecting(false); }
+      return;
+    }
     // Choosing a model is the consequential action. Persist it before the
     // optional reasoning choice so dismissing the popup cannot silently leave
     // the previous runtime model active.
@@ -361,6 +379,9 @@ export default function ModelAndReasoningPicker({
     try {
       await persistChosenModel(modelId, value, onSelect);
       setChosenModel(modelId);
+    } catch (cause) {
+      showErrorToast(cause instanceof Error ? cause.message : 'Could not change model.');
+      return;
     } finally {
       setSelecting(false);
     }
@@ -409,8 +430,8 @@ export default function ModelAndReasoningPicker({
             <span className="block h-3 w-24 rounded bg-muted" aria-hidden />
           ) : displayModelLabel ?? t('input.modelReasoning.defaultModel')}
         </span>
-        <span className="shrink-0 text-border" aria-hidden>·</span>
-        <span className="shrink-0 whitespace-nowrap">{reasoningLabel}</span>
+        {showReasoning && <><span className="shrink-0 text-border" aria-hidden>·</span>
+        <span className="shrink-0 whitespace-nowrap">{reasoningLabel}</span></>}
         <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} aria-hidden />
       </button>
 
@@ -420,7 +441,7 @@ export default function ModelAndReasoningPicker({
           className="fixed z-80 flex w-lg max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
           style={popupPosition}
         >
-          <button
+          {allowDefault && <button
             type="button"
             onClick={() => { void chooseDefault(); }}
             className={cn(
@@ -435,7 +456,7 @@ export default function ModelAndReasoningPicker({
               {t('input.modelReasoning.currentConfiguration')}
             </span>
             {!isRawSelection && <Check className="size-3.5 shrink-0 text-primary" />}
-          </button>
+          </button>}
 
           <div className="relative mt-1 px-1 pb-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-3 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -520,12 +541,12 @@ export default function ModelAndReasoningPicker({
                         isSelected && 'bg-accent/70',
                       )}
                       title={model.available
-                        ? model.value
+                        ? model.value.startsWith('acp/') && onSelectAcpAgent ? 'Start a new agent chat in this workspace' : model.value
                         : t('input.modelReasoning.signInRequired', { provider: providerDisplayLabel(providerOf(model.value)) })}
                     >
                       {/* Two lines instead of one truncated one: model ids stay
                           distinguishable in a column this narrow. */}
-                      <span className="line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word">{model.label}{query.trim() && <span className="block text-[10px] text-muted-foreground">{providerDisplayLabel(providerOf(model.value))}</span>}</span>
+                      <span className="line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word">{model.label}{model.value.startsWith('acp/') && onSelectAcpAgent ? <span className="block text-[10px] text-muted-foreground">New agent chat</span> : query.trim() && <span className="block text-[10px] text-muted-foreground">{providerDisplayLabel(providerOf(model.value))}</span>}</span>
                       {isSelected && <Check className="size-3.5 shrink-0 text-primary" />}
                     </button>
                   );
@@ -533,7 +554,7 @@ export default function ModelAndReasoningPicker({
               </div>
             </div>
 
-            <div className="flex min-h-0 min-w-0 flex-[0.8] flex-col pl-1" role="listbox" aria-label={t('input.modelReasoning.reasoningTitle')}>
+            {showReasoning && <div className="flex min-h-0 min-w-0 flex-[0.8] flex-col pl-1" role="listbox" aria-label={t('input.modelReasoning.reasoningTitle')}>
               <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                 {t('input.modelReasoning.reasoningTitle')}
               </p>
@@ -562,7 +583,7 @@ export default function ModelAndReasoningPicker({
                     );
                   })}
               </div>
-            </div>
+            </div>}
           </div>
         </div>,
         document.body,

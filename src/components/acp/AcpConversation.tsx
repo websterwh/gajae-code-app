@@ -8,6 +8,7 @@ import { useEscapeToAbort } from '../chat/hooks/useEscapeToAbort';
 import { CommandText } from '../chat/view/CommandText';
 import { LinkedText, ChatLink, textLinks, githubRepository } from '../chat/view/LinkedText';
 import ChatMessagesPane from '../chat/view/ChatMessagesPane';
+import ModelAndReasoningPicker from '../chat/view/ModelAndReasoningPicker';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { useDurableComposerDraft } from '../chat/hooks/useDurableComposerDraft';
 import { PROJECTS_QUERY_KEY } from '../../hooks/useProjectsQuery';
@@ -73,11 +74,11 @@ export default function AcpConversation({ session, project }: { session: Project
   const followTail = useRef(true);
   useEffect(() => { if (followTail.current && pane.current) pane.current.scrollTop = pane.current.scrollHeight; }, [messages]);
   async function action(run: () => Promise<unknown>) {
-    if (pendingRef.current) return;
+    if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true); setError('');
-    try { await run(); await refresh(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'ACP request failed.'); }
+    try { await run(); await refresh(); return true; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'ACP request failed.'); return false; }
     finally { pendingRef.current = false; setPending(false); }
   }
   async function send() {
@@ -97,7 +98,9 @@ export default function AcpConversation({ session, project }: { session: Project
   }
   useEscapeToAbort(Boolean(view?.busy) && !pending, () => { void action(() => acpRequest(route + '/cancel', 'POST')); });
   const commands = [...(view?.configuration?.availableCommands ?? []), ...workflows.map(item => ({ name: item.id }))];
-  const hasNativeModel = view?.configuration?.configOptions?.some(option => option.category === 'model' || option.id === 'model' || option.configId === 'model' || option.name.toLowerCase() === 'model');
+  const nativeModel = view?.configuration?.configOptions?.find(option => option.type === 'select' && (option.category === 'model' || option.id === 'model' || option.configId === 'model' || option.name.toLowerCase() === 'model'));
+  const modelChoices = nativeModel ? nativeModel.options?.flatMap(entry => entry.options ?? (entry.value !== undefined ? [{ value: entry.value, name: entry.name }] : [])) ?? [] : view?.configuration?.models?.availableModels.map(model => ({ value: model.modelId, name: model.name })) ?? [];
+  const currentModel = nativeModel?.currentValue ?? view?.configuration?.models?.currentModelId;
   return <div className="flex h-full min-h-0 flex-col">
     <ChatMessagesPane scrollContainerRef={pane} attachScrollContainer={attachPane}
       onWheel={() => { const node = pane.current; if (node) followTail.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }} onTouchMove={() => { followTail.current = false; }}
@@ -133,8 +136,12 @@ export default function AcpConversation({ session, project }: { session: Project
         {textLinks(prompt).some(link => githubRepository(link.href)) && <div aria-label="Linked repositories" className="flex flex-wrap gap-2 px-4 pb-2 text-xs">{[...new Set(textLinks(prompt).filter(link => githubRepository(link.href)).map(link => link.href))].map(href => <ChatLink key={href} href={href} />)}</div>}
         <div className="flex flex-wrap items-center gap-2 px-3 pb-3 text-xs text-muted-foreground">
           <span className="flex items-center gap-1" title="Agent Client Protocol"><Bot className="size-3.5" />{view?.agentName ?? view?.agentId ?? 'ACP'}</span>
-          {view?.configuration?.models && !hasNativeModel && <select aria-label="Model" className="max-w-52 rounded-lg bg-transparent p-1 hover:bg-accent" disabled={pending || view.busy || view.archived} value={view.configuration.models.currentModelId} onChange={event => { const modelId = event.target.value; void action(() => acpRequest(route + '/model', 'POST', { modelId })); }}>{view.configuration.models.availableModels.map(model => <option key={model.modelId} value={model.modelId}>{model.name}</option>)}</select>}
-          {view?.configuration?.configOptions?.filter(option => option.type === 'select').map(option => <select key={option.id ?? option.configId} aria-label={option.name} className="max-w-52 rounded-lg bg-transparent p-1 hover:bg-accent" disabled={pending || view.busy || view.archived} value={option.currentValue} onChange={event => { const value = event.target.value; void action(() => acpRequest(route + '/config', 'POST', { configId: option.id ?? option.configId, value })); }}>{option.options?.flatMap(entry => entry.options ?? (entry.value !== undefined ? [{ value: entry.value, name: entry.name }] : [])).map(entry => <option key={entry.value} value={entry.value}>{entry.name}</option>)}</select>)}
+          {currentModel && modelChoices.length > 0 && <ModelAndReasoningPicker value={'acp/' + encodeURIComponent(currentModel)} currentModel={'acp/' + encodeURIComponent(currentModel)} presetOptions={[]} modelOptions={modelChoices.map(model => ({ value: 'acp/' + encodeURIComponent(model.value), label: model.name }))} availabilityKnown loading={pending || view?.busy || view?.archived} allowDefault={false} showReasoning={false} reasoningEffort="default" onSelectReasoningEffort={() => {}} onSelect={async value => {
+            const modelId = decodeURIComponent(value.slice(4));
+            const changed = await action(() => nativeModel ? acpRequest(route + '/config', 'POST', { configId: nativeModel.id ?? nativeModel.configId, value: modelId }) : acpRequest(route + '/model', 'POST', { modelId }));
+            if (!changed) throw new Error('Could not change the agent model.');
+          }} />}
+          {view?.configuration?.configOptions?.filter(option => option.type === 'select' && option !== nativeModel).map(option => <select key={option.id ?? option.configId} aria-label={option.name} className="max-w-52 rounded-lg bg-transparent p-1 hover:bg-accent" disabled={pending || view.busy || view.archived} value={option.currentValue} onChange={event => { const value = event.target.value; void action(() => acpRequest(route + '/config', 'POST', { configId: option.id ?? option.configId, value })); }}>{option.options?.flatMap(entry => entry.options ?? (entry.value !== undefined ? [{ value: entry.value, name: entry.name }] : [])).map(entry => <option key={entry.value} value={entry.value}>{entry.name}</option>)}</select>)}
           {!!commands.length && <select aria-label="Agent commands" value="" disabled={pending || view?.busy || view?.archived} className="max-w-40 rounded-lg bg-transparent p-1 hover:bg-accent" onChange={event => { setPrompt('/' + event.target.value + ' '); }}><option value="">Commands</option>{commands.map(command => <option key={command.name} value={command.name}>{command.name}</option>)}</select>}
           <div className="flex-1" />
           {view?.busy ? <button type="button" aria-label="Stop" disabled={pending} className="rounded-full bg-foreground p-2 text-background" onClick={() => { void action(() => acpRequest(route + '/cancel', 'POST')); }}><Square className="size-4" /></button> : <button type="submit" aria-label="Send" disabled={sealed || pending || view?.hidden || !draft.ready || !prompt.trim()} className="rounded-full bg-primary p-2 text-primary-foreground disabled:opacity-40"><ArrowUp className="size-4" /></button>}

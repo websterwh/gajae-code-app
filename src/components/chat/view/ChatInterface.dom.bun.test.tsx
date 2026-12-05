@@ -96,16 +96,17 @@ const modelCatalog = {
   },
 };
 
-function mountLandingComposer() {
+function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentRequests: unknown[] = []) {
   class Socket {
     static OPEN = 1; readyState = 0; onopen = null; onclose = null; onmessage = null; onerror = null;
     close() { this.readyState = 3; }
     send() { return undefined; }
   }
   globalThis.WebSocket = Socket as unknown as typeof WebSocket;
-  globalThis.fetch = (async (url: string | URL | Request) => {
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/api/acp/sessions') && init?.method === 'POST') { agentRequests.push(JSON.parse(String(init.body))); return Response.json({ id: 'new-agent' }); }
     const path = String(url);
-    const body = path.endsWith('/api/auth/user') ? { user: { id: 'owner', username: 'owner' } }
+    const body = path.endsWith('/api/acp/agents') ? { agents: [{ id: 'antigravity-cli', name: 'Antigravity CLI' }] } : path.endsWith('/api/auth/user') ? { user: { id: 'owner', username: 'owner' } }
       : path.endsWith('/permissions') ? { data: { projectId: 'project', mode: 'ask', allowAlways: [] } }
         : path.includes('/api/providers/gjc/models') ? modelCatalog
           : path.includes('/files') ? [] : {};
@@ -114,7 +115,7 @@ function mountLandingComposer() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   function App() {
     return <ChatInterface selectedProject={{ projectId: 'project', fullPath: '/fixture', displayName: 'Project', origin: 'explicit' }}
-      selectedSession={null} ws={null} sendMessage={() => false} sessionStore={useSessionStore()} />;
+      selectedSession={null} onNavigateToSession={onNavigateToSession} ws={null} sendMessage={() => false} sessionStore={useSessionStore()} />;
   }
   return render(<QueryClientProvider client={client}><I18nextProvider i18n={i18n}><AuthProvider><WebSocketProvider><App /></WebSocketProvider></AuthProvider></I18nextProvider></QueryClientProvider>);
 }
@@ -137,4 +138,18 @@ test('an unrecognised stored effort leaves the composer on the default level', a
   const view = mountLandingComposer();
 
   await waitFor(() => assert.match(effortLabel(view), /Default/));
+});
+
+
+test('the normal model picker starts ACP in the current workspace and navigates to its regular route', async () => {
+  const navigated: string[] = []; const requests: unknown[] = [];
+  const view = mountLandingComposer(id => navigated.push(id), requests);
+  const trigger = view.getByRole('button', { name: english.input.modelReasoning.label });
+  await waitFor(() => assert.equal((trigger as HTMLButtonElement).disabled, false));
+  fireEvent.click(trigger);
+  fireEvent.click(await view.findByRole('option', { name: 'ACP' }));
+  fireEvent.click(view.getByRole('option', { name: /Antigravity CLI/ }));
+  await waitFor(() => assert.deepEqual(navigated, ['acp:new-agent']));
+  assert.deepEqual(requests, [{ agentId: 'antigravity-cli', cwd: '/fixture' }]);
+  assert.notEqual(localStorage.getItem('gjc-model'), 'acp/antigravity-cli');
 });
