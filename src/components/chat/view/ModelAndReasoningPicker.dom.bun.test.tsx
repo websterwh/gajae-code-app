@@ -309,3 +309,11 @@ test('a model picker near the top opens below its trigger so choices are not cli
   assert.equal(popup.style.bottom, '');
   assert.ok(Number.parseFloat(popup.style.maxHeight) > 100);
 });
+
+
+test('existing-chat picker cannot launch ACP when no new-chat handler is provided', () => {
+  renderPicker({ acpAgents: [{ id: 'antigravity-cli', name: 'Antigravity CLI' }] });
+  fireEvent.click(screen.getByRole('button', { name: 'Model and reasoning settings' }));
+  assert.equal(screen.queryByRole('option', { name: 'ACP' }), null);
+  assert.equal(screen.queryByText('New agent chat'), null);
+});

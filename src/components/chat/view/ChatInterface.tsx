@@ -83,17 +83,6 @@ function ChatInterface({
   const { subscribe } = useWebSocket();
   const queryClient = useQueryClient();
   const acpAgents = useQuery({ queryKey: ['acp-agents-available'], queryFn: async () => { try { return (await acpRequest<{ agents: Agent[] }>('/agents')).agents ?? []; } catch { return []; } }, staleTime: 60_000 }).data ?? [];
-  const selectAcpAgent = useCallback(async (agentId: string) => {
-    if (!selectedProject || !onNavigateToSession) return;
-    const release = beginComposerOperation('send');
-    if (!release) return;
-    try {
-      const created = await acpRequest<AcpSession>('/sessions', 'POST', { agentId, cwd: selectedProject.fullPath });
-      await queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
-      onNavigateToSession?.('acp:' + created.id);
-    } catch (cause) { showErrorToast(cause instanceof Error ? cause.message : 'Could not start agent chat.'); }
-    finally { release(); }
-  }, [onNavigateToSession, queryClient, selectedProject]);
   const { t } = useTranslation('chat');
   const streamTimerRef = useRef<number | null>(null);
   const accumulatedStreamRef = useRef('');
@@ -143,6 +132,18 @@ function ChatInterface({
     showImagePreviews,
     density: toolOutputDensity,
   });
+
+  const selectAcpAgent = useCallback(async (agentId: string) => {
+    if (!selectedProject || !onNavigateToSession || selectedSession || session.currentSessionId) return;
+    const release = beginComposerOperation('send');
+    if (!release) return;
+    try {
+      const created = await acpRequest<AcpSession>('/sessions', 'POST', { agentId, cwd: selectedProject.fullPath });
+      await queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
+      onNavigateToSession?.('acp:' + created.id);
+    } catch (cause) { showErrorToast(cause instanceof Error ? cause.message : 'Could not start agent chat.'); }
+    finally { release(); }
+  }, [onNavigateToSession, queryClient, selectedProject, selectedSession, session.currentSessionId]);
 
   const { setCurrentSessionId } = session;
   const locationSessionId = selectedSession?.id ?? session.currentSessionId;
@@ -627,7 +628,7 @@ function ChatInterface({
       modelPresetOptions={providerModelCatalog.gjc?.OPTIONS ?? []}
       modelOptions={providerModelCatalog.gjc?.MODELS ?? []}
       acpAgents={acpAgents}
-      onSelectAcpAgent={onNavigateToSession ? selectAcpAgent : undefined}
+      onSelectAcpAgent={onNavigateToSession && !selectedSession && !session.currentSessionId ? selectAcpAgent : undefined}
       availabilityKnown={Array.isArray(providerModelCatalog.gjc?.MODELS)}
       modelPresetsLoading={providerModelsLoading}
       modelPickerOpenTrigger={composer.modelPickerTrigger}
