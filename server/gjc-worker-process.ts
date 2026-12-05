@@ -6,6 +6,7 @@ export type Child = {
   signalCode?: NodeJS.Signals | null;
   stdin: Writable;
   stdout: NodeJS.ReadableStream;
+  stdio?: Array<NodeJS.ReadableStream | NodeJS.WritableStream | null | undefined>;
   stderr?: NodeJS.ReadableStream;
   kill(signal?: NodeJS.Signals): boolean;
   on(event: string, listener: (...args: any[]) => void): unknown;

@@ -863,9 +863,10 @@ export function useChatSessionState({
   }, [handlePaneScroll, scrollContainer]);
 
   const revealLoadedMessages = useCallback(() => {
+    onUserScrollAway();
     setFollowing(false);
     setVisibleMessageCount(Infinity);
-  }, [setFollowing]);
+  }, [onUserScrollAway, setFollowing]);
 
   const loadAllMessages = useCallback(async (reveal = true) => {
     if (!selectedProject || !selectedSession || loadingMoreRef.current || isLoadingAllMessages) return;
@@ -878,7 +879,7 @@ export function useChatSessionState({
     loadedAllRef.current = true;
     loadingMoreRef.current = true;
     setIsLoadingAllMessages(true);
-    if (reveal) setFollowing(false);
+    if (reveal) { onUserScrollAway(); setFollowing(false); }
     try {
       const window = await sessionStore.fetchFromServer(requestId, { limit: LOAD_ALL_LIMIT, offset: 0, includeImages: showImagePreviews });
       if (requestViewRef.current !== requestView) return;
@@ -927,7 +928,7 @@ export function useChatSessionState({
         setIsLoadingAllMessages(false);
       }
     }
-  }, [isLoadingAllMessages, revealLoadedMessages, selectedProject, selectedSession, sessionStore, setFollowing, showImagePreviews]);
+  }, [isLoadingAllMessages, onUserScrollAway, revealLoadedMessages, selectedProject, selectedSession, sessionStore, setFollowing, showImagePreviews]);
 
   return {
     chatMessages,

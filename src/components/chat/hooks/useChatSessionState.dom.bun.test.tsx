@@ -1006,3 +1006,37 @@ test('an allocated running first send survives while the same draft awaits its s
   assert.equal(view.result.current.currentSessionId, 'allocated');
   assert.equal(view.result.current.isProcessing, true);
 });
+
+test('explicit history navigation cancels an unfinished session-opening tail landing', async () => {
+  const harness = await setup();
+  const raf = globalThis.requestAnimationFrame;
+  const cancelRaf = globalThis.cancelAnimationFrame;
+  const queued = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  globalThis.requestAnimationFrame = ((callback: FrameRequestCallback) => { queued.set(++frameId, callback); return frameId; }) as typeof requestAnimationFrame;
+  globalThis.cancelAnimationFrame = ((id: number) => { queued.delete(id); }) as typeof cancelAnimationFrame;
+  try {
+    const pane = harness.state().scrollContainerRef.current!;
+    let top = 0;
+    Object.defineProperties(pane, {
+      scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = value; } },
+      scrollHeight: { configurable: true, get: () => 900 },
+      clientHeight: { configurable: true, get: () => 400 },
+    });
+    await harness.switchSession();
+    assert.equal(harness.state().isLandingAtTail, true);
+    act(() => harness.state().revealLoadedMessages());
+    assert.equal(harness.state().isLandingAtTail, false, 'navigation takes ownership before background animation frames resume');
+    assert.equal(harness.state().isUserScrolledUp, true);
+    top = 120;
+    act(() => harness.update([...harness.rows(), message('later-render', 40)]));
+    const callbacks = [...queued.values()]; queued.clear();
+    for (const callback of callbacks) act(() => callback(performance.now()));
+    assert.equal(top, 120, 'late opening work must not overwrite the selected message position');
+    assert.equal(harness.state().isUserScrolledUp, true);
+  } finally {
+    globalThis.requestAnimationFrame = raf;
+    globalThis.cancelAnimationFrame = cancelRaf;
+    harness.close();
+  }
+});

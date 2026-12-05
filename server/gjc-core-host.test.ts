@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -526,4 +526,21 @@ test('native PTY relays bounded input, resize, output, and shutdown lifecycle', 
   assert.ok(frames.some((frame) => frame.kind === 'output'));
   assert.ok(frames.some((frame) => frame.kind === 'exit'));
   assert.match(output, /native-pty-token/u);
+});
+
+
+test('POSIX process guard keeps native stdout separate from a private protocol pipe', { skip: process.platform === 'win32' }, () => {
+  const frame = JSON.stringify({ protocolVersion: 1, kind: 'event', id: 'private-test' });
+  const bunPath = fileURLToPath(new URL('../dist-native/bun', import.meta.url));
+  const child = spawnSync(corePath, ['--', bunPath, '-e', `
+    const { writeSync } = require('node:fs');
+    writeSync(1, 'native-fd-noise\\n');
+    console.log('native-console-noise');
+    process.stdout.write('native-stream-noise\\n');
+    writeSync(3, ${JSON.stringify(frame + String.fromCharCode(10))});
+  `], { encoding: 'utf8', timeout: 15_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.output[3], frame + String.fromCharCode(10));
+  for (const noise of ['native-fd-noise', 'native-console-noise', 'native-stream-noise']) assert.ok(child.stdout.includes(noise));
 });
