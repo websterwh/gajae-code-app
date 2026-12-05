@@ -11,7 +11,10 @@ test('message navigation waits for history before beginning DOM retries', async 
   await Promise.resolve();
   assert.equal(waits, 0, 'network loading does not consume the render retry budget');
   const target = document.createElement('div'); target.dataset.messageAnchor = 'first';
-  target.scrollIntoView = () => { scrolled++; }; root.append(target);
+  target.scrollIntoView = (options) => {
+    assert.deepEqual(options, { block: 'center', behavior: 'instant' }, 'the jump completes without waiting for browser animation frames');
+    scrolled++;
+  }; root.append(target);
   finish();
   assert.equal(await navigation, target); assert.equal(scrolled, 1);
 });
