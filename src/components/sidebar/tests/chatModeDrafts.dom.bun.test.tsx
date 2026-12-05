@@ -66,3 +66,24 @@ test('late workspace preparation cannot reopen Chat after switching back to Code
   await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Code' }).getAttribute('aria-pressed'), 'true'));
   assert.deepEqual(drafts, []);
 });
+
+
+test('returning to Code restores the exact previous session and workspace', async () => {
+  const base = sidebarContentPropsFixture(await makeSidebarT());
+  const code = { ...base.projectListProps.projects[0], projectId: 'last-code', sessions: [{ id: 'aero', summary: 'AeroWeather', __provider: 'gjc' as const }] };
+  const existingChat = { ...chat, sessions: [{ id: 'last-chat', __provider: 'gjc' as const }] };
+  const opened: string[] = []; const projectOnly: string[] = [];
+  const projects = [...base.projectListProps.projects, code, existingChat];
+  globalThis.fetch = (async () => Response.json([])) as typeof fetch;
+  const props = { ...base, projectListProps: { ...base.projectListProps, projects, filteredProjects: projects,
+    selectedProject: code, selectedSession: code.sessions[0],
+    onSessionSelect: (session: { id: string }, projectId: string) => { opened.push(projectId + ':' + session.id); },
+    onProjectSelect: (project: Project | null) => { projectOnly.push(project?.projectId ?? 'none'); },
+  } };
+  const view = render(createElement(MemoryRouter, null, createElement(SidebarContent, props)));
+  fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+  view.rerender(createElement(MemoryRouter, null, createElement(SidebarContent, { ...props, projectListProps: { ...props.projectListProps, selectedProject: existingChat, selectedSession: existingChat.sessions[0] } })));
+  fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+  assert.deepEqual(opened, ['chat:last-chat', 'last-code:aero']);
+  assert.deepEqual(projectOnly, [], 'restoring a session must not open a new workspace draft first');
+});

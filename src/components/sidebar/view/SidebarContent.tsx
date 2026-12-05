@@ -100,6 +100,13 @@ export default function SidebarContent({
     try { localStorage.setItem('sidebar-view-mode', next ? 'sessions' : 'workspaces'); } catch { /* optional persistence */ }
   };
   const selectedProject = projectListProps.selectedProject;
+  const lastModeSelection = useRef<Partial<Record<'chat' | 'code', { projectId: string; sessionId: string | null }>>>({});
+  useEffect(() => {
+    if (!selectedProject) return;
+    const selectedMode = isChatProject(selectedProject) ? 'chat' : 'code';
+    lastModeSelection.current[selectedMode] = { projectId: selectedProject.projectId, sessionId: projectListProps.selectedSession?.id ?? null };
+  }, [selectedProject, projectListProps.selectedSession?.id]);
+
   const availableProjects = projectListProps.projects.filter(project => isChatProject(project) === (mode === 'chat'));
   const modeProps = { ...projectListProps, projects: availableProjects, filteredProjects: projectListProps.filteredProjects.filter(project => isChatProject(project) === (mode === 'chat')) };
   useEffect(() => {
@@ -260,14 +267,16 @@ export default function SidebarContent({
     setCreatingConversation(false);
     setMode(next);
     setChooseWorkspace(false);
-    const project = projectListProps.projects.find(item => isChatProject(item) === (next === 'chat'));
+    const candidates = projectListProps.projects.filter(item => isChatProject(item) === (next === 'chat'));
+    const previous = lastModeSelection.current[next];
+    const project = candidates.find(item => item.projectId === previous?.projectId) ?? candidates[0];
     discardQuickChat();
     if (project) {
-      if (next === 'chat' && !project.sessions?.length) projectListProps.onNewSession(project);
-      else {
-        projectListProps.onProjectSelect(project);
-        if (next === 'chat' && project.sessions?.[0]) projectListProps.onSessionSelect({ ...project.sessions[0], __provider: 'gjc' }, project.projectId);
-      }
+      const saved = project.sessions?.find(item => item.id === previous?.sessionId);
+      const target = saved ?? project.sessions?.[0];
+      if (target) projectListProps.onSessionSelect({ ...target, __provider: target.__provider ?? target.provider ?? 'gjc' }, project.projectId);
+      else if (next === 'chat') projectListProps.onNewSession(project);
+      else projectListProps.onProjectSelect(project);
     } else if (next === 'chat') void createConversation();
     else projectListProps.onProjectSelect(null);
   };
