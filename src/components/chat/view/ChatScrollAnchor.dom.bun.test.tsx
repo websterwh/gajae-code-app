@@ -141,3 +141,17 @@ test('a sidebar width change restores the pre-resize reading anchor after scroll
   act(() => { for (const callback of observers) callback([], {} as ResizeObserver); });
   assert.equal(pane.scrollTop, 110);
 });
+
+
+test('explicit message navigation replaces a pre-reveal anchor before resize delivery', async () => {
+  const { pane } = await setup(true);
+  pane.scrollTop = 150;
+  fireEvent.scroll(pane);
+  pane.querySelector<HTMLElement>('[data-message-anchor="a"]')!.dataset.height = '600';
+  // The history commit changes geometry, then navigation moves before the
+  // browser emits its coalesced scroll/ResizeObserver notifications.
+  pane.scrollTop = 0;
+  pane.dispatchEvent(new Event('chat:message-navigation'));
+  act(() => { for (const callback of observers) callback([], {} as ResizeObserver); });
+  assert.equal(pane.scrollTop, 0, 'the old visible message must not reclaim the explicit target');
+});

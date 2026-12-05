@@ -51,6 +51,7 @@ export default class ChatScrollAnchor extends Component<Props, Record<string, ne
     this.observed.clear();
     if (this.node) {
       this.node.removeEventListener('scroll', this.onScroll);
+      this.node.removeEventListener('chat:message-navigation', this.onMessageNavigation);
       this.node.style.overflowAnchor = this.previousOverflowAnchor;
     }
     this.node = null;
@@ -65,6 +66,7 @@ export default class ChatScrollAnchor extends Component<Props, Record<string, ne
       if (node) {
         this.previousOverflowAnchor = node.style.overflowAnchor;
         node.addEventListener('scroll', this.onScroll, { passive: true });
+        node.addEventListener('chat:message-navigation', this.onMessageNavigation);
         if (typeof ResizeObserver !== 'undefined') this.observer = new ResizeObserver(this.onResize);
       }
     }
@@ -137,6 +139,12 @@ export default class ChatScrollAnchor extends Component<Props, Record<string, ne
     if (Math.abs(change) > 0.5) node.scrollTop += change;
     return { element, key: saved.key, attribute: saved.attribute, offset: wanted, scrollTop: node.scrollTop, width: node.clientWidth, height: node.clientHeight };
   }
+
+  private onMessageNavigation = () => {
+    // Native scroll events may arrive after the history resize notification.
+    // Explicit navigation hands ownership to its new target synchronously.
+    this.anchor = this.props.enabled ? this.capture() : null;
+  };
 
   private onScroll = () => {
     if (!this.props.enabled || !this.node || this.node.scrollTop === this.anchor?.scrollTop) return;
