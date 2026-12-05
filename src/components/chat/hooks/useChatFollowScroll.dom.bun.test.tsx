@@ -288,3 +288,17 @@ test('a small upward gesture during focus settling cancels the pending tail pins
 after(() => {
   globalThis.ResizeObserver = NativeResizeObserver;
 });
+
+test('explicit message navigation cancels rearmed following before queued scroll and resize delivery', () => {
+  const { container, grow, getByTestId } = setup({ commitSync: true });
+  const node = container();
+  node.scrollTop = 100;
+  fireEvent.scroll(node);
+  // A history replacement can restore the old tail before navigation runs.
+  node.scrollTop = 30;
+  act(() => node.dispatchEvent(new Event('chat:message-navigation')));
+  fireEvent.scroll(node);
+  assert.equal(getByTestId('following').textContent, 'false');
+  grow();
+  assert.equal(node.scrollTop, 30);
+});

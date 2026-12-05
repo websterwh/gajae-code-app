@@ -100,6 +100,9 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
       if (!editing && node.scrollTop > 0 && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) stopFollowing();
     };
 
+    // Explicit history navigation must also cancel follow ownership: a
+    // full-history commit may have rearmed it at the old restored tail.
+    node.addEventListener('chat:message-navigation', stopFollowing);
     node.addEventListener('scroll', handleScroll, { passive: true });
     node.addEventListener('wheel', onWheel, { passive: true });
     node.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -107,6 +110,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     node.addEventListener('pointerdown', onPointerDown, { passive: true });
     node.addEventListener('keydown', onKeyDown);
     return () => {
+      node.removeEventListener('chat:message-navigation', stopFollowing);
       node.removeEventListener('scroll', handleScroll);
       node.removeEventListener('wheel', onWheel);
       node.removeEventListener('touchstart', onTouchStart);
