@@ -12,7 +12,7 @@ export function saveRetryCommand(sessionId: string, command: string | null): voi
 
 // Only a worker-confirmed cancellation before prompt() may be replayed as a
 // fresh send. Ordinary interrupted turns must retain native retry semantics.
-export type UnsubmittedPrompt = { content: string; images: unknown[] };
+export type UnsubmittedPrompt = { content: string; images: unknown[]; freshSession?: boolean };
 const promptKey = (sessionId: string) => `chat-unsubmitted-prompt:${sessionId}`;
 export function readUnsubmittedPrompt(sessionId: string): UnsubmittedPrompt | null {
   const stored = appConfigDb.get(promptKey(sessionId));

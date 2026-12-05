@@ -193,7 +193,7 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     if (chatRunRegistry.getRun(sessionId) !== run) return;
     if (started) saveUnsubmittedPrompt(sessionId, null);
     else if (content.trim() && !content.trimStart().startsWith('/') && !goalCommand && !requestOptions.btwHandoff) {
-      saveUnsubmittedPrompt(sessionId, { content, images });
+      saveUnsubmittedPrompt(sessionId, { content, images, freshSession: unsubmittedPrompt?.freshSession === true || !storedSession.provider_session_id });
     }
   });
 
@@ -226,8 +226,8 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
     ...(goalCommand ? { goalCommand, goalUiVersion: 1 } : {}),
     ...(model ? { model } : {}),
     images,
-    sessionId: storedSession.provider_session_id ?? undefined,
-    resume: Boolean(storedSession.provider_session_id),
+    sessionId: unsubmittedPrompt?.freshSession ? undefined : storedSession.provider_session_id ?? undefined,
+    resume: !unsubmittedPrompt?.freshSession && Boolean(storedSession.provider_session_id),
     cwd: storedSession.project_path ?? undefined,
     projectPath: storedSession.project_path ?? undefined,
     permissions: (dependencies.resolveRunPermissions ?? resolveProjectRunPermissions)(storedSession.project_path),

@@ -1205,8 +1205,9 @@ test('worker-confirmed unsubmitted prompt retries after reconnect with images an
     const dependencies = {
       spawnFns: { gjc: (content: string, options: Record<string, unknown>, rawWriter: unknown) => {
         calls.push({ content, options });
-        const writer = rawWriter as { send(value: unknown): void; sendComplete(input: { exitCode: number; aborted?: boolean }): void };
-        writer.send({ kind: 'status', text: calls.length === 1 ? 'prompt_not_started' : 'prompt_started' });
+        const writer = rawWriter as { setSessionId(value: string): void; send(value: unknown): void; sendComplete(input: { exitCode: number; aborted?: boolean }): void };
+        writer.setSessionId(calls.length === 1 ? 'unpublished-first-id' : 'real-retry-id');
+        writer.send({ kind: 'status', text: calls.length <= 2 ? 'prompt_not_started' : 'prompt_started' });
         writer.sendComplete({ exitCode: 0, aborted: true });
         return Promise.resolve();
       } },
@@ -1225,11 +1226,17 @@ test('worker-confirmed unsubmitted prompt retries after reconnect with images an
     assert.equal(calls[1].content, 'the request that never started');
     assert.equal(calls[1].options.model, 'provider/second');
     assert.equal(calls[1].options.retryLastTurn, false);
+    assert.equal(calls[1].options.resume, false, 'an unsubmitted first turn must not resume an unpublished session id');
+    assert.equal(calls[1].options.sessionId, undefined);
     assert.equal((calls[1].options.images as { path: string }[])[0]?.path, images[0].path);
     socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: '', options: { retryLastTurn: true } }));
     await flushMessages(); await flushMessages();
-    assert.equal(calls[2].content, '');
-    assert.equal(calls[2].options.retryLastTurn, true, 'once prompt starts, native retry must preserve the existing turn');
+    assert.equal(calls[2].content, 'the request that never started');
+    assert.equal(calls[2].options.resume, false, 'repeated startup cancellations must retain first-turn recovery');
+    socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: id, content: '', options: { retryLastTurn: true } }));
+    await flushMessages(); await flushMessages();
+    assert.equal(calls[3].content, '');
+    assert.equal(calls[3].options.retryLastTurn, true, 'once prompt starts, native retry must preserve the existing turn');
   });
 });
 
