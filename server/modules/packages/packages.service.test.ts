@@ -218,8 +218,15 @@ test('a queued install waits for boot provisioning and then runs', async (t) => 
 
   // While the boot owns the queue the row waits, rather than failing or
   // claiming the package is simply not installed.
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const pending = (await service.list()).find((row) => row.name === 'serena');
+  // Filesystem work can take longer than a fixed 50 ms on a loaded runner.
+  // Wait for the state under test, while keeping failure bounded if the queue
+  // never enters its waiting state. Boot remains active throughout the poll.
+  let pending;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    pending = (await service.list()).find((row) => row.name === 'serena');
+    if (pending?.waiting && pending.installing) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   assert.equal(pending?.waiting, true);
   assert.equal(pending?.installing, true);
 
