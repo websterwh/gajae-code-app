@@ -10,7 +10,11 @@ export async function revealMessageAnchor({ load, root, selector, isCurrent, wai
   await load();
   for (let attempt = 0; attempt <= 25 && isCurrent(); attempt++) {
     const element = root()?.querySelector<HTMLElement>(selector);
-    if (element) { element.scrollIntoView({ block: 'center', behavior: 'smooth' }); return element; }
+    // History reveals can change thousands of row heights while a browser
+    // defers animation frames in a background tab. Complete the explicit jump
+    // synchronously instead of leaving an animated scroll competing with that
+    // layout and the pane's scroll anchoring.
+    if (element) { element.scrollIntoView({ block: 'center', behavior: 'instant' }); return element; }
     if (attempt < 25) await wait();
   }
   return null;
