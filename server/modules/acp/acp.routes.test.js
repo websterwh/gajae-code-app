@@ -160,3 +160,39 @@ test('web settings persist and interactive login reconnects the same agent witho
   assert.equal((await call('/settings', 'PUT', { enabled: false })).status, 200);
   assert.equal((await call('/agents')).data.agents.length, 0);
 });
+
+test('ACP approvals honor workspace policy and explicit always-allow without inventing agent options', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'acp-policy-'));
+  let policy = { mode: 'ask', allowAlways: [] }; let requestKind = 'execute'; let offerOnce = true;
+  const choices = [];
+  const acp = createAcpRouter({ root, agents: [{ id: 'mock', command: 'agent', args: [] }],
+    resolvePermissions: () => policy,
+    grantAlwaysAllow: (_cwd, tool) => { policy.allowAlways.push(tool); },
+    createClient: options => ({ initialize: async () => ({ protocolVersion: 1 }), newSession: async () => ({ sessionId: 'remote' }), close() {}, cancel() {},
+      prompt: async () => { const option = await options.onPermission({ sessionId: 'remote', toolCall: { kind: requestKind, title: 'test command' }, options: [{ optionId: offerOnce ? 'yes-once' : 'yes-always', kind: offerOnce ? 'allow_once' : 'allow_always', name: 'Allow' }, { optionId: 'no', kind: 'reject_once', name: 'Deny' }] }); choices.push(option); return { stopReason: 'end_turn' }; },
+    }),
+  });
+  const app = express(); app.use(express.json()); app.use((req, _res, next) => { req.user = { id: 'owner' }; next(); }); app.use(acp.router);
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => { await acp.shutdown(); server.closeAllConnections(); server.close(); await rm(root, { recursive: true, force: true }); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const call = async (url, body) => { const response = await fetch(base + url, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return response.json(); };
+  const session = await call('/sessions', { agentId: 'mock', cwd: root }); const route = '/sessions/' + session.id;
+  await call(route + '/prompt', { text: 'test' });
+  let view = await call(route); assert.equal(view.permissions.length, 1);
+  await call(route + '/permission', { id: view.permissions[0].id, optionId: 'yes-once', always: true });
+  assert.deepEqual(policy.allowAlways, ['bash']); assert.deepEqual(choices, ['yes-once']);
+  await call(route + '/prompt', { text: 'test' }); assert.deepEqual(choices, ['yes-once', 'yes-once']);
+  policy = { mode: 'auto_edits', allowAlways: [] }; requestKind = 'edit';
+  await call(route + '/prompt', { text: 'test' }); assert.equal(choices.length, 3);
+  requestKind = 'execute'; await call(route + '/prompt', { text: 'test' });
+  view = await call(route); assert.equal(view.permissions.length, 1);
+  policy = { mode: 'bypass', allowAlways: [] };
+  await call(route + '/apply-permissions', {}); view = await call(route);
+  assert.equal(view.permissions.length, 0); assert.equal(choices.at(-1), 'yes-once');
+  offerOnce = false;
+  await call(route + '/prompt', { text: 'test' }); view = await call(route);
+  assert.equal(view.permissions.length, 1, 'bypass cannot silently persist an agent-global grant');
+  await call(route + '/permission', { id: view.permissions[0].id, optionId: null });
+  assert.equal(choices.at(-1), undefined);
+});

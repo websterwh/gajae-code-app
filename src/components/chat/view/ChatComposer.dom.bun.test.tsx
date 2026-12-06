@@ -401,3 +401,54 @@ test('speech keys stay consumed while microphone permission is pending and while
     else Reflect.deleteProperty(navigator, 'mediaDevices');
   }
 });
+
+test('Enter finalizes active dictation once instead of submitting while capture continues', async () => {
+  const previousFetch = globalThis.fetch;
+  const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  const previousRecorder = Object.getOwnPropertyDescriptor(globalThis, 'MediaRecorder');
+  let trackStops = 0; let prematureSends = 0;
+  const finals: Array<[string, boolean | undefined]> = [];
+  class Recorder {
+    static instances: Recorder[] = [];
+    static isTypeSupported() { return true; }
+    state = 'inactive'; mimeType = 'audio/webm'; stops = 0;
+    ondataavailable: ((event: { data: Blob }) => void) | null = null;
+    onstop: (() => void | Promise<void>) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() { Recorder.instances.push(this); }
+    start() { this.state = 'recording'; }
+    stop() { this.stops++; this.state = 'inactive'; }
+  }
+  localStorage.setItem('uiPreferences', JSON.stringify({ voiceEnabled: true, voiceStreaming: false }));
+  globalThis.fetch = (async () => Response.json({ configured: true, text: 'final spoken words' })) as typeof fetch;
+  Object.defineProperty(globalThis, 'MediaRecorder', { configurable: true, value: Recorder });
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() { trackStops++; } }] }) } });
+  try {
+    const view = render(composer(composerProps({ input: 'partial words', sendByCtrlEnter: false,
+      onVoiceTranscript: (text, send) => { finals.push([text, send]); },
+      onTextareaKeyDown: (event, beforeSubmit) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (!beforeSubmit?.()) prematureSends++; } },
+    })));
+    const mic = await view.findByRole('button', { name: english.voice.input });
+    fireEvent.click(mic);
+    await waitFor(() => assert.equal(Recorder.instances[0]?.state, 'recording'));
+    const recorder = Recorder.instances[0];
+    const input = view.getByPlaceholderText('Message Gajae Code');
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    assert.equal(recorder.stops, 0, 'newline does not stop recording');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    assert.equal(recorder.stops, 1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    assert.equal(recorder.stops, 1, 'repeat send waits for the existing finalization');
+    assert.equal(prematureSends, 0);
+    await act(async () => {
+      recorder.ondataavailable?.({ data: new Blob([new Uint8Array(1024)], { type: 'audio/webm' }) });
+      await recorder.onstop?.();
+    });
+    assert.deepEqual(finals, [['final spoken words', true]]);
+    assert.equal(trackStops, 1);
+  } finally {
+    cleanup(); globalThis.fetch = previousFetch;
+    if (previousMedia) Object.defineProperty(navigator, 'mediaDevices', previousMedia); else Reflect.deleteProperty(navigator, 'mediaDevices');
+    if (previousRecorder) Object.defineProperty(globalThis, 'MediaRecorder', previousRecorder); else Reflect.deleteProperty(globalThis, 'MediaRecorder');
+  }
+});

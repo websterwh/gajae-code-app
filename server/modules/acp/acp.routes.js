@@ -6,6 +6,7 @@ import express from 'express';
 
 import { asyncHandler } from '@/shared/utils.js';
 
+import { acpToolName } from '../../../shared/acpTools.js';
 import { childEnvironment } from '../../shared/child-environment.js';
 
 import { installBinary, pruneManagedBinaries } from './acp-binary.js';
@@ -39,7 +40,7 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, skillRoot, registerWorkspace = () => {}, workspaceId = () => undefined, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, skillRoot, registerWorkspace = () => {}, workspaceId = () => undefined, resolvePermissions = () => ({ mode: 'ask', allowAlways: [] }), grantAlwaysAllow = () => {}, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
   let enabled = settingsManaged ? history?.readSettings().enabled === true : Boolean(registryEnabled || agents.length);
@@ -101,6 +102,15 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     }
     session.touched = Date.now();
     if (history && sessions.has(session.id)) dirty.add(session.id);
+  }
+
+  function autoPermission(session, request) {
+    const policy = resolvePermissions(session.cwd);
+    const tool = acpToolName(request.toolCall);
+    const allowed = policy.mode === 'bypass' || (tool !== 'agent_tool' && policy.allowAlways?.includes(tool))
+      || (policy.mode === 'auto_edits' && ['edit', 'delete', 'move'].includes(tool));
+    // A workspace policy must not silently create an agent-global grant.
+    return allowed ? request.options?.find(option => option.kind === 'allow_once')?.optionId : undefined;
   }
 
   function cancelPermissions(session) {
@@ -289,6 +299,8 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
           append(session, 'update', update);
         },
         onPermission: (request) => new Promise((resolve) => {
+          const approved = autoPermission(session, request);
+          if (approved) { resolve(approved); return; }
           if (session.permissions.size >= 32) { resolve(undefined); return; }
           const id = randomUUID();
           session.permissions.set(id, { request, resolve });
@@ -510,6 +522,16 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     } else await persist(session);
   }
 
+  router.post('/sessions/:id/apply-permissions', asyncHandler(async (req, res) => {
+    const session = await lookup(req, res);
+    if (!session) return;
+    for (const [id, pending] of session.permissions) {
+      const option = autoPermission(session, pending.request);
+      if (option) { session.permissions.delete(id); pending.resolve(option); }
+    }
+    return res.json({ ok: true });
+  }));
+
   router.post('/sessions/:id/permission', asyncHandler(async (req, res) => {
     const session = await lookup(req, res);
     if (!session) return;
@@ -517,6 +539,10 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     if (!pending) return res.status(404).json({ error: 'Permission request expired' });
     const option = req.body?.optionId;
     if (option !== null && !pending.request.options?.some((entry) => entry.optionId === option)) return res.status(400).json({ error: 'Invalid permission option' });
+    if (req.body?.always === true && pending.request.options?.some(entry => entry.optionId === option && ['allow_once', 'allow_always'].includes(entry.kind))) {
+      const tool = acpToolName(pending.request.toolCall);
+      if (tool !== 'agent_tool') grantAlwaysAllow(session.cwd, tool);
+    }
     session.permissions.delete(req.body.id);
     pending.resolve(option ?? undefined);
     return res.json({ ok: true });

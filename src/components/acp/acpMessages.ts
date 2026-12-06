@@ -1,3 +1,4 @@
+import { acpToolInput, acpToolName } from '../../../shared/acpTools';
 import type { ChatMessage } from '../chat/types/types';
 
 import type { AcpEvent } from './acpClient';
@@ -7,7 +8,8 @@ const textOf = (content: unknown): string => {
   if (Array.isArray(content)) return content.map(textOf).join('');
   if (content && typeof content === 'object') {
     const value = content as Record<string, unknown>;
-    return typeof value.text === 'string' ? value.text : value.content ? textOf(value.content) : '';
+    return typeof value.text === 'string' ? value.text : value.content ? textOf(value.content)
+      : typeof value.output === 'string' ? value.output : [value.stdout, value.stderr].filter(item => typeof item === 'string').join('\n');
   }
   return '';
 };
@@ -27,14 +29,15 @@ export function acpMessages(events: AcpEvent[], busy: boolean): ChatMessage[] {
       if (!toolId) continue;
       let row = tools.get(toolId);
       if (!row) {
-        row = { id, type: 'assistant', timestamp, isToolUse: true, toolId, toolName: String(update?.title ?? update?.kind ?? 'Agent tool'), toolInput: update?.rawInput ?? {} };
+        row = { id, type: 'assistant', timestamp, isToolUse: true, toolId, toolName: acpToolName(update), toolInput: acpToolInput(acpToolName(update), update?.rawInput, update?.title) };
         tools.set(toolId, row); rows.push(row);
       }
-      if (update?.title) row.toolName = String(update.title);
-      if (update?.rawInput) row.toolInput = update.rawInput;
+      if (update?.kind) row.toolName = acpToolName(update);
+      if (update?.rawInput || update?.title) row.toolInput = acpToolInput(row.toolName ?? 'agent_tool', update?.rawInput ?? row.toolInput, update?.title);
       const status = update?.status;
-      if (update?.content !== undefined || status === 'completed' || status === 'failed') row.toolResult = {
-        content: textOf(update?.content), isError: status === 'failed', isFinal: status === 'completed' || status === 'failed',
+      const output = update?.content !== undefined ? textOf(update.content) : update?.rawOutput !== undefined ? textOf(update.rawOutput) : row.toolResult?.content ?? '';
+      if (update?.content !== undefined || update?.rawOutput !== undefined || status === 'completed' || status === 'failed') row.toolResult = {
+        content: output, isError: status === 'failed' || (row.toolName === 'bash' && String(output).includes('Command failed to run: connecting to sandbox server:')), isFinal: status === 'completed' || status === 'failed',
       };
       continue;
     }

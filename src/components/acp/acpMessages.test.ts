@@ -19,3 +19,33 @@ test('ACP message chunks, thoughts, tool updates and errors use normal chat rows
   assert.equal(rows[3].content, 'Hello world'); assert.equal(rows[3].isStreaming, true);
   assert.equal(acpMessages(events, false)[3].isStreaming, undefined);
 });
+
+test('ACP execution kinds use the native shell renderer and keep their command on updates', () => {
+  const rows = acpMessages([
+    { seq: 1, kind: 'update', payload: { update: { sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute', title: 'Bash', rawInput: { CommandLine: 'printf ACP_QA' } } } },
+    { seq: 2, kind: 'update', payload: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'ACP_QA' } }] } } },
+  ], false);
+  assert.equal(rows[0].toolName, 'bash');
+  assert.deepEqual(rows[0].toolInput, { CommandLine: 'printf ACP_QA', command: 'printf ACP_QA' });
+  assert.equal(rows[0].toolResult?.content, 'ACP_QA');
+});
+
+
+test('an agent sandbox startup failure is shown as a failed shell tool even if its RPC completed', () => {
+  const rows = acpMessages([
+    { seq: 1, kind: 'update', payload: { update: { sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute', rawInput: { CommandLine: 'printf QA' } } } },
+    { seq: 2, kind: 'update', payload: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed', content: [{ text: 'Command failed to run: connecting to sandbox server: connection reset by peer' }] } } },
+  ], false);
+  assert.equal(rows[0].toolResult?.isError, true);
+});
+
+
+test('a final status-only update retains streamed tool output', () => {
+  const rows = acpMessages([
+    { seq: 1, kind: 'update', payload: { update: { sessionUpdate: 'tool_call', toolCallId: 'shell', kind: 'execute', title: 'printf QA' } } },
+    { seq: 2, kind: 'update', payload: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'shell', rawOutput: { output: 'QA' } } } },
+    { seq: 3, kind: 'update', payload: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed' } } },
+  ], false);
+  assert.equal(rows[0].toolResult?.content, 'QA');
+  assert.equal(rows[0].toolResult?.isFinal, true);
+});
