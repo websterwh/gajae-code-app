@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+
 import { appConfigDb } from '../database/index.js';
 import runtimeManifest from '../../gjc-runtime-manifest.json' with { type: 'json' };
 

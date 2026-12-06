@@ -129,8 +129,7 @@ import {
 import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
 import { resolveRunPermissions, grantProjectAlwaysAllow } from './modules/projects/services/project-permissions.service.js';
-import { createAcpHistory, createAcpRouter, setAcpSessionReader } from './modules/acp/index.js';
-import { nativeAntigravityAvailable, nativeAntigravityState, saveNativeAntigravitySettings } from './modules/acp/native-antigravity.settings.js';
+import { createAcpHistory, createAcpRouter, setAcpSessionReader, nativeAntigravityAvailable, nativeAntigravityState, saveNativeAntigravitySettings } from './modules/acp/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';

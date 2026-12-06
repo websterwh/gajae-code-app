@@ -43,7 +43,7 @@ import {
 } from './gjc-engine.js';
 import { notifyRunFailed, notifyRunStopped, workerNotificationsEnv } from './modules/notifications/index.js';
 import { childEnvironment } from './shared/child-environment.js';
-import { nativeAntigravityWorkerEnvironment } from './modules/acp/native-antigravity.settings.js';
+import { nativeAntigravityWorkerEnvironment } from './modules/acp/index.js';
 import {
   createCompleteMessage,
   createNormalizedMessage,
