@@ -29,6 +29,7 @@ import { decodePastedTextDraft, encodePastedTextDraft, fullPastedText, shouldCol
 import { VoiceDraftInsertion, type VoiceRange } from '../utils/voiceDraft';
 
 import { useFileMentions } from './useFileMentions';
+import { useWorkspaceRunLocation } from './useWorkspaceRunLocation';
 import { useMoveFolderSuggestions } from './useMoveFolderSuggestions';
 import { useSlashCommands } from './useSlashCommands';
 import { useWorkspaceTarget, type WorkspaceCandidate } from './useWorkspaceTarget';
@@ -45,11 +46,10 @@ interface UseChatComposerStateArgs { ws?: WebSocket | null; draftTabId?: string 
   /**
    * What the run-location picker shows before the user touches it.
    *
-   * The caller owns this because the answer depends on whether the project is
-   * a git repository, which the composer never asks about. An untouched picker
-   * follows it; an explicit choice outranks it until the project changes.
+   * The global preference is used only without a remembered workspace choice.
+   * The caller separately determines eligibility from the server.
    */
-  defaultUseWorktree?: boolean; scrollToBottom: () => void; addMessage: (msg: ChatMessage) => void; setIsUserScrolledUp: (isScrolledUp: boolean) => void; setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>; }
+  defaultUseWorktree?: boolean; worktreeAvailable?: boolean; scrollToBottom: () => void; addMessage: (msg: ChatMessage) => void; setIsUserScrolledUp: (isScrolledUp: boolean) => void; setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>; }
 interface MentionableFile { name: string; path: string; }
 export type ModelCommandData = { current?: { provider?: string; providerLabel?: string; model?: string }; available?: Partial<Record<LLMProvider, string[]>>; availableModels?: string[]; availableOptions?: Array<{ value: string; label?: string; description?: string }>; defaultModel?: string; cache?: ProviderModelsCacheInfo; };
 export type CostCommandData = { tokenUsage?: { used?: number; total?: number }; tokenBreakdown?: { input?: number; output?: number }; provider?: string; model?: string; };
@@ -69,7 +69,7 @@ const resetBox = (setInput: (value: string) => void, value: MutableRefObject<str
 export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
   const { ws } = args;
-  const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false } = args;
+  const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false, worktreeAvailable = true } = args;
   const projectId = selectedProject?.projectId;
   const conversation = selectedSession?.id || currentSessionId || null;
   const draftConversation = conversation ?? args.draftTabId ?? null;
@@ -111,12 +111,9 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const [isTextareaExpanded, setExpanded] = useState(false);
   const [isInputFocused, setFocused] = useState(false);
   const [commandModalPayload, setModal] = useState<CommandModalPayload | null>(null);
-  // `null` means "not chosen", which is different from "chose Project": only
-  // the former follows `defaultUseWorktree` when it resolves, and the choice is
-  // dropped when the project changes so one project's answer is not carried
-  // into another that may not even be a repository.
-  const [worktreeChoice, setWorktreeChoice] = useState<boolean | null>(null);
-  const useWorktree = worktreeChoice ?? defaultUseWorktree;
+  const { useWorktree, setUseWorktree } = useWorkspaceRunLocation(
+    projectId, defaultUseWorktree, worktreeAvailable && !isChatProject(selectedProject),
+  );
   const [modelPickerTrigger, setModelPickerTrigger] = useState(0);
   const [queuePulse, setQueuePulse] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -185,11 +182,6 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       if (submissionOwner.current === owner) submissionOwner.current = null;
     };
   }, [draftConversation, projectId]);
-  // A run location is chosen per project. Carrying one project's answer into
-  // the next would silently pick a location for a repository the user never
-  // looked at - and for a project that is not a repository at all, the
-  // worktree route would simply fail.
-  useEffect(() => { setWorktreeChoice(null); }, [projectId]);
   useEffect(() => { inputRef.current = input; }, [input]);
   useEffect(() => { liveImages.current = attachedImages; }, [attachedImages]);
 
@@ -775,5 +767,5 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     } finally { finishOperation(); }
   }, [sendMessage, setPendingPermissionRequests]);
   const handleInputFocusChange = useCallback((focused: boolean) => { setFocused(focused); onInputFocusChange?.(focused); }, [onInputFocusChange]);
-  return { useWorktree, setUseWorktree: setWorktreeChoice, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
+  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
 }

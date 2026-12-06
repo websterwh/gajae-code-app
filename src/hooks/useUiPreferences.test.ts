@@ -187,3 +187,15 @@ test('a stored agent sidebar experiment value is ignored and dropped on the next
     assert.equal('agentSidebarV2' in JSON.parse(store.get(STORAGE_KEY)!), false);
   }
 });
+
+test('the default run location preserves isolated repositories until explicitly changed', () => {
+  assert.equal(readInitialPreferencesForTest(STORAGE_KEY).defaultUseWorktree, true);
+  store.set(STORAGE_KEY, JSON.stringify({ defaultUseWorktree: false }));
+  assert.equal(readInitialPreferencesForTest(STORAGE_KEY).defaultUseWorktree, false);
+  assert.equal(JSON.parse(store.get(STORAGE_KEY)!).defaultUseWorktree, false);
+});
+
+test('invalid run location preferences fall back to the original default', () => {
+  store.set(STORAGE_KEY, JSON.stringify({ defaultUseWorktree: 'invalid' }));
+  assert.equal(readInitialPreferencesForTest(STORAGE_KEY).defaultUseWorktree, true);
+});
