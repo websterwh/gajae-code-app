@@ -74,3 +74,35 @@ for (const skip of [false, true]) test(`ACP shared controls, voice and retry wit
   await waitFor(() => assert.deepEqual(submitted, [{ text: 'Original ACP prompt' }]));
   client.clear();
 });
+
+test('ACP thinking shares the native model button and other settings use buttons with exact agent values', async () => {
+  let effort = 'level:2'; let mode = 'auto';
+  const changes: unknown[] = [];
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (url.includes('/api/projects/')) return Response.json({ data: { projectId: 'qa', projectPath: '/qa', mode: 'ask', allowAlways: [] } });
+    if (url.endsWith('/workflows')) return Response.json({ workflows: [] });
+    if (url.endsWith('/config')) { const body = JSON.parse(String(init?.body)); changes.push(body); if (body.configId === 'thinking') effort = body.value; else mode = body.value; return Response.json({ ok: true }); }
+    return Response.json({ id: 'qa', agentId: 'agent', remoteId: 'remote', archived: false, busy: false, permissions: [], events: [], firstSeq: 1,
+      configuration: { configOptions: [
+        { id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: 'hydrogen', options: [{ value: 'hydrogen', name: 'Gemini 4 Hydrogen' }] },
+        { id: 'thinking', name: 'Thinking Level', type: 'select', currentValue: effort, options: [{ value: 'level:1', name: 'Low' }, { value: 'level:2', name: 'High' }] },
+        { id: 'agent-mode', name: 'Mode', type: 'select', currentValue: mode, options: [{ value: 'auto', name: 'Auto' }, { value: 'plan-only', name: 'Plan' }] },
+      ] },
+    });
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><MemoryRouter><AcpConversation session={{ id: 'acp:qa', provider: 'acp' }} project={{ projectId: 'qa', fullPath: '/qa', displayName: 'QA' }} /></MemoryRouter></QueryClientProvider>);
+  const model = await view.findByRole('button', { name: 'Model and reasoning settings' });
+  assert.match(model.textContent ?? '', /Gemini 4 Hydrogen.*High/);
+  assert.equal(view.queryAllByRole('combobox').length, 0, 'browser-native selects do not remain in the toolbar');
+  fireEvent.click(model);
+  assert.ok(view.getByRole('listbox', { name: 'Thinking Level' }));
+  fireEvent.click(view.getByRole('option', { name: 'Low' }));
+  await waitFor(() => assert.match(model.textContent ?? '', /Low/));
+  fireEvent.click(view.getByRole('button', { name: 'Mode' }));
+  fireEvent.click(view.getByRole('option', { name: 'Plan' }));
+  await waitFor(() => assert.equal(view.getByRole('button', { name: 'Mode' }).textContent, 'Plan'));
+  assert.deepEqual(changes, [{ configId: 'thinking', value: 'level:1' }, { configId: 'agent-mode', value: 'plan-only' }]);
+  client.clear();
+});

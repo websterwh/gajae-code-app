@@ -18,6 +18,8 @@ import {
   type ReasoningEffort,
 } from './reasoningEffort';
 
+export const COMPOSER_PICKER_TRIGGER_CLASS = 'flex h-8 w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50';
+
 const DEFAULT_MODEL_VALUE = 'default';
 
 type ModelAndReasoningPickerProps = {
@@ -38,6 +40,7 @@ type ModelAndReasoningPickerProps = {
   loading?: boolean;
   onSelect: (modelId: string) => Promise<unknown> | unknown;
   showReasoning?: boolean;
+  agentReasoning?: { value: string; label: string; options: { value: string; label: string }[]; onSelect: (value: string) => Promise<unknown> };
   allowDefault?: boolean;
   acpAgents?: { id: string; name: string }[];
   onSelectAcpAgent?: (agentId: string) => Promise<unknown> | unknown;
@@ -263,6 +266,7 @@ export default function ModelAndReasoningPicker({
   loading = false,
   onSelect,
   showReasoning = true,
+  agentReasoning,
   allowDefault = true,
   acpAgents = [],
   onSelectAcpAgent,
@@ -308,7 +312,7 @@ export default function ModelAndReasoningPicker({
   const displayModelLabel = modelDisplayLabel(displayModel, modelOptions);
   const isRawSelection = value !== DEFAULT_MODEL_VALUE && !value.startsWith('profile:');
   const displayedEffort = displayedReasoningEffort(reasoningEffort, displayModel, modelOptions);
-  const reasoningLabel = REASONING_EFFORT_LABELS[displayedEffort];
+  const reasoningLabel = agentReasoning ? agentReasoning.options.find(option => option.value === agentReasoning.value)?.label ?? agentReasoning.value : REASONING_EFFORT_LABELS[displayedEffort];
 
   /** Model id the check mark in the model column belongs to. */
   const selectedModelId = isRawSelection ? stripEffortSuffix(value) : displayModel;
@@ -387,7 +391,7 @@ export default function ModelAndReasoningPicker({
     }
     setActiveModel(modelId);
     const resolvedModel = modelId === DEFAULT_MODEL_VALUE ? displayModel : modelId;
-    if (reasoningOptionsForModel(resolvedModel, modelOptions).length === 0) {
+    if (!agentReasoning && reasoningOptionsForModel(resolvedModel, modelOptions).length === 0) {
       onSelectReasoningEffort('default');
       setOpen(false);
     }
@@ -396,6 +400,14 @@ export default function ModelAndReasoningPicker({
   const chooseReasoning = (effort: ReasoningEffort) => {
     onSelectReasoningEffort(effort);
     setOpen(false);
+  };
+
+  const chooseAgentReasoning = async (value: string) => {
+    if (!agentReasoning || selecting) return;
+    setSelecting(true);
+    try { await agentReasoning.onSelect(value); setOpen(false); }
+    catch (error) { showErrorToast(error instanceof Error ? error.message : 'Could not change reasoning.'); }
+    finally { setSelecting(false); }
   };
 
   /** "Use current configuration" is a full reset: model and reasoning together. */
@@ -418,7 +430,7 @@ export default function ModelAndReasoningPicker({
         type="button"
         onClick={() => setOpen((current) => !current)}
         disabled={loading || selecting || allGroups.length === 0}
-        className="flex h-8 w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+        className={COMPOSER_PICKER_TRIGGER_CLASS}
         aria-label={t('input.modelReasoning.label')}
         aria-busy={loading || selecting}
         aria-expanded={open}
@@ -554,24 +566,24 @@ export default function ModelAndReasoningPicker({
               </div>
             </div>
 
-            {showReasoning && <div className="flex min-h-0 min-w-0 flex-[0.8] flex-col pl-1" role="listbox" aria-label={t('input.modelReasoning.reasoningTitle')}>
+            {showReasoning && <div className="flex min-h-0 min-w-0 flex-[0.8] flex-col pl-1" role="listbox" aria-label={agentReasoning?.label ?? t('input.modelReasoning.reasoningTitle')}>
               <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
-                {t('input.modelReasoning.reasoningTitle')}
+                {agentReasoning?.label ?? t('input.modelReasoning.reasoningTitle')}
               </p>
               <div className="max-h-64 min-h-0 flex-1 space-y-0.5 overflow-y-auto">
-                {reasoningOptions.length === 0 ? (
+                {!agentReasoning && reasoningOptions.length === 0 ? (
                   <p className="px-2.5 py-1.5 text-xs text-muted-foreground/60" aria-hidden>–</p>
-                ) : REASONING_EFFORT_OPTIONS
-                  .filter((option) => reasoningOptions.includes(option.value))
+                ) : (agentReasoning?.options ?? REASONING_EFFORT_OPTIONS.filter((option) => reasoningOptions.includes(option.value)))
                   .map((option) => {
-                    const isSelected = option.value === reasoningEffort;
+                    const isSelected = option.value === (agentReasoning?.value ?? reasoningEffort);
                     return (
                       <button
                         key={option.value}
                         type="button"
                         role="option"
                         aria-selected={isSelected}
-                        onClick={() => chooseReasoning(option.value)}
+                        disabled={selecting}
+                        onClick={() => { if (agentReasoning) void chooseAgentReasoning(option.value); else if (isReasoningEffort(option.value)) chooseReasoning(option.value); }}
                         className={cn(
                           'flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-accent',
                           isSelected && 'bg-accent/70',
