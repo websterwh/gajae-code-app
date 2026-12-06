@@ -135,9 +135,10 @@ export default function AppContent() {
     () => selectedProject && handleNewSession(selectedProject),
     [handleNewSession, selectedProject],
   );
-  const newSessionFromTabs = useCallback(() => {
-    if (selectedProject) handleNewSession(selectedProject, null);
-  }, [handleNewSession, selectedProject]);
+  const newSessionFromTabs = useCallback((target = selectedProject) => {
+    if (target) handleNewSession(target, null);
+    else sidebarSharedProps.onProjectSelect(null);
+  }, [handleNewSession, selectedProject, sidebarSharedProps]);
   const navigateToSession = useCallback(
     (targetSessionId: string, options?: { replace?: boolean }) => {
       setDraftTabId(null);

@@ -4,6 +4,8 @@ import { Trash2, Zap } from 'lucide-react';
 
 import { isChatProject } from '../../../../shared/conversationMode';
 import { useSessionTabs } from '../../main-content/SessionTabsContext';
+import { closeTabs } from '../../main-content/sessionTabsModel';
+import { updateSessionTabs } from '../../main-content/sessionTabsStore';
 import { ScrollArea } from '../../../shared/view/ui';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';
 import { api, authenticatedFetch } from '../../../utils/api';
@@ -217,6 +219,10 @@ export default function SidebarContent({
   const discardQuickChat = useCallback((active = useQuickChatStore.getState().quickChat) => {
     useQuickChatStore.getState().clear();
     if (!active?.sessionId) return;
+    const sessionId = active.sessionId;
+    // The disposable session is deleted on leave; remove only its tab and
+    // record the closure so a late running-session update cannot reopen it.
+    updateSessionTabs(current => closeTabs(current, [sessionId]));
     // A temporary chat is disposable, and in a repository it usually runs in a
     // managed worktree. Releasing that checkout refuses when it has changes,
     // and the refusal used to be swallowed: the chip vanished while the
