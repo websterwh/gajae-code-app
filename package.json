@@ -102,10 +102,14 @@
     },
     "@gajae-code/coding-agent": {
       "zod": "4.6.7"
+    },
+    "@gajae-code/legacy-antigravity-quota": {
+      "zod": "4.6.7"
     }
   },
   "dependencies": {
-    "@gajae-code/coding-agent": "0.22.3",
+    "@gajae-code/coding-agent": "0.22.4",
+    "@gajae-code/legacy-antigravity-quota": "npm:@gajae-code/ai@0.22.3",
     "@octokit/rest": "^22.0.0",
     "@tailwindcss/typography": "^0.5.16",
     "@tanstack/react-query": "^5.107.1",

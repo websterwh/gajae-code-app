@@ -10,7 +10,7 @@ Gajae Code App redistributes the packages below. Their licenses are reproduced
 here because most of them require it, and because a user who receives a build
 has no other way to find out what is inside it.
 
-This file describes 488 packages that ship in a distribution.
+This file describes 489 packages that ship in a distribution.
 Development-only dependencies are excluded because they do not.
 
 ## Packages that ship no license file
@@ -22,17 +22,18 @@ standard text of the named license.
 | Package | Version | License | Copyright holder |
 | --- | --- | --- | --- |
 | `@bufbuild/protobuf` | 2.17.0 | (Apache-2.0 AND BSD-3-Clause) | (not stated) |
-| `@gajae-code/agent-core` | 0.22.3 | MIT | Yeachan-Heo and Gajae Code Contributors |
-| `@gajae-code/ai` | 0.22.3 | MIT | Yeachan-Heo and Gajae Code Contributors |
-| `@gajae-code/coding-agent` | 0.22.3 | MIT | Yeachan-Heo and Gajae Code Contributors |
+| `@gajae-code/agent-core` | 0.22.4 | MIT | Yeachan-Heo and Gajae Code Contributors |
+| `@gajae-code/ai` | 0.22.4 | MIT | Yeachan-Heo and Gajae Code Contributors |
+| `@gajae-code/coding-agent` | 0.22.4 | MIT | Yeachan-Heo and Gajae Code Contributors |
+| `@gajae-code/legacy-antigravity-quota` | 0.22.3 | MIT | Yeachan-Heo and Gajae Code Contributors |
 | `@gajae-code/natives` | 0.22.3 | MIT | Yeachan-Heo |
 | `@gajae-code/natives-darwin-arm64` | 0.22.3 | MIT | Yeachan-Heo |
 | `@gajae-code/natives-darwin-x64` | 0.22.3 | MIT | Yeachan-Heo |
 | `@gajae-code/natives-linux-arm64` | 0.22.3 | MIT | Yeachan-Heo |
 | `@gajae-code/natives-linux-x64` | 0.22.3 | MIT | Yeachan-Heo |
 | `@gajae-code/natives-win32-x64` | 0.22.3 | MIT | Yeachan-Heo |
-| `@gajae-code/stats` | 0.22.3 | MIT | Yeachan-Heo |
-| `@gajae-code/tui` | 0.22.3 | MIT | Yeachan-Heo and Gajae Code Contributors |
+| `@gajae-code/stats` | 0.22.4 | MIT | Yeachan-Heo |
+| `@gajae-code/tui` | 0.22.4 | MIT | Yeachan-Heo and Gajae Code Contributors |
 | `@gajae-code/utils` | 0.22.3 | MIT | Yeachan-Heo |
 | `@nodable/entities` | 3.1.0 | MIT | Amit Gupta (https://solothought.com) |
 | `@puppeteer/browsers` | 3.2.7 | Apache-2.0 | The Chromium Authors |
@@ -504,7 +505,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @gajae-code/agent-core 0.22.3
+### @gajae-code/agent-core 0.22.4
 
 License: MIT
 Copyright holder: Yeachan-Heo and Gajae Code Contributors
@@ -513,7 +514,7 @@ Homepage: https://gajae-code.com
 _This package ships no license file. It declares MIT; the terms are
 the standard text of that license._
 
-### @gajae-code/ai 0.22.3
+### @gajae-code/ai 0.22.4
 
 License: MIT
 Copyright holder: Yeachan-Heo and Gajae Code Contributors
@@ -522,7 +523,16 @@ Homepage: https://gajae-code.com
 _This package ships no license file. It declares MIT; the terms are
 the standard text of that license._
 
-### @gajae-code/coding-agent 0.22.3
+### @gajae-code/coding-agent 0.22.4
+
+License: MIT
+Copyright holder: Yeachan-Heo and Gajae Code Contributors
+Homepage: https://gajae-code.com
+
+_This package ships no license file. It declares MIT; the terms are
+the standard text of that license._
+
+### @gajae-code/legacy-antigravity-quota 0.22.3
 
 License: MIT
 Copyright holder: Yeachan-Heo and Gajae Code Contributors
@@ -585,7 +595,7 @@ Homepage: https://gajae-code.com
 _This package ships no license file. It declares MIT; the terms are
 the standard text of that license._
 
-### @gajae-code/stats 0.22.3
+### @gajae-code/stats 0.22.4
 
 License: MIT
 Copyright holder: Yeachan-Heo
@@ -594,7 +604,7 @@ Homepage: https://gajae-code.com
 _This package ships no license file. It declares MIT; the terms are
 the standard text of that license._
 
-### @gajae-code/tui 0.22.3
+### @gajae-code/tui 0.22.4
 
 License: MIT
 Copyright holder: Yeachan-Heo and Gajae Code Contributors
@@ -3438,7 +3448,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### chart.js 4.6.2
+### chart.js 4.6.3
 
 License: MIT
 Homepage: https://www.chartjs.org
@@ -13469,7 +13479,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 ```
 
-### lucide-react 1.84.0
+### lucide-react 1.88.0
 
 License: ISC
 Copyright holder: Eric Fennis

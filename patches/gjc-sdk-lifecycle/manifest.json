@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "id": "gjc-sdk-lifecycle-v1",
   "packages": {
-    "@gajae-code/coding-agent": "0.22.3",
-    "@gajae-code/agent-core": "0.22.3",
-    "@gajae-code/ai": "0.22.3"
+    "@gajae-code/coding-agent": "0.22.4",
+    "@gajae-code/agent-core": "0.22.4",
+    "@gajae-code/ai": "0.22.4"
   },
   "files": [
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/session.ts",
-      "beforeSha256": "3b74613fdda506f379ee39cfd6ac24e3db201b4ccd80d111a75f1804a0bd877c",
-      "afterSha256": "3dfbfd27565cc086e546a81b53327366c28d634beeda66a46e0e9ab78ad3b7bb",
+      "beforeSha256": "354dd43366138cde0882b04892d2df7f2f2bd61c7e44b4c7859f1ec7aeafa67a",
+      "afterSha256": "a0e0bd3f5bfbd13ede9168e15a8e40f09d42fdbe18d0fc594e6894beb649c896",
       "replacements": [
         {
           "before": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n",
@@ -126,8 +126,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/agent-session.ts",
-      "beforeSha256": "2e7119d9375b95da109fea7ecf2972fe6a940f7a4184b1183de8efce25890311",
-      "afterSha256": "921b6b5099485e54130484a8f78def86cf335d008956731979a25c3a13c423a4",
+      "beforeSha256": "1421c167ec0b8764e3a7eee57b4ea3556bed6dfca8dfab48c2541c414ec209ad",
+      "afterSha256": "4b50af170de390b908f27cebd9a401f3cf642723c02df6aea1fccfaa9050354f",
       "replacements": [
         {
           "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
@@ -270,8 +270,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-registry.ts",
-      "beforeSha256": "ffe01d8c8922c5ced71c9b3102d412b40487527b94cfc06b9757fb91044a49ca",
-      "afterSha256": "da0379e6dd15288d1d062c5a7e6755a98038aed5590132138884a2ad8e4ece26",
+      "beforeSha256": "97aafa4ba9b7aed3d73f52c7b773433e3928b6779d467ae302fbbfaed7a660ba",
+      "afterSha256": "7bbdcdb32b2df74b60c5bd26d3045dffff0420baca438576f6cbb611e3a1fc61",
       "replacements": [
         {
           "before": "\ttype ProviderSelectionPolicy,\n\tprojectCatalogProviderOrder,\n} from \"./provider-selection-policy\";\nimport { type Settings, settings } from \"./settings\";\n\nexport type { BillingPath, BillingPathKind } from \"./billing-path\";\nexport type { EffectiveProviderAuth, ProviderSelectionPolicy } from \"./provider-selection-policy\";\n",
@@ -322,8 +322,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-preset-registry.ts",
-      "beforeSha256": "8a3bcddd1955f975295c79c4878745493e098395c27225ca5656b15139c1cde6",
-      "afterSha256": "e066629ca79644802ec71480f2a5a79fa24dead590ee402fa27887815c01d5c7",
+      "beforeSha256": "12d6c0c16b0d74c189e5606914be2d1dbff50239f8bbf935982d060719e3c8a0",
+      "afterSha256": "a5228eb8947a09c4d3c7d5a9afaa0eedcb5ff8d5409b7af19fcfafc5d4be3bc6",
       "replacements": [
         {
           "before": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void,\n): () => Promise<void> {\n\tif (dependencies.automaticRefresh === false) return async () => {};\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n",
@@ -354,8 +354,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/auth-storage.ts",
-      "beforeSha256": "e04bc879c26ba7f2161c530c1612f5d8b088d6ad312eb3fb8d464206c9cf935b",
-      "afterSha256": "fba6c4d3876f7563547a9843eef47821833bb83aacc38ca7b24f3a27d6627176",
+      "beforeSha256": "52e9137a92047968551d6ea5e85227ad18d5cd046a782a78d8139b472aa0bb30",
+      "afterSha256": "60d6b4289230bd9a7c70994026a1b8970be7b21fb797d98e8a522f69901aaf86",
       "replacements": [
         {
           "before": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tthis.#configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n",
@@ -416,6 +416,18 @@
         {
           "before": "\t\t\t} finally {\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t})();\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n",
           "after": "\t\t\t} finally {\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t});\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n"
+        },
+        {
+          "before": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n",
+          "after": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n\t{\n\t\t// Quota-only compatibility for pre-existing legacy OAuth accounts.\n\t\t// No model provider or new OAuth login is registered for this ID.\n\t\tid: \"google-antigravity\",\n\t\tsupports: (params: UsageFetchParams) => params.provider === \"google-antigravity\" && supportsOAuthUsage(params),\n\t\tload: async () => {\n\t\t\tconst legacy = await import(\"@gajae-code/legacy-antigravity-quota/usage/google-antigravity\");\n\t\t\treturn {\n\t\t\t\tid: \"google-antigravity\",\n\t\t\t\tfetchUsage: (params, ctx) => legacy.antigravityUsageProvider.fetchUsage(\n\t\t\t\t\t{ ...params, baseUrl: \"https://daily-cloudcode-pa.googleapis.com\" }, ctx,\n\t\t\t\t),\n\t\t\t};\n\t\t},\n\t},\n"
+        },
+        {
+          "before": "const USAGE_REPORT_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { \"openai-codex\": 2 };",
+          "after": "const USAGE_REPORT_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { \"google-antigravity\": 2, \"openai-codex\": 2 };"
+        },
+        {
+          "before": "\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshOAuthToken(provider as OAuthProvider, credential));",
+          "after": "\t\t\t\t\t\t// Keep the legacy account's refresh on AuthStorage's existing\n\t\t\t\t\t\t// lease/rotation path. Never use ACP credentials or a remote\n\t\t\t\t\t\t// broker sentinel as a legacy OAuth refresh token.\n\t\t\t\t\t\tif (provider === \"google-antigravity\") {\n\t\t\t\t\t\t\tif (!credential.projectId || credential.refresh === REMOTE_REFRESH_SENTINEL) {\n\t\t\t\t\t\t\t\tthrow new Error(\"Legacy Antigravity quota credentials unavailable\");\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tconst projectId = credential.projectId;\n\t\t\t\t\t\t\trefreshPromise = this.#ownAppTask(async () => {\n\t\t\t\t\t\t\t\tconst legacy = await import(\"@gajae-code/legacy-antigravity-quota/utils/oauth/google-antigravity\");\n\t\t\t\t\t\t\t\treturn legacy.refreshAntigravityToken(credential.refresh, projectId);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshOAuthToken(provider as OAuthProvider, credential));\n\t\t\t\t\t\t}"
         }
       ]
     },
@@ -462,8 +474,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/utils/idle-iterator.ts",
-      "beforeSha256": "0272bfd282a79df547ebbc22e73a99185f6929075fbd76490745a20894759ada",
-      "afterSha256": "d01ed9edf36ff8f562849f98f52be9b1d06a8d3e08538150eb3775a8b2b4f141",
+      "beforeSha256": "a4fdfd6200e43354d9d56d8faa6c8c734be23bad4f9bc3ae5da6b113f8025048",
+      "afterSha256": "5618b80f27c0ec9bf4e6a9a7e4348ad1b76f39e0a264d73b3d001de685e2e14b",
       "replacements": [
         {
           "before": "import { $env } from \"@gajae-code/utils\";",
@@ -474,16 +486,16 @@
           "after": "\t\t\tconst returnPromise = iterator.return?.();\n\t\t\tif (returnPromise) {\n\t\t\t\tvoid retainAppStreamTask(returnPromise).catch(() => {});\n"
         },
         {
-          "before": "\t\t\tracers.unshift(withRacy(iterator.next()));\n",
-          "after": "\t\t\tracers.unshift(withRacy(retainAppStreamTask(iterator.next())));\n"
+          "before": "\t\t\t\t\tnextPromise = iterator.next();",
+          "after": "\t\t\t\t\tnextPromise = retainAppStreamTask(iterator.next());"
         }
       ]
     },
     {
       "package": "@gajae-code/ai",
       "path": "src/stream.ts",
-      "beforeSha256": "688600cded1d0442bc2213c817dc87c4e94c4560ca8a55178e091c3d6b9ae88e",
-      "afterSha256": "b64ab2587dafe179616a24642543719c0fa657c452c23e7c70e3c82077bd23cd",
+      "beforeSha256": "e1b31cd09bb570953dbb590b8f0cb171e46fd0a51c878cad1d6202bca1154261",
+      "afterSha256": "80cb4614f48f3645bd5b4f2bdf7457cb8a077cb83115a19ddcf1b21e44248a56",
       "replacements": [
         {
           "before": "} from \"./types\";\nimport { AssistantMessageEventStream } from \"./utils/event-stream\";",
@@ -542,8 +554,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/register-builtins.ts",
-      "beforeSha256": "3f28707566dc746943eec947986ced782de97973b280f809c7c994399177ff8f",
-      "afterSha256": "85d8da8b574fb55a5f0b7c8e9ba48e1bd9f10a249e1fd9d51a385553678d7b03",
+      "beforeSha256": "6d99b03b4132dd2b231862cafcfb1e0aabab2b65b9e16661958d46dfdee60746",
+      "afterSha256": "d1de923780167c999bde2e6797aaddd656516e822939a0d0f0e4ebf60f7e9038",
       "replacements": [
         {
           "before": "\tAssistantMessageEventStream,\n\tContext,\n\tModel,\n\tOptionsForApi,\n} from \"../types\";\nimport { type AbortSourceTracker, createAbortSourceTracker } from \"../utils/abort\";\nimport { AssistantMessageEventStream as EventStreamImpl } from \"../utils/event-stream\";\nimport { transportFailureFacts } from \"../utils/fallback-transport\";\nimport {\n\tFirstEventTimeoutError,\n\tgetProviderFirstEventTimeoutFallbackMs,\n\tgetStreamFirstEventTimeoutMs,\n\tgetStreamIdleTimeoutMs,\n",
@@ -582,8 +594,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/anthropic.ts",
-      "beforeSha256": "83b9390d1c654ba384062fd5bdb1f78a98b28397689cb3717edad2a19dafa8d5",
-      "afterSha256": "455426b84950828b43dc299a4748039387925531472010efc0f47d28458cde35",
+      "beforeSha256": "7a38ac9bf1f6b7e2153be216ab3aa713b426a38165cba37ae27fc2d54b5f7aa0",
+      "afterSha256": "120ec4a87ace1578082094dbd0499331369ae853f04ff98d5d20a4fddda9c697",
       "replacements": [
         {
           "before": "import * as nodeCrypto from \"node:crypto\";",
@@ -641,37 +653,25 @@
     },
     {
       "package": "@gajae-code/ai",
-      "path": "src/providers/google-gemini-cli.ts",
-      "beforeSha256": "a0ffa3bf7367cdfe86f2b26c67426c9b3626eae0a934734782736f1772a430ae",
-      "afterSha256": "a360902b74864767ce40e6711535b58aa0f0a8e3ad2db71f8e1e0c2c9331b61d",
+      "path": "src/providers/antigravity-acp.ts",
+      "beforeSha256": "22cfcd9f7585ffed895bbe8be0f7b887886df042d233316b74449682a74a18f5",
+      "afterSha256": "4f1ed5fc60533628ff7ee0ed5266795c93f385ced65d04ed60789f345816c271",
       "replacements": [
         {
-          "before": "/**\n * Google Gemini CLI / Antigravity provider.\n * Shared implementation for both google-gemini-cli and google-antigravity providers.\n * Uses the Cloud Code Assist API endpoint to access Gemini and Anthropic model models.\n */\nimport { createHash, randomBytes, randomUUID } from \"node:crypto\";\n",
-          "after": "import { runAppStreamProducer } from \"../utils/event-stream\";\n/**\n * Google Gemini CLI / Antigravity provider.\n * Shared implementation for both google-gemini-cli and google-antigravity providers.\n * Uses the Cloud Code Assist API endpoint to access Gemini and Anthropic model models.\n */\nimport { createHash, randomBytes, randomUUID } from \"node:crypto\";\n"
+          "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
+          "after": "import { AssistantMessageEventStream, runAppStreamProducer, markAppStreamProducerUnknown } from \"../utils/event-stream\";"
         },
         {
-          "before": "\tmodel: Model<\"google-gemini-cli\">,\n\tcontext: Context,\n\toptions?: GoogleGeminiCliOptions,\n): AssistantMessageEventStream => {\n\tconst stream = new AssistantMessageEventStream();\n\n\t(async () => {\n\t\tconst startTime = Date.now();\n\t\tlet firstTokenTime: number | undefined;\n\n\t\tconst output: AssistantMessage = {\n\t\t\trole: \"assistant\",\n\t\t\tcontent: [],\n",
-          "after": "\tmodel: Model<\"google-gemini-cli\">,\n\tcontext: Context,\n\toptions?: GoogleGeminiCliOptions,\n): AssistantMessageEventStream => {\n\tconst stream = new AssistantMessageEventStream();\n\n\trunAppStreamProducer(stream, async () => {\n\t\tconst startTime = Date.now();\n\t\tlet firstTokenTime: number | undefined;\n\n\t\tconst output: AssistantMessage = {\n\t\t\trole: \"assistant\",\n\t\t\tcontent: [],\n"
-        },
-        {
-          "before": "\t\t\t);\n\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t})();\n\n\treturn stream;\n};\n\nconst INT63_MASK = (1n << 63n) - 1n;\nconst ANTIGRAVITY_RANDOM_BOUND = 9_000_000_000_000_000_000n;\n",
-          "after": "\t\t\t);\n\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t});\n\n\treturn stream;\n};\n\nconst INT63_MASK = (1n << 63n) - 1n;\nconst ANTIGRAVITY_RANDOM_BOUND = 9_000_000_000_000_000_000n;\n"
-        },
-        {
-          "before": "import { normalizeSchemaForCCA } from \"../utils/schema\";",
-          "after": "import { normalizeSchemaForCCA } from \"../utils/schema\";\nimport { stripVendorSchemaKeys } from \"./google-shared\";"
-        },
-        {
-          "before": "normalizeSchemaForCCA(parametersJsonSchema)",
-          "after": "normalizeSchemaForCCA(stripVendorSchemaKeys(parametersJsonSchema))"
+          "before": "\ttry {\n\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\tconst turn = createTurn(model);\n\t\tconst settled = bridge.beginTurn(turn, model, context, options);\n\t\tif (owned) {\n\t\t\tvoid settled.then(\n\t\t\t\t() => bridge.close(),\n\t\t\t\t() => bridge.close(),\n\t\t\t);\n\t\t}\n\t\treturn turn.stream;\n\t} catch (error) {\n\t\tconst turn = createTurn(model);\n\t\tturn.output.stopReason = \"error\";\n\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\tsettleTurn(turn, \"error\");\n\t\treturn turn.stream;\n\t}",
+          "after": "\tconst turn = createTurn(model);\n\trunAppStreamProducer(turn.stream, async () => {\n\t\t// The ACP bridge may keep a child and an MCP tool-yield prompt alive across\n\t\t// GJC turns. Retain this actual turn body, but do not certify the\n\t\t// session-scoped bridge, detached cancellation or child exit as settled.\n\t\tmarkAppStreamProducerUnknown(turn.stream, \"sdk_antigravity_acp_bridge_ownership_unproven\");\n\t\tlet ownedBridge: AntigravityAcpBridge | undefined;\n\t\ttry {\n\t\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\t\tif (owned) ownedBridge = bridge;\n\t\t\tawait bridge.beginTurn(turn, model, context, options);\n\t\t} catch (error) {\n\t\t\tif (!turn.settled) {\n\t\t\t\tturn.output.stopReason = \"error\";\n\t\t\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\t\t\tsettleTurn(turn, \"error\");\n\t\t\t}\n\t\t} finally {\n\t\t\townedBridge?.close();\n\t\t}\n\t});\n\treturn turn.stream;"
         }
       ]
     },
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/google-shared.ts",
-      "beforeSha256": "1a0431f4e74dab58ab15afab260581efedcdbc701a0ae3f9c76c23b0ca8a3f00",
-      "afterSha256": "8f0801e2dcde8421cd3faf78cf1758abb5f42163cc9239ba2d3281d8740e26a9",
+      "beforeSha256": "8b979cc7053abdb6b70b9ed469cd40d5430edcfbae8627087d1f932e35fdb282",
+      "afterSha256": "fff3e058b7f57c093ffecf7cbb28f1d307c521a7e7ed7bc19b702869281e3e1c",
       "replacements": [
         {
           "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
@@ -930,8 +930,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/session-runtime.ts",
-      "beforeSha256": "b3a24383e99075d61cdae57e7b30fb5ea06ff698453d8d53124b5b2de1f60db6",
-      "afterSha256": "2a9ba84d158d0e2cb40f8b2c96d692a1afe895402eef7e48cf3c6a51a8d8c041",
+      "beforeSha256": "e63944e8b280514e2acbaf92cf5a08fad5342632c8bb35ded88140afd70bf029",
+      "afterSha256": "3063922867afc4d5ccab0a27dbd9be9e725987534c12bf23e1e82406d7420a34",
       "replacements": [
         {
           "before": "import { SessionSdkHost, type SessionSdkHostOptions, TURN_STREAM_CAPABILITY } from \"./host\";",
@@ -1050,8 +1050,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/websocket-transport.ts",
-      "beforeSha256": "102306f6496e1e7bc4e67d843934b6eed3f2e643b245a013e952699fdb1082ae",
-      "afterSha256": "bcc3b9b1f6c1dc92e9343c82f91e919bf2ec11d0452ceb11cd65d87d0f79d817",
+      "beforeSha256": "d8624b951aa7b39030e69644a39cf738823dc6da18d8577cd7cf15528a3d6893",
+      "afterSha256": "94670d5671c72dac155002fe8b040cf465f644c5632bd595c5bff57af28bf146",
       "replacements": [
         {
           "before": "import type { SessionSdkTransport } from \"./session-runtime\";",
@@ -1062,8 +1062,8 @@
           "after": " * remains an optional notification adapter; this transport keeps SDK hosting\n * available without loading that adapter or its native dependency.\n */\nexport async function createSdkWebSocketTransport(\n\tinput: { sessionId: string; stateRoot: string; token: string } & SdkWebSocketTransportDependencies,\n): Promise<SessionSdkTransport> {\n\tconst appOwner = new AppSdkHostOwner();\n\tlet appStopFailure: unknown;\n\tconst filesystem = input.filesystem ?? fs;\n\tconst serve = input.serve ?? Bun.serve;\n\tlet frameHandler: ((connectionId: string, frame: SdkFrame) => void) | undefined;\n\tlet malformedHandler: ((connectionId: string, message: string) => void) | undefined;\n\tlet connectionCloseHandler: ((connectionId: string) => void) | undefined;\n\tlet capabilitiesHandler: ((connectionId: string, capabilities: readonly string[]) => void) | undefined;\n"
         },
         {
-          "before": "\tlet started = false;\n\tlet startPromise: Promise<{ url: string }> | undefined;\n\tlet stopPromise: Promise<void> | undefined;\n\n\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = current.stop(true);\n\t\t\tawait Promise.race([stopResult, new Promise<void>(resolve => setTimeout(resolve, 250))]);\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n",
-          "after": "\tlet started = false;\n\tlet startPromise: Promise<{ url: string }> | undefined;\n\tlet stopPromise: Promise<void> | undefined;\n\n\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = appOwner.own(async () => {\n\t\t\t\ttry { await current.stop(true); }\n\t\t\t\tcatch (error) { appStopFailure = error; throw error; }\n\t\t\t});\n\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\ttry { await Promise.race([stopResult, new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]); }\n\t\t\tfinally { clearTimeout(timer); }\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n"
+          "before": "\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = current.stop(true);\n\t\t\tawait Promise.race([stopResult, new Promise<void>(resolve => setTimeout(resolve, 250))]);\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n",
+          "after": "\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = appOwner.own(async () => {\n\t\t\t\ttry { await current.stop(true); }\n\t\t\t\tcatch (error) { appStopFailure = error; throw error; }\n\t\t\t});\n\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\ttry { await Promise.race([stopResult, new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]); }\n\t\t\tfinally { clearTimeout(timer); }\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n"
         },
         {
           "before": "\n\tconst transport: SessionSdkTransport = {",
@@ -1146,8 +1146,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/session-manager.ts",
-      "beforeSha256": "0e2735900e2dce73dc416a20fd7e3b1e60733084ba36456029737266c6df45ba",
-      "afterSha256": "54f193a762aa9bef8207751dc02add7d74c080f4fa2ef5c4bed86f982f585080",
+      "beforeSha256": "f66600a8775facfacba0ca739819aae84be26f9e954efcf398b29f29cdf2c2a5",
+      "afterSha256": "a26f6812522bed2b1479adce2f1723523734296dc14e282bed7a8abd6a5a4b60",
       "replacements": [
         {
           "before": "\t/** Lists picker candidates within this manager's captured destination authority. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
@@ -1174,8 +1174,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/modes/controllers/selector-controller.ts",
-      "beforeSha256": "80cee8dedaa7c16d69e8fb3a3e31d27c8fed22e3055f7b8ec64c2c9ab0ca5f80",
-      "afterSha256": "0136078f22ecc36a950cb0c1a288297ac9a82e15a25a2a557edae3e86612ce7b",
+      "beforeSha256": "fc7aaf99c56b2c5c5189df791436dd8c587003dfff27b00660f5da9d4f25fc24",
+      "afterSha256": "6562a0514d2c131d6e0315ec104f515a6188ec2dd3cca69ec6af6d83c48d574b",
       "replacements": [
         {
           "before": "\t\t\t\t\tdone();\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {",
@@ -1186,8 +1186,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/main.ts",
-      "beforeSha256": "1d553ec96702064144ba54c76d59778823780d2d06dd684c0bb5822fed7ddec8",
-      "afterSha256": "1526c3ca08d51fb8fccad6a1fc9eea40eef4652508f3c3bf22b3c525a6754eb9",
+      "beforeSha256": "3a1588bdcede1ef33ef9b239829eb697e948db458684c09f1825d03da7980338",
+      "afterSha256": "64eb9dfd12d916b128c453ce28bd12008c4b5f74ade7651bf06b04aef713a928",
       "replacements": [
         {
           "before": "deps.listManagedForResumePickerReadOnly ?? SessionManager.listManagedForResumePickerReadOnly",

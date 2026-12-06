@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
-  "gjcSdk": "0.22.3",
+  "gjcSdk": "0.22.4",
   "bun": "1.4.0",
-  "natives": "0.22.3",
+  "natives": "0.22.4",
   "platforms": {
     "linux-x64": {
       "files": [
         {
           "package": "@gajae-code/natives-linux-x64",
           "path": "native/pi_natives.linux-x64-baseline.node",
-          "sha256": "bf010dc834e80d504e13efe832ecb1410f774d145e6be3cf1fb984a4f68e7b91"
+          "sha256": "6b00c3365470378ef40965f2286285643fbf580e318303f54f8290ed7de10023"
         },
         {
           "package": "@gajae-code/natives-linux-x64",
           "path": "native/pi_natives.linux-x64-modern.node",
-          "sha256": "78f8971ea0eb38950c38be11bf2f2e89e8fdd7572de02e2d3bc322d7bd6c651f"
+          "sha256": "82c3d695b49433f01db84c6e4d420dae7c09b4fe7884b3cbcc9e00c2458aec20"
         },
         {
           "package": "@gajae-code/natives",
@@ -29,7 +29,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "5dbf8b23379a40681584957decd9086c0b05ef47dd013241cd86c026d2b79b3c"
+          "sha256": "35b1e41c54aa5af88056ffbe538c3bd396ea91cce2201b8c85d7b96792a1f59b"
         },
         {
           "package": "@gajae-code/natives",
@@ -43,7 +43,7 @@
         {
           "package": "@gajae-code/natives-darwin-arm64",
           "path": "native/pi_natives.darwin-arm64.node",
-          "sha256": "29ceee1e87de2a2324dc3d012860f24538049b59bcb0a6705c7fcdea9b9f33c3"
+          "sha256": "955764d533c5c8698e83178158c5265c352e4d5b0b8e9a1873f88cd20ed67b6a"
         },
         {
           "package": "@gajae-code/natives",
@@ -58,7 +58,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "5dbf8b23379a40681584957decd9086c0b05ef47dd013241cd86c026d2b79b3c"
+          "sha256": "35b1e41c54aa5af88056ffbe538c3bd396ea91cce2201b8c85d7b96792a1f59b"
         },
         {
           "package": "@gajae-code/natives",
@@ -72,7 +72,7 @@
         {
           "package": "@gajae-code/natives-linux-arm64",
           "path": "native/pi_natives.linux-arm64.node",
-          "sha256": "6a62ab148aa459711b6d0206252e324d488e912ad1d106a1d99951b8e7e4e06e"
+          "sha256": "87d1b615f792c347065aeababf3bdb540a0ad280bfc64b5db27a7da0ed44aa6b"
         },
         {
           "package": "@gajae-code/natives",
@@ -87,7 +87,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "5dbf8b23379a40681584957decd9086c0b05ef47dd013241cd86c026d2b79b3c"
+          "sha256": "35b1e41c54aa5af88056ffbe538c3bd396ea91cce2201b8c85d7b96792a1f59b"
         },
         {
           "package": "@gajae-code/natives",
@@ -100,20 +100,20 @@
   "sdkLifecycle": {
     "id": "gjc-sdk-lifecycle-v1",
     "packages": {
-      "@gajae-code/coding-agent": "0.22.3",
-      "@gajae-code/agent-core": "0.22.3",
-      "@gajae-code/ai": "0.22.3"
+      "@gajae-code/coding-agent": "0.22.4",
+      "@gajae-code/agent-core": "0.22.4",
+      "@gajae-code/ai": "0.22.4"
     },
     "files": [
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/session.ts",
-        "sha256": "3dfbfd27565cc086e546a81b53327366c28d634beeda66a46e0e9ab78ad3b7bb"
+        "sha256": "a0e0bd3f5bfbd13ede9168e15a8e40f09d42fdbe18d0fc594e6894beb649c896"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/session/agent-session.ts",
-        "sha256": "921b6b5099485e54130484a8f78def86cf335d008956731979a25c3a13c423a4"
+        "sha256": "4b50af170de390b908f27cebd9a401f3cf642723c02df6aea1fccfaa9050354f"
       },
       {
         "package": "@gajae-code/agent-core",
@@ -128,17 +128,17 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/model-registry.ts",
-        "sha256": "da0379e6dd15288d1d062c5a7e6755a98038aed5590132138884a2ad8e4ece26"
+        "sha256": "7bbdcdb32b2df74b60c5bd26d3045dffff0420baca438576f6cbb611e3a1fc61"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/model-preset-registry.ts",
-        "sha256": "e066629ca79644802ec71480f2a5a79fa24dead590ee402fa27887815c01d5c7"
+        "sha256": "a5228eb8947a09c4d3c7d5a9afaa0eedcb5ff8d5409b7af19fcfafc5d4be3bc6"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/auth-storage.ts",
-        "sha256": "fba6c4d3876f7563547a9843eef47821833bb83aacc38ca7b24f3a27d6627176"
+        "sha256": "60d6b4289230bd9a7c70994026a1b8970be7b21fb797d98e8a522f69901aaf86"
       },
       {
         "package": "@gajae-code/coding-agent",
@@ -153,17 +153,17 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/utils/idle-iterator.ts",
-        "sha256": "d01ed9edf36ff8f562849f98f52be9b1d06a8d3e08538150eb3775a8b2b4f141"
+        "sha256": "5618b80f27c0ec9bf4e6a9a7e4348ad1b76f39e0a264d73b3d001de685e2e14b"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/stream.ts",
-        "sha256": "b64ab2587dafe179616a24642543719c0fa657c452c23e7c70e3c82077bd23cd"
+        "sha256": "80cb4614f48f3645bd5b4f2bdf7457cb8a077cb83115a19ddcf1b21e44248a56"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/register-builtins.ts",
-        "sha256": "85d8da8b574fb55a5f0b7c8e9ba48e1bd9f10a249e1fd9d51a385553678d7b03"
+        "sha256": "d1de923780167c999bde2e6797aaddd656516e822939a0d0f0e4ebf60f7e9038"
       },
       {
         "package": "@gajae-code/ai",
@@ -173,7 +173,7 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/anthropic.ts",
-        "sha256": "455426b84950828b43dc299a4748039387925531472010efc0f47d28458cde35"
+        "sha256": "120ec4a87ace1578082094dbd0499331369ae853f04ff98d5d20a4fddda9c697"
       },
       {
         "package": "@gajae-code/ai",
@@ -187,13 +187,13 @@
       },
       {
         "package": "@gajae-code/ai",
-        "path": "src/providers/google-gemini-cli.ts",
-        "sha256": "a360902b74864767ce40e6711535b58aa0f0a8e3ad2db71f8e1e0c2c9331b61d"
+        "path": "src/providers/antigravity-acp.ts",
+        "sha256": "4f1ed5fc60533628ff7ee0ed5266795c93f385ced65d04ed60789f345816c271"
       },
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/google-shared.ts",
-        "sha256": "8f0801e2dcde8421cd3faf78cf1758abb5f42163cc9239ba2d3281d8740e26a9"
+        "sha256": "fff3e058b7f57c093ffecf7cbb28f1d307c521a7e7ed7bc19b702869281e3e1c"
       },
       {
         "package": "@gajae-code/ai",
@@ -248,12 +248,12 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/session-runtime.ts",
-        "sha256": "2a9ba84d158d0e2cb40f8b2c96d692a1afe895402eef7e48cf3c6a51a8d8c041"
+        "sha256": "3063922867afc4d5ccab0a27dbd9be9e725987534c12bf23e1e82406d7420a34"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/websocket-transport.ts",
-        "sha256": "bcc3b9b1f6c1dc92e9343c82f91e919bf2ec11d0452ceb11cd65d87d0f79d817"
+        "sha256": "94670d5671c72dac155002fe8b040cf465f644c5632bd595c5bff57af28bf146"
       },
       {
         "package": "@gajae-code/coding-agent",
@@ -268,7 +268,7 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/session/session-manager.ts",
-        "sha256": "54f193a762aa9bef8207751dc02add7d74c080f4fa2ef5c4bed86f982f585080"
+        "sha256": "a26f6812522bed2b1479adce2f1723523734296dc14e282bed7a8abd6a5a4b60"
       },
       {
         "package": "@gajae-code/coding-agent",
@@ -278,12 +278,12 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/modes/controllers/selector-controller.ts",
-        "sha256": "0136078f22ecc36a950cb0c1a288297ac9a82e15a25a2a557edae3e86612ce7b"
+        "sha256": "6562a0514d2c131d6e0315ec104f515a6188ec2dd3cca69ec6af6d83c48d574b"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/main.ts",
-        "sha256": "1526c3ca08d51fb8fccad6a1fc9eea40eef4652508f3c3bf22b3c525a6754eb9"
+        "sha256": "64eb9dfd12d916b128c453ce28bd12008c4b5f74ade7651bf06b04aef713a928"
       }
     ]
   }
