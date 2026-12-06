@@ -126,6 +126,10 @@ jobs:
           npm run generate:command-surface -- --update
           node scripts/generate-builtin-model-profiles.mjs --update
           npm run generate:notices
+      - name: Verify live quota compatibility before full application tests
+        if: steps.release.outputs.version != ''
+        run: |
+          GJC_SDK_LIFECYCLE_CANDIDATE="$PWD" ./dist-native/bun test patches/gjc-sdk-lifecycle/lifecycle.bun.test.ts --test-name-pattern 'the actual SDK keeps legacy Antigravity'
       - name: Full application verification
         if: steps.release.outputs.version != ''
         run: npm run verify

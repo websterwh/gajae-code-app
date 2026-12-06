@@ -950,8 +950,18 @@ test('the actual SDK keeps legacy Antigravity live quota fetching separate from 
   try {
     await f.storage.set('google-antigravity', { type: 'oauth', access: 'offline-quota-access', refresh: 'offline-quota-refresh',
       expires: Date.now() + 86_400_000, projectId: 'offline-quota-project' });
+    // Resolve the pinned module explicitly so an import error cannot be
+    // swallowed as an empty usage report by AuthStorage's normal cache path.
+    const sdkVersion = JSON.parse(await readFile(join(candidate, 'node_modules/@gajae-code/ai/package.json'), 'utf8')).version;
+    const quotaPackage = sdkVersion === '0.22.3' ? '@gajae-code/ai' : '@gajae-code/legacy-antigravity-quota';
+    const { antigravityUsageProvider } = await load(quotaPackage, 'src/usage/google-antigravity.ts');
+    assert.equal(typeof antigravityUsageProvider.fetchUsage, 'function');
+    assert.ok(f.storage.has('google-antigravity'), 'legacy credential is retained');
     const reports = await f.storage.fetchUsageReports({ provider: 'google-antigravity', logDetails: false });
-    assert.equal(reports?.length, 1);
+    if (reports?.length !== 1) {
+      const health = await f.storage.checkCredentials({ provider: 'google-antigravity' });
+      assert.fail('Expected live quota report; attempted endpoints: ' + JSON.stringify(requests) + '; probe results: ' + JSON.stringify(health.map((entry: { ok: boolean | null; reason?: string }) => ({ ok: entry.ok, reason: entry.reason }))));
+    }
     assert.equal(reports[0].provider, 'google-antigravity');
     assert.deepEqual(reports[0].limits.map((limit: { window: { id: string }; amount: { remainingFraction: number } }) =>
       [limit.window.id, limit.amount.remainingFraction]), [['5h', .7], ['7d', .4]]);
