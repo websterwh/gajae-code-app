@@ -106,6 +106,9 @@ jobs:
           # Keep the former SDK's quota/auth refresh modules, not its model runtime.
           # This exact alias is installed only with the reviewed 0.22.4 migration.
           if [[ "$SDK_VERSION" == "0.22.4" ]]; then
+            # The alias has its own dependency identity in npm. Apply the same
+            # audited Zod version as the primary SDK before resolving the lock.
+            npm pkg set 'overrides.@gajae-code/legacy-antigravity-quota.zod=4.6.7'
             npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION" "@gajae-code/legacy-antigravity-quota@npm:@gajae-code/ai@0.22.3"
           else
             npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION"
