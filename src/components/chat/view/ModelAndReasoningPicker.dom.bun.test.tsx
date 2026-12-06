@@ -317,3 +317,50 @@ test('existing-chat picker cannot launch ACP when no new-chat handler is provide
   assert.equal(screen.queryByRole('option', { name: 'ACP' }), null);
   assert.equal(screen.queryByText('New agent chat'), null);
 });
+
+test('a narrow new-chat composer opens its model picker above just like an existing chat', () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 640 });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 560 });
+  try {
+    renderPicker({ value: 'default' });
+    const trigger = screen.getByRole('button', { name: 'Model and reasoning settings' });
+    const anchor = trigger.parentElement!;
+    let top = 245;
+    anchor.getBoundingClientRect = () => ({ top, bottom: top + 32, left: 12, right: 180, width: 168, height: 32, x: 12, y: top, toJSON() {} });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('textbox', { name: searchName }).closest('.fixed') as HTMLElement;
+    assert.equal(menu.style.top, '');
+    assert.equal(menu.style.bottom, '323px');
+    assert.equal(menu.style.maxHeight, '229px');
+    // The same viewport with an established conversation's lower composer.
+    fireEvent.click(trigger);
+    top = 480;
+    fireEvent.click(trigger);
+    const existingMenu = screen.getByRole('textbox', { name: searchName }).closest('.fixed') as HTMLElement;
+    assert.equal(existingMenu.style.top, '');
+    assert.equal(existingMenu.style.bottom, '88px');
+    assert.equal(existingMenu.style.maxHeight, '464px');
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: previousHeight });
+  }
+});
+
+test('a short viewport keeps the picker above if below has even less space', () => {
+  const previousHeight = window.innerHeight;
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 260 });
+  try {
+    renderPicker();
+    const trigger = screen.getByRole('button', { name: 'Model and reasoning settings' });
+    trigger.parentElement!.getBoundingClientRect = () => ({ top: 145, bottom: 177, left: 12, right: 180, width: 168, height: 32, x: 12, y: 145, toJSON() {} });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('textbox', { name: searchName }).closest('.fixed') as HTMLElement;
+    assert.equal(menu.style.top, '');
+    assert.equal(menu.style.bottom, '123px');
+    assert.equal(menu.style.maxHeight, '129px');
+  } finally {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: previousHeight });
+  }
+});

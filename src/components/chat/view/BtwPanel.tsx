@@ -7,6 +7,31 @@ import { Shimmer } from '../../../shared/view/ui';
 
 import { Markdown } from './Markdown';
 
+const WIDTH_KEY = 'btw-panel-width';
+const DEFAULT_WIDTH = 448;
+const MIN_WIDTH = 280;
+const MAX_WIDTH = 960;
+
+function viewportMaxWidth() {
+  return typeof window === 'undefined' ? MAX_WIDTH : Math.max(1, Math.min(MAX_WIDTH, window.innerWidth));
+}
+
+function clampWidth(value: number, maximum = MAX_WIDTH) {
+  return Math.round(Math.max(Math.min(MIN_WIDTH, maximum), Math.min(maximum, value)));
+}
+
+function readWidth() {
+  try {
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
+    if (Number.isFinite(saved) && saved > 0) return clampWidth(saved);
+  } catch { /* optional persistence */ }
+  return DEFAULT_WIDTH;
+}
+
+function saveWidth(value: number) {
+  try { localStorage.setItem(WIDTH_KEY, String(value)); } catch { /* optional persistence */ }
+}
+
 export type BtwExchange = { question: string; answer: string };
 
 interface BtwPanelProps {
@@ -40,6 +65,30 @@ export default function BtwPanel({ question, sessionId, onClose, onHandoff }: Bt
   const [thinking, setThinking] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const started = useRef(false);
+  const [preferredWidth, setPreferredWidth] = useState(readWidth);
+  const [maxWidth, setMaxWidth] = useState(viewportMaxWidth);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ pointer: number; x: number; width: number; latest: number } | null>(null);
+  const width = clampWidth(preferredWidth, maxWidth);
+
+  useEffect(() => {
+    const resize = () => setMaxWidth(viewportMaxWidth());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+
+  const updateWidth = (value: number) => {
+    const next = clampWidth(value, maxWidth);
+    setPreferredWidth(next);
+    saveWidth(next);
+  };
+
+  const finishResize = (pointer: number) => {
+    if (drag.current?.pointer !== pointer) return;
+    saveWidth(drag.current.latest);
+    drag.current = null;
+    setDragging(false);
+  };
 
   const close = useCallback(() => {
     abortRef.current?.abort();
@@ -143,8 +192,43 @@ export default function BtwPanel({ question, sessionId, onClose, onHandoff }: Bt
   return (
     <aside
       aria-label={t('btw.title', { defaultValue: 'Side chat' })}
-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-border bg-background shadow-2xl"
+      className={`fixed inset-y-0 right-0 z-50 flex max-w-full flex-col border-l border-border bg-background shadow-2xl ${dragging ? 'select-none' : ''}`}
+      style={{ width }}
     >
+      <div
+        role="separator"
+        aria-label={t('btw.resize', { defaultValue: 'Resize side chat' })}
+        aria-orientation="vertical"
+        aria-valuemin={Math.min(MIN_WIDTH, maxWidth)}
+        aria-valuemax={maxWidth}
+        aria-valuenow={width}
+        tabIndex={0}
+        className={`absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:content-[''] hover:after:bg-primary/60 focus-visible:after:bg-primary ${dragging ? 'after:bg-primary' : ''}`}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || drag.current) return;
+          event.preventDefault();
+          drag.current = { pointer: event.pointerId, x: event.clientX, width, latest: width };
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          setDragging(true);
+        }}
+        onPointerMove={(event) => {
+          const current = drag.current;
+          if (!current || current.pointer !== event.pointerId) return;
+          current.latest = clampWidth(current.width + current.x - event.clientX, maxWidth);
+          setPreferredWidth(current.latest);
+        }}
+        onPointerUp={(event) => finishResize(event.pointerId)}
+        onPointerCancel={(event) => finishResize(event.pointerId)}
+        onLostPointerCapture={(event) => finishResize(event.pointerId)}
+        onDoubleClick={() => updateWidth(DEFAULT_WIDTH)}
+        onKeyDown={(event) => {
+          const step = event.shiftKey ? 40 : 10;
+          const next = event.key === 'ArrowLeft' ? width + step : event.key === 'ArrowRight' ? width - step : event.key === 'Home' ? MIN_WIDTH : event.key === 'End' ? maxWidth : null;
+          if (next === null) return;
+          event.preventDefault();
+          updateWidth(next);
+        }}
+      />
       <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-foreground">{t('btw.title', { defaultValue: 'Side chat' })}</h2>
