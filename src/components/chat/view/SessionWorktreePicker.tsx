@@ -81,7 +81,8 @@ export default function SessionWorktreePicker({ value, onChange, sessionId, loca
                 aria-selected={selected}
                 onClick={() => {
                   setOpen(false);
-                  if (!selected) onChange(option.worktree);
+                  // An explicit choice of the current default is also a preference.
+                  onChange(option.worktree);
                 }}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs outline-hidden transition-colors hover:bg-accent focus-visible:bg-accent',

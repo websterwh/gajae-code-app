@@ -2,9 +2,11 @@ import { Check, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useGitSettings } from '../../../hooks/useGitSettings';
+import { useUiPreferences } from '../../../../../hooks/useUiPreferences';
 import { Button, Input } from '../../../../../shared/view/ui';
 import SettingsCard from '../../SettingsCard';
 import SettingsSection from '../../SettingsSection';
+import SettingsRow from '../../SettingsRow';
 
 type IdentityFieldProps = {
   id: string;
@@ -48,6 +50,7 @@ function IdentityField({
 
 export default function GitSettingsTab() {
   const { t } = useTranslation('settings');
+  const { preferences, setPreference } = useUiPreferences();
   const {
     gitName,
     setGitName,
@@ -73,6 +76,24 @@ export default function GitSettingsTab() {
 
   return (
     <div className="space-y-8">
+      <SettingsSection title={t('git.sessionLocation.title', { defaultValue: 'New sessions' })}>
+        <SettingsCard>
+          <SettingsRow
+            label={t('git.sessionLocation.label', { defaultValue: 'Default run location' })}
+            description={t('git.sessionLocation.description', { defaultValue: 'Applies to Code sessions in eligible Git repositories. Each workspace remembers its last explicitly selected location instead of this default.' })}
+          >
+            <select
+              aria-label={t('git.sessionLocation.label', { defaultValue: 'Default run location' })}
+              value={preferences.defaultUseWorktree ? 'worktree' : 'workspace'}
+              onChange={(event) => setPreference('defaultUseWorktree', event.target.value === 'worktree')}
+              className="w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground sm:w-40"
+            >
+              <option value="workspace">{t('git.sessionLocation.workspace', { defaultValue: 'Workspace' })}</option>
+              <option value="worktree">{t('git.sessionLocation.worktree', { defaultValue: 'New worktree' })}</option>
+            </select>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
       <SettingsSection title={t('git.title')} description={t('git.description')}>
         <SettingsCard className="p-4">
           <div className="space-y-4">

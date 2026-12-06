@@ -45,10 +45,10 @@ test('the picker offers both locations and reports the one chosen', () => {
 
   fireEvent.click(screen.getByRole('option', { name: 'sessionWorktree.newWorktree' }));
   assert.equal(screen.queryByRole('listbox'), null, 'choosing closes the list');
-  // Re-choosing the current location reports nothing.
+  // Explicitly choosing the current default must also be remembered.
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole('option', { name: 'sessionWorktree.project' }));
-  assert.deepEqual(chosen, [true]);
+  assert.deepEqual(chosen, [true, false]);
 });
 
 test('a session that already exists reports its location instead of offering a choice', () => {
@@ -184,6 +184,15 @@ test('a choice made for one project is not carried into the next', async () => {
   // a repository the user has not looked at yet.
   view.rerender({ projectId: 'project-two' });
   await waitFor(() => assert.equal(view.result.current.useWorktree, true));
+  view.rerender({ projectId: 'project-one' });
+  assert.equal(view.result.current.useWorktree, false, 'returning restores the workspace preference');
+  view.unmount();
+  const reopened = renderHook(() => useChatComposerState({
+    ...base,
+    selectedProject: { projectId: 'project-one', fullPath: '/fixture/project-one', displayName: 'Project one' },
+    defaultUseWorktree: true,
+  }));
+  assert.equal(reopened.result.current.useWorktree, false, 'remount restores the remembered choice');
 });
 
 test('file references resolve through the selected session to its worktree', async () => {

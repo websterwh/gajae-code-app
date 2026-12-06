@@ -18,6 +18,7 @@ import { displayModelId, readSessionFacts, readTokenTotals, type SessionStatusSn
 import { usePublishSessionStatus } from '../../../contexts/SessionStatusContext';
 import { useWebSocket } from '../../../contexts/WebSocketContext';
 import { useProjectPermissions } from '../../../hooks/useProjectPermissions';
+import { useUiPreferences } from '../../../hooks/useUiPreferences';
 import type { ProjectSession } from '../../../types/app';
 import { useChatComposerState } from '../hooks/useChatComposerState';
 import { useSessionLocation } from '../hooks/useSessionLocation';
@@ -159,6 +160,7 @@ function ChatInterface({
   // yet, and a subdirectory of a larger repository all run in the project
   // directory, where a session starts without one.
   const worktreeAvailable = projectGit.state.kind === 'ready' && projectGit.state.summary.worktreeEligible;
+  const { preferences } = useUiPreferences();
   const establishSession = useCallback<NonNullable<ChatInterfaceProps['onSessionEstablished']>>((id, context) => {
     setCurrentSessionId(id);
     onSessionEstablished?.(id, context);
@@ -254,10 +256,11 @@ function ChatInterface({
   const composer = useChatComposerState({
     ws,
     executionCwd: sessionLocation.data?.cwd,
-    // An unattended run commits, pushes and switches branches on whatever
-    // checkout it was given, so a repository session starts isolated and the
-    // user opts back into the shared checkout rather than out of it.
-    defaultUseWorktree: worktreeAvailable,
+    // The workspace's explicit last choice outranks the browser-wide default.
+    // Eligibility is a separate guard: a preference cannot create a worktree
+    // in a folder that the server has not confirmed is eligible.
+    defaultUseWorktree: preferences.defaultUseWorktree,
+    worktreeAvailable,
     selectedProject,
     selectedSession,
     currentSessionId: draftTabId ? null : session.currentSessionId,
