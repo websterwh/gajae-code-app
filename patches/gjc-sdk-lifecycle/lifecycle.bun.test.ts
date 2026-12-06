@@ -912,3 +912,62 @@ test('Settings failed background persistence remains unknown after its actual sa
     await settings.close().catch(() => {}); await rm(root, { recursive: true, force: true });
   }
 });
+
+test('the replacement Antigravity ACP provider registers real turn ownership but never certifies the persistent bridge', async (t) => {
+  const providerPath = 'src/providers/antigravity-acp.ts';
+  const pinned = JSON.parse(await readFile(join(candidate, 'node_modules', '@gajae-code/ai', 'package.json'), 'utf8')).version;
+  if (pinned === '0.22.3') { t.skip('the old SDK does not ship the replacement provider'); return; }
+  const { streamAntigravityAcp, AGY_ACP_BASE_URL } = await load('@gajae-code/ai', providerPath);
+  const root = await mkdtemp(join(tmpdir(), 'gjc-acp-lifecycle-'));
+  try {
+    const agyModel = { ...model, api: 'antigravity-acp', provider: 'agy', id: 'gemini-4-neon', baseUrl: AGY_ACP_BASE_URL };
+    const events = streamAntigravityAcp(agyModel, { messages: [] }, { antigravityAcp: { cliPath: join(root, 'nonexistent-agy'), cwd: root, mode: 'agent' } });
+    const producer = getAppStreamProducer(events);
+    assert.ok(producer, 'actual turn producer is reserved before spawn');
+    for await (const _event of events) { /* drain terminal failure */ }
+    assert.equal((await events.result()).stopReason, 'error');
+    await producer.completion;
+    assert.deepEqual(producer.getUnknown(), ['sdk_antigravity_acp_bridge_ownership_unproven']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the actual SDK keeps legacy Antigravity live quota fetching separate from native ACP', async () => {
+  const requests: string[] = [];
+  const f = await authFixture({ usageProviderResolver: undefined, usageFetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    requests.push(url);
+    assert.equal(new URL(url).origin, 'https://daily-cloudcode-pa.googleapis.com');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer offline-quota-access');
+    assert.equal(JSON.parse(String(init?.body)).project, 'offline-quota-project');
+    const reset = new Date(Date.now() + 3_600_000).toISOString();
+    if (url.endsWith(':retrieveUserQuotaSummary')) return Response.json({ groups: [{ displayName: 'Gemini', buckets: [
+      { bucketId: 'gemini-5h', window: '5h', remainingFraction: .7, resetTime: reset },
+      { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: .4, resetTime: new Date(Date.now() + 6 * 86_400_000).toISOString() },
+    ] }] });
+    if (url.endsWith(':fetchAvailableModels')) return Response.json({ models: { 'gemini-pro': { quotaInfo: { remainingFraction: .7, resetTime: reset } } } });
+    throw new Error('unexpected usage endpoint');
+  } });
+  try {
+    await f.storage.set('google-antigravity', { type: 'oauth', access: 'offline-quota-access', refresh: 'offline-quota-refresh',
+      expires: Date.now() + 86_400_000, projectId: 'offline-quota-project' });
+    // Resolve the pinned module explicitly so an import error cannot be
+    // swallowed as an empty usage report by AuthStorage's normal cache path.
+    const sdkVersion = JSON.parse(await readFile(join(candidate, 'node_modules/@gajae-code/ai/package.json'), 'utf8')).version;
+    const quotaPackage = sdkVersion === '0.22.3' ? '@gajae-code/ai' : '@gajae-code/legacy-antigravity-quota';
+    const { antigravityUsageProvider } = await load(quotaPackage, 'src/usage/google-antigravity.ts');
+    assert.equal(typeof antigravityUsageProvider.fetchUsage, 'function');
+    assert.ok(f.storage.has('google-antigravity'), 'legacy credential is retained');
+    const reports = await f.storage.fetchUsageReports({ provider: 'google-antigravity', logDetails: false });
+    if (reports?.length !== 1) {
+      const health = await f.storage.checkCredentials({ provider: 'google-antigravity' });
+      assert.fail('Expected live quota report; attempted endpoints: ' + JSON.stringify(requests) + '; probe results: ' + JSON.stringify(health.map((entry: { ok: boolean | null; reason?: string }) => ({ ok: entry.ok, reason: entry.reason }))));
+    }
+    assert.equal(reports[0].provider, 'google-antigravity');
+    assert.deepEqual(reports[0].limits.map((limit: { window: { id: string }; amount: { remainingFraction: number } }) =>
+      [limit.window.id, limit.amount.remainingFraction]), [['5h', .7], ['7d', .4]]);
+    assert.deepEqual(requests.map(url => url.split(':').at(-1)).sort(), ['fetchAvailableModels', 'retrieveUserQuotaSummary']);
+    const before = requests.length;
+    assert.deepEqual(await f.storage.fetchUsageReports({ provider: 'agy', logDetails: false }), []);
+    assert.equal(requests.length, before, 'native ACP cannot consume legacy credential quota requests');
+  } finally { await f.close(); }
+});

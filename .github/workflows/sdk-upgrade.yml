@@ -19,6 +19,13 @@ on:
       - 'server/**/*.test.*'
       - 'scripts/**/*.test.*'
       - 'scripts/run-tests.mjs'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'patches/gjc-sdk-lifecycle/ports/**'
+      - 'scripts/rebase-sdk-lifecycle.mjs'
+      - 'scripts/rebase-sdk-lifecycle.test.mjs'
+      - '.github/workflows/sdk-upgrade.yml'
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -34,7 +41,7 @@ concurrency:
 
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -96,7 +103,16 @@ jobs:
           SDK_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION"
+          # Keep the former SDK's quota/auth refresh modules, not its model runtime.
+          # This exact alias is installed only with the reviewed 0.22.4 migration.
+          if [[ "$SDK_VERSION" == "0.22.4" ]]; then
+            # The alias has its own dependency identity in npm. Apply the same
+            # audited Zod version as the primary SDK before resolving the lock.
+            npm pkg set 'overrides.@gajae-code/legacy-antigravity-quota.zod=4.6.7'
+            npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION" "@gajae-code/legacy-antigravity-quota@npm:@gajae-code/ai@0.22.3"
+          else
+            npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION"
+          fi
           npm ci --ignore-scripts
           node scripts/rebase-sdk-lifecycle.mjs "$SDK_VERSION"
           node scripts/sdk-event-surface.mjs --compare "$RUNNER_TEMP/sdk-events.json"
@@ -110,6 +126,10 @@ jobs:
           npm run generate:command-surface -- --update
           node scripts/generate-builtin-model-profiles.mjs --update
           npm run generate:notices
+      - name: Verify live quota compatibility before full application tests
+        if: steps.release.outputs.version != ''
+        run: |
+          GJC_SDK_LIFECYCLE_CANDIDATE="$PWD" ./dist-native/bun test patches/gjc-sdk-lifecycle/lifecycle.bun.test.ts --test-name-pattern 'the actual SDK keeps legacy Antigravity'
       - name: Full application verification
         if: steps.release.outputs.version != ''
         run: npm run verify
@@ -128,7 +148,7 @@ jobs:
 
   publish:
     needs: candidate
-    if: needs.candidate.outputs.version != ''
+    if: github.ref == 'refs/heads/main' && needs.candidate.outputs.version != ''
     runs-on: ubuntu-22.04
     permissions:
       contents: write

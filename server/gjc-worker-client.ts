@@ -43,6 +43,7 @@ import {
 } from './gjc-engine.js';
 import { notifyRunFailed, notifyRunStopped, workerNotificationsEnv } from './modules/notifications/index.js';
 import { childEnvironment } from './shared/child-environment.js';
+import { nativeAntigravityWorkerEnvironment } from './modules/acp/index.js';
 import {
   createCompleteMessage,
   createNormalizedMessage,
@@ -149,6 +150,7 @@ export type GjcWorkerSupervisorRuntime = {
   killProcessTree?: (processId: number) => void | Promise<void>;
   platform?: NodeJS.Platform;
   environment?: NodeJS.ProcessEnv;
+  nativeAcpEnvironment?: () => NodeJS.ProcessEnv;
   enrichOptions?: GjcOptionsEnricher;
 };
 
@@ -435,7 +437,7 @@ export async function enrichGjcSdkRunOptions(
 
 /** Supervises the private Protocol v1 worker while preserving app-owned lifecycle state. */
 export class GjcWorkerSupervisor {
-  private readonly runtime: Required<Pick<GjcWorkerSupervisorRuntime, 'spawn' | 'initializeTimeoutMs' | 'shutdownTimeoutMs' | 'requestTimeoutMs' | 'createScope' | 'diagnostic' | 'notifyRunStopped' | 'notifyRunFailed' | 'killTree' | 'killProcessTree' | 'platform' | 'environment' | 'enrichOptions'>> & Pick<GjcWorkerSupervisorRuntime, 'corePath' | 'workerPath' | 'compiled' | 'bunPath' | 'allowDevelopmentBun' | 'protocolFd'>;
+  private readonly runtime: Required<Pick<GjcWorkerSupervisorRuntime, 'spawn' | 'initializeTimeoutMs' | 'shutdownTimeoutMs' | 'requestTimeoutMs' | 'createScope' | 'diagnostic' | 'notifyRunStopped' | 'notifyRunFailed' | 'killTree' | 'killProcessTree' | 'platform' | 'environment' | 'enrichOptions' | 'nativeAcpEnvironment'>> & Pick<GjcWorkerSupervisorRuntime, 'corePath' | 'workerPath' | 'compiled' | 'bunPath' | 'allowDevelopmentBun' | 'protocolFd'>;
   private child?: Child;
   private ready = false;
   private starting?: Promise<void>;
@@ -497,6 +499,7 @@ export class GjcWorkerSupervisor {
       killProcessTree: runtime.killProcessTree ?? (() => {}),
       platform: runtime.platform ?? process.platform,
       environment: runtime.environment ?? process.env,
+      nativeAcpEnvironment: runtime.nativeAcpEnvironment ?? (() => ({})),
     };
   }
 
@@ -1113,6 +1116,7 @@ export class GjcWorkerSupervisor {
     // terminal started from the app inherits this and stays silent too.
     const workerEnv = {
       ...childEnvironment(this.runtime.environment),
+      ...this.runtime.nativeAcpEnvironment(),
       GJC_WORKER_AGENT_DIR: this.runtime.environment.GJC_WORKER_AGENT_DIR ?? join(homedir(), '.gjc', 'agent'),
       // In daemon mode the session must be eligible for the CLI's notification
       // daemon; in app mode it stays opted out so both never send.
@@ -1892,7 +1896,7 @@ export class GjcWorkerSupervisor {
   }
 }
 
-const supervisor = new GjcWorkerSupervisor({ enrichOptions: (options, sessionId) => enrichGjcSdkRunOptions(options, undefined, sessionId), diagnostic: reportWorkerDiagnostic });
+const supervisor = new GjcWorkerSupervisor({ enrichOptions: (options, sessionId) => enrichGjcSdkRunOptions(options, undefined, sessionId), diagnostic: reportWorkerDiagnostic, nativeAcpEnvironment: nativeAntigravityWorkerEnvironment });
 registerGjcRuntimeModelCatalogLoader(() => supervisor.modelCatalog());
 registerGjcRuntimeProviderQuotaLoader((refresh, model) => supervisor.providerQuota(refresh, model));
 

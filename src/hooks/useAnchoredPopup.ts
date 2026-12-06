@@ -13,10 +13,10 @@ type AnchoredPopupOptions = {
   popupRef: RefObject<HTMLElement | null>;
   width: number;
   /**
-   * The popup's tallest size. With it, the popup opens below the anchor when
-   * there is less room than that above it (a composer in the middle of the
-   * empty-state screen); without it, it always opens above, bounded by the
-   * room above.
+   * Minimum usable height above the anchor. If less space is available
+   * above AND more is available below, the popup opens below. Otherwise it
+   * prefers above, with scrollable content bounded by the viewport.
+   * Without this option the popup always opens above.
    */
   flipBelowUnder?: number;
 };
@@ -27,10 +27,12 @@ const OPTION_SELECTOR = '[role="option"]:not([disabled]):not([aria-disabled="tru
 
 function positionFor(anchor: DOMRect, width: number, flipBelowUnder: number | undefined): AnchoredPopupPosition {
   const left = Math.max(EDGE, Math.min(anchor.left, window.innerWidth - width - EDGE));
-  if (flipBelowUnder !== undefined && anchor.top < flipBelowUnder + GAP * 2) {
-    return { top: anchor.bottom + GAP, left, maxHeight: Math.max(0, window.innerHeight - anchor.bottom - GAP * 2) };
+  const above = Math.max(0, anchor.top - GAP * 2);
+  const below = Math.max(0, window.innerHeight - anchor.bottom - GAP * 2);
+  if (flipBelowUnder !== undefined && above < flipBelowUnder && below > above) {
+    return { top: anchor.bottom + GAP, left, maxHeight: below };
   }
-  return { bottom: window.innerHeight - anchor.top + GAP, left, maxHeight: Math.max(0, anchor.top - GAP * 2) };
+  return { bottom: window.innerHeight - anchor.top + GAP, left, maxHeight: above };
 }
 
 function focusTrigger(anchor: HTMLElement | null) {

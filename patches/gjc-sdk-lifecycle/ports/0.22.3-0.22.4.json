@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "from": "0.22.3",
+  "to": "0.22.4",
+  "files": [
+    {
+      "package": "@gajae-code/ai",
+      "path": "src/utils/idle-iterator.ts",
+      "sourceBeforeSha256": "0272bfd282a79df547ebbc22e73a99185f6929075fbd76490745a20894759ada",
+      "sourceAfterSha256": "d01ed9edf36ff8f562849f98f52be9b1d06a8d3e08538150eb3775a8b2b4f141",
+      "replacements": [
+        {
+          "before": "import { $env } from \"@gajae-code/utils\";",
+          "after": "import { $env } from \"@gajae-code/utils\";\nimport { retainAppStreamTask } from \"./event-stream\";"
+        },
+        {
+          "before": "\t\t\tconst returnPromise = iterator.return?.();\n\t\t\tif (returnPromise) {\n\t\t\t\tvoid returnPromise.catch(() => {});\n",
+          "after": "\t\t\tconst returnPromise = iterator.return?.();\n\t\t\tif (returnPromise) {\n\t\t\t\tvoid retainAppStreamTask(returnPromise).catch(() => {});\n"
+        },
+        {
+          "before": "\t\t\t\t\tnextPromise = iterator.next();",
+          "after": "\t\t\t\t\tnextPromise = retainAppStreamTask(iterator.next());"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/sdk/host/websocket-transport.ts",
+      "sourceBeforeSha256": "102306f6496e1e7bc4e67d843934b6eed3f2e643b245a013e952699fdb1082ae",
+      "sourceAfterSha256": "bcc3b9b1f6c1dc92e9343c82f91e919bf2ec11d0452ceb11cd65d87d0f79d817",
+      "replacements": [
+        {
+          "before": "import type { SessionSdkTransport } from \"./session-runtime\";",
+          "after": "import type { SessionSdkTransport } from \"./session-runtime\";\nimport { AppSdkHostOwner } from \"./host\";"
+        },
+        {
+          "before": " * remains an optional notification adapter; this transport keeps SDK hosting\n * available without loading that adapter or its native dependency.\n */\nexport async function createSdkWebSocketTransport(\n\tinput: { sessionId: string; stateRoot: string; token: string } & SdkWebSocketTransportDependencies,\n): Promise<SessionSdkTransport> {\n\tconst filesystem = input.filesystem ?? fs;\n\tconst serve = input.serve ?? Bun.serve;\n\tlet frameHandler: ((connectionId: string, frame: SdkFrame) => void) | undefined;\n\tlet malformedHandler: ((connectionId: string, message: string) => void) | undefined;\n\tlet connectionCloseHandler: ((connectionId: string) => void) | undefined;\n\tlet capabilitiesHandler: ((connectionId: string, capabilities: readonly string[]) => void) | undefined;\n",
+          "after": " * remains an optional notification adapter; this transport keeps SDK hosting\n * available without loading that adapter or its native dependency.\n */\nexport async function createSdkWebSocketTransport(\n\tinput: { sessionId: string; stateRoot: string; token: string } & SdkWebSocketTransportDependencies,\n): Promise<SessionSdkTransport> {\n\tconst appOwner = new AppSdkHostOwner();\n\tlet appStopFailure: unknown;\n\tconst filesystem = input.filesystem ?? fs;\n\tconst serve = input.serve ?? Bun.serve;\n\tlet frameHandler: ((connectionId: string, frame: SdkFrame) => void) | undefined;\n\tlet malformedHandler: ((connectionId: string, message: string) => void) | undefined;\n\tlet connectionCloseHandler: ((connectionId: string) => void) | undefined;\n\tlet capabilitiesHandler: ((connectionId: string, capabilities: readonly string[]) => void) | undefined;\n"
+        },
+        {
+          "before": "\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = current.stop(true);\n\t\t\tawait Promise.race([stopResult, new Promise<void>(resolve => setTimeout(resolve, 250))]);\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n",
+          "after": "\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = appOwner.own(async () => {\n\t\t\t\ttry { await current.stop(true); }\n\t\t\t\tcatch (error) { appStopFailure = error; throw error; }\n\t\t\t});\n\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\ttry { await Promise.race([stopResult, new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]); }\n\t\t\tfinally { clearTimeout(timer); }\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n"
+        },
+        {
+          "before": "\n\tconst transport: SessionSdkTransport = {",
+          "after": "\n\tconst transport: SessionSdkTransport & { awaitAppLifecycleSettlement(): Promise<void> } = {\n\t\tawaitAppLifecycleSettlement: async () => {\n\t\t\tawait appOwner.awaitAppLifecycleSettlement();\n\t\t\tif (appStopFailure !== undefined) throw appStopFailure;\n\t\t},"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/ai",
+      "path": "src/providers/google-gemini-cli.ts",
+      "sourceBeforeSha256": "a0ffa3bf7367cdfe86f2b26c67426c9b3626eae0a934734782736f1772a430ae",
+      "sourceAfterSha256": "a360902b74864767ce40e6711535b58aa0f0a8e3ad2db71f8e1e0c2c9331b61d",
+      "targetPath": "src/providers/antigravity-acp.ts",
+      "candidateBlobSha": "71481b208069c155c1972c4a3f6ca2d7c44582c7",
+      "replacements": [
+        {
+          "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
+          "after": "import { AssistantMessageEventStream, runAppStreamProducer, markAppStreamProducerUnknown } from \"../utils/event-stream\";"
+        },
+        {
+          "before": "\ttry {\n\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\tconst turn = createTurn(model);\n\t\tconst settled = bridge.beginTurn(turn, model, context, options);\n\t\tif (owned) {\n\t\t\tvoid settled.then(\n\t\t\t\t() => bridge.close(),\n\t\t\t\t() => bridge.close(),\n\t\t\t);\n\t\t}\n\t\treturn turn.stream;\n\t} catch (error) {\n\t\tconst turn = createTurn(model);\n\t\tturn.output.stopReason = \"error\";\n\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\tsettleTurn(turn, \"error\");\n\t\treturn turn.stream;\n\t}",
+          "after": "\tconst turn = createTurn(model);\n\trunAppStreamProducer(turn.stream, async () => {\n\t\t// The ACP bridge may keep a child and an MCP tool-yield prompt alive across\n\t\t// GJC turns. Retain this actual turn body, but do not certify the\n\t\t// session-scoped bridge, detached cancellation or child exit as settled.\n\t\tmarkAppStreamProducerUnknown(turn.stream, \"sdk_antigravity_acp_bridge_ownership_unproven\");\n\t\tlet ownedBridge: AntigravityAcpBridge | undefined;\n\t\ttry {\n\t\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\t\tif (owned) ownedBridge = bridge;\n\t\t\tawait bridge.beginTurn(turn, model, context, options);\n\t\t} catch (error) {\n\t\t\tif (!turn.settled) {\n\t\t\t\tturn.output.stopReason = \"error\";\n\t\t\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\t\t\tsettleTurn(turn, \"error\");\n\t\t\t}\n\t\t} finally {\n\t\t\townedBridge?.close();\n\t\t}\n\t});\n\treturn turn.stream;"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/ai",
+      "path": "src/auth-storage.ts",
+      "sourceBeforeSha256": "e04bc879c26ba7f2161c530c1612f5d8b088d6ad312eb3fb8d464206c9cf935b",
+      "sourceAfterSha256": "fba6c4d3876f7563547a9843eef47821833bb83aacc38ca7b24f3a27d6627176",
+      "replacements": [
+        {
+          "before": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tthis.#configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n",
+          "after": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\treadonly #appLifecycleEpoch = crypto.randomUUID();\n\t#appLifecycleRevision = 0;\n\treadonly #appTasks = new Set<Promise<void>>();\n\treadonly #appCallbacks = new Set<Promise<void>>();\n\n\t/** Leaf ownership only: callers own ingress; cancellation never denies a continuation. */\n\tgetAppLifecycleActivity(): {\n\t\tgeneration: string; complete: boolean; starting: number; queued: number;\n\t\trunning: number; settling: number; unknown: string[];\n\t} {\n\t\treturn { generation: `${this.#appLifecycleEpoch}:${this.#appLifecycleRevision}:${this.#generation}`,\n\t\t\tcomplete: true, starting: 0, queued: 0, running: this.#appTasks.size,\n\t\t\tsettling: this.#appCallbacks.size, unknown: [] };\n\t}\n\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\twhile (this.#appTasks.size || this.#appCallbacks.size)\n\t\t\tawait Promise.allSettled([...this.#appTasks, ...this.#appCallbacks]);\n\t}\n\n\t#ownAppTask<T>(operation: () => T | PromiseLike<T>, callback = false): Promise<T> {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tconst tasks = callback ? this.#appCallbacks : this.#appTasks;\n\t\ttasks.add(owner.promise); this.#appLifecycleRevision++;\n\t\tconst release = () => { tasks.delete(owner.promise); this.#appLifecycleRevision++; owner.resolve(); };\n\t\ttry { return Promise.resolve(operation()).finally(release); }\n\t\tcatch (error) { release(); return Promise.reject(error); }\n\t}\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tconst configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#configValueResolver = (config, cacheScope) => this.#ownAppTask(() => configValueResolver.call(this, config, cacheScope));\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n"
+        },
+        {
+          "before": "\tclose(): void {\n\t\tif (this.#closed) return;\n\t\tthis.#closed = true;\n\t\tthis.#credentialScopeLeases.clear();\n\t\tthis.#sessionCredentialSelectors.clear();\n\t\tthis.#sessionCredentialAutoMasks.clear();\n",
+          "after": "\tclose(): void {\n\t\tif (this.#closed) return;\n\t\tthis.#closed = true;\n\t\tthis.#appLifecycleRevision++;\n\t\tthis.#credentialScopeLeases.clear();\n\t\tthis.#sessionCredentialSelectors.clear();\n\t\tthis.#sessionCredentialAutoMasks.clear();\n"
+        },
+        {
+          "before": "\t\t\tlogger.warn(\"onCredentialDisabled listener threw\", { provider: event.provider, error: String(error) });\n\t\t};\n\t\ttry {\n\t\t\tconst result = listener(event);\n\t\t\tif (result && typeof (result as PromiseLike<void>).then === \"function\") {\n\t\t\t\t(result as Promise<void>).catch(logListenerError);\n\t\t\t}\n\t\t} catch (error) {\n\t\t\tlogListenerError(error);\n\t\t}\n",
+          "after": "\t\t\tlogger.warn(\"onCredentialDisabled listener threw\", { provider: event.provider, error: String(error) });\n\t\t};\n\t\ttry {\n\t\t\tvoid this.#ownAppTask(() => listener(event), true).catch(logListenerError);\n\t\t} catch (error) {\n\t\t\tlogListenerError(error);\n\t\t}\n"
+        },
+        {
+          "before": "\t\t\tconst report = await providerImpl.fetchUsage(\n\t\t\t\t{ ...request, signal },\n\t\t\t\t{\n\t\t\t\t\tfetch: this.#usageFetch,\n\t\t\t\t\tlogger: this.#usageLogger,\n\t\t\t\t},\n\t\t\t);",
+          "after": "\t\t\tconst report = await this.#ownAppTask(() => providerImpl.fetchUsage(\n\t\t\t\t{ ...request, signal },\n\t\t\t\t{\n\t\t\t\t\tfetch: this.#usageFetch,\n\t\t\t\t\tlogger: this.#usageLogger,\n\t\t\t\t},\n\t\t\t));"
+        },
+        {
+          "before": "\t\tif (inFlight) return inFlight;\n\n\t\tconst promise = (async () => {",
+          "after": "\t\tif (inFlight) return inFlight;\n\n\t\tconst promise = this.#ownAppTask(async () => {"
+        },
+        {
+          "before": "\t\t})().finally(() => {\n\t\t\tif (this.#usageRequestInFlight.get(cacheKey) === promise) {",
+          "after": "\t\t}).finally(() => {\n\t\t\tif (this.#usageRequestInFlight.get(cacheKey) === promise) {"
+        },
+        {
+          "before": "\t\t\t? (this.#fetchUsageReportsForProviderOverride ?? this.#store.fetchUsageReportsForProvider?.bind(this.#store))\n\t\t\t: undefined;\n\t\tif (scopedStoreFetch && options?.provider) {\n\t\t\treturn raceUsageWithSignal(scopedStoreFetch(options.provider), options.signal);\n\t\t}\n\t\tif (options?.provider && (this.#fetchUsageReportsOverride || this.#store.fetchUsageReports)) {\n\t\t\tthrow new Error(\"Provider-scoped usage fetch is unavailable\");\n",
+          "after": "\t\t\t? (this.#fetchUsageReportsForProviderOverride ?? this.#store.fetchUsageReportsForProvider?.bind(this.#store))\n\t\t\t: undefined;\n\t\tif (scopedStoreFetch && options?.provider) {\n\t\t\treturn raceUsageWithSignal(this.#ownAppTask(() => scopedStoreFetch(options.provider!)), options.signal);\n\t\t}\n\t\tif (options?.provider && (this.#fetchUsageReportsOverride || this.#store.fetchUsageReports)) {\n\t\t\tthrow new Error(\"Provider-scoped usage fetch is unavailable\");\n"
+        },
+        {
+          "before": "\t\t\tif (!shared) {\n\t\t\t\t// Don't forward the caller signal into the shared fetch — first caller's\n\t\t\t\t// abort would otherwise cancel the upstream for every peer.\n\t\t\t\tshared = override().finally(() => {\n\t\t\t\t\tif (this.#usageReportsInFlight.get(OVERRIDE_KEY) === shared) {\n\t\t\t\t\t\tthis.#usageReportsInFlight.delete(OVERRIDE_KEY);\n\t\t\t\t\t}\n",
+          "after": "\t\t\tif (!shared) {\n\t\t\t\t// Don't forward the caller signal into the shared fetch — first caller's\n\t\t\t\t// abort would otherwise cancel the upstream for every peer.\n\t\t\t\tshared = this.#ownAppTask(() => override()).finally(() => {\n\t\t\t\t\tif (this.#usageReportsInFlight.get(OVERRIDE_KEY) === shared) {\n\t\t\t\t\t\tthis.#usageReportsInFlight.delete(OVERRIDE_KEY);\n\t\t\t\t\t}\n"
+        },
+        {
+          "before": "\t\tif (inFlight) return raceUsageWithSignal(inFlight, options?.signal);\n\n\t\tconst promise = (async () => {\n",
+          "after": "\t\tif (inFlight) return raceUsageWithSignal(inFlight, options?.signal);\n\n\t\tconst promise = this.#ownAppTask(async () => {\n"
+        },
+        {
+          "before": "\t\t\t\tif (leaseOwned) this.#releaseUsageFetchLease(cacheKey);\n\t\t\t}\n\t\t})().finally(() => {\n\t\t\tif (this.#usageReportsInFlight.get(cacheKey) === promise) {\n\t\t\t\tthis.#usageReportsInFlight.delete(cacheKey);",
+          "after": "\t\t\t\tif (leaseOwned) this.#releaseUsageFetchLease(cacheKey);\n\t\t\t}\n\t\t}).finally(() => {\n\t\t\tif (this.#usageReportsInFlight.get(cacheKey) === promise) {\n\t\t\t\tthis.#usageReportsInFlight.delete(cacheKey);"
+        },
+        {
+          "before": "\t\tconst promise = this.#refreshOAuthCredentialUnshared(\n\t\t\tprovider,\n\t\t\tcredential,\n\t\t\tcredentialId,\n\t\t\tundefined,\n\t\t\tforce,\n\t\t\tmcpClient,\n\t\t\texpectedRevision,\n\t\t).finally(() => {",
+          "after": "\t\tconst promise = this.#ownAppTask(() => this.#refreshOAuthCredentialUnshared(\n\t\t\tprovider,\n\t\t\tcredential,\n\t\t\tcredentialId,\n\t\t\tundefined,\n\t\t\tforce,\n\t\t\tmcpClient,\n\t\t\texpectedRevision,\n\t\t)).finally(() => {"
+        },
+        {
+          "before": "\t\t\trefreshPromise = overrideRefresh(provider, credentialId, credential, signal, expectedRevision);",
+          "after": "\t\t\trefreshPromise = this.#ownAppTask(() => overrideRefresh(provider, credentialId!, credential, signal, expectedRevision));"
+        },
+        {
+          "before": "\t\t\t\ttry {\n\t\t\t\t\trefreshPromise = refreshBoundMCPOAuthCredential(credential, mcpClient, signal);\n\t\t\t\t} catch (error) {\n\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\tthrow error;\n\t\t\t\t}\n\t\t\t} else {\n\t\t\t\tconst customProvider = getOAuthProvider(provider);\n\t\t\t\tif (customProvider) {\n\t\t\t\t\tif (!customProvider.refreshToken) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow new Error(`OAuth provider \"${provider}\" does not support token refresh`);\n\t\t\t\t\t}\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = customProvider.refreshToken(credential);\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t} else {\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = refreshOAuthToken(provider as OAuthProvider, credential);\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}",
+          "after": "\t\t\t\ttry {\n\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshBoundMCPOAuthCredential(credential, mcpClient, signal));\n\t\t\t\t} catch (error) {\n\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\tthrow error;\n\t\t\t\t}\n\t\t\t} else {\n\t\t\t\tconst customProvider = getOAuthProvider(provider);\n\t\t\t\tif (customProvider) {\n\t\t\t\t\tif (!customProvider.refreshToken) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow new Error(`OAuth provider \"${provider}\" does not support token refresh`);\n\t\t\t\t\t}\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => customProvider.refreshToken!(credential));\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t} else {\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshOAuthToken(provider as OAuthProvider, credential));\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+        },
+        {
+          "before": "\t\tif (existing) return raceCredentialRefreshWithSignal(existing, signal);\n\n\t\tconst promise = (async () => {",
+          "after": "\t\tif (existing) return raceCredentialRefreshWithSignal(existing, signal);\n\n\t\tconst promise = this.#ownAppTask(async () => {"
+        },
+        {
+          "before": "\t\t\t} finally {\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t})();\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n",
+          "after": "\t\t\t} finally {\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t});\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n"
+        },
+        {
+          "before": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n",
+          "after": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n\t{\n\t\t// Quota-only compatibility for pre-existing legacy OAuth accounts.\n\t\t// No model provider or new OAuth login is registered for this ID.\n\t\tid: \"google-antigravity\",\n\t\tsupports: (params: UsageFetchParams) => params.provider === \"google-antigravity\" && supportsOAuthUsage(params),\n\t\tload: async () => {\n\t\t\tconst legacy = await import(\"@gajae-code/legacy-antigravity-quota/usage/google-antigravity\");\n\t\t\treturn {\n\t\t\t\tid: \"google-antigravity\",\n\t\t\t\tfetchUsage: (params, ctx) => legacy.antigravityUsageProvider.fetchUsage(\n\t\t\t\t\t{ ...params, baseUrl: \"https://daily-cloudcode-pa.googleapis.com\" }, ctx,\n\t\t\t\t),\n\t\t\t};\n\t\t},\n\t},\n"
+        },
+        {
+          "before": "const USAGE_REPORT_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { \"openai-codex\": 2 };",
+          "after": "const USAGE_REPORT_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { \"google-antigravity\": 2, \"openai-codex\": 2 };"
+        },
+        {
+          "before": "\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshOAuthToken(provider as OAuthProvider, credential));",
+          "after": "\t\t\t\t\t\t// Keep the legacy account's refresh on AuthStorage's existing\n\t\t\t\t\t\t// lease/rotation path. Never use ACP credentials or a remote\n\t\t\t\t\t\t// broker sentinel as a legacy OAuth refresh token.\n\t\t\t\t\t\tif (provider === \"google-antigravity\") {\n\t\t\t\t\t\t\tif (!credential.projectId || credential.refresh === REMOTE_REFRESH_SENTINEL) {\n\t\t\t\t\t\t\t\tthrow new Error(\"Legacy Antigravity quota credentials unavailable\");\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tconst projectId = credential.projectId;\n\t\t\t\t\t\t\trefreshPromise = this.#ownAppTask(async () => {\n\t\t\t\t\t\t\t\tconst legacy = await import(\"@gajae-code/legacy-antigravity-quota/utils/oauth/google-antigravity\");\n\t\t\t\t\t\t\t\treturn legacy.refreshAntigravityToken(credential.refresh, projectId);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshOAuthToken(provider as OAuthProvider, credential));\n\t\t\t\t\t\t}"
+        }
+      ]
+    }
+  ]
+}

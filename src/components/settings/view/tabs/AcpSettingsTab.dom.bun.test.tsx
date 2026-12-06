@@ -34,3 +34,34 @@ test('the explicit Enable ACP switch saves the choice without a second browser c
   assert.deepEqual(writes, [{ enabled: true, confirmed: true }]);
   client.clear();
 });
+
+test('native SDK replaces the standalone settings with Antigravity configuration and discovery', async () => {
+  const calls: string[] = [];
+  const saved = { supported: true, cliPath: 'agy', mode: 'bridge', permissionMode: 'deny', requiresRestart: false };
+  window.confirm = () => true;
+  globalThis.fetch = (async (url, options) => {
+    calls.push(String(url));
+    if (String(url).endsWith('/native-antigravity/test')) return Response.json({ models: ['agy/gemini-4-neon'] });
+    if (String(url).endsWith('/native-antigravity')) {
+      if (options?.method === 'PUT') {
+        const body = JSON.parse(String(options.body));
+        assert.deepEqual(body, { cliPath: '/data/bin/agy', mode: 'bridge', permissionMode: 'deny', confirmed: true });
+        return Response.json({ ...saved, cliPath: body.cliPath, requiresRestart: true });
+      }
+      return Response.json(saved);
+    }
+    throw new Error('Unexpected legacy ACP request');
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><AcpSettingsTab /></QueryClientProvider>);
+  await view.findByRole('heading', { name: 'Antigravity ACP' });
+  assert.equal(view.queryByText('Agent registry'), null);
+  fireEvent.click(view.getByRole('button', { name: 'Test connection' }));
+  await view.findByText('agy/gemini-4-neon');
+  fireEvent.change(view.getByRole('textbox', { name: 'Antigravity CLI executable' }), { target: { value: '/data/bin/agy' } });
+  fireEvent.click(view.getByRole('button', { name: 'Save settings' }));
+  await view.findByText(/Restart the app after active sessions finish/);
+  assert.equal((view.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement).disabled, true);
+  assert.ok(calls.every(url => url.includes('/native-antigravity')));
+  client.clear();
+});

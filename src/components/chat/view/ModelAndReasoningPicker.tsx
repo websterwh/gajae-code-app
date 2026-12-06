@@ -336,7 +336,9 @@ export default function ModelAndReasoningPicker({
     anchorRef: rootRef,
     popupRef,
     width: POPUP_WIDTH,
-    flipBelowUnder: 320,
+    // A short, scrollable picker above a centered new-chat composer is
+    // preferable to flipping beneath it merely because its full height cannot fit.
+    flipBelowUnder: 160,
   });
 
   // Once the session names the chosen model, the choice is no longer pending
