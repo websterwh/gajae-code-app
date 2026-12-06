@@ -28,7 +28,7 @@ function describe(session: ProjectSession, project: Project): SessionTab {
 type Props = {
   children: ReactNode; projects: Project[]; project: Project | null; session: ProjectSession | null;
   activeId: string | null; processing: SessionActivityMap; available: boolean;
-  navigate: (id: string) => void; newSession: () => void;
+  navigate: (id: string) => void; newSession: (project?: Project | null) => void;
   openDraft?: (project: Project, id: string) => void;
   draftId?: string | null;
   promotedDraft?: { draftId: string; sessionId: string } | null;
@@ -37,7 +37,14 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   const { enabled, style } = useSessionTabsPreferences();
   const renameSession = useRenameSession();
   const quickChat = useQuickChatStore((state) => state.quickChat);
-  const visible = enabled && available && Boolean(project) && !quickChat;
+  const visible = enabled && available && Boolean(project);
+  // A temporary session is a normal tab while open, but a new ordinary
+  // conversation must never use its disposable checkout.
+  const tabProject = quickChat && project && (project.projectId === quickChat.projectId || project.projectId === quickChat.sessionProjectId)
+    ? projects.find(item => item.sessions?.some(entry => entry.id === quickChat.previousSessionId))
+      ?? projects.find(item => item.projectId !== quickChat.projectId && item.projectId !== quickChat.sessionProjectId && item.origin !== 'auto')
+      ?? null
+    : project;
   const state = useSyncExternalStore(subscribeSessionTabs, getSessionTabsSnapshot, () => emptyTabs);
   const draftEmptiness = useRef(new Map<string, boolean | undefined>());
   const reportDraft = useCallback((id: string, empty: boolean | undefined) => {
@@ -53,7 +60,7 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   const selected = activeId ? lookup.get(activeId) : undefined;
   const draftProjectId = draftId === activeId ? project?.projectId : undefined;
   const draftProjectName = draftId === activeId ? project?.displayName : undefined;
-  const selectedTitle = selected?.title;
+  const selectedTitle = quickChat?.sessionId === activeId && (!selected || selected.title === 'New session') ? 'Quick chat' : selected?.title;
   const selectedProject = selected?.project;
   // Only navigation to a different route opens a closed tab again. Closing
   // the active tab must not reopen it while the old route is still committed.
@@ -93,7 +100,10 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     // The registry, not title updates, determines when a new background run opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processing, visible]);
-  const decorate = useCallback((tab: SessionTab): VisibleTab => ({ ...tab, ...lookup.get(tab.id), pinned: tab.pinned, status: getStatus(tab.id) }), [getStatus, lookup]);
+  const decorate = useCallback((tab: SessionTab): VisibleTab => {
+    const entry = { ...tab, ...lookup.get(tab.id), pinned: tab.pinned };
+    return { ...entry, title: quickChat?.sessionId === tab.id && (entry.title === 'New session' || entry.title === tab.id) ? 'Quick chat' : entry.title, status: getStatus(tab.id) };
+  }, [getStatus, lookup, quickChat?.sessionId]);
   const tabs = useMemo(() => state.tabs.map(decorate), [state.tabs, decorate]);
   const background = useMemo(() => [...processing.keys()].filter((id) => !state.tabs.some((tab) => tab.id === id))
     .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false })), [processing, state.tabs, decorate, lookup]);
@@ -122,13 +132,13 @@ export function SessionTabsProvider({ children, projects, project, session, acti
       const oldIndex = state.tabs.findIndex((tab) => tab.id === activeId);
       const next = remaining[Math.min(Math.max(0, oldIndex), remaining.length - 1)];
       if (next) select(next.id);
-      else newSession();
+      else newSession(tabProject);
     }
-  }, [activeId, newSession, select, state.tabs]);
+  }, [activeId, newSession, select, state.tabs, tabProject]);
   const createTab = useCallback(() => {
-    if (!project || !openDraft) { newSession(); return; }
-    openDraft(project, 'draft-tab:' + randomUUID());
-  }, [newSession, openDraft, project]);
+    if (!tabProject || !openDraft) { newSession(tabProject); return; }
+    openDraft(tabProject, 'draft-tab:' + randomUUID());
+  }, [newSession, openDraft, tabProject]);
   const pin = useCallback((id: string) => updateSessionTabs(current => togglePin(current, id)), []);
   const move = useCallback((from: string, to: string) => updateSessionTabs(current => moveTab(current, from, to)), []);
   const value = useMemo(() => ({ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename, reportDraft, pin, move }),

@@ -15,6 +15,7 @@ afterEach(() => {
   cleanup();
   useQuickChatStore.getState().clear();
   globalThis.fetch = originalFetch;
+  localStorage.clear();
 });
 
 test('starting an ordinary conversation deletes the temporary one still on screen', async () => {
@@ -30,6 +31,10 @@ test('starting an ordinary conversation deletes the temporary one still on scree
   useQuickChatStore.getState().start('project-alpha', 'session-running');
   useQuickChatStore.getState().attachSession('project-alpha', 'quick-1');
   assert.ok(useQuickChatStore.getState().quickChat, 'the temporary chat is armed before it is left');
+  localStorage.setItem('session-tabs-v1', JSON.stringify({ tabs: [
+    { id: 'session-running', title: 'Running', project: 'Workspace', pinned: true },
+    { id: 'quick-1', title: 'Quick chat', project: 'Temporary', pinned: false },
+  ], closed: [] }));
 
   render(createElement(
     MemoryRouter,
@@ -46,6 +51,10 @@ test('starting an ordinary conversation deletes the temporary one still on scree
     );
   });
   assert.equal(useQuickChatStore.getState().quickChat, null, 'the chip does not outlive the conversation');
+  const stored = JSON.parse(localStorage.getItem('session-tabs-v1')!);
+  assert.deepEqual(stored.tabs.map((tab: { id: string }) => tab.id), ['session-running']);
+  assert.equal(stored.tabs[0].pinned, true);
+  assert.ok(stored.closed.includes('quick-1'));
 });
 
 test('the quick chat chip reopens the disposable project even though the tree hides it', async () => {

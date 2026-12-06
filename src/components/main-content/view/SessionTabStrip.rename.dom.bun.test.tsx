@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 
 import { useSessionTabsPreferences } from '../../../stores/useSessionTabsPreferences';
+import { useQuickChatStore } from '../../../stores/useQuickChatStore';
 import type { Project } from '../../../types/app';
 import { SessionTabsProvider, useSessionTabs } from '../SessionTabsContext';
 
@@ -19,6 +20,7 @@ afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
   useSessionTabsPreferences.setState({ enabled: false, style: 'compact' });
+  useQuickChatStore.getState().clear();
   sessionStorage.clear();
   localStorage.clear();
 });
@@ -260,5 +262,39 @@ test('a local close preserves another tab’s new entry even before its storage 
   await waitFor(() => assert.ok(view.getByRole('tab', { name: 'Third chat' })));
   assert.deepEqual(JSON.parse(localStorage.getItem('session-tabs-v1')!).tabs.map((tab: { id: string }) => tab.id), ['a', 'c']);
   assert.deepEqual(navigations, []);
+  client.clear();
+});
+
+
+test('temporary chat keeps ordinary session tabs visible and opens ordinary drafts outside its disposable project', async () => {
+  useSessionTabsPreferences.setState({ enabled: true, style: 'compact' });
+  const normal: Project = { ...project, sessions: [{ id: 'existing', summary: 'Existing session' }] };
+  const temporary: Project = { projectId: 'quick-project', displayName: 'Quick chat', fullPath: '/tmp/quick', origin: 'auto' };
+  useQuickChatStore.getState().start(temporary.projectId, 'existing');
+  useQuickChatStore.getState().attachSession(temporary.projectId, 'quick-session', temporary.projectId);
+  localStorage.setItem('session-tabs-v1', JSON.stringify({ tabs: [
+    { id: 'existing', title: 'Existing session', project: 'Test project', pinned: true },
+    { id: 'other', title: 'Other session', project: 'Test project', pinned: false },
+  ], closed: [] }));
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { sidebar: {} } }, defaultNS: 'sidebar' });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const navigations: string[] = [];
+  const drafts: string[] = [];
+  const view = render(<I18nextProvider i18n={i18n}><QueryClientProvider client={client}>
+    <SessionTabsProvider projects={[normal, temporary]} project={temporary} session={{ id: 'quick-session', summary: '' }}
+      activeId="quick-session" processing={new Map()} available
+      navigate={(id) => navigations.push(id)} openDraft={(owner) => drafts.push(owner.projectId)} newSession={() => undefined}>
+      <SessionTabStrip />
+    </SessionTabsProvider>
+  </QueryClientProvider></I18nextProvider>);
+  await waitFor(() => assert.equal(view.getByRole('tab', { name: 'Quick chat' }).getAttribute('aria-selected'), 'true'));
+  assert.deepEqual(view.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')), ['Existing session', 'Other session', 'Quick chat']);
+  fireEvent.click(view.getByRole('tab', { name: 'Existing session' }));
+  assert.deepEqual(navigations, ['existing']);
+  fireEvent.click(view.getByRole('button', { name: 'New session' }));
+  assert.deepEqual(drafts, ['p']);
+  const stored = JSON.parse(localStorage.getItem('session-tabs-v1')!);
+  assert.equal(stored.tabs[0].pinned, true);
   client.clear();
 });
