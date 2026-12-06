@@ -196,3 +196,27 @@ test('ACP approvals honor workspace policy and explicit always-allow without inv
   await call(route + '/permission', { id: view.permissions[0].id, optionId: null });
   assert.equal(choices.at(-1), undefined);
 });
+
+test('native ACP settings and discovery work without enabling standalone agents', async (t) => {
+  let state = { supported: true, cliPath: 'agy', mode: 'bridge', permissionMode: 'deny', requiresRestart: false };
+  let tests = 0;
+  const acp = createAcpRouter({ settingsManaged: true, nativeAntigravity: {
+    read: () => state,
+    save: (body) => { state = { ...state, cliPath: body.cliPath, requiresRestart: true }; return state; },
+    test: async () => { tests++; return { models: ['agy/gemini-4-neon'] }; },
+  } });
+  const app = express(); app.use(express.json()); app.use(acp.router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => { await acp.shutdown(); server.close(); server.closeAllConnections(); });
+  const call = (url, method = 'GET', body) => fetch('http://127.0.0.1:' + server.address().port + url, {
+    method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  assert.equal((await (await call('/settings')).json()).supported, false);
+  assert.equal((await (await call('/native-antigravity')).json()).cliPath, 'agy');
+  assert.deepEqual(await (await call('/native-antigravity/test', 'POST')).json(), { models: ['agy/gemini-4-neon'] });
+  assert.equal((await call('/native-antigravity', 'PUT', { cliPath: '/data/bin/agy' })).status, 400);
+  assert.equal((await call('/native-antigravity', 'PUT', { cliPath: '/data/bin/agy', confirmed: true })).status, 200);
+  assert.equal((await call('/native-antigravity/test', 'POST')).status, 409);
+  assert.equal(tests, 1);
+});
