@@ -141,7 +141,7 @@ interface ChatComposerProps {
   onVoiceReset?: () => void;
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
-  onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>, beforeSubmit?: () => boolean) => void;
   onTextareaPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onTextareaScrollSync: (target: HTMLTextAreaElement) => void;
   onTextareaInput: (event: FormEvent<HTMLTextAreaElement>) => void;
@@ -331,9 +331,17 @@ export default function ChatComposer({
   // Detect if the question panel is active
   const hasQuestionPanel = pendingPermissionRequests.some((r) => r.toolName === 'ask');
 
-  const handleFormSubmit = useCallback((event: FormEvent<HTMLFormElement>) => {
-    onSubmit(event);
-  }, [onSubmit]);
+  const finishVoiceBeforeSubmit = () => {
+    if (voiceState === 'idle') return false;
+    // Finalize through the same path as the recording Send button. Its final
+    // transcript callback submits once, after microphone capture has stopped.
+    if (isRecording) voiceStop({ send: true });
+    return true;
+  };
+  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    if (finishVoiceBeforeSubmit()) event.preventDefault();
+    else onSubmit(event);
+  };
 
   // What the NEXT turn will run: a session's pinned model outranks the model
   // it last ran with, because the backend resolves the pin when dispatching.
@@ -360,7 +368,7 @@ export default function ChatComposer({
   const stopLabel = `${t('input.stop')} · Esc`;
   const queueDraft = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
-    onSubmit(event);
+    if (!finishVoiceBeforeSubmit()) onSubmit(event);
   };
 
   return (
@@ -577,7 +585,7 @@ export default function ChatComposer({
               value={input}
               onChange={onInputChange}
               onClick={onTextareaClick}
-              onKeyDown={onTextareaKeyDown}
+              onKeyDown={event => onTextareaKeyDown(event, finishVoiceBeforeSubmit)}
               onPaste={onTextareaPaste}
               onScroll={(event) => onTextareaScrollSync(event.currentTarget)}
               onFocus={() => onInputFocusChange?.(true)}

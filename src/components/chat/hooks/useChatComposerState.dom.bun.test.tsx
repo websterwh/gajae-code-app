@@ -797,3 +797,16 @@ test('a click after the last partial remains the caret when the final transcript
   act(() => current.setUseWorktree(true));
   assert.equal(textarea.selectionStart, 4, 'later renders must not reapply the dictation caret');
 });
+
+test('keyboard send can wait for dictation finalization without submitting the unfinished draft', () => {
+  const sent: unknown[] = []; let finalized = 0;
+  const view = composer({ selectedSession: session('dictation'), sendMessage: message => { sent.push(message); } });
+  typeText(view, 'unfinished spoken draft');
+  const textarea = document.createElement('textarea'); textarea.value = view.result.current.input;
+  act(() => view.result.current.handleKeyDown({ key: 'Enter', shiftKey: false, ctrlKey: true, metaKey: false, altKey: false,
+    currentTarget: textarea, nativeEvent: { isComposing: false }, preventDefault() {},
+  } as never, () => { finalized++; return true; }));
+  assert.equal(finalized, 1);
+  assert.equal(sent.length, 0);
+  assert.equal(view.result.current.input, 'unfinished spoken draft');
+});

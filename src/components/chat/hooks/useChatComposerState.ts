@@ -684,7 +684,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [handleImageFiles, updatePastedDraft]);
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
   const handleTextareaInput = useCallback((event: FormEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.currentTarget.value = inputRef.current; return; } resize(event.currentTarget); setCursorPosition(event.currentTarget.selectionStart); syncInputOverlayScroll(event.currentTarget); }, [resize, setCursorPosition, syncInputOverlayScroll]);
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>, beforeSubmit?: () => boolean) => {
     if (isComposerSealed()) { event.preventDefault(); return; }
     if (handleMoveSuggestionsKeyDown(event) || handleCommandMenuKeyDown(event) || handleFileMentionsKeyDown(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     // Enter and Shift+Enter continue a numbered list; Ctrl/Cmd+Enter still sends.
@@ -707,7 +707,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     }
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey || (!event.shiftKey && !event.ctrlKey && !event.metaKey && !sendByCtrlEnter)) {
       event.preventDefault();
-      void handleSubmit(event);
+      if (!beforeSubmit?.()) void handleSubmit(event);
     }
   }, [handleCommandInputChange, handleCommandMenuKeyDown, handleFileMentionsKeyDown, handleMoveSuggestionsKeyDown, handleSubmit, resize, sendByCtrlEnter, setCursorPosition, setInput, syncInputOverlayScroll]);
   const handleVoiceStart = useCallback(() => {
