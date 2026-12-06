@@ -19,6 +19,13 @@ on:
       - 'server/**/*.test.*'
       - 'scripts/**/*.test.*'
       - 'scripts/run-tests.mjs'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'patches/gjc-sdk-lifecycle/ports/**'
+      - 'scripts/rebase-sdk-lifecycle.mjs'
+      - 'scripts/rebase-sdk-lifecycle.test.mjs'
+      - '.github/workflows/sdk-upgrade.yml'
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -34,7 +41,7 @@ concurrency:
 
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -128,7 +135,7 @@ jobs:
 
   publish:
     needs: candidate
-    if: needs.candidate.outputs.version != ''
+    if: github.ref == 'refs/heads/main' && needs.candidate.outputs.version != ''
     runs-on: ubuntu-22.04
     permissions:
       contents: write

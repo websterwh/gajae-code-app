@@ -29,6 +29,7 @@ export function reviewedPortEdits(manifest, version, port) {
   if (port.schemaVersion !== 1 || port.from !== oldVersion || port.to !== version || !Array.isArray(port.files)) {
     throw new Error('Reviewed SDK port does not match the current and candidate versions.');
   }
+  const targets = new Set(manifest.files.map(file => file.package + '/' + file.path));
   for (const file of port.files) {
     const key = file.package + '/' + file.path;
     const old = manifest.files.find((item) => item.package === file.package && item.path === file.path);
@@ -36,7 +37,21 @@ export function reviewedPortEdits(manifest, version, port) {
       || !Array.isArray(file.replacements) || !file.replacements.length) {
       throw new Error('Reviewed SDK port is stale or invalid: ' + key);
     }
-    edits.set(key, file.replacements);
+    const targetPath = file.targetPath ?? file.path;
+    if (targetPath !== file.path) {
+      const target = file.package + '/' + targetPath;
+      // A reviewed replacement is explicit, version-bound, same-package,
+      // collision-free and pinned to a pristine upstream Git blob.
+      if (!/^src\/(?:[\w.-]+\/)*[\w.-]+\.ts$/u.test(targetPath)
+        || targetPath.split('/').some(part => part === '.' || part === '..')
+        || targets.has(target) || !/^[a-f0-9]{40}$/u.test(file.candidateBlobSha ?? '')) {
+        throw new Error('Reviewed SDK replacement target is invalid: ' + target);
+      }
+      targets.add(target);
+    } else if (file.candidateBlobSha !== undefined) {
+      throw new Error('Reviewed SDK replacement digest requires a changed target: ' + key);
+    }
+    edits.set(key, { replacements: file.replacements, targetPath, candidateBlobSha: file.candidateBlobSha });
   }
   return edits;
 }
@@ -54,16 +69,32 @@ export async function rebaseManifest(root, manifest, version, port) {
   const files = [];
   for (const file of manifest.files) {
     try {
-      const filename = path.join(root, 'node_modules', file.package, file.path);
+      const key = file.package + '/' + file.path;
+      const review = reviewed.get(key);
+      const targetPath = review?.targetPath ?? file.path;
+      const filename = path.join(root, 'node_modules', file.package, targetPath);
+      if (targetPath !== file.path) {
+        // Replacement is for a genuinely removed source, not a way to omit an
+        // existing patch. Reject any old file, even if it is empty.
+        const oldFile = path.join(root, 'node_modules', file.package, file.path);
+        const exists = await fs.lstat(oldFile).then(() => true, error => {
+          if (error.code === 'ENOENT') return false;
+          throw error;
+        });
+        if (exists) throw new Error('reviewed replacement requires the previous source to be removed');
+      }
       const source = await fs.readFile(filename, 'utf8');
       // Replaying already patched code can conceal a bad input; use npm ci
       // --ignore-scripts to obtain the published, unmodified source.
       if (sha(source) === file.afterSha256) throw new Error('input is already patched');
-      const key = file.package + '/' + file.path;
-      const replacements = reviewed.get(key) ?? file.replacements;
+      if (review?.candidateBlobSha) {
+        const blob = createHash('sha1').update('blob ' + Buffer.byteLength(source) + '\0').update(source).digest('hex');
+        if (blob !== review.candidateBlobSha) throw new Error('replacement source differs from reviewed upstream blob');
+      }
+      const replacements = review?.replacements ?? file.replacements;
       const next = replayFile(source, replacements);
-      files.push({ ...file, replacements, beforeSha256: sha(source), afterSha256: sha(next) });
-      console.log('PASS ' + key + ' (' + replacements.length + ' edits' + (reviewed.has(key) ? ', reviewed port' : '') + ')');
+      files.push({ ...file, path: targetPath, replacements, beforeSha256: sha(source), afterSha256: sha(next) });
+      console.log('PASS ' + key + (targetPath === file.path ? '' : ' -> ' + targetPath) + ' (' + replacements.length + ' edits' + (review ? ', reviewed port' : '') + ')');
     } catch (error) {
       const problem = file.package + '/' + file.path + ': ' + error.message;
       errors.push(problem);

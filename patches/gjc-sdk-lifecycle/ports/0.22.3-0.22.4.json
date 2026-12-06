@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "from": "0.22.3",
+  "to": "0.22.4",
+  "files": [
+    {
+      "package": "@gajae-code/ai",
+      "path": "src/utils/idle-iterator.ts",
+      "sourceBeforeSha256": "0272bfd282a79df547ebbc22e73a99185f6929075fbd76490745a20894759ada",
+      "sourceAfterSha256": "d01ed9edf36ff8f562849f98f52be9b1d06a8d3e08538150eb3775a8b2b4f141",
+      "replacements": [
+        {
+          "before": "import { $env } from \"@gajae-code/utils\";",
+          "after": "import { $env } from \"@gajae-code/utils\";\nimport { retainAppStreamTask } from \"./event-stream\";"
+        },
+        {
+          "before": "\t\t\tconst returnPromise = iterator.return?.();\n\t\t\tif (returnPromise) {\n\t\t\t\tvoid returnPromise.catch(() => {});\n",
+          "after": "\t\t\tconst returnPromise = iterator.return?.();\n\t\t\tif (returnPromise) {\n\t\t\t\tvoid retainAppStreamTask(returnPromise).catch(() => {});\n"
+        },
+        {
+          "before": "\t\t\t\t\tnextPromise = iterator.next();",
+          "after": "\t\t\t\t\tnextPromise = retainAppStreamTask(iterator.next());"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/sdk/host/websocket-transport.ts",
+      "sourceBeforeSha256": "102306f6496e1e7bc4e67d843934b6eed3f2e643b245a013e952699fdb1082ae",
+      "sourceAfterSha256": "bcc3b9b1f6c1dc92e9343c82f91e919bf2ec11d0452ceb11cd65d87d0f79d817",
+      "replacements": [
+        {
+          "before": "import type { SessionSdkTransport } from \"./session-runtime\";",
+          "after": "import type { SessionSdkTransport } from \"./session-runtime\";\nimport { AppSdkHostOwner } from \"./host\";"
+        },
+        {
+          "before": " * remains an optional notification adapter; this transport keeps SDK hosting\n * available without loading that adapter or its native dependency.\n */\nexport async function createSdkWebSocketTransport(\n\tinput: { sessionId: string; stateRoot: string; token: string } & SdkWebSocketTransportDependencies,\n): Promise<SessionSdkTransport> {\n\tconst filesystem = input.filesystem ?? fs;\n\tconst serve = input.serve ?? Bun.serve;\n\tlet frameHandler: ((connectionId: string, frame: SdkFrame) => void) | undefined;\n\tlet malformedHandler: ((connectionId: string, message: string) => void) | undefined;\n\tlet connectionCloseHandler: ((connectionId: string) => void) | undefined;\n\tlet capabilitiesHandler: ((connectionId: string, capabilities: readonly string[]) => void) | undefined;\n",
+          "after": " * remains an optional notification adapter; this transport keeps SDK hosting\n * available without loading that adapter or its native dependency.\n */\nexport async function createSdkWebSocketTransport(\n\tinput: { sessionId: string; stateRoot: string; token: string } & SdkWebSocketTransportDependencies,\n): Promise<SessionSdkTransport> {\n\tconst appOwner = new AppSdkHostOwner();\n\tlet appStopFailure: unknown;\n\tconst filesystem = input.filesystem ?? fs;\n\tconst serve = input.serve ?? Bun.serve;\n\tlet frameHandler: ((connectionId: string, frame: SdkFrame) => void) | undefined;\n\tlet malformedHandler: ((connectionId: string, message: string) => void) | undefined;\n\tlet connectionCloseHandler: ((connectionId: string) => void) | undefined;\n\tlet capabilitiesHandler: ((connectionId: string, capabilities: readonly string[]) => void) | undefined;\n"
+        },
+        {
+          "before": "\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = current.stop(true);\n\t\t\tawait Promise.race([stopResult, new Promise<void>(resolve => setTimeout(resolve, 250))]);\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n",
+          "after": "\tconst stopServer = async (current: SdkServer): Promise<void> => {\n\t\ttry {\n\t\t\tconst stopResult = appOwner.own(async () => {\n\t\t\t\ttry { await current.stop(true); }\n\t\t\t\tcatch (error) { appStopFailure = error; throw error; }\n\t\t\t});\n\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\ttry { await Promise.race([stopResult, new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]); }\n\t\t\tfinally { clearTimeout(timer); }\n\t\t} catch (error) {\n\t\t\tthrow asLifecycleError(\"server_stop_failed\", \"SDK WebSocket server shutdown failed.\", error);\n\t\t}\n\t};\n\n\tconst closeServer = async (current: SdkServer | undefined = server): Promise<void> => {\n"
+        },
+        {
+          "before": "\n\tconst transport: SessionSdkTransport = {",
+          "after": "\n\tconst transport: SessionSdkTransport & { awaitAppLifecycleSettlement(): Promise<void> } = {\n\t\tawaitAppLifecycleSettlement: async () => {\n\t\t\tawait appOwner.awaitAppLifecycleSettlement();\n\t\t\tif (appStopFailure !== undefined) throw appStopFailure;\n\t\t},"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/ai",
+      "path": "src/providers/google-gemini-cli.ts",
+      "sourceBeforeSha256": "a0ffa3bf7367cdfe86f2b26c67426c9b3626eae0a934734782736f1772a430ae",
+      "sourceAfterSha256": "a360902b74864767ce40e6711535b58aa0f0a8e3ad2db71f8e1e0c2c9331b61d",
+      "targetPath": "src/providers/antigravity-acp.ts",
+      "candidateBlobSha": "71481b208069c155c1972c4a3f6ca2d7c44582c7",
+      "replacements": [
+        {
+          "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
+          "after": "import { AssistantMessageEventStream, runAppStreamProducer, markAppStreamProducerUnknown } from \"../utils/event-stream\";"
+        },
+        {
+          "before": "\ttry {\n\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\tconst turn = createTurn(model);\n\t\tconst settled = bridge.beginTurn(turn, model, context, options);\n\t\tif (owned) {\n\t\t\tvoid settled.then(\n\t\t\t\t() => bridge.close(),\n\t\t\t\t() => bridge.close(),\n\t\t\t);\n\t\t}\n\t\treturn turn.stream;\n\t} catch (error) {\n\t\tconst turn = createTurn(model);\n\t\tturn.output.stopReason = \"error\";\n\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\tsettleTurn(turn, \"error\");\n\t\treturn turn.stream;\n\t}",
+          "after": "\tconst turn = createTurn(model);\n\trunAppStreamProducer(turn.stream, async () => {\n\t\t// The ACP bridge may keep a child and an MCP tool-yield prompt alive across\n\t\t// GJC turns. Retain this actual turn body, but do not certify the\n\t\t// session-scoped bridge, detached cancellation or child exit as settled.\n\t\tmarkAppStreamProducerUnknown(turn.stream, \"sdk_antigravity_acp_bridge_ownership_unproven\");\n\t\tlet ownedBridge: AntigravityAcpBridge | undefined;\n\t\ttry {\n\t\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\t\tif (owned) ownedBridge = bridge;\n\t\t\tawait bridge.beginTurn(turn, model, context, options);\n\t\t} catch (error) {\n\t\t\tif (!turn.settled) {\n\t\t\t\tturn.output.stopReason = \"error\";\n\t\t\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\t\t\tsettleTurn(turn, \"error\");\n\t\t\t}\n\t\t} finally {\n\t\t\townedBridge?.close();\n\t\t}\n\t});\n\treturn turn.stream;"
+        }
+      ]
+    }
+  ]
+}

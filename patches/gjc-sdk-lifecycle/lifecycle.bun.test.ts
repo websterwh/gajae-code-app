@@ -912,3 +912,21 @@ test('Settings failed background persistence remains unknown after its actual sa
     await settings.close().catch(() => {}); await rm(root, { recursive: true, force: true });
   }
 });
+
+test('the replacement Antigravity ACP provider registers real turn ownership but never certifies the persistent bridge', async (t) => {
+  const providerPath = 'src/providers/antigravity-acp.ts';
+  const pinned = JSON.parse(await readFile(join(candidate, 'node_modules', '@gajae-code/ai', 'package.json'), 'utf8')).version;
+  if (pinned === '0.22.3') { t.skip('the old SDK does not ship the replacement provider'); return; }
+  const { streamAntigravityAcp, AGY_ACP_BASE_URL } = await load('@gajae-code/ai', providerPath);
+  const root = await mkdtemp(join(tmpdir(), 'gjc-acp-lifecycle-'));
+  try {
+    const agyModel = { ...model, api: 'antigravity-acp', provider: 'agy', id: 'gemini-4-neon', baseUrl: AGY_ACP_BASE_URL };
+    const events = streamAntigravityAcp(agyModel, { messages: [] }, { antigravityAcp: { cliPath: join(root, 'nonexistent-agy'), cwd: root, mode: 'agent' } });
+    const producer = getAppStreamProducer(events);
+    assert.ok(producer, 'actual turn producer is reserved before spawn');
+    for await (const _event of events) { /* drain terminal failure */ }
+    assert.equal((await events.result()).stopReason, 'error');
+    await producer.completion;
+    assert.deepEqual(producer.getUnknown(), ['sdk_antigravity_acp_bridge_ownership_unproven']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
