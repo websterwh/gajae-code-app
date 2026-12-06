@@ -930,3 +930,34 @@ test('the replacement Antigravity ACP provider registers real turn ownership but
     assert.deepEqual(producer.getUnknown(), ['sdk_antigravity_acp_bridge_ownership_unproven']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('the actual SDK keeps legacy Antigravity live quota fetching separate from native ACP', async () => {
+  const requests: string[] = [];
+  const f = await authFixture({ usageProviderResolver: undefined, usageFetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    requests.push(url);
+    assert.equal(new URL(url).origin, 'https://daily-cloudcode-pa.googleapis.com');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer offline-quota-access');
+    assert.equal(JSON.parse(String(init?.body)).project, 'offline-quota-project');
+    const reset = new Date(Date.now() + 3_600_000).toISOString();
+    if (url.endsWith(':retrieveUserQuotaSummary')) return Response.json({ groups: [{ displayName: 'Gemini', buckets: [
+      { bucketId: 'gemini-5h', window: '5h', remainingFraction: .7, resetTime: reset },
+      { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: .4, resetTime: new Date(Date.now() + 6 * 86_400_000).toISOString() },
+    ] }] });
+    if (url.endsWith(':fetchAvailableModels')) return Response.json({ models: { 'gemini-pro': { quotaInfo: { remainingFraction: .7, resetTime: reset } } } });
+    throw new Error('unexpected usage endpoint');
+  } });
+  try {
+    await f.storage.set('google-antigravity', { type: 'oauth', access: 'offline-quota-access', refresh: 'offline-quota-refresh',
+      expires: Date.now() + 86_400_000, projectId: 'offline-quota-project' });
+    const reports = await f.storage.fetchUsageReports({ provider: 'google-antigravity', logDetails: false });
+    assert.equal(reports?.length, 1);
+    assert.equal(reports[0].provider, 'google-antigravity');
+    assert.deepEqual(reports[0].limits.map((limit: { window: { id: string }; amount: { remainingFraction: number } }) =>
+      [limit.window.id, limit.amount.remainingFraction]), [['5h', .7], ['7d', .4]]);
+    assert.deepEqual(requests.map(url => url.split(':').at(-1)).sort(), ['fetchAvailableModels', 'retrieveUserQuotaSummary']);
+    const before = requests.length;
+    assert.deepEqual(await f.storage.fetchUsageReports({ provider: 'agy', logDetails: false }), []);
+    assert.equal(requests.length, before, 'native ACP cannot consume legacy credential quota requests');
+  } finally { await f.close(); }
+});

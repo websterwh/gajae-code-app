@@ -103,7 +103,13 @@ jobs:
           SDK_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION"
+          # Keep the former SDK's quota/auth refresh modules, not its model runtime.
+          # This exact alias is installed only with the reviewed 0.22.4 migration.
+          if [[ "$SDK_VERSION" == "0.22.4" ]]; then
+            npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION" "@gajae-code/legacy-antigravity-quota@npm:@gajae-code/ai@0.22.3"
+          else
+            npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION"
+          fi
           npm ci --ignore-scripts
           node scripts/rebase-sdk-lifecycle.mjs "$SDK_VERSION"
           node scripts/sdk-event-surface.mjs --compare "$RUNNER_TEMP/sdk-events.json"
