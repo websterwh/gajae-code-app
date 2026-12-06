@@ -74,3 +74,33 @@ test('Google model scopes are exact; unknown models do not borrow another model�
   assert.equal(selectModelQuotaReport(raw, 'google/gemini-2.5-flash').limits[0]?.amount.remainingFraction, 1);
   assert.equal(selectModelQuotaReport(raw, 'google/gemini-unknown').limits.length, 0);
 });
+
+test('legacy quota labels and resets stay correct even with the SDK 0.22.4 generic collapse', () => {
+  // Model the generic SDK collapse (no Google-specific classifier).
+  const genericCollapse = (limits: readonly UsageLimit[]) => {
+    const byKey = new Map<string, UsageLimit>();
+    for (const limit of limits) {
+      const key = JSON.stringify([limit.label, limit.scope.tier, limit.window?.id]);
+      const old = byKey.get(key);
+      if (!old || (limit.amount.remainingFraction ?? 0) < (old.amount.remainingFraction ?? 0)) byKey.set(key, limit);
+    }
+    return [...byKey.values()];
+  };
+  const raw = report([
+    bucket('gemini-pro', '5h', .6), bucket('gemini-argon', '5h', .6),
+    bucket('gemini-pro', '7d', .7), bucket('gemini-flash', '7d', .4), bucket('gemini-argon', '7d', .1),
+    bucket('tab_completion', '5h', 0),
+  ]);
+  const before = JSON.stringify(raw);
+  const projected = prepareQuotaDisplayReport(raw, genericCollapse);
+  assert.deepEqual(normalizeQuotaWindows(projected).map(window => [window.label, window.remainingPercent]), [
+    ['Gemini · 5-hour', 60], ['Gemini · Weekly', 40], ['Gemini Argon · Weekly', 10],
+  ]);
+  assert.equal(JSON.stringify(raw), before);
+  assert.equal(selectModelQuotaReport(raw, 'agy/gemini-pro').limits.length, 0);
+});
+
+test('native ACP quota reports are not guessed from retired provider pool names', () => {
+  const raw = { ...report([]), provider: 'agy' } as UsageReport;
+  assert.equal(prepareQuotaDisplayReport(raw, () => { throw new Error('unexpected collapse'); }), raw);
+});
