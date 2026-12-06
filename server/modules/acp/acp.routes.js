@@ -40,7 +40,7 @@ export function parseAcpAgents(raw) {
   });
 }
 
-export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, skillRoot, registerWorkspace = () => {}, workspaceId = () => undefined, resolvePermissions = () => ({ mode: 'ask', allowAlways: [] }), grantAlwaysAllow = () => {}, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
+export function createAcpRouter({ agents = [], root = '/workspace', history = null, registryEnabled = false, settingsManaged = false, nativeAntigravity = null, skillRoot, registerWorkspace = () => {}, workspaceId = () => undefined, resolvePermissions = () => ({ mode: 'ask', allowAlways: [] }), grantAlwaysAllow = () => {}, registry = createRegistry(), terminalLogin = createTerminalLogin, createClient = (options) => new AcpClient(options) } = {}) {
   const router = express.Router();
   const sessions = new Map();
   let enabled = settingsManaged ? history?.readSettings().enabled === true : Boolean(registryEnabled || agents.length);
@@ -182,6 +182,21 @@ export function createAcpRouter({ agents = [], root = '/workspace', history = nu
     busy: session.busy, startedAt: session.runStartedAt, archived: !sessions.has(session.id), remoteId: session.remoteId, info: session.info ? { ...session.info, authMethods: (session.info.authMethods ?? []).map(({ id, name, description, type, args, env }) => ({ id, name, description, type, args, envNames: Array.isArray(env) ? env.map((item) => item.name) : Object.keys(env ?? {}) })) } : null, login: includeLogin && session.login ? session.login.read() : null, configuration: session.configuration, usage: session.usage ?? null,
     permissions: [...session.permissions].map(([id, entry]) => ({ id, request: entry.request })),
   });
+
+  router.get('/native-antigravity', asyncHandler((_req, res) => res.json(nativeAntigravity?.read() ?? { supported: false })));
+  router.put('/native-antigravity', asyncHandler((req, res) => {
+    if (!nativeAntigravity?.read().supported) return res.status(403).json({ error: 'Native Antigravity ACP requires the updated SDK' });
+    if (req.body?.confirmed !== true) return res.status(400).json({ error: 'Confirm trusted Antigravity executable' });
+    try { return res.json(nativeAntigravity.save(req.body)); }
+    catch { return res.status(400).json({ error: 'Invalid Antigravity ACP settings' }); }
+  }));
+  router.post('/native-antigravity/test', asyncHandler(async (_req, res) => {
+    const state = nativeAntigravity?.read();
+    if (!state?.supported) return res.status(403).json({ error: 'Native Antigravity ACP is unavailable' });
+    if (state.requiresRestart) return res.status(409).json({ error: 'Restart the app to apply saved settings first' });
+    try { return res.json(await nativeAntigravity.test()); }
+    catch { return res.status(502).json({ error: 'Antigravity model discovery failed. Check the executable and CLI sign-in.' }); }
+  }));
 
   router.get('/settings', asyncHandler((_req, res) => res.json({ enabled, supported })));
   router.put('/settings', asyncHandler(async (req, res) => {

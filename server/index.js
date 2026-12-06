@@ -130,6 +130,7 @@ import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
 import { resolveRunPermissions, grantProjectAlwaysAllow } from './modules/projects/services/project-permissions.service.js';
 import { createAcpHistory, createAcpRouter, setAcpSessionReader } from './modules/acp/index.js';
+import { nativeAntigravityAvailable, nativeAntigravityState, saveNativeAntigravitySettings } from './modules/acp/native-antigravity.settings.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
 import { memoryRoutes } from './modules/memory/index.js';
@@ -466,14 +467,19 @@ if (!isDesktopMode()) app.use('/api/chat-schedules', authenticateToken, chatSche
 // Experimental ACP is explicitly enabled from authenticated web settings. It is not
 // admitted to desktop restart fencing or native GJC job orchestration.
 let acpHistory = null;
-if (process.env.GJC_DESKTOP !== '1') {
+if (process.env.GJC_DESKTOP !== '1' && !nativeAntigravityAvailable()) {
     try {
         acpHistory = createAcpHistory(path.join(path.dirname(process.env.DATABASE_PATH || path.join(os.homedir(), '.gajae-app', 'auth.db')), 'acp-history'));
     } catch {
         console.warn('[ACP] History directory unavailable; ACP disabled');
     }
 }
-const acp = createAcpRouter({ resolvePermissions: resolveRunPermissions, grantAlwaysAllow: grantProjectAlwaysAllow, history: acpHistory, settingsManaged: true, registerWorkspace: cwd => { if (!projectsDb.getProjectPath(cwd)) projectsDb.createProjectPath(cwd); return projectsDb.getProjectPath(cwd)?.project_id; }, workspaceId: cwd => projectsDb.getProjectPath(cwd)?.project_id, skillRoot: path.join(APP_ROOT, 'node_modules', '@gajae-code', 'coding-agent', 'src', 'defaults', 'gjc', 'skills'), root: process.env.WORKSPACES_ROOT || '/workspace' });
+const acp = createAcpRouter({ nativeAntigravity: { read: nativeAntigravityState, save: saveNativeAntigravitySettings, test: async () => {
+    const response = await getGjcWorkerSupervisor().modelCatalog();
+    if (!response.ok) throw new Error('Model discovery failed');
+    const models = Array.isArray(response.result?.models) ? response.result.models : [];
+    return { models: models.filter(model => typeof model?.value === 'string' && model.value.startsWith('agy/')).map(model => model.value) };
+} }, resolvePermissions: resolveRunPermissions, grantAlwaysAllow: grantProjectAlwaysAllow, history: acpHistory, settingsManaged: true, registerWorkspace: cwd => { if (!projectsDb.getProjectPath(cwd)) projectsDb.createProjectPath(cwd); return projectsDb.getProjectPath(cwd)?.project_id; }, workspaceId: cwd => projectsDb.getProjectPath(cwd)?.project_id, skillRoot: path.join(APP_ROOT, 'node_modules', '@gajae-code', 'coding-agent', 'src', 'defaults', 'gjc', 'skills'), root: process.env.WORKSPACES_ROOT || '/workspace' });
 app.use('/api/acp', authenticateToken, acp.router);
 setAcpSessionReader(acp.listSessions, cwd => projectsDb.getProjectPath(cwd));
 

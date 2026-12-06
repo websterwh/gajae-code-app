@@ -16,7 +16,7 @@ async function request<T>(route: string, method = 'GET', body?: unknown): Promis
   return result as T;
 }
 
-export default function AcpSettingsTab() {
+function LegacyAcpSettingsTab() {
   const query = useQueryClient();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -90,4 +90,68 @@ export default function AcpSettingsTab() {
       </>}
     </>}
   </section>;
+}
+
+type NativeSettings = {
+  supported: boolean;
+  cliPath: string;
+  mode: 'bridge' | 'agent';
+  permissionMode: 'deny' | 'allow';
+  requiresRestart: boolean;
+};
+
+function NativeAntigravitySettingsTab({ initial }: { initial: NativeSettings }) {
+  const [saved, setSaved] = useState(initial);
+  const [draft, setDraft] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [models, setModels] = useState<string[] | null>(null);
+  const dirty = draft.cliPath !== saved.cliPath || draft.mode !== saved.mode || draft.permissionMode !== saved.permissionMode;
+  async function save() {
+    if (!window.confirm('Trust this Antigravity executable to run on the server?')) return;
+    setBusy(true); setError(''); setModels(null);
+    try {
+      const next = await request<NativeSettings>('/native-antigravity', 'PUT', { cliPath: draft.cliPath, mode: draft.mode, permissionMode: draft.permissionMode, confirmed: true });
+      setSaved(next); setDraft(next);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not save settings'); }
+    finally { setBusy(false); }
+  }
+  async function check() {
+    setBusy(true); setError(''); setModels(null);
+    try { setModels((await request<{ models: string[] }>('/native-antigravity/test', 'POST')).models); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Connection test failed'); }
+    finally { setBusy(false); }
+  }
+  return <section className="space-y-4 text-sm">
+    <h3 className="text-lg font-semibold">Antigravity ACP</h3>
+    <p className="text-muted-foreground">Native Gajae SDK integration. Select an agy model in the regular Gajae model picker to use it in normal sessions.</p>
+    <div className="space-y-3 rounded border p-3">
+      <label className="block space-y-1"><span>Antigravity CLI executable</span><input className={input} value={draft.cliPath} disabled={busy} onChange={event => setDraft({ ...draft, cliPath: event.target.value })} /></label>
+      <p className="text-muted-foreground">Use agy on PATH or an absolute path such as /data/bin/agy. Sign in using the Antigravity CLI on the server.</p>
+      <label className="block space-y-1"><span>Execution mode</span><select className={input} value={draft.mode} disabled={busy} onChange={event => setDraft({ ...draft, mode: event.target.value === 'agent' ? 'agent' : 'bridge', permissionMode: 'deny' })}>
+        <option value="bridge">Gajae bridge (recommended)</option><option value="agent">Antigravity agent</option>
+      </select></label>
+      <p className="text-muted-foreground">{draft.mode === 'bridge' ? 'Keeps Gajae tools, permissions and workflows.' : 'Uses Antigravity tools directly and does not support Gajae compaction or maintenance calls.'}</p>
+      {draft.mode === 'agent' && <label className="block space-y-1"><span>Native agent permission policy</span><select className={input} value={draft.permissionMode} disabled={busy} onChange={event => setDraft({ ...draft, permissionMode: event.target.value === 'allow' ? 'allow' : 'deny' })}>
+        <option value="deny">Deny permission requests</option><option value="allow">Automatically allow once (trusted agent)</option>
+      </select></label>}
+      <div className="flex flex-wrap gap-2"><button className={button} disabled={busy || !dirty} onClick={() => void save()}>Save settings</button>
+        <button className={button} disabled={busy || dirty || saved.requiresRestart} onClick={() => void check()}>Test connection</button></div>
+      {saved.requiresRestart && <p role="status">Settings saved. Restart the app after active sessions finish to apply them. No Docker environment changes are required.</p>}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {models !== null && <div role="status">{models.length ? <><p>{models.length} Antigravity models available.</p><p className="break-words">{models.join(', ')}</p></> : <p>No Antigravity models discovered. Check CLI installation and sign-in.</p>}</div>}
+    </div>
+  </section>;
+}
+
+export default function AcpSettingsTab() {
+  const [native, setNative] = useState<NativeSettings | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void request<NativeSettings>('/native-antigravity').then(value => { if (active && value.supported) setNative(value); }).catch(() => {}).finally(() => { if (active) setLoaded(true); });
+    return () => { active = false; };
+  }, []);
+  if (!loaded) return <p>Loading…</p>;
+  return native ? <NativeAntigravitySettingsTab initial={native} /> : <LegacyAcpSettingsTab />;
 }

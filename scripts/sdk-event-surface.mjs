@@ -70,10 +70,23 @@ if (mode === '--snapshot') {
           continue;
         }
       }
+      // 0.22.4 removed this exact diagnostic; the adapter still handles
+      // errorMessage/aborted, and retains the legacy warning for 0.22.3.
+      if (baseline.sdkVersion === '0.22.3' && sdkVersion === '0.22.4'
+        && name === 'AgentSessionEvent' && key === 'auto_compaction_end'
+        && typeof previous[key] === 'string' && typeof current[key] === 'string') {
+        const field = tokens('publicationError?: unknown;');
+        if (previous[key].split(' ' + field).length === 2
+          && current[key] === previous[key].replace(' ' + field, '')) {
+          reviewed++;
+          console.log('REVIEWED AgentSessionEvent/auto_compaction_end: removed publicationError');
+          continue;
+        }
+      }
       changes++;
       console.error(name + '/' + key + ': ' + (!Object.hasOwn(previous, key) ? 'added' : !Object.hasOwn(current, key) ? 'removed' : 'payload changed'));
     }
   }
   if (changes) throw new Error(changes + ' SDK event changes require adapter review before automatic deployment.');
-  console.log(reviewed ? 'SDK event declarations match, with ' + reviewed + ' reviewed additive change.' : 'SDK event declaration surfaces are unchanged.');
+  console.log(reviewed ? 'SDK event declarations match, with ' + reviewed + ' reviewed change.' : 'SDK event declaration surfaces are unchanged.');
 }
