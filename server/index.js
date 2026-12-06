@@ -128,6 +128,7 @@ import {
 } from './modules/notifications/index.js';
 import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
+import { resolveRunPermissions, grantProjectAlwaysAllow } from './modules/projects/services/project-permissions.service.js';
 import { createAcpHistory, createAcpRouter, setAcpSessionReader } from './modules/acp/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import { mcpRoutes } from './modules/mcp/index.js';
@@ -472,7 +473,7 @@ if (process.env.GJC_DESKTOP !== '1') {
         console.warn('[ACP] History directory unavailable; ACP disabled');
     }
 }
-const acp = createAcpRouter({ history: acpHistory, settingsManaged: true, registerWorkspace: cwd => { if (!projectsDb.getProjectPath(cwd)) projectsDb.createProjectPath(cwd); return projectsDb.getProjectPath(cwd)?.project_id; }, workspaceId: cwd => projectsDb.getProjectPath(cwd)?.project_id, skillRoot: path.join(APP_ROOT, 'node_modules', '@gajae-code', 'coding-agent', 'src', 'defaults', 'gjc', 'skills'), root: process.env.WORKSPACES_ROOT || '/workspace' });
+const acp = createAcpRouter({ resolvePermissions: resolveRunPermissions, grantAlwaysAllow: grantProjectAlwaysAllow, history: acpHistory, settingsManaged: true, registerWorkspace: cwd => { if (!projectsDb.getProjectPath(cwd)) projectsDb.createProjectPath(cwd); return projectsDb.getProjectPath(cwd)?.project_id; }, workspaceId: cwd => projectsDb.getProjectPath(cwd)?.project_id, skillRoot: path.join(APP_ROOT, 'node_modules', '@gajae-code', 'coding-agent', 'src', 'defaults', 'gjc', 'skills'), root: process.env.WORKSPACES_ROOT || '/workspace' });
 app.use('/api/acp', authenticateToken, acp.router);
 setAcpSessionReader(acp.listSessions, cwd => projectsDb.getProjectPath(cwd));
 

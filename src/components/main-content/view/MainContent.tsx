@@ -166,7 +166,7 @@ function MainContent({
           <div className="h-full">
             <ErrorBoundary showDetails>
               <Suspense fallback={null}>
-                {sourceProvider === 'acp' && selectedSession ? <AcpConversation key={selectedSession.id} session={selectedSession} project={selectedProject} /> : <ChatInterface
+                {sourceProvider === 'acp' && selectedSession ? <AcpConversation key={selectedSession.id} session={selectedSession} project={selectedProject} density={toolOutputDensity} /> : <ChatInterface
                   sessionStore={sessionStore}
                   selectedProject={selectedProject}
                   selectedSession={selectedSession}

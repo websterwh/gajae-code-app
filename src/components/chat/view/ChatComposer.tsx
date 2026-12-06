@@ -72,6 +72,10 @@ interface SlashCommand {
 }
 
 interface ChatComposerProps {
+  /** Provider-specific capabilities; omitted controls retain native behavior. */
+  capabilities?: { attachments?: boolean; agentSetup?: boolean; skills?: boolean; queue?: boolean; context?: boolean };
+  modelControl?: ReactNode;
+  extraTools?: ReactNode;
   /** Page freeze is reversible; typing revokes its receipt instead of losing input. */
   composerFrozen?: boolean;
   scheduleSessionId?: string;
@@ -261,6 +265,7 @@ export default function ChatComposer({
   workspaceCandidates = [],
   workspaceTarget = null,
   onPickWorkspaceTarget = () => {},
+  capabilities = {}, modelControl, extraTools,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const sealed = useSyncExternalStore(subscribeComposerFreeze, isComposerSealed, () => false);
@@ -353,7 +358,7 @@ export default function ChatComposer({
   const disposition = classifyCommandInput(input);
   const canSubmitSideQuestion = isLoading && disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat';
   const canSubmitCommand = isLoading && disposition.kind !== 'allow' && !canSubmitSideQuestion;
-  const canQueueDraft = isLoading && hasDraftText && disposition.kind === 'allow';
+  const canQueueDraft = capabilities.queue !== false && isLoading && hasDraftText && disposition.kind === 'allow';
   const canSteer = canQueueDraft
     && attachedImages.length === 0
     && isAutoSendable(disposition);
@@ -552,7 +557,7 @@ export default function ChatComposer({
             </PromptInputHeader>
           )}
 
-          <input {...getInputProps()} />
+          {capabilities.attachments !== false && <input {...getInputProps()} />}
 
           <PromptInputBody className={`flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             {showEditorToggle && (
@@ -612,7 +617,7 @@ export default function ChatComposer({
           <PromptInputTools className="min-w-32 flex-1 basis-0 flex-wrap gap-y-1">
             {sessionLocationControl}
 
-            <PromptInputButton
+            {capabilities.attachments !== false && <PromptInputButton
               tooltip={{ content: t('input.attachImages') }}
               onClick={openImagePicker}
               disabled={composerFrozen}
@@ -620,13 +625,13 @@ export default function ChatComposer({
               className="shrink-0"
             >
               <PlusIcon />
-            </PromptInputButton>
+            </PromptInputButton>}
 
             {onVoiceTranscript && voiceAvailable && (
               <VoiceInputButton state={voiceState} level={voiceLevel} onToggle={voiceToggle} errorMsg={voiceError} disabled={composerFrozen} />
             )}
 
-            <ModelAndReasoningPicker
+            {modelControl ?? <ModelAndReasoningPicker
               value={modelPreset}
               currentModel={displayedModel}
               presetOptions={modelPresetOptions}
@@ -638,9 +643,9 @@ export default function ChatComposer({
               onSelect={onSelectModelPreset}
               reasoningEffort={reasoningEffort}
               onSelectReasoningEffort={onSelectReasoningEffort}
-            />
+            />}
 
-            {!chatMode && <AgentConfigurationPicker
+            {!chatMode && capabilities.agentSetup !== false && <AgentConfigurationPicker
               value={modelPreset}
               options={modelPresetOptions}
               modelOptions={modelOptions}
@@ -658,17 +663,18 @@ export default function ChatComposer({
                 busy={permissionsBusy}
                 className="w-28 shrink-0"
               />
-            ) : <div className="h-8 w-28 shrink-0" aria-hidden />)}
+            ) : capabilities.agentSetup === false ? null : <div className="h-8 w-28 shrink-0" aria-hidden />)}
 
-            {!chatMode && <SkillPicker
+            {!chatMode && capabilities.skills !== false && <SkillPicker
               skills={skillCommands}
               onSelect={(skill, index) => onCommandSelect(skill, index, false)}
             />}
 
+            {extraTools}
           </PromptInputTools>
 
           <div data-slot="prompt-input-actions" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-            <ContextUsageRing sessionState={sessionState} onClick={onShowTokenUsage} />
+            {capabilities.context !== false && <ContextUsageRing sessionState={sessionState} onClick={onShowTokenUsage} />}
             {scheduleSessionId && <ScheduleSendControl sessionId={scheduleSessionId} model={sessionPinnedModel || modelPreset} effort={reasoningEffort} prompt={[input, ...pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n')} disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'} />}
             {canSteer && (
               <PromptInputButton

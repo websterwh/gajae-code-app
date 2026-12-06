@@ -191,7 +191,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
             {userCopyContent.trim().length > 0 || !message.images?.length ? (
               <div className="group relative max-w-full rounded-2xl rounded-br-md bg-chat-bubble px-3 py-2 text-chat-bubble-foreground shadow-xs sm:px-4">
                 <div dir="auto" className="text-base wrap-break-word whitespace-pre-wrap">
-                  {provider === 'gjc' ? <CommandText text={userCopyContent} commands={recognizedCommands} renderRest={text => <LinkedText text={text} />} /> : message.content}
+                  {provider === 'gjc' || provider === 'acp' ? <CommandText text={userCopyContent} commands={recognizedCommands} renderRest={text => <LinkedText text={text} />} /> : message.content}
                 </div>
                 {/* Outside the bubble's flow: hidden with opacity it still held
                     its 20px row, so a one-line message sat in a 60px bubble of
