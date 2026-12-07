@@ -32,8 +32,12 @@ import { createInterface } from 'node:readline';
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
 createInterface({ input: process.stdin }).on('line', (line) => {
   let message; try { message = JSON.parse(line); } catch { return; }
-  if (message.method === 'initialize') return send({ jsonrpc: '2.0', id: message.id, result: {
-    protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '0.0.0' } } });
+  if (message.method === 'initialize') {
+    const reply = () => send({ jsonrpc: '2.0', id: message.id, result: {
+      protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '0.0.0' } } });
+    if (process.env.PROBE_DELAY_MS) return setTimeout(reply, Number(process.env.PROBE_DELAY_MS));
+    return reply();
+  }
   if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{
     name: 'probe_echo', description: 'echo', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } });
   if (message.method === 'tools/call') return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'ok' }] } });
@@ -135,6 +139,23 @@ test('switching a global MCP off and back on changes the tools in newly opened S
       assert.ok(enabled.getActiveToolNames().includes(userTool), enabled.getActiveToolNames().join(', '));
       assert.ok(enabled.getToolByName(userTool));
     } finally { await enabled.dispose(); }
+  } finally { await f.close(); }
+});
+
+test('a slow MCP with a declared timeout survives the default startup wait', async () => {
+  const f = await fixture();
+  try {
+    applyGjcToolSettingsPolicy(f.settings);
+    const file = join(f.agentDir, 'mcp.json');
+    const config = JSON.parse(await readFile(file, 'utf8'));
+    config.mcpServers.userscope.timeout = 30_000;
+    config.mcpServers.userscope.env = { PROBE_DELAY_MS: '600' };
+    await writeFile(file, JSON.stringify(config));
+    refreshGjcMcpDiscovery(f.cwd, f.agentDir);
+    const session = await f.open();
+    try {
+      assert.ok(session.getToolByName(userTool), 'slow tool must be published instead of abandoned after 250ms');
+    } finally { await session.dispose(); }
   } finally { await f.close(); }
 });
 

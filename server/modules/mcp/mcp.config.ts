@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isPinnableTransport, parsePackageSpec } from './pins.js';
 
 export const REDACTED = '${REDACTED}';
+export const DEFAULT_MCP_CONNECTION_TIMEOUT_MS = 30_000;
 export const MCP_SCOPES = ['global', 'project'] as const;
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 
@@ -149,6 +150,12 @@ export async function readMcpConfig(
 export function canonicalizeMcpFile(file: McpFile): boolean {
   let changed = false;
   for (const entry of Object.values(file.mcpServers)) {
+    // SDK conventional startup abandons slow connections without an explicit
+    // window after 250ms. A declared timeout lets them continue in background.
+    if (entry.timeout === undefined || !Number.isFinite(entry.timeout) || entry.timeout <= 0) {
+      entry.timeout = DEFAULT_MCP_CONNECTION_TIMEOUT_MS;
+      changed = true;
+    }
     if (entry.disabled === true && entry.enabled === undefined) {
       entry.enabled = false;
     }
