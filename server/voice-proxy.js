@@ -268,14 +268,14 @@ const STREAM_SAMPLE_RATE = 16000;
 const OPENAI_STREAM_SAMPLE_RATE = 24000;
 const STREAM_PENDING_LIMIT = 64;
 const STREAM_HANDSHAKE_TIMEOUT_MS = 10_000;
-const STREAM_PROTOCOLS = ['auto', 'phonon', 'openai', 'deepgram'];
+const STREAM_PROTOCOLS = ['auto', 'phonon', 'openai', 'deepgram', 'transcribe-server'];
 
 /**
  * Normalize the configured live-stream dialect. `auto` is resolved per backend
  * host: OpenAI and Deepgram run their own protocols, and every other
  * OpenAI-compatible server is assumed to speak Phonon's stream.
  * @param {unknown} value
- * @returns {'auto' | 'phonon' | 'openai' | 'deepgram'}
+ * @returns {'auto' | 'phonon' | 'openai' | 'deepgram' | 'transcribe-server'}
  */
 function normalizeStreamProtocol(value) {
   const candidate = text(value, 32).toLowerCase();
@@ -285,7 +285,7 @@ function normalizeStreamProtocol(value) {
 /**
  * @param {string} baseUrl
  * @param {unknown} selection
- * @returns {'phonon' | 'openai' | 'deepgram'}
+ * @returns {'phonon' | 'openai' | 'deepgram' | 'transcribe-server'}
  */
 function selectStreamProtocol(baseUrl, selection) {
   const chosen = normalizeStreamProtocol(selection);
@@ -358,7 +358,7 @@ function deepgramEndpoint(baseUrl, model) {
 }
 
 /**
- * @param {'phonon' | 'openai' | 'deepgram'} protocol
+ * @param {'phonon' | 'openai' | 'deepgram' | 'transcribe-server'} protocol
  * @param {string} apiKey
  * @returns {Record<string, string>}
  */
@@ -432,12 +432,13 @@ export function handleVoiceStreamConnection(client, request) {
   let closeTimer = null;
   /** @type {Array<Buffer | ArrayBuffer>} */
   const pending = [];
-  /** @type {'phonon' | 'openai' | 'deepgram'} */
+  /** @type {'phonon' | 'openai' | 'deepgram' | 'transcribe-server'} */
   let protocol = 'phonon';
   /** @type {(chunk: Buffer | ArrayBuffer) => Buffer} */
   let resample = (chunk) => Buffer.from(chunk);
   const finals = [];
   let partial = '';
+  let transcribeCommitted = '';
 
   const send = (payload) => {
     if (client.readyState !== WebSocket.OPEN) return;
@@ -500,6 +501,7 @@ export function handleVoiceStreamConnection(client, request) {
     try {
       if (protocol === 'openai') socket.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
       else if (protocol === 'deepgram') socket.send(JSON.stringify({ type: 'CloseStream' }));
+      else if (protocol === 'transcribe-server') socket.send(JSON.stringify({ type: 'stop' }));
       else socket.send(JSON.stringify({ type: 'end' }));
     } catch {
       return;
@@ -596,7 +598,8 @@ export function handleVoiceStreamConnection(client, request) {
     try {
       endpoint = protocol === 'openai' ? realtimeEndpoint(cfg.sttBaseUrl)
         : protocol === 'deepgram' ? deepgramEndpoint(cfg.sttBaseUrl, model)
-          : streamEndpoint(cfg.sttBaseUrl);
+          : protocol === 'transcribe-server' ? websocketEndpoint(cfg.sttBaseUrl, versionedPath(cfg.sttBaseUrl, '/audio/stream'))
+            : streamEndpoint(cfg.sttBaseUrl);
     } catch {
       return fail('Invalid speech recognition backend URL.', 1008);
     }
@@ -619,6 +622,11 @@ export function handleVoiceStreamConnection(client, request) {
       if (closed) { closeUpstream(); return; }
       if (protocol === 'phonon') {
         socket.send(JSON.stringify({ sample_rate: STREAM_SAMPLE_RATE, format: 'pcm_s16le' }));
+        announceReady();
+        return;
+      }
+      if (protocol === 'transcribe-server') {
+        socket.send(JSON.stringify({ type: 'start', ...(model && model !== 'whisper-1' ? { model } : {}) }));
         announceReady();
         return;
       }
@@ -672,6 +680,31 @@ export function handleVoiceStreamConnection(client, request) {
       let event;
       try { event = JSON.parse(raw); } catch { return; }
       if (!event || typeof event !== 'object') return;
+      if (protocol === 'transcribe-server') {
+        if (event.type === 'error') {
+          failed = true;
+          send({ type: 'error', message: typeof event.message === 'string' ? event.message.slice(0, 512) : 'Voice backend error' });
+          closeUpstream();
+          closeClient(1011);
+          return;
+        }
+        if (event.type === 'final' && typeof event.text === 'string') {
+          // This is the entire recording, not one more segment.
+          completed = true;
+          send({ type: 'done', text: event.text });
+          closeClient(1000);
+          return;
+        }
+        if (event.type === 'partial' || event.type === 'tentative') {
+          // Modern servers send a cumulative committed prefix and a mutable tail.
+          // Older releases only send committed chunks as partial.text.
+          if (typeof event.committed === 'string') transcribeCommitted = event.committed;
+          else if (event.type === 'partial' && typeof event.text === 'string') transcribeCommitted = [transcribeCommitted, event.text].filter(Boolean).join(' ').trim();
+          const tentative = event.type === 'tentative' ? (typeof event.tentative === 'string' ? event.tentative : typeof event.text === 'string' ? event.text : '') : '';
+          send({ type: 'partial', text: [transcribeCommitted, tentative].filter(Boolean).join(' ').trim() });
+        }
+        return;
+      }
       if (protocol === 'deepgram') handleDeepgramEvent(event);
       else handleRealtimeEvent(event);
     });
@@ -682,6 +715,11 @@ export function handleVoiceStreamConnection(client, request) {
       if (failed) { closeClient(1000); return; }
       // OpenAI and Deepgram close after flushing instead of sending a terminal
       // frame; the phrases they finalized are the completed phrase.
+      if (protocol === 'transcribe-server') {
+        if (!completed) send({ type: 'error', message: 'Speech recognition stream closed before final transcription' });
+        closeClient(1000);
+        return;
+      }
       if (protocol !== 'phonon' && requestedEnd) {
         finish();
         return;

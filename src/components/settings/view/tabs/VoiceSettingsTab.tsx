@@ -42,6 +42,7 @@ export default function VoiceSettingsTab() {
               >
                 <option value="auto">{t('voiceSettings.streamProtocolAuto')}</option>
                 <option value="phonon">Phonon</option>
+                <option value="transcribe-server">transcribe-server (GGUF)</option>
                 <option value="openai">OpenAI Realtime</option>
                 <option value="deepgram">Deepgram</option>
               </select>

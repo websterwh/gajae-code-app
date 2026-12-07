@@ -211,6 +211,39 @@ test('speaks the Deepgram listen protocol and ends with CloseStream', { timeout:
   assert.equal((await once(socket, 'close'))[0], 1000);
 });
 
+test('transcribe-server forwards the selected alias and replaces cumulative hypotheses until final', { timeout: 10_000 }, async (t) => {
+  const speech = await speechBackend(t, (socket, frame) => {
+    if (frame.type === 'stop') socket.send(JSON.stringify({ type: 'final', text: 'hello world again', committed: 'hello world again', tentative: '' }));
+  });
+  configure(`http://127.0.0.1:${speech.port}/v1`, 'transcribe-server');
+  const app = await appServer(t);
+  const socket = new WebSocket(`ws://127.0.0.1:${app.port}/api/voice/stream`);
+  t.after(() => socket.terminate());
+  const next = inbox(socket);
+  await once(socket, 'open');
+  socket.send(JSON.stringify({ type: 'config', sttApiKey: 'fixture-key', sttModel: 'bark-pro' }));
+  assert.deepEqual(await next(), { type: 'ready' });
+  const provider = await speech.connection;
+  await waitUntil(() => speech.seen.frames.length === 1);
+  assert.equal(speech.seen.url, '/v1/audio/stream');
+  assert.equal(speech.seen.authorization, 'Bearer fixture-key');
+  assert.deepEqual(speech.seen.frames[0], { type: 'start', model: 'bark-pro' });
+  socket.send(Buffer.from([1, 2, 3, 4]));
+  await waitUntil(() => speech.seen.audioBytes === 4);
+  provider.send(JSON.stringify({ type: 'partial', text: 'hello' }));
+  assert.deepEqual(await next(), { type: 'partial', text: 'hello' });
+  provider.send(JSON.stringify({ type: 'tentative', committed: 'hello', tentative: 'word', text: 'word' }));
+  assert.deepEqual(await next(), { type: 'partial', text: 'hello word' });
+  provider.send(JSON.stringify({ type: 'tentative', committed: 'hello', tentative: 'world', text: 'world' }));
+  assert.deepEqual(await next(), { type: 'partial', text: 'hello world' });
+  provider.send(JSON.stringify({ type: 'partial', committed: 'hello world', tentative: '', text: 'world' }));
+  assert.deepEqual(await next(), { type: 'partial', text: 'hello world' });
+  const closed = once(socket, 'close');
+  socket.send(JSON.stringify({ type: 'end' }));
+  assert.deepEqual(await next(), { type: 'done', text: 'hello world again' });
+  assert.equal((await closed)[0], 1000);
+});
+
 test('refuses a stream when no speech backend is configured', { timeout: 10_000 }, async (t) => {
   configure('');
   const app = await appServer(t);
