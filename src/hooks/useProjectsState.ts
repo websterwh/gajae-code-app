@@ -2,6 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
+import { closeTabs } from '../components/main-content/sessionTabsModel';
+import { updateSessionTabs } from '../components/main-content/sessionTabsStore';
 import type { ServerEvent } from '../contexts/WebSocketContext';
 import { api, authenticatedFetch } from '../utils/api';
 import { readPersistedProjectId, useAppShellStore } from '../stores/useAppShellStore';
@@ -368,6 +370,9 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
 
   const handleSessionDelete = useCallback((id: string) => {
     useSessionAttentionStore.getState().forgetSession(id);
+    // The tab strip has independent, shared persistence. A confirmed deletion
+    // must close the tab even when it is pinned or outside the selected project.
+    updateSessionTabs(current => closeTabs(current, [id]));
     if (selectedSession?.id === id) {
       setSelectedSession(null);
       leaveSessionRoute();

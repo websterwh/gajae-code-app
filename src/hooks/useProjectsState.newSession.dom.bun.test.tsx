@@ -7,6 +7,8 @@ import { createElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { appShellRoutePaths } from '../components/app/appRoutes';
+import { getSessionTabsSnapshot, updateSessionTabs } from '../components/main-content/sessionTabsStore';
+import { openTab } from '../components/main-content/sessionTabsModel';
 import { resetAppShellStore } from '../stores/useAppShellStore';
 import type { Project, ProjectSession } from '../types/app';
 
@@ -121,6 +123,39 @@ test('one "+" click on another project opens its fresh chat and leaves the runni
   } finally {
     restore();
   }
+});
+
+test('deleting a background session immediately removes its pinned persisted tab without navigating', async () => {
+  const deleted: ProjectSession = { id: 'deleted-background', summary: 'Delete me' };
+  const restore = serveProjects([workspace[0], project('project-2', 'Project two', [deleted])]);
+  try {
+    const app = mountShell(`/session/${running.id}`);
+    await waitFor(() => assert.equal(app.getState().selectedSession?.id, running.id));
+    act(() => {
+      updateSessionTabs(state => openTab(state, { id: running.id, title: 'Running', project: 'Project one', pinned: false }));
+      updateSessionTabs(state => openTab(state, { id: deleted.id, title: 'Delete me', project: 'Project two', pinned: true }));
+    });
+    await act(async () => { app.getState().handleSessionDelete(deleted.id); });
+    assert.deepEqual(getSessionTabsSnapshot().tabs.map(tab => tab.id), [running.id]);
+    assert.ok(getSessionTabsSnapshot().closed.includes(deleted.id));
+    assert.equal(app.getState().selectedSession?.id, running.id);
+    assert.equal(app.getPathname(), `/session/${running.id}`);
+  } finally { restore(); }
+});
+
+test('deleting the selected session clears its persisted tab and leaves its route', async () => {
+  const deleted: ProjectSession = { id: 'deleted-selected', summary: 'Delete me' };
+  const restore = serveProjects([project('project-2', 'Project two', [deleted])]);
+  try {
+    const app = mountShell(`/session/${deleted.id}`);
+    await waitFor(() => assert.equal(app.getState().selectedSession?.id, deleted.id));
+    act(() => updateSessionTabs(state => openTab(state, { id: deleted.id, title: 'Delete me', project: 'Project two', pinned: false })));
+    await act(async () => { app.getState().handleSessionDelete(deleted.id); });
+    await waitFor(() => assert.equal(app.getPathname(), '/'));
+    assert.equal(app.getState().selectedSession, null);
+    assert.ok(!getSessionTabsSnapshot().tabs.some(tab => tab.id === deleted.id));
+    assert.ok(getSessionTabsSnapshot().closed.includes(deleted.id));
+  } finally { restore(); }
 });
 
 test('one click on another project row leaves the session route for that project', async () => {

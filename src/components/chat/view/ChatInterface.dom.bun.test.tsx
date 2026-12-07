@@ -4,6 +4,7 @@ import { afterEach, test } from 'node:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createInstance } from 'i18next';
+import { useMemo, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 
 import { AuthProvider } from '../../auth/context/AuthContext';
@@ -96,7 +97,9 @@ const modelCatalog = {
   },
 };
 
-function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentRequests: unknown[] = []) {
+type SessionLandingHarness = { selectedId: string; select?: (id: string) => void; requests: string[] };
+
+function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentRequests: unknown[] = [], sessionHarness?: SessionLandingHarness) {
   class Socket {
     static OPEN = 1; readyState = 0; onopen = null; onclose = null; onmessage = null; onerror = null;
     close() { this.readyState = 3; }
@@ -106,6 +109,12 @@ function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentR
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).endsWith('/api/acp/sessions') && init?.method === 'POST') { agentRequests.push(JSON.parse(String(init.body))); return Response.json({ id: 'new-agent' }); }
     const path = String(url);
+    const parsed = new URL(path, 'http://localhost');
+    if (sessionHarness && parsed.pathname.endsWith('/messages')) {
+      const id = parsed.pathname.split('/').at(-2)!;
+      sessionHarness.requests.push(id);
+      return Response.json({ messages: [{ id: 'message-' + id, sessionId: id, timestamp: '2026-01-01T00:00:00Z', provider: 'gjc', kind: 'text', role: 'assistant', content: 'Transcript ' + id }], total: 1, hasMore: false });
+    }
     const body = path.endsWith('/api/acp/agents') ? { agents: [{ id: 'antigravity-cli', name: 'Antigravity CLI' }] } : path.endsWith('/api/auth/user') ? { user: { id: 'owner', username: 'owner' } }
       : path.endsWith('/permissions') ? { data: { projectId: 'project', mode: 'ask', allowAlways: [] } }
         : path.includes('/api/providers/gjc/models') ? modelCatalog
@@ -113,12 +122,34 @@ function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentR
     return new Response(JSON.stringify(body));
   }) as typeof globalThis.fetch;
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const project = { projectId: 'project', fullPath: '/fixture', displayName: 'Project', origin: 'explicit' as const };
+  const running = new Map([['tail-a', { statusText: 'Working', canInterrupt: true, startedAt: Date.now(), awaitingInput: false }]]);
   function App() {
-    return <ChatInterface selectedProject={{ projectId: 'project', fullPath: '/fixture', displayName: 'Project', origin: 'explicit' }}
-      selectedSession={null} onNavigateToSession={onNavigateToSession} ws={null} sendMessage={() => false} sessionStore={useSessionStore()} />;
+    const [selectedId, setSelectedId] = useState(sessionHarness?.selectedId ?? '');
+    if (sessionHarness) sessionHarness.select = setSelectedId;
+    const selectedSession = useMemo(() => selectedId ? { id: selectedId, provider: 'gjc' as const } : null, [selectedId]);
+    return <ChatInterface selectedProject={project}
+      selectedSession={selectedSession} processingSessions={sessionHarness ? running : undefined} onNavigateToSession={onNavigateToSession} ws={null} sendMessage={() => false} sessionStore={useSessionStore()} />;
   }
   return render(<QueryClientProvider client={client}><I18nextProvider i18n={i18n}><AuthProvider><WebSocketProvider><App /></WebSocketProvider></AuthProvider></I18nextProvider></QueryClientProvider>);
 }
+
+test('returning to a warm running session holds the transcript until it lands at the tail', async () => {
+  const harness: SessionLandingHarness = { selectedId: 'tail-a', requests: [] };
+  const view = mountLandingComposer(undefined, [], harness);
+  const held = () => Boolean(view.container.querySelector('.chat-messages-pane [style*="visibility: hidden"]'));
+  await view.findByText('Transcript tail-a');
+  await waitFor(() => assert.equal(held(), false));
+  act(() => harness.select!('tail-b'));
+  await view.findByText('Transcript tail-b');
+  await waitFor(() => assert.equal(held(), false));
+
+  act(() => harness.select!('tail-a'));
+  assert.ok(view.getByText('Transcript tail-a'), 'the warm transcript is already mounted');
+  assert.equal(held(), true, 'the warm transcript must not paint its missed history during the landing');
+  await waitFor(() => assert.equal(held(), false));
+  assert.equal(harness.requests.filter(id => id === 'tail-a').length, 1, 'the warm window was retained');
+});
 
 const effortLabel = (view: ReturnType<typeof render>) =>
   view.getByRole('button', { name: english.input.modelReasoning.label }).textContent ?? '';
