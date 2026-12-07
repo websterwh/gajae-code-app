@@ -437,6 +437,7 @@ export default function SidebarSessionItem({
           icon={MoreHorizontal}
           variant="ghost"
           size="icon"
+          portal
           className={cn(
             !actionsStayOpen && COLLAPSED_ACTION,
             // The open menu has to outlive the hover that revealed it and paint
