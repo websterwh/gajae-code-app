@@ -18,7 +18,9 @@ export function validateNativeAntigravitySettings(input: unknown): NativeAntigra
   if (typeof cliPath !== 'string' || cliPath.length > 4096 || cliPath !== cliPath.trim() || /[\u0000-\u001f\u007f]/u.test(cliPath)
     || (cliPath !== 'agy' && !isAbsolute(cliPath))
     || (mode !== 'bridge' && mode !== 'agent') || (permissionMode !== 'deny' && permissionMode !== 'allow')) throw new Error('Invalid settings');
-  // Bridge mode uses GJC's own permission system. Native agent mode is an
+  // Bridge mode permits only forwarding advertised GJC MCP tools via the SDK
+  // bridge; native actions remain denied. GJC authorizes actual execution.
+  // Native agent mode is an
   // explicit alternative and does not support GJC maintenance calls.
   return { cliPath, mode, permissionMode: mode === 'bridge' ? 'deny' : permissionMode };
 }

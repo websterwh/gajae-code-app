@@ -1,6 +1,6 @@
 import './resume-picker.bun.test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, rename, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, rename, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
@@ -970,4 +970,35 @@ test('the actual SDK keeps legacy Antigravity live quota fetching separate from 
     assert.deepEqual(await f.storage.fetchUsageReports({ provider: 'agy', logDetails: false }), []);
     assert.equal(requests.length, before, 'native ACP cannot consume legacy credential quota requests');
   } finally { await f.close(); }
+});
+
+test('ACP bridge authorizes only its active advertised GJC MCP tool and resumes after GJC executes it', async (t) => {
+  const pinned = JSON.parse(await readFile(join(candidate, 'node_modules/@gajae-code/ai/package.json'), 'utf8')).version;
+  if (pinned === '0.22.3') { t.skip('the old SDK has no ACP provider'); return; }
+  const { streamAntigravityAcp, AGY_ACP_BASE_URL } = await load('@gajae-code/ai', 'src/providers/antigravity-acp.ts');
+  const root = await mkdtemp(join(tmpdir(), 'gjc-acp-permissions-'));
+  const state = new Map();
+  const agent = join(root, 'agent.mjs');
+  try {
+    await writeFile(agent, "import { createInterface } from 'node:readline';\nconst send = msg => console.log(JSON.stringify({jsonrpc:\"2.0\",...msg}));\nconst answer = (id,result) => send({id,result});\nconst pending = new Map();\nlet seq = 100, mcp;\nfunction rpc(method,params) {\n  return new Promise(resolve => { const id = ++seq; pending.set(id,resolve); send({id,method,params}); });\n}\nconst sid = \"test-session\";\nconst options = [{optionId:\"allow\",name:\"Allow\",kind:\"allow_once\"},{optionId:\"deny\",name:\"Deny\",kind:\"reject_once\"}];\nconst call = {kind:\"execute\",title:\"MCP Tool ping\",toolCallId:\"test-call\",rawInput:{ServerName:\"gjc\",ToolName:\"ping\",Arguments:{}}};\nasync function prompt(id) {\n  const requests = [\n    [sid,call,options,\"allow\"],\n    [sid,{...call,rawInput:{...call.rawInput,ServerName:\"other\"}},options,\"deny\"],\n    [sid,{...call,rawInput:{...call.rawInput,ToolName:\"not-advertised\"}},options,\"deny\"],\n    [\"stale\",call,options,\"deny\"],\n    [sid,{...call,kind:\"read\"},options,\"deny\"],\n    [sid,{...call,rawInput:{...call.rawInput,Arguments:[]}},options,\"deny\"],\n    [sid,{...call,rawInput:{path:\"/tmp/file\"}},options,\"deny\"],\n    [sid,call,[{optionId:\"always\",name:\"Always\",kind:\"allow_always\"}],null]\n  ];\n  for (const [sessionId,toolCall,opts,expected] of requests) {\n    const reply = await rpc(\"session/request_permission\",{sessionId,toolCall,options:opts});\n    const outcome=reply.result?.outcome;\n    if (expected===null ? outcome?.outcome!==\"cancelled\" : outcome?.outcome!==\"selected\" || outcome.optionId!==expected) throw new Error(\"permission mismatch: \"+JSON.stringify({expected,outcome}));\n  }\n  const res = await fetch(mcp.url,{method:\"POST\",headers:{\"content-type\":\"application/json\",...Object.fromEntries(mcp.headers.map(h=>[h.name,h.value]))},body:JSON.stringify({jsonrpc:\"2.0\",id:1,method:\"tools/call\",params:{name:\"ping\",arguments:{}}})});\n  const result=await res.json();\n  send({method:\"session/update\",params:{sessionId:sid,update:{sessionUpdate:\"agent_message_chunk\",content:{type:\"text\",text:result.result.content[0].text}}}});\n  answer(id,{stopReason:\"end_turn\"});\n}\nfor await (const line of createInterface({input:process.stdin})) {\n  const msg=JSON.parse(line);\n  if (!msg.method) { pending.get(msg.id)?.(msg); pending.delete(msg.id); continue; }\n  if (msg.method===\"initialize\") answer(msg.id,{protocolVersion:1,agentCapabilities:{},authMethods:[]});\n  else if(msg.method===\"session/new\") { mcp=msg.params.mcpServers[0]; answer(msg.id,{sessionId:sid,configOptions:[]}); }\n  else if(msg.method===\"session/prompt\") void prompt(msg.id).catch(e=>{console.error(e);send({id:msg.id,error:{code:-32603,message:String(e)}})});\n  else if(msg.id!==undefined) answer(msg.id,{});\n}");
+    const agyModel = { ...model, api: 'antigravity-acp', provider: 'agy', id: 'gemini-4-hydrogen', baseUrl: AGY_ACP_BASE_URL };
+    const context = { tools: [{ name: 'ping', description: 'Return a test value', parameters: z.object({}) }],
+      messages: [{ role: 'user', content: 'Call ping', timestamp: 1 }] as any[] };
+    const options = { sessionId: 'app-bridge-test', providerSessionState: state,
+      antigravityAcp: { cliPath: process.execPath, cliArgs: [agent], cwd: root, mode: 'bridge', permissionMode: 'deny' } };
+    const yielded = await streamAntigravityAcp(agyModel, context, options).result();
+    assert.equal(yielded.stopReason, 'toolUse', yielded.errorMessage);
+    assert.equal(yielded.content.length, 1);
+    const tool = yielded.content[0];
+    assert.equal(tool.type, 'toolCall');
+    assert.equal(tool.name, 'ping');
+    context.messages.push(yielded, { role: 'toolResult', toolCallId: tool.id, toolName: 'ping',
+      content: [{ type: 'text', text: 'pong' }], isError: false, timestamp: 2 });
+    const final = await streamAntigravityAcp(agyModel, context, options).result();
+    assert.equal(final.stopReason, 'stop', final.errorMessage);
+    assert.deepEqual(final.content, [{ type: 'text', text: 'pong' }]);
+  } finally {
+    for (const bridge of state.values()) bridge.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -655,7 +655,7 @@
       "package": "@gajae-code/ai",
       "path": "src/providers/antigravity-acp.ts",
       "beforeSha256": "22cfcd9f7585ffed895bbe8be0f7b887886df042d233316b74449682a74a18f5",
-      "afterSha256": "4f1ed5fc60533628ff7ee0ed5266795c93f385ced65d04ed60789f345816c271",
+      "afterSha256": "61d5032793ba3881237b29d6b773303ac47d53cedeca53a73aedeed523c1054d",
       "replacements": [
         {
           "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
@@ -664,6 +664,18 @@
         {
           "before": "\ttry {\n\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\tconst turn = createTurn(model);\n\t\tconst settled = bridge.beginTurn(turn, model, context, options);\n\t\tif (owned) {\n\t\t\tvoid settled.then(\n\t\t\t\t() => bridge.close(),\n\t\t\t\t() => bridge.close(),\n\t\t\t);\n\t\t}\n\t\treturn turn.stream;\n\t} catch (error) {\n\t\tconst turn = createTurn(model);\n\t\tturn.output.stopReason = \"error\";\n\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\tsettleTurn(turn, \"error\");\n\t\treturn turn.stream;\n\t}",
           "after": "\tconst turn = createTurn(model);\n\trunAppStreamProducer(turn.stream, async () => {\n\t\t// The ACP bridge may keep a child and an MCP tool-yield prompt alive across\n\t\t// GJC turns. Retain this actual turn body, but do not certify the\n\t\t// session-scoped bridge, detached cancellation or child exit as settled.\n\t\tmarkAppStreamProducerUnknown(turn.stream, \"sdk_antigravity_acp_bridge_ownership_unproven\");\n\t\tlet ownedBridge: AntigravityAcpBridge | undefined;\n\t\ttry {\n\t\t\tconst conversationId = resolveSessionId(options?.providerSessionId) ?? resolveSessionId(options?.sessionId);\n\t\t\tconst { bridge, owned } = resolveBridge({ streamOptions: options, conversationId });\n\t\t\tif (owned) ownedBridge = bridge;\n\t\t\tawait bridge.beginTurn(turn, model, context, options);\n\t\t} catch (error) {\n\t\t\tif (!turn.settled) {\n\t\t\t\tturn.output.stopReason = \"error\";\n\t\t\t\tapplyTurnError(turn.output, error, spawnFailureMessage(error));\n\t\t\t\tsettleTurn(turn, \"error\");\n\t\t\t}\n\t\t} finally {\n\t\t\townedBridge?.close();\n\t\t}\n\t});\n\treturn turn.stream;"
+        },
+        {
+          "before": "\tsetTools(tools: readonly McpToolDescriptor[]): void {\n\t\tthis.#tools = [...tools];\n\t}",
+          "after": "\tsetTools(tools: readonly McpToolDescriptor[]): void {\n\t\tthis.#tools = [...tools];\n\t}\n\n\thasTool(name: string): boolean {\n\t\treturn this.#tools.some(tool => tool.name === name);\n\t}"
+        },
+        {
+          "before": "\t\t// In bridge mode with tools: [] and GJC MCP tools, allow_once permits MCP tool invocation\n\t\t// cleanly if `agy` requests permission on `call_mcp_tool` unless explicitly denied.",
+          "after": "\t\t// The isolated GJC bridge must be allowed to forward its own advertised MCP\n\t\t// tools. GJC still authorizes and executes each yielded call; ACP approval\n\t\t// is only permission to forward that call, never native tool execution."
+        },
+        {
+          "before": "\t\t} else {\n\t\t\tdecision = agyAcpSelectPermissionOption(params.options, this.#permissionMode);\n\t\t}\n\t\tif (!decision || \"cancelled\" in decision)",
+          "after": "\t\t} else if (this.#mode === \"bridge\") {\n\t\t\tconst raw = request.rawInput;\n\t\t\tconst input = raw && typeof raw === \"object\" && !Array.isArray(raw)\n\t\t\t\t? raw as Record<string, unknown> : undefined;\n\t\t\tconst args = input?.Arguments;\n\t\t\tconst ownTool = this.#inFlightPrompt?.sessionId === request.sessionId\n\t\t\t\t&& request.kind === \"execute\"\n\t\t\t\t&& input?.ServerName === AGY_BRIDGE_MCP_SERVER_NAME\n\t\t\t\t&& typeof input.ToolName === \"string\"\n\t\t\t\t&& args !== null && typeof args === \"object\" && !Array.isArray(args)\n\t\t\t\t&& this.#mcpServer?.hasTool(input.ToolName) === true;\n\t\t\t// Never approve native actions, unknown servers/tools, or stale sessions.\n\t\t\t// The SDK helper selects allow_once only, not persistent allow_always.\n\t\t\tdecision = agyAcpSelectPermissionOption(params.options, ownTool ? \"allow\" : \"deny\");\n\t\t} else {\n\t\t\tdecision = agyAcpSelectPermissionOption(params.options, this.#permissionMode);\n\t\t}\n\t\tif (!decision || \"cancelled\" in decision)"
         }
       ]
     },
