@@ -14,7 +14,12 @@ import { automationOrigin, normalizeAutomationUrl } from './automation-url.js';
 
 type Data = Record<string, unknown>;
 type Reply = { id?: number; result?: Data; error?: { message?: string }; method?: string; sessionId?: string; params?: Data };
-type Page = { target: string; cdp: string; epoch: string; document: number; root?: string; url: string; width: number; height: number };
+type Page = { target: string; cdp: string; epoch: string; document: number; root?: string; url: string; width: number; height: number; changedAt?: number };
+type LiveFrame = { state: BuiltinBrowserState; image: string; width: number; height: number };
+type FrameListener = { frame: (value: LiveFrame) => void; end: () => void };
+type Cast = { page: Page; state: BuiltinBrowserState; listeners: Set<FrameListener>; refreshing: boolean; last?: LiveFrame };
+const sameBinding = (a: BuiltinBrowserBinding | null, b: BuiltinBrowserBinding | null) =>
+  a?.windowEpoch === b?.windowEpoch && a?.documentEpoch === b?.documentEpoch && a?.origin === b?.origin;
 const WIDTH = 1280;
 const HEIGHT = 800;
 const MAX_PAGES = 16;
@@ -55,6 +60,7 @@ export class ChromiumBrowser {
   private queued = 0;
   private stopping = false;
   private frameReads = new Map<string, Promise<{ state: BuiltinBrowserState; image: unknown; width: number; height: number }>>();
+  private casts = new Map<string, Cast>();
   private userAgent = '';
   private identity?: Data;
   available(): boolean { return process.env.GJC_DESKTOP !== '1' && (process.env.GJC_WEB_CHROMIUM === '1' || Boolean(process.env.GJC_CHROMIUM_PATH)) && Boolean(executable()); }
@@ -75,6 +81,7 @@ export class ChromiumBrowser {
     this.child = undefined;
     this.pipe = undefined;
     this.incoming = Buffer.alloc(0);
+    for (const id of this.casts.keys()) this.endCast(id);
     this.pages.clear();
     for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(reason); }
     this.pending.clear();
@@ -96,17 +103,54 @@ export class ChromiumBrowser {
         this.pending.delete(reply.id); clearTimeout(pending.timer);
         if (reply.error) pending.reject(new Error('Chromium '+ pending.method + ': ' + (reply.error.message ?? 'command failed')));
         else pending.resolve(reply.result ?? {});
+      } else if (reply.method === 'Page.screencastFrame') {
+        this.receiveCastFrame(reply);
       } else if (reply.method === 'Page.frameNavigated' || reply.method === 'Page.navigatedWithinDocument') {
         const page = [...this.pages.values()].find(item => item.cdp === reply.sessionId);
         if (!page) continue;
         const frame = reply.params?.frame as Data | undefined;
-        if (frame && !frame.parentId) { page.root = String(frame.id); page.url = String(frame.url ?? 'about:blank'); page.document++; }
-        else if (reply.params?.frameId === page.root && typeof reply.params?.url === 'string') { page.url = reply.params.url; page.document++; }
+        if (frame && !frame.parentId) { page.root = String(frame.id); page.url = String(frame.url ?? 'about:blank'); page.document++; page.changedAt = Date.now() / 1000; }
+        else if (reply.params?.frameId === page.root && typeof reply.params?.url === 'string') { page.url = reply.params.url; page.document++; page.changedAt = Date.now() / 1000; }
       } else if (reply.method === 'Target.detachedFromTarget' || reply.method === 'Target.targetDestroyed') {
         for (const [id, page] of this.pages) {
-          if (page.cdp === reply.params?.sessionId || page.target === reply.params?.targetId) this.pages.delete(id);
+          if (page.cdp === reply.params?.sessionId || page.target === reply.params?.targetId) { this.endCast(id); this.pages.delete(id); }
         }
       }
+    }
+  }
+  private endCast(id: string) {
+    const cast = this.casts.get(id);
+    if (!cast) return;
+    this.casts.delete(id);
+    for (const listener of cast.listeners) listener.end();
+    cast.listeners.clear();
+  }
+  private receiveCastFrame(reply: Reply) {
+    const params = reply.params;
+    if (!params || typeof params.sessionId !== 'number' || !reply.sessionId) return;
+    // Always acknowledge the compositor immediately, even when no viewer
+    // remains or a slow client drops this frame.
+    void this.send('Page.screencastFrameAck', { sessionId: params.sessionId }, reply.sessionId).catch(() => {});
+    const entry = [...this.casts.entries()].find(([, cast]) => cast.page.cdp === reply.sessionId);
+    if (!entry || typeof params.data !== 'string' || params.data.length > MAX_FRAME) return;
+    const [id, cast] = entry;
+    const page = cast.page;
+    const metadata = params.metadata as Data | undefined;
+    const width = page.width, height = page.height;
+    if (metadata?.deviceWidth !== width || metadata?.deviceHeight !== height) return;
+    if (page.changedAt && typeof metadata.timestamp === 'number' && metadata.timestamp < page.changedAt) return;
+    const observed = binding(page);
+    const image = params.data;
+    const publish = (state: BuiltinBrowserState) => {
+      if (this.casts.get(id) !== cast || page.width !== width || page.height !== height || !sameBinding(observed, binding(page)) || !sameBinding(observed, state.binding)) return;
+      const value = { state, image, width, height };
+      cast.last = value;
+      for (const listener of cast.listeners) listener.frame(value);
+    };
+    if (sameBinding(observed, cast.state.binding)) publish(cast.state);
+    else if (!cast.refreshing) {
+      cast.refreshing = true;
+      void this.serial(() => this.stateFor(id)).then(publish).catch(() => {}).finally(() => { cast.refreshing = false; });
     }
   }
   private send(method: string, params: Data = {}, sessionId?: string, timeoutMs = 15_000): Promise<Data> {
@@ -219,7 +263,10 @@ export class ChromiumBrowser {
     const entries = history.entries as Data[];
     const index = Number(history.currentIndex);
     const current = entries[index];
-    return { sessionId: id, activeTabId: page.target, tabs: [{ id: page.target, title: String(current?.title ?? ''), url: page.url, loading: false, canGoBack: index > 0, canGoForward: index < entries.length - 1 }], binding: binding(page), profileMode: 'persistent' };
+    const state: BuiltinBrowserState = { sessionId: id, activeTabId: page.target, tabs: [{ id: page.target, title: String(current?.title ?? ''), url: page.url, loading: false, canGoBack: index > 0, canGoForward: index < entries.length - 1 }], binding: binding(page), profileMode: 'persistent' };
+    const cast = this.casts.get(id);
+    if (cast) cast.state = state;
+    return state;
   }
   state(id: string) { return this.serial(() => this.stateFor(id)); }
   open(id: string, payload: { url?: string }, signal?: AbortSignal) {
@@ -249,7 +296,7 @@ export class ChromiumBrowser {
           page.root = tree.frame.id; page.url = tree.frame.url;
         } catch (error) { this.pages.delete(id); await this.send('Target.closeTarget', { targetId: target }).catch(() => {}); throw error; }
       }
-      if (destination) { await this.activate(page); page.document++; await this.navigate(page, destination); }
+      if (destination) { await this.activate(page); page.document++; page.changedAt = Date.now() / 1000; await this.navigate(page, destination); }
       return this.stateFor(id);
     });
   }
@@ -271,13 +318,13 @@ export class ChromiumBrowser {
       await this.activate(page);
       check(page, expected);
       switch (command.action) {
-        case 'navigate': page.document++; await this.navigate(page, url(command.url)); break;
-        case 'reload': page.document++; await this.send('Page.reload', {}, page.cdp); break;
+        case 'navigate': page.document++; page.changedAt = Date.now() / 1000; await this.navigate(page, url(command.url)); break;
+        case 'reload': page.document++; page.changedAt = Date.now() / 1000; await this.send('Page.reload', {}, page.cdp); break;
         case 'back': case 'forward': {
           const history = await this.history(page);
           const entries = history.entries as Data[];
           const entry = entries[Number(history.currentIndex) + (command.action === 'back' ? -1 : 1)];
-          if (entry) { page.document++; await this.send('Page.navigateToHistoryEntry', { entryId: entry.id }, page.cdp); }
+          if (entry) { page.document++; page.changedAt = Date.now() / 1000; await this.send('Page.navigateToHistoryEntry', { entryId: entry.id }, page.cdp); }
           break;
         }
         case 'observe': return { state: await this.stateFor(id), text: await this.evaluate(page, 'document.body?.innerText?.slice(0,24000) ?? ""') };
@@ -304,20 +351,53 @@ export class ChromiumBrowser {
       return this.stateFor(id);
     });
   }
+  private async resizePage(page: Page, viewport?: { width: number; height: number }) {
+    if (!viewport) return;
+    const { width, height } = viewport;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 32 || height < 32 || width > 4096 || height > 4096 || width * height > 8_388_608) throw new Error('invalid_browser_viewport');
+    if (page.width !== width || page.height !== height) {
+      await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, page.cdp);
+      page.width = width; page.height = height;
+    }
+  }
+  /** Push compositor frames only while an authenticated panel is watching. */
+  streamFrames(id: string, viewport: { width: number; height: number } | undefined, listener: FrameListener, signal: AbortSignal) {
+    const release = () => {
+      void this.serial(async () => {
+        const cast = this.casts.get(id);
+        if (!cast || !cast.listeners.delete(listener) || cast.listeners.size) return;
+        this.casts.delete(id);
+        await this.send('Page.stopScreencast', {}, cast.page.cdp).catch(() => {});
+      }).catch(() => {});
+    };
+    signal.addEventListener('abort', release, { once: true });
+    return this.serial(async () => {
+      signal.throwIfAborted();
+      const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
+      await this.resizePage(page, viewport);
+      await this.activate(page);
+      const state = await this.stateFor(id);
+      signal.throwIfAborted();
+      const existing = this.casts.get(id);
+      if (existing) {
+        existing.listeners.add(listener);
+        const last = existing.last;
+        if (last && last.width === page.width && last.height === page.height && sameBinding(last.state.binding, state.binding)) listener.frame(last);
+        return;
+      }
+      const cast: Cast = { page, state, listeners: new Set([listener]), refreshing: false };
+      this.casts.set(id, cast);
+      try { await this.send('Page.startScreencast', { format: 'jpeg', quality: 80, everyNthFrame: 1 }, page.cdp); }
+      catch (error) { this.endCast(id); throw error; }
+    }).catch(error => { signal.removeEventListener('abort', release); release(); throw error; });
+  }
   frame(id: string, viewport?: { width: number; height: number }) {
     const key = JSON.stringify([id, viewport?.width, viewport?.height]);
     const existing = this.frameReads.get(key);
     if (existing) return existing;
     const read = this.serial(async () => {
       const page = this.pages.get(id); if (!page) throw new Error('browser_not_found');
-      if (viewport) {
-        const { width, height } = viewport;
-        if (!Number.isInteger(width) || !Number.isInteger(height) || width < 32 || height < 32 || width > 4096 || height > 4096 || width * height > 8_388_608) throw new Error('invalid_browser_viewport');
-        if (page.width !== width || page.height !== height) {
-          await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, page.cdp);
-          page.width = width; page.height = height;
-        }
-      }
+      await this.resizePage(page, viewport);
       await this.activate(page);
       const before = binding(page);
       const result = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 65, fromSurface: true }, page.cdp);
@@ -359,6 +439,7 @@ export class ChromiumBrowser {
   close(id: string) {
     return this.serial(async () => {
       const page = this.pages.get(id); if (!page) return { closed: false };
+      this.endCast(id);
       await this.send('Target.closeTarget', { targetId: page.target });
       this.pages.delete(id);
       return { closed: true };
