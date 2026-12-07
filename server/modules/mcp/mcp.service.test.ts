@@ -188,6 +188,28 @@ test('the runtime\'s own keys and denylist survive a toggle or an edit', async (
   assert.equal(third.mcpServers.kept?.autoload, true);
 });
 
+test('the SDK extension denylist is reflected and cleared only for an explicitly enabled MCP', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mcp-extension-deny-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'config.yml'), 'disabledExtensions: []\n');
+  await writeFile(join(root, 'mcp.json'), JSON.stringify({ mcpServers: {
+    canvas: { type: 'stdio', command: 'uvx', enabled: true },
+    other: { type: 'stdio', command: 'uvx', enabled: true },
+  } }));
+  let disabled = ['mcp:canvas', 'skill:unrelated', 'mcp:other'];
+  const service = new McpService({ agentDir: root, runCli: async (args) => {
+    if (args[0] === 'config' && args[1] === 'set') disabled = JSON.parse(args[3]);
+    return { code: 0, stdout: JSON.stringify({ value: disabled }), stderr: '' };
+  } });
+  assert.equal((await service.get('global', 'canvas'))?.enabled, false);
+  assert.equal((await service.list('global')).find(row => row.name === 'canvas')?.enabled, false);
+  assert.equal((await service.update('global', 'canvas', { enabled: true })).enabled, true);
+  assert.deepEqual(disabled, ['skill:unrelated', 'mcp:other']);
+  assert.equal((await service.get('global', 'other'))?.enabled, false);
+  assert.equal((await service.update('global', 'canvas', { enabled: false })).enabled, false);
+  assert.deepEqual(disabled, ['skill:unrelated', 'mcp:other']);
+});
+
 test('stdio verification drains and reports useful startup errors without exposing configured secrets', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mcp-diagnostics-'));
   t.after(() => rm(root, { recursive: true, force: true }));
