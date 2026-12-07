@@ -413,6 +413,7 @@ async function fixture(
       source: 'user' as const,
     } : undefined,
     async refresh() { trace.push('modelRegistry.refresh'); },
+    async refreshProvider(provider: string, strategy: string) { trace.push(`modelRegistry.refreshProvider:${provider}:${strategy}`); },
   };
   const factory = (async (input: Record<string, unknown>) => {
     factoryOptions.push(input);
@@ -1235,6 +1236,24 @@ test('model catalog refreshes OAuth-discovered models before filtering providers
       'google-antigravity/gemini-3.8-flash-tiered',
     ]);
     assert.deepEqual(f.trace, ['authStorage.reload', 'modelRegistry.refresh']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('native AGY catalog replaces stale cached models using online provider discovery', async () => {
+  const old = { id: 'gemini-4-argon', provider: 'agy' };
+  const fresh = { id: 'gemini-4-hydrogen', provider: 'agy' };
+  const f = await fixture('agy/gemini-4-argon', undefined, old);
+  try {
+    f.authStorage.credentials.push({ id: 11, provider: 'agy' });
+    f.modelRegistry.refreshProvider = async (provider, strategy) => {
+      assert.equal(provider, 'agy');
+      assert.equal(strategy, 'online');
+      f.modelRegistry.getAvailable = () => [fresh];
+      f.modelRegistry.getAll = () => [fresh];
+    };
+    assert.deepEqual((await f.adapter.modelCatalog()).models.map(model => model.value), ['agy/gemini-4-hydrogen']);
   } finally {
     await f.close();
   }
