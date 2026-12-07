@@ -228,8 +228,10 @@ test('transcribe-server forwards the selected alias and replaces cumulative hypo
   assert.equal(speech.seen.url, '/v1/audio/stream');
   assert.equal(speech.seen.authorization, 'Bearer fixture-key');
   assert.deepEqual(speech.seen.frames[0], { type: 'start', model: 'bark-pro' });
-  socket.send(Buffer.from([1, 2, 3, 4]));
-  await waitUntil(() => speech.seen.audioBytes === 4);
+  const voice = Buffer.alloc(1280);
+  for (let i = 0; i < voice.length; i += 2) voice.writeInt16LE(i % 4 === 0 ? 1000 : -1000, i);
+  socket.send(voice);
+  await waitUntil(() => speech.seen.audioBytes === voice.length);
   provider.send(JSON.stringify({ type: 'partial', text: 'hello' }));
   assert.deepEqual(await next(), { type: 'partial', text: 'hello' });
   provider.send(JSON.stringify({ type: 'tentative', committed: 'hello', tentative: 'word', text: 'word' }));
@@ -254,4 +256,25 @@ test('refuses a stream when no speech backend is configured', { timeout: 10_000 
   socket.send(JSON.stringify({ type: 'config' }));
   assert.deepEqual(await next(), { type: 'error', message: 'No speech recognition backend configured' });
   assert.equal((await once(socket, 'close'))[0], 1008);
+});
+
+test('transcribe-server silence never reaches recognition or produces a transcript', { timeout: 10_000 }, async (t) => {
+  const speech = await speechBackend(t);
+  configure(`http://127.0.0.1:${speech.port}/v1`, 'transcribe-server');
+  const app = await appServer(t);
+  const socket = new WebSocket(`ws://127.0.0.1:${app.port}/api/voice/stream`);
+  t.after(() => socket.terminate());
+  const next = inbox(socket);
+  await once(socket, 'open');
+  socket.send(JSON.stringify({ type: 'config', sttModel: 'bark-pro' }));
+  assert.deepEqual(await next(), { type: 'ready' });
+  const provider = await speech.connection;
+  socket.send(Buffer.alloc(32000));
+  provider.send(JSON.stringify({ type: 'tentative', text: 'Okay' }));
+  const closed = once(socket, 'close');
+  socket.send(JSON.stringify({ type: 'end' }));
+  assert.deepEqual(await next(), { type: 'done', text: '' });
+  assert.equal((await closed)[0], 1000);
+  assert.equal(speech.seen.audioBytes, 0);
+  assert.equal(speech.seen.frames.some(frame => frame.type === 'stop'), false);
 });
