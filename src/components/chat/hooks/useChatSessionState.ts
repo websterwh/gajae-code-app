@@ -195,7 +195,7 @@ export function useChatSessionState({
     setIsLandingAtTail(false);
   }, []);
   const beginLandingAtTail = useCallback(() => {
-    if (landingAtTailRef.current) return;
+    // A rapid A → B → C switch gets a fresh landing budget for C.
     landingAtTailRef.current = true;
     landingProgressRef.current = { frames: 0, unchanged: 0, height: 0, armedAt: 0 };
     setIsLandingAtTail(true);
@@ -308,8 +308,8 @@ export function useChatSessionState({
   // active session before any request or realtime emit.
   useLayoutEffect(() => { sessionStore.setActiveSession(activeSession); }, [activeSession, sessionStore]);
   const storedMessages = activeSession ? sessionStore.getMessages(activeSession) : NO_MESSAGES;
-  // A warm tab already has a transcript worth painting. The tail landing
-  // can continue while a refresh is pending, without hiding that transcript.
+  // A warm tab retains its cached transcript and recent message window.
+  // Its painting is still held briefly while a session switch lands at the tail.
   const cachedHistoryAtOpen = useRef({ key: viewKey, present: Boolean(activeSession && storedMessages.length && sessionStore.getSessionSlot?.(activeSession)?.fetchedAt) });
   if (cachedHistoryAtOpen.current.key !== viewKey) {
     cachedHistoryAtOpen.current = { key: viewKey, present: Boolean(activeSession && storedMessages.length && sessionStore.getSessionSlot?.(activeSession)?.fetchedAt) };
@@ -690,8 +690,12 @@ export function useChatSessionState({
     const session = selectedSession as (ProjectSession & { __searchTargetSnippet?: unknown; __searchTargetTimestamp?: unknown }) | null;
     if (typeof session?.__searchTargetSnippet !== 'string' || !session.__searchTargetSnippet) return;
     searchInProgressRef.current = true;
+    // A search result opens at a particular historical message, not the tail.
+    // Relinquish the landing hold immediately, including on warm sessions.
+    onUserScrollAway();
+    setFollowing(false);
     setSearchTarget({ snippet: session.__searchTargetSnippet, timestamp: typeof session.__searchTargetTimestamp === 'string' ? session.__searchTargetTimestamp : undefined });
-  }, [selectedSession]);
+  }, [onUserScrollAway, selectedSession, setFollowing]);
 
   useEffect(() => {
     if (!searchTarget || !chatMessages.length || isLoadingSessionMessages) return;
