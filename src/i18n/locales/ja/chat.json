@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "/ でコマンド、@ でファイル指定、または {{provider}} に何でも聞いてください...",
     "modelReasoning": {
+      "recent": "最近使用したモデル",
+      "noRecent": "最近使用したモデルはありません",
       "label": "モデルと推論",
       "providerTitle": "プロバイダー",
       "modelTitle": "会話モデル",

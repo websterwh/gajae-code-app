@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "請問 {{provider}}，使用 / 進行指令，或 @ 添加檔案…",
     "modelReasoning": {
+      "recent": "最近使用",
+      "noRecent": "尚無最近使用的模型",
       "label": "模型與推理設定",
       "providerTitle": "提供者",
       "modelTitle": "對話模型",

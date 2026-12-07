@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "Demandez {{provider}}, utilisez / pour les commandes, ou @ pour ajouter des fichiers…",
     "modelReasoning": {
+      "recent": "Récents",
+      "noRecent": "Aucun modèle récent",
       "label": "Paramètres du modèle et du raisonnement",
       "providerTitle": "Fournisseur",
       "modelTitle": "Modèle de conversation",

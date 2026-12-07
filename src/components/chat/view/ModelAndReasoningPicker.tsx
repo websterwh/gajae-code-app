@@ -19,6 +19,9 @@ import {
 } from './reasoningEffort';
 
 const DEFAULT_MODEL_VALUE = 'default';
+const RECENT_PROVIDER = ':recent';
+export const RECENT_MODELS_STORAGE_KEY = 'gajae.recent-models.v1';
+const RECENT_MODELS_LIMIT = 12;
 
 type ModelAndReasoningPickerProps = {
   /** Session-scoped selection: raw model id, `profile:*` preset, or `default`. */
@@ -180,6 +183,27 @@ export function filterSessionModelGroups(groups: SessionModelGroup[], query: str
   });
 }
 
+/** Bounded MRU history; only concrete native model ids are eligible. */
+export function normalizeRecentModels(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return [...new Set(input.filter((id): id is string => typeof id === 'string' && id.length <= 512)
+    .map(stripEffortSuffix).filter(id => id.includes('/') && !id.startsWith('acp/') && !isModelSelectionReference(id)))].slice(0, RECENT_MODELS_LIMIT);
+}
+
+function readRecentModels(): string[] {
+  try { return normalizeRecentModels(JSON.parse(localStorage.getItem(RECENT_MODELS_STORAGE_KEY) ?? '[]')); }
+  catch { return []; }
+}
+
+export function recentModelChoices(groups: SessionModelGroup[], recent: string[], query = ''): SessionModelChoice[] {
+  const available = new Map(groups.flatMap(group => group.models.filter(model => model.available).map(model => [model.value, model] as const)));
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return normalizeRecentModels(recent).flatMap(id => {
+    const model = available.get(id);
+    return model && matchesEveryWord([model.label, model.value, providerDisplayLabel(providerOf(id))], words) ? [model] : [];
+  });
+}
+
 /**
  * Resolves which model id the trigger button should display: the live session
  * report wins, then an explicit raw selection, then the default-role model of
@@ -276,6 +300,7 @@ export default function ModelAndReasoningPicker({
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
   /** Model whose reasoning levels the third column offers. */
   const [activeModel, setActiveModel] = useState<string | null>(null);
+  const [recent, setRecent] = useState(readRecentModels);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -300,7 +325,7 @@ export default function ModelAndReasoningPicker({
   );
   const groups = useMemo(() => {
     const matches = filterSessionModelGroups(allGroups, query);
-    return activeProvider && query.trim() ? matches.filter(group => group.group === activeProvider) : matches;
+    return activeProvider && activeProvider !== RECENT_PROVIDER && query.trim() ? matches.filter(group => group.group === activeProvider) : matches;
   }, [allGroups, query, activeProvider]);
   const displayModel = chosenModel
     ? resolveDisplayModel(chosenModel, undefined, presetOptions)
@@ -317,7 +342,10 @@ export default function ModelAndReasoningPicker({
     ?? (selectedProvider && groups.some((entry) => entry.group === selectedProvider)
       ? selectedProvider
       : groups[0]?.group ?? null);
-  const shownModels = query.trim() ? groups.flatMap(group => group.models) : groups.find((entry) => entry.group === shownProvider)?.models ?? [];
+  const browsingRecent = activeProvider === RECENT_PROVIDER;
+  const recentModels = useMemo(() => recentModelChoices(allGroups, recent, query), [allGroups, recent, query]);
+  const shownModels = browsingRecent ? recentModels : query.trim() ? groups.flatMap(group => group.models) : groups.find((entry) => entry.group === shownProvider)?.models ?? [];
+  const noMatches = !browsingRecent && groups.length === 0;
   const reasoningModelId = activeModel === DEFAULT_MODEL_VALUE
     ? displayModel
     : activeModel ?? selectedModelId;
@@ -363,6 +391,7 @@ export default function ModelAndReasoningPicker({
       return;
     }
     openedOnce.current = true;
+    setRecent(readRecentModels());
     focusSearchInputSafely(searchRef.current);
   }, [open]);
 
@@ -381,6 +410,9 @@ export default function ModelAndReasoningPicker({
     try {
       await persistChosenModel(modelId, value, onSelect);
       setChosenModel(modelId);
+      const next = normalizeRecentModels([modelId, ...readRecentModels(), ...recent]);
+      setRecent(next);
+      try { localStorage.setItem(RECENT_MODELS_STORAGE_KEY, JSON.stringify(next)); } catch { /* storage may be disabled */ }
     } catch (cause) {
       showErrorToast(cause instanceof Error ? cause.message : 'Could not change model.');
       return;
@@ -478,20 +510,30 @@ export default function ModelAndReasoningPicker({
             />
           </div>
 
-          {groups.length === 0 && (
+          {noMatches && (
             <p className="px-2.5 py-6 text-center text-[11px] text-muted-foreground" role="status">
               {t('input.modelReasoning.noMatches')}
             </p>
           )}
 
-          <div className={cn('flex min-h-0 flex-1 divide-x divide-border/60 border-t border-border/60 pt-1', groups.length === 0 && 'hidden')}>
+          <div className={cn('flex min-h-0 flex-1 divide-x divide-border/60 border-t border-border/60 pt-1', noMatches && 'hidden')}>
             <div className="flex min-h-0 min-w-0 flex-[0.85] flex-col pr-1" role="listbox" aria-label={t('input.modelReasoning.providerTitle')}>
               <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                 {t('input.modelReasoning.providerTitle')}
               </p>
               <div className="max-h-64 min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={browsingRecent}
+                  onClick={() => setActiveProvider(RECENT_PROVIDER)}
+                  className={cn('flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-accent', browsingRecent && 'bg-accent/70')}
+                >
+                  <span className="min-w-0 flex-1 truncate">{t('input.modelReasoning.recent')}</span>
+                  <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden />
+                </button>
                 {groups.map(({ group, available }) => {
-                  const isShown = group === shownProvider;
+                  const isShown = !browsingRecent && group === shownProvider;
                   const holdsSelection = group === selectedProvider;
                   return (
                     <button
@@ -526,6 +568,7 @@ export default function ModelAndReasoningPicker({
                 {t('input.modelReasoning.modelTitle')}
               </p>
               <div className="max-h-64 min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+                {browsingRecent && shownModels.length === 0 && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t(query.trim() ? 'input.modelReasoning.noMatches' : 'input.modelReasoning.noRecent')}</p>}
                 {shownModels.map((model) => {
                   const isSelected = model.value === selectedModelId;
                   return (
@@ -548,7 +591,7 @@ export default function ModelAndReasoningPicker({
                     >
                       {/* Two lines instead of one truncated one: model ids stay
                           distinguishable in a column this narrow. */}
-                      <span className="line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word">{model.label}{model.value.startsWith('acp/') && onSelectAcpAgent ? <span className="block text-[10px] text-muted-foreground">New agent chat</span> : query.trim() && <span className="block text-[10px] text-muted-foreground">{providerDisplayLabel(providerOf(model.value))}</span>}</span>
+                      <span className="line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word">{model.label}{model.value.startsWith('acp/') && onSelectAcpAgent ? <span className="block text-[10px] text-muted-foreground">New agent chat</span> : (browsingRecent || query.trim()) && <span className="block text-[10px] text-muted-foreground">{providerDisplayLabel(providerOf(model.value))}</span>}</span>
                       {isSelected && <Check className="size-3.5 shrink-0 text-primary" />}
                     </button>
                   );

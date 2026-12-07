@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "Fragen Sie {{provider}}, verwenden Sie / für Befehle oder @, um Dateien hinzuzufügen ...",
     "modelReasoning": {
+      "recent": "Zuletzt verwendet",
+      "noRecent": "Noch keine zuletzt verwendeten Modelle",
       "label": "Modell- und Argumentationseinstellungen",
       "providerTitle": "Anbieter",
       "modelTitle": "Unterhaltungsmodell",

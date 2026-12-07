@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "'ya sorun, komutlar için / tuşunu veya dosya eklemek için @ tuşunu kullanın… {{provider}}",
     "modelReasoning": {
+      "recent": "Son kullanılanlar",
+      "noRecent": "Henüz son kullanılan model yok",
       "label": "Model ve muhakeme ayarları",
       "providerTitle": "sağlayıcı",
       "modelTitle": "Sohbet modeli",

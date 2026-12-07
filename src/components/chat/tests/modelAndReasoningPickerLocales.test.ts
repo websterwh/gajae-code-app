@@ -15,6 +15,8 @@ const REQUIRED_KEYS = {
     'signInRequired',
     'search',
     'noMatches',
+    'recent',
+    'noRecent',
   ],
   agentConfiguration: ['label', 'title', 'description', 'search', 'noMatches', 'signInRequired'],
 } as const;
