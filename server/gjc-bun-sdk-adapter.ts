@@ -948,6 +948,14 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // reflects a CLI login made after this worker started.
     await this.authStorage.reload();
     await this.modelRegistry.refresh();
+    // Native AGY's account-side model catalog can rotate independently of
+    // local credentials (e.g. Argon to Hydrogen). The default SDK refresh
+    // reuses discovery cache, even for the app's explicit catalog reload.
+    // Only AGY needs a forced online refresh here; leave other providers on
+    // their usual cache policy.
+    if (process.env.GJC_AGY_CLI_PATH || this.modelRegistry.getAll().some(model => model.provider === 'agy')) {
+      await this.modelRegistry.refreshProvider('agy', 'online');
+    }
     const seen = new Set<string>();
     const models = [];
     const candidates = await modelsForCredential(this.authStorage, this.modelRegistry, { kind: 'stored' });
