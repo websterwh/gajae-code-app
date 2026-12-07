@@ -13,7 +13,13 @@ test('continues ordered lists, preserving indentation and delimiter', () => {
 
 test('empty list item exits the list', () => {
   assert.deepEqual(atEnd('1. First\n2. '), { start: 9, end: 12, text: '' });
-  assert.deepEqual(atEnd('1.'), { start: 0, end: 2, text: '' });
+  assert.deepEqual(atEnd('1. '), { start: 0, end: 3, text: '' });
+});
+
+test('a bare typed number starts or continues a list', () => {
+  assert.deepEqual(atEnd('1.'), { start: 2, end: 2, text: '\n2. ' });
+  assert.equal(atEnd('  9)')?.text, '\n  10) ');
+  assert.equal(atEnd('1. First\n2.')?.text, '\n3. ');
 });
 
 test('does not continue prose, fenced code, selected text or edits within a line', () => {
