@@ -9,6 +9,7 @@ import { createAgentSession, discoverAuthStorage } from '@gajae-code/coding-agen
 import { SessionManager } from '@gajae-code/coding-agent/session/session-manager';
 
 import { applyGjcToolSettingsPolicy } from './gjc-bun-sdk-adapter.js';
+import { McpService } from './modules/mcp/mcp.service.js';
 
 /*
  * MCP servers reach an app session exactly as they reach a GJC CLI session
@@ -111,6 +112,24 @@ test('with the app policy, the user scope loads and project stdio stays behind t
       // opts in; the app replaces the CLI, not that decision.
       assert.ok(!active.includes(projectTool), `project stdio must remain opted out: ${active.join(', ')}`);
     } finally { await session.dispose(); }
+  } finally { await f.close(); }
+});
+
+test('switching a global MCP off and back on changes the tools in newly opened SDK sessions', async () => {
+  const f = await fixture();
+  try {
+    applyGjcToolSettingsPolicy(f.settings);
+    const service = new McpService({ agentDir: f.agentDir });
+    await service.update('global', 'userscope', { enabled: false });
+    const disabled = await f.open();
+    try { assert.ok(!disabled.getActiveToolNames().includes(userTool)); }
+    finally { await disabled.dispose(); }
+    await service.update('global', 'userscope', { enabled: true });
+    const enabled = await f.open();
+    try {
+      assert.ok(enabled.getActiveToolNames().includes(userTool), enabled.getActiveToolNames().join(', '));
+      assert.ok(enabled.getToolByName(userTool));
+    } finally { await enabled.dispose(); }
   } finally { await f.close(); }
 });
 

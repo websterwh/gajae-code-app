@@ -141,6 +141,8 @@ export default function McpSettingsTab() {
   const [sort, setSort] = useState<CatalogSort>('relevance');
   const [busy, setBusy] = useState<string | null>(null);
   const [verifying, setVerifying] = useState<string | null>(null);
+  const togglePending = useRef(new Set<string>());
+  const [toggling, setToggling] = useState<string[]>([]);
   const [verifyResults, setVerifyResults] = useState<Record<string, VerifyResult>>({});
   const [editingVersion, setEditingVersion] = useState<string | null>(null);
   const [versionDraft, setVersionDraft] = useState('');
@@ -284,23 +286,32 @@ export default function McpSettingsTab() {
     return `/api/mcp/servers/${encodeURIComponent(server.name)}${suffix}?${params.toString()}`;
   };
 
+  const rowKey = (server: McpServer) => `${server.scope}:${server.scope === 'project' ? projectPath : ''}:${server.name}`;
   const toggle = async (server: McpServer) => {
-    const enabled = !server.enabled;
-    setServers((current) => current.map((entry) => entry.name === server.name ? { ...entry, enabled } : entry));
+    const key = rowKey(server);
+    if (togglePending.current.has(key)) return;
+    togglePending.current.add(key);
+    setToggling([...togglePending.current]);
+    setError('');
     try {
-      await request(serverPath(server), {
+      const saved = await request<McpServer>(serverPath(server), {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ enabled: !server.enabled }),
       });
-    } catch {
-      setServers((current) => current.map((entry) => entry.name === server.name ? { ...entry, enabled: server.enabled } : entry));
-      setError(t('mcp.toggleFailed'));
+      setServers((current) => current.map((entry) => rowKey(entry) === key ? { ...entry, ...saved } : entry));
+      setVerifyResults((current) => { const next = { ...current }; delete next[key]; return next; });
+    } catch (toggleError) {
+      setError(`${t('mcp.toggleFailed')} ${messageOf(toggleError)}`);
+    } finally {
+      togglePending.current.delete(key);
+      setToggling([...togglePending.current]);
     }
   };
 
   const verify = async (server: McpServer) => {
-    setVerifying(server.name);
+    const key = rowKey(server);
+    setVerifying(key);
     setError('');
     try {
       const result = await request<VerifyResult>(serverPath(server, '/verify'), {
@@ -308,9 +319,9 @@ export default function McpSettingsTab() {
         headers: { 'content-type': 'application/json' },
         body: '{}',
       });
-      setVerifyResults((current) => ({ ...current, [server.name]: result }));
+      setVerifyResults((current) => ({ ...current, [key]: result }));
     } catch (verifyError) {
-      setVerifyResults((current) => ({ ...current, [server.name]: { ok: false, error: messageOf(verifyError) } }));
+      setVerifyResults((current) => ({ ...current, [key]: { ok: false, error: messageOf(verifyError) } }));
     } finally {
       setVerifying(null);
     }
@@ -428,7 +439,7 @@ export default function McpSettingsTab() {
       // The handshake result belonged to the config that was just replaced.
       setVerifyResults((current) => {
         const next = { ...current };
-        delete next[server.name];
+        delete next[rowKey(server)];
         return next;
       });
       setEditing(null);
@@ -620,9 +631,9 @@ export default function McpSettingsTab() {
         <SettingsCard>
           <div className="flex flex-wrap items-start gap-3 p-4">
             <label className="min-w-40 flex-1 text-xs font-medium text-muted-foreground">
-              {t('mcp.scope')}
+              {t('mcp.scopeFilter', { defaultValue: 'Filter by scope' })}
               <select
-                aria-label={t('mcp.scope')}
+                aria-label={t('mcp.scopeFilter', { defaultValue: 'Filter by scope' })}
                 value={scope}
                 onChange={(event) => {
                   const next = event.target.value;
@@ -633,7 +644,7 @@ export default function McpSettingsTab() {
               >
                 <option value="global">{t('mcp.scopeGlobal')}</option>
                 <option value="project">{t('mcp.scopeProject')}</option>
-                <option value="all">{t('mcp.scopeAll')}</option>
+                <option value="all">{t('mcp.scopeCombined', { defaultValue: 'Global + Project' })}</option>
               </select>
             </label>
             {scope !== 'global' && (
@@ -678,7 +689,8 @@ export default function McpSettingsTab() {
             <p className="px-4 py-3 text-sm text-muted-foreground">{t('mcp.installedEmpty')}</p>
           )}
           {servers.map((server) => {
-            const result = verifyResults[server.name];
+            const key = rowKey(server);
+            const result = verifyResults[key];
             const install = server.install;
             const version = server.pin ?? install?.version ?? server.availableVersion ?? null;
             const removeKey = `row:${server.scope}:${server.name}`;
@@ -699,6 +711,7 @@ export default function McpSettingsTab() {
                       without, and the toggles never lined up. */}
                   <SettingsToggle
                     checked={server.enabled}
+                    disabled={toggling.includes(key)}
                     onChange={() => void toggle(server)}
                     ariaLabel={`${server.enabled ? t('mcp.enabled') : t('mcp.disabled')}: ${server.name}`}
                   />
@@ -749,10 +762,10 @@ export default function McpSettingsTab() {
                     />
                     {/* The label stays put while the handshake runs: swapping it
                         for the longer text made the whole bar jump. */}
-                    <button type="button" className={verifyButtonClass} aria-busy={verifying === server.name}
-                      disabled={verifying === server.name} onClick={() => void verify(server)}
-                      title={verifying === server.name ? t('mcp.verifying') : t('mcp.verify')}>
-                      {verifying === server.name ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
+                    <button type="button" className={verifyButtonClass} aria-busy={verifying === key}
+                      disabled={verifying === key} onClick={() => void verify(server)}
+                      title={verifying === key ? t('mcp.verifying') : t('mcp.verify')}>
+                      {verifying === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
                       {t('mcp.verify')}
                     </button>
                     <button type="button" className={buttonClass} onClick={() => beginEdit(server)}>

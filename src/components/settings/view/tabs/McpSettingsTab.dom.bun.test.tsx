@@ -62,18 +62,19 @@ function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlig
     calls.push({ path, method, ...(body ? { body } : {}) });
 
     if (path.startsWith('/api/mcp/servers/') && !path.includes('/pin') && method === 'PATCH') {
-      const name = decodeURIComponent(path.split('/')[4] ?? '');
-      installed = installed.map((server) => (server.name === name ? { ...server, ...(body ?? {}) } : server));
+      const name = decodeURIComponent(path.split('?')[0]?.split('/')[4] ?? '');
+      const scope = new URLSearchParams(path.split('?')[1]).get('scope');
+      installed = installed.map((server) => (server.name === name && server.scope === scope ? { ...server, ...(body ?? {}) } : server));
       return new Response(JSON.stringify({
         success: true,
-        data: installed.find((server) => server.name === name),
+        data: installed.find((server) => server.name === name && server.scope === scope),
       }));
     }
     if (path.startsWith('/api/mcp/servers/') && path.includes('/verify') && method === 'POST') {
       return new Response(JSON.stringify({ success: true, data: { ok: true, toolCount: 3, tools: ['a', 'b', 'c'] } }));
     }
     if (path.startsWith('/api/mcp/servers/') && path.includes('/pin') && method === 'POST') {
-      const name = decodeURIComponent(path.split('/')[4] ?? '');
+      const name = decodeURIComponent(path.split('?')[0]?.split('/')[4] ?? '');
       installed = installed.map((server) => (server.name === name ? { ...server, pin: body?.version ?? null } : server));
       return new Response(JSON.stringify({
         success: true,
@@ -271,7 +272,7 @@ test('project scope refuses to install until a project is selected', async () =>
   const calls = fakeApi();
   await mount();
 
-  const scope = screen.getByLabelText(english.mcp.scope);
+  const scope = screen.getByLabelText('Filter by scope');
   await act(async () => { fireEvent.change(scope, { target: { value: 'project' } }); });
   await waitFor(() => assert.ok(calls.some((call) => call.path === '/api/projects?summary=1')));
 
@@ -280,12 +281,24 @@ test('project scope refuses to install until a project is selected', async () =>
   assert.ok(screen.getByText(english.mcp.projectRequired));
 });
 
+test('a toggle affects only the selected registration and follows the saved response', async () => {
+  const calls = fakeApi([installedServer(), installedServer({ scope: 'project' })]);
+  await mount();
+  await act(async () => { fireEvent.change(screen.getByLabelText('Filter by scope'), { target: { value: 'all' } }); });
+  const switches = await screen.findAllByRole('switch');
+  assert.equal(switches.length, 2);
+  await act(async () => { fireEvent.click(switches[0]!); });
+  await waitFor(() => assert.equal(switches[0]?.getAttribute('aria-checked'), 'false'));
+  assert.equal(switches[1]?.getAttribute('aria-checked'), 'true');
+  assert.ok(calls.some((call) => call.method === 'PATCH' && call.path.includes('scope=global') && call.body?.enabled === false));
+});
+
 test('the page scope can show the global config and one project together', async () => {
   const calls = fakeApi([installedServer()]);
   await mount();
 
   await act(async () => {
-    fireEvent.change(screen.getByLabelText(english.mcp.scope), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Filter by scope'), { target: { value: 'all' } });
   });
   await waitFor(() => assert.ok(calls.some((call) => call.path.includes('scope=all'))));
 
@@ -312,7 +325,7 @@ test('the row scope menu ticks every config the server lives in and writes the s
   await mount();
 
   await act(async () => {
-    fireEvent.change(screen.getByLabelText(english.mcp.scope), { target: { value: 'project' } });
+    fireEvent.change(screen.getByLabelText('Filter by scope'), { target: { value: 'project' } });
   });
   const project = await screen.findByLabelText(english.mcp.projectPath);
   await act(async () => {
