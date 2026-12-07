@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import { createElement, type ComponentProps } from 'react';
-import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import '../../../i18n/config';
 import { useEscapeToAbort } from '../hooks/useEscapeToAbort';
@@ -370,18 +370,26 @@ test('Recent remembers successful model picks across picker remounts, newest fir
   const catalog = [{ value: 'openai-codex/astra', label: 'Astra' }, { value: 'anthropic/opus', label: 'Opus' }];
   const selected: string[] = [];
   const props = { value: 'default', modelOptions: catalog, onSelect: (id: string) => { selected.push(id); } };
-  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Model and reasoning settings' }));
+  const trigger = () => screen.getByRole('button', { name: 'Model and reasoning settings' });
+  const open = () => fireEvent.click(trigger());
+  const pick = async (id: string) => {
+    const option = screen.getByRole('listbox', { name: 'Conversation model' }).querySelector<HTMLButtonElement>(`[title="${id}"]`);
+    assert.ok(option, `missing model ${id}`);
+    // Flush the async selection and its close effect in one React act. Polling
+    // role queries during the portal teardown is slow in Happy DOM, and an
+    // assertion comparing a live element with null can serialize its whole DOM.
+    await act(async () => { fireEvent.click(option); });
+    assert.equal(trigger().getAttribute('aria-expanded'), 'false');
+  };
   const view = renderPicker(props);
   open();
   fireEvent.click(screen.getByRole('option', { name: 'Recent' }));
   assert.ok(screen.getByText('No recent models yet'));
   fireEvent.click(screen.getByRole('option', { name: 'ChatGPT' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Astra' }));
-  await waitFor(() => assert.equal(screen.queryByRole('textbox', { name: searchName }), null));
+  await pick('openai-codex/astra');
   open();
   fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Opus' }));
-  await waitFor(() => assert.equal(screen.queryByRole('textbox', { name: searchName }), null));
+  await pick('anthropic/opus');
   view.unmount();
   renderPicker(props);
   open();
@@ -391,8 +399,7 @@ test('Recent remembers successful model picks across picker remounts, newest fir
   assert.deepEqual(ids(), ['anthropic/opus', 'openai-codex/astra']);
   fireEvent.change(screen.getByRole('textbox', { name: searchName }), { target: { value: 'chatgpt astra' } });
   assert.deepEqual(ids(), ['openai-codex/astra']);
-  fireEvent.click(screen.getByRole('option', { name: /Astra/ }));
-  await waitFor(() => assert.equal(screen.queryByRole('textbox', { name: searchName }), null));
+  await pick('openai-codex/astra');
   assert.deepEqual(JSON.parse(localStorage.getItem(RECENT_MODELS_STORAGE_KEY) ?? '[]'), ['openai-codex/astra', 'anthropic/opus']);
   assert.deepEqual(selected, ['openai-codex/astra', 'anthropic/opus', 'openai-codex/astra']);
 });
