@@ -21,7 +21,7 @@ type SidebarProviderQuotaProps = {
  * rather than growing the footer.
  */
 function ProviderQuotaRow({ collapsed, t }: Required<Pick<SidebarProviderQuotaProps, 'collapsed'>> & { t: TFunction }) {
-  const { providers: reported, isLoading, hasFailed } = useProviderQuota();
+  const { providers: reported, isLoading, hasFailed, refreshOnHover } = useProviderQuota();
   // A provider that does not report quota has nothing to show here. A row of
   // empty dashed rings with two-letter initials read as noise, not as "no
   // data"; error and re-auth stay, because the user can act on them.
@@ -58,6 +58,7 @@ function ProviderQuotaRow({ collapsed, t }: Required<Pick<SidebarProviderQuotaPr
         <ProviderQuotaRing
           key={entry.provider}
           entry={entry}
+          onHoverRefresh={refreshOnHover}
           tooltipPosition={collapsed ? 'right' : 'top'}
           t={t}
         />

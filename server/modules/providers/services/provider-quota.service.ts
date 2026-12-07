@@ -12,6 +12,8 @@ import { parseProviderQuotaSnapshot, type ProviderQuotaSnapshot } from '../../..
  * trips, it does not own quota freshness.
  */
 const QUOTA_MEMO_MS = 30_000;
+const HOVER_REFRESH_COOLDOWN_MS = 60_000;
+let lastForcedAt: number | null = null;
 
 type Memo = { snapshot: ProviderQuotaSnapshot; storedAt: number };
 
@@ -36,17 +38,24 @@ export const providerQuotaService = {
    * Reads the normalized provider quota snapshot. Only the payload-free DTO is
    * ever returned; credentials never leave the worker that owns them.
    */
-  async getProviderQuota(options: { refresh?: boolean } = {}): Promise<ProviderQuotaSnapshot> {
+  async getProviderQuota(options: { refresh?: boolean; hover?: boolean } = {}): Promise<ProviderQuotaSnapshot> {
     const now = Date.now();
-    if (!options.refresh && memo && now - memo.storedAt < QUOTA_MEMO_MS) return memo.snapshot;
-    const refresh = options.refresh === true;
+    const hover = options.hover === true;
+    const refresh = options.refresh === true || hover;
+    if (!refresh && memo && now - memo.storedAt < QUOTA_MEMO_MS) return memo.snapshot;
+    // Unlike an explicit reload/sign-in, hover cannot bypass this shared
+    // budget even if a browser is reloaded or several tabs are open.
+    if (hover && lastForcedAt !== null && now - lastForcedAt < HOVER_REFRESH_COOLDOWN_MS) {
+      return inFlight?.promise ?? memo?.snapshot ?? emptySnapshot();
+    }
     if (inFlight) {
       if (!refresh || inFlight.refresh) return inFlight.promise;
       // A manual reload arriving during a passive read must still probe live.
       await inFlight.promise;
-      return providerQuotaService.getProviderQuota({ refresh: true });
+      return providerQuotaService.getProviderQuota({ refresh: true, hover });
     }
 
+    if (refresh) lastForcedAt = now;
     const request = readSnapshot(refresh)
       .then((snapshot) => {
         memo = { snapshot, storedAt: Date.now() };
@@ -76,5 +85,6 @@ export const providerQuotaService = {
   resetProviderQuotaCache(): void {
     memo = null;
     inFlight = null;
+    lastForcedAt = null;
   },
 };
