@@ -513,7 +513,9 @@ export function useChatSessionState({
     };
   }, [handleScroll, scrollContainer]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Arm the landing before the browser can paint the previous pane's offset
+    // against the newly selected transcript, including a warm cached tab.
     if (!searchInProgressRef.current) {
       initialScrollRef.current = true;
       openingSessionRef.current = true;
