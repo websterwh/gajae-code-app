@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import { useEffect, useRef } from 'react';
 
 import SessionProviderLogo from '../../llm-logo-provider/SessionProviderLogo';
 import Tooltip from '../../../shared/view/ui/Tooltip';
@@ -12,6 +13,7 @@ import {
   quotaWindowViews,
 } from './providerQuotaFormat';
 
+export const QUOTA_HOVER_DELAY_MS = 400;
 const SIZE = 22;
 const STROKE = 2;
 const RADIUS = (SIZE - STROKE) / 2;
@@ -26,6 +28,7 @@ const TRACK_DASH = `${(CIRCUMFERENCE / 16).toFixed(2)} ${(CIRCUMFERENCE / 16).to
 
 type ProviderQuotaRingProps = {
   entry: ProviderQuotaEntry;
+  onHoverRefresh?: () => void;
   /** Injected so the countdown is deterministic under test. */
   now?: number;
   tooltipPosition?: 'top' | 'right';
@@ -59,7 +62,20 @@ function StatusNote({ entry, t }: { entry: ProviderQuotaEntry; t: TFunction }) {
  * headroom at a glance. Loading, re-auth and error all render at the same size
  * with no arc, so the footer never shifts and no percentage is invented.
  */
-export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosition = 'top', t }: ProviderQuotaRingProps) {
+export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosition = 'top', t, onHoverRefresh }: ProviderQuotaRingProps) {
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHover = () => {
+    if (hoverTimer.current !== null) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  };
+  useEffect(() => () => { if (hoverTimer.current !== null) clearTimeout(hoverTimer.current); }, []);
+  const startHover = () => {
+    cancelHover();
+    if (onHoverRefresh) hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = null;
+      onHoverRefresh();
+    }, QUOTA_HOVER_DELAY_MS);
+  };
   const remaining = quotaRingPercent(entry);
   const windows = quotaWindowViews(entry, now);
   const ringColor = remaining !== undefined && remaining <= QUOTA_LOW_REMAINING_PERCENT
@@ -106,6 +122,8 @@ export default function ProviderQuotaRing({ entry, now = Date.now(), tooltipPosi
     <Tooltip content={tooltip} position={tooltipPosition} className="whitespace-normal">
       <span
         role="img"
+        onMouseEnter={startHover}
+        onMouseLeave={cancelHover}
         aria-label={summary}
         data-testid={`quota-ring-${entry.provider}`}
         className={cn('relative flex shrink-0 items-center justify-center', hasReading ? '' : 'opacity-60')}

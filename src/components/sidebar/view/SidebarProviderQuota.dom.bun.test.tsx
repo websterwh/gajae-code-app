@@ -362,3 +362,39 @@ test('hidden tabs refresh after a minute away and unmount removes listeners', as
     else Reflect.deleteProperty(document, 'visibilityState');
   }
 });
+
+
+test('hover refresh waits for intent and shares one cooldown across provider rings', async () => {
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  try {
+    const codex = entry({ provider: 'openai-codex', providerName: 'Codex' });
+    stubQuota([entry(), codex]);
+    renderRow();
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 41));
+    stubQuota([entry({ windows: [{ id: '5h', label: '5 hour', remainingPercent: 82 }] }), codex]);
+    const claudeRing = screen.getByTestId('quota-ring-anthropic');
+    const codexRing = screen.getByTestId('quota-ring-openai-codex');
+    for (let i = 0; i < 20; i++) {
+      fireEvent.mouseEnter(claudeRing);
+      fireEvent.mouseLeave(claudeRing);
+    }
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.deepEqual(requestedUrls, []);
+    fireEvent.mouseEnter(claudeRing);
+    await waitFor(() => assert.equal(remainingOf('anthropic'), 82), { timeout: 2000 });
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?hover=true']);
+    fireEvent.mouseLeave(claudeRing);
+    fireEvent.mouseEnter(codexRing);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.equal(requestedUrls.length, 1);
+    fireEvent.mouseLeave(codexRing);
+    offset += 60_000;
+    fireEvent.mouseEnter(codexRing);
+    await waitFor(() => assert.equal(requestedUrls.length, 2), { timeout: 2000 });
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?hover=true', '/api/providers/quota?hover=true']);
+  } finally {
+    Date.now = realNow;
+  }
+});

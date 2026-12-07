@@ -137,3 +137,27 @@ test('model quota never reuses the display memo or another model and propagates 
   assert.deepEqual(requests, [[false, undefined], [true, 'google/gemini-pro'], [true, 'google/gemini-flash']]);
   await assert.rejects(providerQuotaService.getModelQuota('google/unavailable'), /offline/);
 });
+
+
+test('hover refresh is shared across tabs, expires after a minute and does not block manual reload', async () => {
+  const originalNow = Date.now;
+  let now = 100_000;
+  Date.now = () => now;
+  let calls = 0;
+  registerGjcRuntimeProviderQuotaLoader(async () => ({ ok: true, result: snapshot(++calls) }));
+  try {
+    assert.equal(remainingOf(await providerQuotaService.getProviderQuota()), 1);
+    const results = await Promise.all(Array.from({ length: 20 }, () => providerQuotaService.getProviderQuota({ hover: true })));
+    assert.deepEqual(results.map(remainingOf), Array(20).fill(2));
+    assert.equal(calls, 2);
+    now += 59_999;
+    assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 2);
+    now += 1;
+    assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 3);
+    assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ refresh: true })), 4);
+    assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 4);
+    assert.equal(calls, 4);
+  } finally {
+    Date.now = originalNow;
+  }
+});

@@ -21,14 +21,14 @@ const PROVIDER_QUOTA_REFETCH_MS = 5 * 60_000;
 // Brief app/tab switches do not warrant a forced provider API request.
 const MIN_FOCUS_AWAY_MS = 60_000;
 // Coalesce foreground refreshes across mounted consumers and paired events.
-const FOCUS_REFRESH_COOLDOWN_MS = 60_000;
-const lastFocusRefresh = new WeakMap<QueryClient, number>();
+export const QUOTA_AMBIENT_REFRESH_COOLDOWN_MS = 60_000;
+const lastRefresh = new WeakMap<QueryClient, number>();
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
-export async function fetchProviderQuota(refresh = false): Promise<ProviderQuotaSnapshot> {
-  const response = await api.providerQuota({ refresh });
+export async function fetchProviderQuota(refresh = false, hover = false): Promise<ProviderQuotaSnapshot> {
+  const response = await api.providerQuota({ refresh, hover });
   if (!response.ok) throw new Error(`provider quota request failed: ${response.status}`);
   const payload = (await response.json().catch(() => null)) as unknown;
   const snapshot = parseProviderQuotaSnapshot(asRecord(payload)?.data ?? payload);
@@ -51,6 +51,7 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
   // A fresh TanStack cache entry or an already-running passive fetch must not
   // satisfy an explicit refresh. Keep the previous snapshot visible until the
   // forced request completes; the server coalesces any overlapping probes.
+  lastRefresh.set(client, Date.now());
   const request = client.cancelQueries({ queryKey: PROVIDER_QUOTA_QUERY_KEY, exact: true })
     .then(() => client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(true), staleTime: 0 }))
     .finally(() => {
@@ -58,6 +59,18 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
     });
   manualRefreshes.set(client, request);
   return request;
+}
+
+/** A hover is ambient, never interrupts a running read, and shares one budget
+ * across the entire row because the endpoint returns every provider. */
+export function refreshProviderQuotaOnHover(client: QueryClient): void {
+  if (document.visibilityState === 'hidden' || manualRefreshes.has(client)
+    || client.isFetching({ queryKey: PROVIDER_QUOTA_QUERY_KEY, exact: true })) return;
+  const now = Date.now();
+  const previous = lastRefresh.get(client);
+  if (previous !== undefined && now - previous < QUOTA_AMBIENT_REFRESH_COOLDOWN_MS) return;
+  lastRefresh.set(client, now);
+  void client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(false, true), staleTime: 0, retry: false }).catch(() => undefined);
 }
 
 /**
@@ -83,6 +96,7 @@ export function useProviderQuota() {
   });
 
   const refresh = useCallback(() => refreshProviderQuota(client), [client]);
+  const refreshOnHover = useCallback(() => refreshProviderQuotaOnHover(client), [client]);
 
   useEffect(() => {
     let awaySince: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
@@ -97,9 +111,8 @@ export function useProviderQuota() {
       const elapsed = now - awaySince;
       awaySince = null;
       if (elapsed < MIN_FOCUS_AWAY_MS) return;
-      const previous = lastFocusRefresh.get(client);
-      if (previous !== undefined && now - previous < FOCUS_REFRESH_COOLDOWN_MS) return;
-      lastFocusRefresh.set(client, now);
+      const previous = lastRefresh.get(client);
+      if (previous !== undefined && now - previous < QUOTA_AMBIENT_REFRESH_COOLDOWN_MS) return;
       // An ambient event must never produce an unhandled rejection or toast.
       void refreshProviderQuota(client).catch(() => undefined);
     };
@@ -123,5 +136,6 @@ export function useProviderQuota() {
     isFetching: query.isFetching,
     hasFailed: query.isError,
     refresh,
+    refreshOnHover,
   };
 }

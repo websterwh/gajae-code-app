@@ -175,7 +175,8 @@ router.get('/capabilities', asyncHandler(async (_req: Request, res: Response) =>
 // inside the worker that owns them.
 router.get('/quota', asyncHandler(async (req: Request, res: Response) => {
   const refresh = queryFlag(req.query.refresh, 'refresh') === true;
-  res.json(createApiSuccessResponse(await providerQuotaService.getProviderQuota({ refresh })));
+  const hover = queryFlag(req.query.hover, 'hover') === true;
+  res.json(createApiSuccessResponse(await providerQuotaService.getProviderQuota({ refresh, hover })));
 }));
 
 router.get('/:provider/capabilities', asyncHandler(async (req: Request, res: Response) => {
