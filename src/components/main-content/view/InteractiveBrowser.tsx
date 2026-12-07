@@ -30,7 +30,8 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const [expanded, setExpanded] = useState(false);
   const [homeQuery, setHomeQuery] = useState('');
   const latest = useRef<Frame | null>(null);
-  const inFlight = useRef(false);
+  const inFlight = useRef<Promise<void> | null>(null);
+  const actionPending = useRef(false);
   const unchangedFrames = useRef(0);
   const surface = useRef<HTMLDivElement>(null);
   const viewport = useRef<{ width: number; height: number } | null>(null);
@@ -56,9 +57,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     return () => controller.abort();
   }, [attempt, initialUrl, request]);
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
+  const refresh = useCallback((signal?: AbortSignal, afterAction = false): Promise<void> => {
+    if (inFlight.current) return inFlight.current;
+    if (actionPending.current && !afterAction) return Promise.resolve();
+    const run = async () => {
     try {
       const size = viewport.current;
       const value = await request('/frame' + (size ? '?width=' + size.width + '&height=' + size.height : ''), 'GET', undefined, signal) as Frame;
@@ -68,7 +70,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
         if (!addressDirty.current) setAddress(value.state.tabs[0]?.url === 'about:blank' ? '' : value.state.tabs[0]?.url ?? '');
       }
     } catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : 'Frame unavailable.'); }
-    finally { inFlight.current = false; }
+    };
+    const pending = run().finally(() => { if (inFlight.current === pending) inFlight.current = null; });
+    inFlight.current = pending;
+    return pending;
   }, [request]);
   useEffect(() => {
     if (!ready) return;
@@ -77,7 +82,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     let disposed = false;
     const tick = async () => {
       if (!document.hidden) await refresh(controller.signal);
-      if (!disposed) timer = setTimeout(() => { void tick(); }, unchangedFrames.current >= 3 ? 2_000 : 900);
+      if (!disposed) timer = setTimeout(() => { void tick(); }, unchangedFrames.current >= 5 ? 750 : 180);
     };
     void tick();
     return () => { disposed = true; controller.abort(); clearTimeout(timer); };
@@ -91,21 +96,47 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
       const width = Math.max(32, Math.min(4096, Math.round(rect.width)));
       const height = Math.max(32, Math.min(4096, Math.round(rect.height)));
       const ratio = Math.min(1, Math.sqrt(8_388_608 / (width * height)));
-      viewport.current = { width: Math.floor(width * ratio), height: Math.floor(height * ratio) };
+      const next = { width: Math.floor(width * ratio), height: Math.floor(height * ratio) };
+      if (viewport.current?.width === next.width && viewport.current?.height === next.height) return;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (ready) void refresh(); }, 120);
+      timer = setTimeout(() => {
+        viewport.current = next;
+        if (ready) void refresh();
+      }, 160);
     });
     observer.observe(element);
     return () => { observer.disconnect(); clearTimeout(timer); };
   }, [ready, refresh]);
   async function action(suffix: string, body: unknown) {
-    const expected = latest.current?.state.binding;
-    if (!expected || busy) return false;
+    const observed = latest.current;
+    const expected = observed?.state.binding;
+    if (!expected || actionPending.current) return false;
+    actionPending.current = true;
     unchangedFrames.current = 0;
     setBusy(true);
-    try { await request(suffix, 'POST', { ...(body as object), expected }); await refresh(); return true; }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Browser action failed.'); return false; }
-    finally { setBusy(false); }
+    try {
+      // A pending frame may change the remote viewport. Do not queue a click
+      // behind it using coordinates from the old displayed image.
+      await inFlight.current;
+      if (suffix === '/input' && (body as { input?: { viewport?: unknown } }).input?.viewport
+        && (latest.current?.width !== observed?.width || latest.current?.height !== observed?.height)) {
+        return false;
+      }
+      await request(suffix, 'POST', { ...(body as object), expected });
+      await refresh(undefined, true);
+      return true;
+    }
+    catch (reason) {
+      if (reason instanceof Error && reason.message === 'browser_viewport_changed') {
+        // Keep the server's stale-coordinate rejection; resynchronize instead
+        // of repeatedly showing the raw error or replaying an unsafe click.
+        await refresh(undefined, true);
+        return false;
+      }
+      setError(reason instanceof Error ? reason.message : 'Browser action failed.');
+      return false;
+    }
+    finally { actionPending.current = false; setBusy(false); }
   }
   async function navigate(command: { action: 'navigate'; url: string } | { action: 'back' | 'forward' | 'reload' }) {
     const revision = addressRevision.current;
@@ -151,10 +182,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
       </form>
       <button type="button" aria-label="New tab page" title="New tab page" className={iconButton} disabled={!frame || busy} onClick={() => { setHomeQuery(''); void navigate({ action: 'navigate', url: 'about:blank' }); }}><Home className="size-3.5" /></button>
     </div>
-    {busy && <div role="progressbar" aria-label="Loading page" className="h-0.5 shrink-0 animate-pulse bg-primary/60" />}
-    {error && <div role="alert" className="shrink-0 border-b border-destructive/15 bg-destructive/5 px-4 py-3 text-xs leading-relaxed text-destructive">{error}{!ready && <button type="button" className="mt-2 block rounded-lg border border-destructive/25 px-3 py-1.5 font-medium" onClick={() => setAttempt(value => value + 1)}>Retry opening browser</button>}</div>}
-    <div ref={surface} className="relative min-h-0 flex-1 overflow-auto bg-muted/15">
-      {home ? <div className="flex min-h-full flex-col items-center justify-center px-5 py-12 sm:px-8">
+    <div ref={surface} className="relative min-h-0 flex-1 overflow-hidden bg-muted/15">
+      {busy && <div role="progressbar" aria-label="Loading page" className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-primary/60" />}
+      {error && <div role="alert" className="absolute inset-x-0 top-0 z-20 border-b border-destructive/15 bg-background px-4 py-3 text-xs leading-relaxed text-destructive shadow-sm">{error}{!ready && <button type="button" className="mt-2 block rounded-lg border border-destructive/25 px-3 py-1.5 font-medium" onClick={() => setAttempt(value => value + 1)}>Retry opening browser</button>}</div>}
+      {home ? <div className="absolute inset-0 overflow-auto"><div className="flex min-h-full flex-col items-center justify-center px-5 py-12 sm:px-8">
         <div className="mb-5 flex size-14 items-center justify-center rounded-2xl border border-border/60 bg-background shadow-sm"><Globe2 className="size-6 text-muted-foreground" strokeWidth={1.4} aria-hidden /></div>
         <h2 className="text-center text-2xl font-medium tracking-tight text-foreground">Browse the web</h2>
         <p className="mt-2 text-center text-sm text-muted-foreground">Search the web or open a website.</p>
@@ -165,7 +196,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
         </form>
         <div className="mt-7 flex w-full max-w-md justify-center gap-3">{[{ name: 'GitHub', url: 'https://github.com', mark: 'G' }, { name: 'Wikipedia', url: 'https://www.wikipedia.org', mark: 'W' }, { name: 'Google', url: 'https://www.google.com', mark: 'G' }].map(site => <button key={site.name} type="button" disabled={busy} onClick={() => { void navigate({ action: 'navigate', url: site.url }); }} className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-xl px-3 py-3 transition-colors hover:bg-foreground/5 disabled:opacity-40"><span className="flex size-11 items-center justify-center rounded-xl border border-border/60 bg-background font-serif text-lg text-foreground shadow-xs">{site.mark}</span><span className="text-xs text-muted-foreground group-hover:text-foreground">{site.name}</span></button>)}</div>
         <p className="mt-10 max-w-xs text-center text-xs leading-relaxed text-muted-foreground/70">Your sign-ins stay with this browser across conversations.</p>
-      </div> : frame ? <img alt="Interactive Chromium page" className="absolute inset-0 block h-full w-full cursor-default bg-white select-none" draggable={false} src={'data:image/jpeg;base64,' + frame.image} onClick={event => { void action('/input', { input: { kind: 'click', ...point(event) } }); }} onWheel={event => { void action('/input', { input: { kind: 'scroll', ...point(event), deltaY: event.deltaY } }); }} /> : !error && <div role="status" className="flex h-full min-h-60 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" aria-hidden />Opening Chromium…</div>}
+      </div></div> : frame ? <img alt="Interactive Chromium page" className="absolute inset-0 block h-full w-full cursor-default bg-white select-none" draggable={false} src={'data:image/jpeg;base64,' + frame.image} onClick={event => { void action('/input', { input: { kind: 'click', ...point(event) } }); }} onWheel={event => { void action('/input', { input: { kind: 'scroll', ...point(event), deltaY: event.deltaY } }); }} /> : !error && <div role="status" className="flex h-full min-h-60 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" aria-hidden />Opening Chromium…</div>}
     </div>
     {!home && frame && <div className="shrink-0 border-t border-border/60 bg-background">
       {keyboardOpen && <div className="space-y-2 border-b border-border/50 p-3">

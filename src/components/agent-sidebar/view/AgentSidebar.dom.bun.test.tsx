@@ -10,7 +10,7 @@ import { useSessionAttentionStore } from '../../../stores/useSessionAttentionSto
 import { AGENT_SIDEBAR_STORAGE_KEY } from '../agentSidebarState';
 import { useAgentSidebar } from '../hooks/useAgentSidebar';
 
-import AgentSidebar from './AgentSidebar';
+import AgentSidebar, { type AgentSidebarProps } from './AgentSidebar';
 
 const originalFetch = globalThis.fetch;
 let requests: string[] = [];
@@ -36,7 +36,7 @@ function createStore(phases: unknown[] = []) {
   return { getMessages: () => messages, subscribeSession: () => () => {} } as unknown as SessionStore;
 }
 
-function Harness({ mobile = false, sessionStore = createStore() }: { mobile?: boolean; sessionStore?: SessionStore }) {
+function Harness({ mobile = false, sessionStore = createStore(), goalControls }: { mobile?: boolean; sessionStore?: SessionStore; goalControls?: AgentSidebarProps['goalControls'] }) {
   const sidebar = useAgentSidebar();
   // The WORK lane reads the ego browser surface through TanStack Query, which
   // the app provides at its root; the stubbed fetch below answers it as "off".
@@ -52,6 +52,10 @@ function Harness({ mobile = false, sessionStore = createStore() }: { mobile?: bo
         sessionId: 'session-1',
         onClose: sidebar.close,
         sessionStore,
+        goalControls,
+        blocks: sidebar.blocks,
+        onToggleBlock: sidebar.toggleBlock,
+        onMoveBlock: sidebar.moveBlock,
       })
       : null,
     ),
@@ -257,4 +261,22 @@ test('git actions use the selected session checkout and local commits need no Gi
     { url: '/api/git/pull', body: { project: 'project-alpha', sessionId: 'session-1' } },
     { url: '/api/git/commit', body: { project: 'project-alpha', sessionId: 'session-1', message: 'test commit' } },
   ]);
+});
+
+test('every sidebar block including Goal is controlled by the persisted pencil layout', () => {
+  seed({ open: true });
+  const goalControls = { pending: false, connected: true, control: async () => {}, refresh: () => {},
+    snapshot: { goal: { objective: 'Test sidebar visibility', status: 'active', tokensUsed: 0 }, canControl: true } } as unknown as AgentSidebarProps['goalControls'];
+  render(createElement(Harness, { goalControls }));
+  assert.ok(screen.getByText('Test sidebar visibility'));
+  fireEvent.click(screen.getByRole('button', { name: 'agentSidebar.layout.title' }));
+  const boxes = screen.getAllByRole('checkbox');
+  assert.equal(boxes.length, 7);
+  const goal = boxes[0];
+  assert.equal((goal as HTMLInputElement).checked, true);
+  fireEvent.click(goal);
+  assert.equal(screen.queryByText('Test sidebar visibility'), null);
+  assert.equal((JSON.parse(localStorage.getItem(AGENT_SIDEBAR_STORAGE_KEY)!).blocks[0]).visible, false);
+  fireEvent.click(goal);
+  assert.ok(screen.getByText('Test sidebar visibility'));
 });

@@ -158,3 +158,28 @@ test('panel resize requests a matching Chromium viewport and clicks use frame di
     await waitFor(() => assert.ok(requests.some(path => path.endsWith('/frame?width=1000&height=500'))));
   } finally { cleanup(); globalThis.ResizeObserver = originalObserver; }
 });
+
+test('a stale viewport input resynchronizes without replaying the click or displaying the raw error', async () => {
+  let attempts = 0;
+  let frames = 0;
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url.endsWith('/input')) {
+      attempts++;
+      return Response.json({ error: 'browser_viewport_changed' }, { status: 409 });
+    }
+    if (url.includes('/frame')) {
+      frames++;
+      return Response.json({ state, image: 'fixture', width: 1280, height: 800 });
+    }
+    return Response.json(state);
+  }) as typeof fetch;
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  const image = await screen.findByRole('img', { name: 'Interactive Chromium page' });
+  image.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 800 }) as DOMRect;
+  fireEvent.click(image, { clientX: 100, clientY: 100 });
+  await waitFor(() => assert.ok(attempts === 1 && frames >= 2));
+  await waitFor(() => assert.equal(screen.queryByRole('progressbar'), null));
+  assert.equal(screen.queryByRole('alert'), null);
+  assert.equal(attempts, 1);
+});

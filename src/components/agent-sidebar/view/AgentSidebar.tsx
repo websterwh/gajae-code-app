@@ -78,6 +78,7 @@ export default function AgentSidebar({
   }, [refreshGit]);
 
   const sections: Record<AgentSidebarBlock, ReactNode> = {
+    goal: goalControls ? <GoalControls {...goalControls} compact /> : null,
     environment: <AgentSidebarEnvironment projectId={projectId} projectPath={projectPath} sessionId={sessionId} cliResumeCommand={cliResumeCommand} gitSummary={git} />,
     git: git.state.kind === 'ready' && !git.state.summary.projectFallback ? <AgentSidebarGit key={JSON.stringify([projectId, sessionId])} projectId={projectId} sessionId={sessionId} summary={git.state.summary} /> : null,
     stats: <AgentSidebarStats projectId={projectId} projectPath={projectPath} sessionId={sessionId} />,
@@ -86,7 +87,7 @@ export default function AgentSidebar({
     exports: <AgentSidebarExports projectId={projectId} sessionId={sessionId} />,
   };
   const visible = blocks.filter((entry) => entry.visible);
-  const content = <>{goalControls && <GoalControls {...goalControls} compact />}{visible.map((entry) => (
+  const content = <>{visible.map((entry) => (
     <Fragment key={entry.block}>{sections[entry.block]}</Fragment>
   ))}</>;
   const layout = (
