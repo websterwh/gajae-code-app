@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
-  "gjcSdk": "0.22.4",
+  "gjcSdk": "0.22.5",
   "bun": "1.4.0",
-  "natives": "0.22.4",
+  "natives": "0.22.5",
   "platforms": {
     "linux-x64": {
       "files": [
         {
           "package": "@gajae-code/natives-linux-x64",
           "path": "native/pi_natives.linux-x64-baseline.node",
-          "sha256": "6b00c3365470378ef40965f2286285643fbf580e318303f54f8290ed7de10023"
+          "sha256": "6bf9ecf94a0935f945d0fb389035475a2251bbabd89f59656d4b897750c7cb30"
         },
         {
           "package": "@gajae-code/natives-linux-x64",
           "path": "native/pi_natives.linux-x64-modern.node",
-          "sha256": "82c3d695b49433f01db84c6e4d420dae7c09b4fe7884b3cbcc9e00c2458aec20"
+          "sha256": "6759903de03bcf622bd6a72ce854060828717847d0ec874a1bc73e06788ab797"
         },
         {
           "package": "@gajae-code/natives",
@@ -29,7 +29,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "35b1e41c54aa5af88056ffbe538c3bd396ea91cce2201b8c85d7b96792a1f59b"
+          "sha256": "32eaf9854b6695fba938b7f883e3085d97d1f65637a5cd9bffd9a0d9a1166837"
         },
         {
           "package": "@gajae-code/natives",
@@ -43,7 +43,7 @@
         {
           "package": "@gajae-code/natives-darwin-arm64",
           "path": "native/pi_natives.darwin-arm64.node",
-          "sha256": "955764d533c5c8698e83178158c5265c352e4d5b0b8e9a1873f88cd20ed67b6a"
+          "sha256": "32ba6745be67edd2bd1a59f469614da2649159c2033e6ccc47c407910640d95e"
         },
         {
           "package": "@gajae-code/natives",
@@ -58,7 +58,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "35b1e41c54aa5af88056ffbe538c3bd396ea91cce2201b8c85d7b96792a1f59b"
+          "sha256": "32eaf9854b6695fba938b7f883e3085d97d1f65637a5cd9bffd9a0d9a1166837"
         },
         {
           "package": "@gajae-code/natives",
@@ -72,7 +72,7 @@
         {
           "package": "@gajae-code/natives-linux-arm64",
           "path": "native/pi_natives.linux-arm64.node",
-          "sha256": "87d1b615f792c347065aeababf3bdb540a0ad280bfc64b5db27a7da0ed44aa6b"
+          "sha256": "510cc06b042e825baf8818e3a9d667c1fb9dc71d205e442f5189b2c4fe589e1f"
         },
         {
           "package": "@gajae-code/natives",
@@ -87,7 +87,7 @@
         {
           "package": "@gajae-code/natives",
           "path": "native/index.js",
-          "sha256": "35b1e41c54aa5af88056ffbe538c3bd396ea91cce2201b8c85d7b96792a1f59b"
+          "sha256": "32eaf9854b6695fba938b7f883e3085d97d1f65637a5cd9bffd9a0d9a1166837"
         },
         {
           "package": "@gajae-code/natives",
@@ -100,9 +100,9 @@
   "sdkLifecycle": {
     "id": "gjc-sdk-lifecycle-v1",
     "packages": {
-      "@gajae-code/coding-agent": "0.22.4",
-      "@gajae-code/agent-core": "0.22.4",
-      "@gajae-code/ai": "0.22.4"
+      "@gajae-code/coding-agent": "0.22.5",
+      "@gajae-code/agent-core": "0.22.5",
+      "@gajae-code/ai": "0.22.5"
     },
     "files": [
       {
@@ -113,7 +113,7 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/session/agent-session.ts",
-        "sha256": "4b50af170de390b908f27cebd9a401f3cf642723c02df6aea1fccfaa9050354f"
+        "sha256": "6bee8162e958bf7380887c2204aaff0347e092c92ffc15d0d420d3d34494befc"
       },
       {
         "package": "@gajae-code/agent-core",
@@ -128,12 +128,12 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/model-registry.ts",
-        "sha256": "7bbdcdb32b2df74b60c5bd26d3045dffff0420baca438576f6cbb611e3a1fc61"
+        "sha256": "078668634142c0271a3d39fa8756247908653f447a7df441bda18a2f0108d0ca"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/model-preset-registry.ts",
-        "sha256": "a5228eb8947a09c4d3c7d5a9afaa0eedcb5ff8d5409b7af19fcfafc5d4be3bc6"
+        "sha256": "f94683135c2dadae9c9bd967492a93f740de133c2eaa0ab1c91f25c80db8e8fd"
       },
       {
         "package": "@gajae-code/ai",
@@ -143,7 +143,7 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/config/settings.ts",
-        "sha256": "e82eb0ca14c9b0c05bd5a03a3b6e7430ae1f86932ad69288589643719469e431"
+        "sha256": "5df8d30d59c5c984fece21e2c0c95a03b87172af886209c84454c41667028bc5"
       },
       {
         "package": "@gajae-code/ai",
@@ -173,7 +173,7 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/anthropic.ts",
-        "sha256": "120ec4a87ace1578082094dbd0499331369ae853f04ff98d5d20a4fddda9c697"
+        "sha256": "198c8ccd448b0027c417030bb87f76fb88a8feb245866909475229e5b3f6efab"
       },
       {
         "package": "@gajae-code/ai",
@@ -243,17 +243,17 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/host.ts",
-        "sha256": "0c4deedcef59dcaca063098571108e128e3018fd98d61de252498a04102ae0f3"
+        "sha256": "45544a7243d1911afa0fd171ac67a64da87f445f9b394d28bce9029dec04d990"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/session-runtime.ts",
-        "sha256": "3063922867afc4d5ccab0a27dbd9be9e725987534c12bf23e1e82406d7420a34"
+        "sha256": "bd4e04274bace3cba2347c5357fc70aea929ef516739238aa5df16ba46c4fab1"
       },
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/sdk/host/websocket-transport.ts",
-        "sha256": "94670d5671c72dac155002fe8b040cf465f644c5632bd595c5bff57af28bf146"
+        "sha256": "5e70b5d0353e96f29828dae33e9a166d7424e852b29fad8fea5055d59456a4cb"
       },
       {
         "package": "@gajae-code/coding-agent",
@@ -268,7 +268,7 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/session/session-manager.ts",
-        "sha256": "a26f6812522bed2b1479adce2f1723523734296dc14e282bed7a8abd6a5a4b60"
+        "sha256": "ccedddeb1f8101bd8781d58a650bcd6a3bb3b857b97a6d79f2ae16752b0d62a8"
       },
       {
         "package": "@gajae-code/coding-agent",
@@ -278,7 +278,7 @@
       {
         "package": "@gajae-code/coding-agent",
         "path": "src/modes/controllers/selector-controller.ts",
-        "sha256": "6562a0514d2c131d6e0315ec104f515a6188ec2dd3cca69ec6af6d83c48d574b"
+        "sha256": "36679848748a481172030f385746a48b28ada72c241dc5f7b9e44491e13c4637"
       },
       {
         "package": "@gajae-code/coding-agent",

@@ -108,7 +108,7 @@
     }
   },
   "dependencies": {
-    "@gajae-code/coding-agent": "0.22.4",
+    "@gajae-code/coding-agent": "0.22.5",
     "@gajae-code/legacy-antigravity-quota": "npm:@gajae-code/ai@0.22.3",
     "@octokit/rest": "^22.0.0",
     "@tailwindcss/typography": "^0.5.16",

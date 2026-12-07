@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "gjc-sdk-lifecycle-v1",
   "packages": {
-    "@gajae-code/coding-agent": "0.22.4",
-    "@gajae-code/agent-core": "0.22.4",
-    "@gajae-code/ai": "0.22.4"
+    "@gajae-code/coding-agent": "0.22.5",
+    "@gajae-code/agent-core": "0.22.5",
+    "@gajae-code/ai": "0.22.5"
   },
   "files": [
     {
@@ -126,8 +126,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/agent-session.ts",
-      "beforeSha256": "1421c167ec0b8764e3a7eee57b4ea3556bed6dfca8dfab48c2541c414ec209ad",
-      "afterSha256": "4b50af170de390b908f27cebd9a401f3cf642723c02df6aea1fccfaa9050354f",
+      "beforeSha256": "e3fa78b39489df7681e1b21738239fe251d4f8b301c57b9b4d6024279844778f",
+      "afterSha256": "6bee8162e958bf7380887c2204aaff0347e092c92ffc15d0d420d3d34494befc",
       "replacements": [
         {
           "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
@@ -270,8 +270,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-registry.ts",
-      "beforeSha256": "97aafa4ba9b7aed3d73f52c7b773433e3928b6779d467ae302fbbfaed7a660ba",
-      "afterSha256": "7bbdcdb32b2df74b60c5bd26d3045dffff0420baca438576f6cbb611e3a1fc61",
+      "beforeSha256": "4637d60fad30ae1784af3ee174e505a59222101324fc9485fbb59ed2ac0b3960",
+      "afterSha256": "078668634142c0271a3d39fa8756247908653f447a7df441bda18a2f0108d0ca",
       "replacements": [
         {
           "before": "\ttype ProviderSelectionPolicy,\n\tprojectCatalogProviderOrder,\n} from \"./provider-selection-policy\";\nimport { type Settings, settings } from \"./settings\";\n\nexport type { BillingPath, BillingPathKind } from \"./billing-path\";\nexport type { EffectiveProviderAuth, ProviderSelectionPolicy } from \"./provider-selection-policy\";\n",
@@ -322,8 +322,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-preset-registry.ts",
-      "beforeSha256": "12d6c0c16b0d74c189e5606914be2d1dbff50239f8bbf935982d060719e3c8a0",
-      "afterSha256": "a5228eb8947a09c4d3c7d5a9afaa0eedcb5ff8d5409b7af19fcfafc5d4be3bc6",
+      "beforeSha256": "6b7bacce7f1fc813454d21d9d69350950e7f712c9be59c03eb6b7f468c6d4be2",
+      "afterSha256": "f94683135c2dadae9c9bd967492a93f740de133c2eaa0ab1c91f25c80db8e8fd",
       "replacements": [
         {
           "before": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void,\n): () => Promise<void> {\n\tif (dependencies.automaticRefresh === false) return async () => {};\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n",
@@ -434,8 +434,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/settings.ts",
-      "beforeSha256": "8f8d4ccd5a62f95061f08040252aae96cc9c98f04cb2e09a42c98b00a62add84",
-      "afterSha256": "e82eb0ca14c9b0c05bd5a03a3b6e7430ae1f86932ad69288589643719469e431",
+      "beforeSha256": "c53492da3ca9329fa12b2c21da1be4f32abc8cef2836a305a118418e86ddf3f5",
+      "afterSha256": "5df8d30d59c5c984fece21e2c0c95a03b87172af886209c84454c41667028bc5",
       "replacements": [
         {
           "before": "\t#pendingSaveSlot?: PendingSaveSlot;",
@@ -594,8 +594,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/anthropic.ts",
-      "beforeSha256": "7a38ac9bf1f6b7e2153be216ab3aa713b426a38165cba37ae27fc2d54b5f7aa0",
-      "afterSha256": "120ec4a87ace1578082094dbd0499331369ae853f04ff98d5d20a4fddda9c697",
+      "beforeSha256": "3e00d1381d9b5b95381dcfa7b3d255d67068fa85f06908d158cb01e32d4f7fee",
+      "afterSha256": "198c8ccd448b0027c417030bb87f76fb88a8feb245866909475229e5b3f6efab",
       "replacements": [
         {
           "before": "import * as nodeCrypto from \"node:crypto\";",
@@ -898,8 +898,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/host.ts",
-      "beforeSha256": "57b4101a2e1c7d9c651eeeae6ce29f19dc254bbe65637048e219239e9de37594",
-      "afterSha256": "0c4deedcef59dcaca063098571108e128e3018fd98d61de252498a04102ae0f3",
+      "beforeSha256": "4e200257d595ca0ad073123e74f8be2541e643974a14eeb6af242b2aa04a3d17",
+      "afterSha256": "45544a7243d1911afa0fd171ac67a64da87f445f9b394d28bce9029dec04d990",
       "replacements": [
         {
           "before": "import { logger } from \"@gajae-code/utils\";",
@@ -942,8 +942,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/session-runtime.ts",
-      "beforeSha256": "e63944e8b280514e2acbaf92cf5a08fad5342632c8bb35ded88140afd70bf029",
-      "afterSha256": "3063922867afc4d5ccab0a27dbd9be9e725987534c12bf23e1e82406d7420a34",
+      "beforeSha256": "48732ab621cfc5ab838cfc08c9551fc2b95dfc764827513cc3633cc580ea5b11",
+      "afterSha256": "bd4e04274bace3cba2347c5357fc70aea929ef516739238aa5df16ba46c4fab1",
       "replacements": [
         {
           "before": "import { SessionSdkHost, type SessionSdkHostOptions, TURN_STREAM_CAPABILITY } from \"./host\";",
@@ -1062,8 +1062,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/websocket-transport.ts",
-      "beforeSha256": "d8624b951aa7b39030e69644a39cf738823dc6da18d8577cd7cf15528a3d6893",
-      "afterSha256": "94670d5671c72dac155002fe8b040cf465f644c5632bd595c5bff57af28bf146",
+      "beforeSha256": "23859e03c54196be2f1cc62f6cb30481395d9dfb15137b4c63edaafc5d58a829",
+      "afterSha256": "5e70b5d0353e96f29828dae33e9a166d7424e852b29fad8fea5055d59456a4cb",
       "replacements": [
         {
           "before": "import type { SessionSdkTransport } from \"./session-runtime\";",
@@ -1158,8 +1158,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/session-manager.ts",
-      "beforeSha256": "f66600a8775facfacba0ca739819aae84be26f9e954efcf398b29f29cdf2c2a5",
-      "afterSha256": "a26f6812522bed2b1479adce2f1723523734296dc14e282bed7a8abd6a5a4b60",
+      "beforeSha256": "f3887de368a4e779b676f0b4dc726d9ea5cfd67ccc8ce19064d72df552cc5c10",
+      "afterSha256": "ccedddeb1f8101bd8781d58a650bcd6a3bb3b857b97a6d79f2ae16752b0d62a8",
       "replacements": [
         {
           "before": "\t/** Lists picker candidates within this manager's captured destination authority. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
@@ -1186,8 +1186,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/modes/controllers/selector-controller.ts",
-      "beforeSha256": "fc7aaf99c56b2c5c5189df791436dd8c587003dfff27b00660f5da9d4f25fc24",
-      "afterSha256": "6562a0514d2c131d6e0315ec104f515a6188ec2dd3cca69ec6af6d83c48d574b",
+      "beforeSha256": "d6d594ef9734d7480e2bf36bb3cf275f9ac4b1d27170175c4001f07be2bf95a1",
+      "afterSha256": "36679848748a481172030f385746a48b28ada72c241dc5f7b9e44491e13c4637",
       "replacements": [
         {
           "before": "\t\t\t\t\tdone();\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {",

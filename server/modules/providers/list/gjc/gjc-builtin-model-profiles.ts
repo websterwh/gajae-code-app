@@ -7,7 +7,7 @@ export type GjcBuiltinModelProfile = {
   roles: Partial<Record<GjcPresetRole, string>>;
 };
 
-// Generated from the installed SDK (0.22.4) by scripts/generate-builtin-model-profiles.mjs.
+// Generated from the installed SDK (0.22.5) by scripts/generate-builtin-model-profiles.mjs.
 // Labels and groups remain app-authored; new presets default to OTHER.
 export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
   {
