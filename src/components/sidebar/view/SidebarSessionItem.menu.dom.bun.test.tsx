@@ -162,6 +162,10 @@ test('a click on the row menu opens it with Regenerate title in place, and the i
   fireEvent.click(trigger);
   assert.equal(trigger.getAttribute('aria-expanded'), 'true');
 
+  const menu = screen.getByRole('menu');
+  assert.equal(menu.parentElement, document.body, 'menu escapes the clipped sidebar scroll container');
+  assert.equal(container.contains(menu), false);
+  assert.ok(menu.classList.contains('fixed'));
   const names = screen.getAllByRole('menuitem').map((item) => item.textContent);
   assert.deepEqual(names, ['Rename conversation', 'Regenerate title', 'Export Markdown', 'Delete conversation']);
 
@@ -258,4 +262,31 @@ test('Escape closes the context menu; a running row offers no archive or delete'
 
   fireEvent.keyDown(document, { key: 'Escape' });
   assert.equal(screen.queryByRole('menu'), null);
+});
+
+
+test('the overflow menu clamps to the viewport and flips above a bottom row', async () => {
+  const { container } = await mountRow('idle');
+  const trigger = within(container).getByRole('button', { name: 'Conversation actions' });
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this === trigger) return new DOMRect(16, height - 36, 24, 24);
+    if (this.getAttribute('role') === 'menu') return new DOMRect(0, 0, 220, 180);
+    return original.call(this);
+  };
+  try {
+    fireEvent.click(trigger);
+    const popup = screen.getByRole('menu');
+    assert.equal(popup.style.left, '8px');
+    assert.equal(popup.style.top, `${height - 36 - 4 - 180}px`);
+    assert.ok(parseFloat(popup.style.left) + 220 <= width - 8);
+    fireEvent.mouseDown(screen.getByRole('menuitem', { name: 'Rename conversation' }));
+    assert.ok(screen.getByRole('menu'), 'pointer down inside the portal does not dismiss it');
+    fireEvent.mouseDown(document.body);
+    assert.equal(screen.queryByRole('menu'), null);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  }
 });
