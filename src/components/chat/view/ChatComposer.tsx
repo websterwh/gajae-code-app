@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -26,6 +26,7 @@ import type { PendingPermissionRequest, PermissionDecision } from '../types/type
 import type { ProviderModelOption } from '../../../types/app';
 import type { PermissionModeUpdate, ProjectPermissions } from '../../../hooks/useProjectPermissions';
 import { useUiPreferences } from '../../../hooks/useUiPreferences';
+import { showErrorToast } from '../../../stores/useToastStore';
 import {
   PromptInput,
   PromptInputHeader,
@@ -300,16 +301,8 @@ export default function ChatComposer({
   // recording and send the transcript in one tap, the way the mic button drops it in the box.
   const voiceAvailable = useVoiceAvailable();
   const { preferences: { voiceStreaming } } = useUiPreferences();
-  const [voiceError, setVoiceError] = useState<string | null>(null);
-  const voiceErrorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleVoiceError = useCallback((msg: string) => {
-    setVoiceError(msg);
-    if (voiceErrorTimer.current) clearTimeout(voiceErrorTimer.current);
-    voiceErrorTimer.current = setTimeout(() => setVoiceError(null), 4000);
-  }, []);
-  useEffect(() => () => {
-    if (voiceErrorTimer.current) clearTimeout(voiceErrorTimer.current);
-  }, []);
+  // Use the root toast layer instead of a pop-up clipped by the composer.
+  const handleVoiceError = showErrorToast;
   const noopTranscript = useCallback(() => {}, []);
   const { state: voiceState, level: voiceLevel, toggle: voiceToggle, stop: voiceStop } = useVoiceInput(
     onVoiceTranscript ?? noopTranscript,
@@ -628,7 +621,7 @@ export default function ChatComposer({
             </PromptInputButton>}
 
             {onVoiceTranscript && voiceAvailable && (
-              <VoiceInputButton state={voiceState} level={voiceLevel} onToggle={voiceToggle} errorMsg={voiceError} disabled={composerFrozen} />
+              <VoiceInputButton state={voiceState} level={voiceLevel} onToggle={voiceToggle} disabled={composerFrozen} />
             )}
 
             {modelControl ?? <ModelAndReasoningPicker
