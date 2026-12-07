@@ -116,6 +116,7 @@ test('add → list → toggle → pin → verify → remove against a temporary 
   const toggledDisk = JSON.parse(await readFile(join(root, 'mcp.json'), 'utf8')) as StoredFile;
   // The runtime honors `enabled`; the old `disabled` field was ignored.
   assert.equal(toggledDisk.mcpServers.custom?.enabled, false);
+  assert.equal(toggledDisk.mcpServers.custom?.timeout, 30_000, 'new registrations get the default connection window');
   assert.equal('disabled' in (toggledDisk.mcpServers.custom ?? {}), false);
 
   // A rotation sends only the new value; the redaction marker keeps the old one.
@@ -181,6 +182,7 @@ test('the runtime\'s own keys and denylist survive a toggle or an edit', async (
   assert.equal(enabled.enabled, true);
   const second = JSON.parse(await readFile(join(root, 'mcp.json'), 'utf8')) as StoredFile;
   assert.equal(second.disabledServers, undefined);
+  assert.equal(second.mcpServers.denied?.timeout, 30_000, 'existing registrations get a connection window');
   assert.equal((await service.update('global', 'kept', { enabled: true })).enabled, true);
   const third = JSON.parse(await readFile(join(root, 'mcp.json'), 'utf8')) as StoredFile;
   assert.equal(third.mcpServers.kept?.autoload, true);
@@ -192,7 +194,7 @@ test('stdio verification drains and reports useful startup errors without exposi
   const script = join(root, 'broken.mjs');
   await writeFile(script, "console.error('Missing Canvas configuration: ' + process.env.CANVAS_TOKEN); setInterval(() => {}, 1000);");
   await writeFile(join(root, 'mcp.json'), JSON.stringify({ mcpServers: {
-    broken: { type: 'stdio', command: process.execPath, args: [script], env: { CANVAS_TOKEN: 'fixture-secret-token' } },
+    broken: { type: 'stdio', command: process.execPath, args: [script], timeout: 500, env: { CANVAS_TOKEN: 'fixture-secret-token' } },
   } }));
   const service = new McpService({ agentDir: root, verifyTimeoutMs: 500 });
   const result = await service.verify('global', 'broken');
