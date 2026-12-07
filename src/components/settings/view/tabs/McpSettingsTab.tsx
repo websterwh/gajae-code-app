@@ -15,7 +15,7 @@ import { formatMcpBlock, parseMcpBlock } from './mcpBlock';
 type McpTransport = 'stdio' | 'http' | 'sse';
 type McpScope = 'global' | 'project';
 /** The page filter can also show the global config and one project together. */
-type McpPageScope = McpScope | 'all';
+type McpPageScope = McpScope;
 
 type InstallState = {
   version: string | null;
@@ -154,18 +154,14 @@ export default function McpSettingsTab() {
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [recentlyAdded, setRecentlyAdded] = useState<string | null>(null);
 
-  // "All" lists the global config plus the selected project's, so it carries
-  // the same path the project filter does.
-  const projectQuery = scope !== 'global' && projectPath ? `&projectPath=${encodeURIComponent(projectPath)}` : '';
-  // One scope at a time. Listing both scopes together made the scope select
-  // look broken: switching to a project showed the same server names, because
-  // it was also showing the global ones.
-  const listPath = `/api/mcp/servers?scope=${scope}${projectQuery}`;
+  // Global is the combined view: optionally include the selected project's
+  // registrations. Project filters down to only that project's own file.
+  const projectQuery = projectPath ? `&projectPath=${encodeURIComponent(projectPath)}` : '';
+  const listPath = `/api/mcp/servers?scope=${scope === 'global' ? 'all' : 'project'}${projectQuery}`;
   const statusPath = `/api/mcp/status${projectQuery ? `?${projectQuery.slice(1)}` : ''}`;
   const projectReady = scope !== 'project' || Boolean(projectPath);
-  // A new server needs one file to land in. Under "all", the selected project
-  // is that file; with none selected it goes to the global config.
-  const installScope: McpScope = scope === 'project' || (scope === 'all' && Boolean(projectPath)) ? 'project' : 'global';
+  // Installing from Global always registers globally, even if a project is shown.
+  const installScope: McpScope = scope;
 
   const rememberCatalog = useCallback((entries: CatalogEntry[]) => {
     setCatalogDefaults((current) => {
@@ -637,18 +633,15 @@ export default function McpSettingsTab() {
                 value={scope}
                 onChange={(event) => {
                   const next = event.target.value;
-                  setScope(next === 'project' || next === 'all' ? next : 'global');
-                  if (next === 'global') setProjectPath('');
+                  setScope(next === 'project' ? 'project' : 'global');
                 }}
                 className={`mt-1 ${inputClass}`}
               >
                 <option value="global">{t('mcp.scopeGlobal')}</option>
                 <option value="project">{t('mcp.scopeProject')}</option>
-                <option value="all">{t('mcp.scopeCombined', { defaultValue: 'Global + Project' })}</option>
               </select>
             </label>
-            {scope !== 'global' && (
-              <label className="min-w-48 flex-1 text-xs font-medium text-muted-foreground">
+            <label className="min-w-48 flex-1 text-xs font-medium text-muted-foreground">
                 {t('mcp.projectPath')}
                 <select
                   aria-label={t('mcp.projectPath')}
@@ -663,12 +656,11 @@ export default function McpSettingsTab() {
                   ))}
                 </select>
               </label>
-            )}
           </div>
           {/* The path sits under the row, not inside the label: a longer line
               inside the second box pushed its select out of line with the
               scope select beside it. */}
-          {scope !== 'global' && (selectedProject || (!projectsLoading && projects.length === 0)) && (
+          {(selectedProject || (!projectsLoading && projects.length === 0)) && (
             <p className="truncate px-4 pb-3 font-mono text-[11px] text-muted-foreground">
               {selectedProject ? selectedProject.path : `${t('mcp.noProjects')} ${t('mcp.noProjectsHint')}`}
             </p>

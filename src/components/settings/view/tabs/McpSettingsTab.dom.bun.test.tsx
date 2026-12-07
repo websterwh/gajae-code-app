@@ -284,7 +284,8 @@ test('project scope refuses to install until a project is selected', async () =>
 test('a toggle affects only the selected registration and follows the saved response', async () => {
   const calls = fakeApi([installedServer(), installedServer({ scope: 'project' })]);
   await mount();
-  await act(async () => { fireEvent.change(screen.getByLabelText('Filter by scope'), { target: { value: 'all' } }); });
+  const project = await screen.findByLabelText(english.mcp.projectPath);
+  await act(async () => { fireEvent.change(project, { target: { value: '/workspace/shipping' } }); });
   const switches = await screen.findAllByRole('switch');
   assert.equal(switches.length, 2);
   await act(async () => { fireEvent.click(switches[0]!); });
@@ -293,13 +294,13 @@ test('a toggle affects only the selected registration and follows the saved resp
   assert.ok(calls.some((call) => call.method === 'PATCH' && call.path.includes('scope=global') && call.body?.enabled === false));
 });
 
-test('the page scope can show the global config and one project together', async () => {
+test('Global is the combined view and All is no longer a separate option', async () => {
   const calls = fakeApi([installedServer()]);
   await mount();
 
-  await act(async () => {
-    fireEvent.change(screen.getByLabelText('Filter by scope'), { target: { value: 'all' } });
-  });
+  const scope = screen.getByLabelText('Filter by scope') as HTMLSelectElement;
+  assert.deepEqual(Array.from(scope.options).map(option => option.value), ['global', 'project']);
+  assert.equal(scope.value, 'global');
   await waitFor(() => assert.ok(calls.some((call) => call.path.includes('scope=all'))));
 
   const project = await screen.findByLabelText(english.mcp.projectPath);
@@ -309,11 +310,10 @@ test('the page scope can show the global config and one project together', async
   await waitFor(() => assert.ok(calls.some((call) => (
     call.path.includes('scope=all') && call.path.includes('projectPath=%2Fworkspace%2Fshipping')
   )), 'the all view carries the project it also lists'));
-  // The catalog has its own debounce, so the install button is awaited rather
-  // than assumed present in the same tick as the scope change.
+  // Global installs stay global even while a project is selected.
   assert.ok(
     await screen.findByRole('button', { name: english.mcp.install }),
-    'a new server is still installable from the all view',
+    'a new server is still installable from the global view',
   );
 });
 
