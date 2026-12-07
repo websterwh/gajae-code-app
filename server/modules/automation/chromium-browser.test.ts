@@ -54,6 +54,21 @@ test('interactive Chromium isolates session tabs, shares durable profile state a
     await browser.command('two', { action: 'fill', selector: '#field', text: 'hello browser' }, second.binding);
     await browser.command('two', { action: 'click', selector: '#button' }, second.binding);
     await waitForText(browser, 'two', 'hello browser');
+    const controller = new AbortController();
+    try {
+      let received: Parameters<Parameters<ChromiumBrowser['streamFrames']>[2]['frame']>[0] | undefined;
+      await browser.streamFrames('two', { width: 640, height: 480 }, {
+        frame: value => { received = value; },
+        end: () => {},
+      }, controller.signal);
+      for (let i = 0; i < 50 && !received; i++) await new Promise(resolve => setTimeout(resolve, 100));
+      assert.ok(received, 'Chromium pushes a live frame without a screenshot request');
+      assert.equal(received.width, 640);
+      assert.equal(received.height, 480);
+      assert.equal(received.state.sessionId, 'two');
+      assert.ok(received.image.length > 100);
+    } finally { controller.abort(); }
+    await browser.frame('two', { width: 1280, height: 800 });
     const pendingFrame = browser.frame('two');
     assert.equal(browser.frame('two'), pendingFrame, 'concurrent observers share one screenshot capture');
     const frame = await pendingFrame;

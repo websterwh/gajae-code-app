@@ -7,6 +7,40 @@ import InteractiveBrowser from './InteractiveBrowser';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
+// Existing fixtures describe the remote page, not the wire transport. Push
+// their frame state over a test-only stream and stop it on unmount/abort.
+function renderBrowser(element: Parameters<typeof render>[0]) {
+  const fixture = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes('/stream')) return fixture(input, init);
+    const path = url.replace('/stream', '/frame');
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cancelled = false;
+    let pending = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const tick = async () => {
+          if (pending || cancelled) return;
+          pending = true;
+          try {
+            const result = await fixture(path, init);
+            const data = await result.json();
+            if (!cancelled) controller.enqueue(encoder.encode(JSON.stringify(data) + '\n'));
+          } finally { pending = false; }
+        };
+        const stop = () => { cancelled = true; clearInterval(timer); };
+        init?.signal?.addEventListener('abort', stop, { once: true });
+        void tick();
+        timer = setInterval(() => { void tick(); }, 35);
+      },
+      cancel() { cancelled = true; clearInterval(timer); },
+    });
+    return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } });
+  }) as typeof fetch;
+  return render(element);
+}
 const state = { sessionId: 'qa', activeTabId: 'target', tabs: [{ id: 'target', title: 'QA', url: 'https://example.org/', loading: false, canGoBack: false, canGoForward: false }], binding: { windowEpoch: 'epoch', documentEpoch: 1, origin: null }, profileMode: 'persistent' };
 
 test('failed startup stops the opening indicator and offers retry', async () => {
@@ -18,7 +52,7 @@ test('failed startup stops the opening indicator and offers retry', async () => 
     }
     return Response.json({ state, image: 'fixture', width: 1280, height: 800 });
   }) as typeof fetch;
-  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   await waitFor(() => assert.match(screen.getByRole('alert').textContent ?? '', /sandbox/));
   assert.equal(screen.queryByText('Opening Chromium…'), null);
   fireEvent.click(screen.getByRole('button', { name: 'Retry opening browser' }));
@@ -37,7 +71,7 @@ test('failed text input is retained for review and retry', async () => {
     }
     return Response.json(String(input).endsWith('/frame') ? { state, image: 'fixture', width: 1280, height: 800 } : state);
   }) as typeof fetch;
-  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
   fireEvent.click(screen.getByRole('button', { name: 'Keyboard controls' }));
   const field = screen.getByLabelText('Type into focused browser field') as HTMLInputElement;
@@ -60,7 +94,7 @@ test('reopened pages and history navigation synchronize the address field', asyn
     const current = { ...state, tabs: [{ ...state.tabs[0], url: destination, canGoBack: true, canGoForward: true }] };
     return Response.json(String(input).endsWith('/frame') ? { state: current, image: 'fixture', width: 1280, height: 800 } : current);
   }) as typeof fetch;
-  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   const address = screen.getByLabelText('Browser address') as HTMLInputElement;
   await waitFor(() => assert.equal(address.value, 'https://example.org/'));
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
@@ -79,7 +113,7 @@ test('frame refreshes and delayed navigation cannot replace a newer address edit
     if (String(input).endsWith('/command')) return new Promise<Response>(resolve => { resolveNavigation = resolve; });
     return Response.json(String(input).endsWith('/frame') ? { state, image: 'fixture', width: 1280, height: 800 } : state);
   }) as typeof fetch;
-  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
   const address = screen.getByLabelText('Browser address') as HTMLInputElement;
   fireEvent.change(address, { target: { value: 'https://example.org/' } });
@@ -103,7 +137,7 @@ test('the new-tab landing opens websites and searches without exposing typing co
     const current = { ...state, tabs: [{ ...state.tabs[0], url: currentUrl }] };
     return Response.json(String(input).endsWith('/frame') ? { state: current, image: 'fixture', width: 1280, height: 800 } : current);
   }) as typeof fetch;
-  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   await waitFor(() => assert.ok(screen.getByRole('heading', { name: 'Browse the web' })));
   assert.equal(screen.queryByLabelText('Type into focused browser field'), null);
   const search = screen.getByLabelText('Search the web or enter a URL');
@@ -143,7 +177,7 @@ test('panel resize requests a matching Chromium viewport and clicks use frame di
     return Response.json(state);
   }) as typeof fetch;
   try {
-    render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+    renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
     await waitFor(() => assert.ok(screen.getByRole('img', { name: 'Interactive Chromium page' })));
     assert.ok(observed && resize);
     observed.getBoundingClientRect = () => ({ width: 400, height: 650 }) as DOMRect;
@@ -174,7 +208,7 @@ test('a stale viewport input resynchronizes without replaying the click or displ
     }
     return Response.json(state);
   }) as typeof fetch;
-  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   const image = await screen.findByRole('img', { name: 'Interactive Chromium page' });
   image.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 800 }) as DOMRect;
   fireEvent.click(image, { clientX: 100, clientY: 100 });
@@ -182,4 +216,18 @@ test('a stale viewport input resynchronizes without replaying the click or displ
   await waitFor(() => assert.equal(screen.queryByRole('progressbar'), null));
   assert.equal(screen.queryByRole('alert'), null);
   assert.equal(attempts, 1);
+});
+
+test('focused remote page forwards ordinary typing and editing keys in order', async () => {
+  const inputs: unknown[] = [];
+  globalThis.fetch = (async (input, init = {}) => {
+    if (String(input).endsWith('/input')) inputs.push(JSON.parse(String(init.body)).input);
+    return Response.json(String(input).includes('/frame') ? { state, image: 'fixture', width: 1280, height: 800 } : state);
+  }) as typeof fetch;
+  renderBrowser(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  const image = await screen.findByRole('img', { name: 'Interactive Chromium page' });
+  fireEvent.keyDown(image, { key: 'a' });
+  fireEvent.keyDown(image, { key: 'b' });
+  fireEvent.keyDown(image, { key: 'Backspace' });
+  await waitFor(() => assert.deepEqual(inputs, [{ kind: 'text', text: 'a' }, { kind: 'text', text: 'b' }, { kind: 'key', key: 'Backspace' }]));
 });

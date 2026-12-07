@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, Globe2, Home, Keyboard, Loader2, Ma
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent, WheelEvent } from 'react';
 
-import type { BuiltinBrowserState } from '../../../../shared/builtinBrowserProtocol';
+import { isBuiltinBrowserState, type BuiltinBrowserState } from '../../../../shared/builtinBrowserProtocol';
 import { authenticatedFetch } from '../../../utils/api';
 
 function destination(value: string): string {
@@ -21,6 +21,8 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const addressDirty = useRef(false);
   const addressRevision = useRef(0);
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [browserState, setBrowserState] = useState<BuiltinBrowserState | null>(null);
+  const currentState = useRef<BuiltinBrowserState | null>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -30,11 +32,13 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const [expanded, setExpanded] = useState(false);
   const [homeQuery, setHomeQuery] = useState('');
   const latest = useRef<Frame | null>(null);
-  const inFlight = useRef<Promise<void> | null>(null);
   const actionPending = useRef(false);
-  const unchangedFrames = useRef(0);
+  const inputTail = useRef<Promise<void>>(Promise.resolve());
+  const inputCount = useRef(0);
   const surface = useRef<HTMLDivElement>(null);
-  const viewport = useRef<{ width: number; height: number } | null>(null);
+  const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
+  const [visible, setVisible] = useState(() => !document.hidden);
+  const [streamAttempt, setStreamAttempt] = useState(0);
   const root = '/api/browser/' + encodeURIComponent(sessionId);
   const request = useCallback(async (suffix: string, method = 'GET', body?: unknown, signal?: AbortSignal) => {
     const response = await authenticatedFetch(root + suffix, { method, signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -47,102 +51,117 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     return result;
   }, [root]);
 
+  const applyState = useCallback((value: BuiltinBrowserState) => {
+    // Frames and command responses can cross in transit; never regress to an
+    // older document or reuse that document's binding for a later action.
+    const before = currentState.current?.binding, after = value.binding;
+    if (before && after && before.windowEpoch === after.windowEpoch && before.documentEpoch > after.documentEpoch) return;
+    currentState.current = value;
+    setBrowserState(value);
+    if (!addressDirty.current) setAddress(value.tabs[0]?.url === 'about:blank' ? '' : value.tabs[0]?.url ?? '');
+  }, []);
+  useEffect(() => {
+    const changed = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setError('');
     setReady(false);
-    void request('/open', 'POST', initialUrl ? { url: initialUrl } : {}, controller.signal).then(() => {
-      if (!controller.signal.aborted) setReady(true);
+    void request('/open', 'POST', initialUrl ? { url: initialUrl } : {}, controller.signal).then(value => {
+      if (!controller.signal.aborted) { if (isBuiltinBrowserState(value, sessionId)) applyState(value); setReady(true); }
     }).catch(reason => { if (!controller.signal.aborted) setError(String(reason.message ?? reason)); });
     return () => controller.abort();
-  }, [attempt, initialUrl, request]);
+  }, [attempt, initialUrl, request, sessionId, applyState]);
 
-  const refresh = useCallback((signal?: AbortSignal, afterAction = false): Promise<void> => {
-    if (inFlight.current) return inFlight.current;
-    if (actionPending.current && !afterAction) return Promise.resolve();
-    const run = async () => {
-    try {
-      const size = viewport.current;
-      const value = await request('/frame' + (size ? '?width=' + size.width + '&height=' + size.height : ''), 'GET', undefined, signal) as Frame;
-      if (!signal?.aborted) {
-        unchangedFrames.current = latest.current?.image === value.image ? unchangedFrames.current + 1 : 0;
-        latest.current = value; setFrame(value); setError('');
-        if (!addressDirty.current) setAddress(value.state.tabs[0]?.url === 'about:blank' ? '' : value.state.tabs[0]?.url ?? '');
-      }
-    } catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : 'Frame unavailable.'); }
-    };
-    const pending = run().finally(() => { if (inFlight.current === pending) inFlight.current = null; });
-    inFlight.current = pending;
-    return pending;
-  }, [request]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !visible) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let disposed = false;
-    const tick = async () => {
-      if (!document.hidden) await refresh(controller.signal);
-      if (!disposed) timer = setTimeout(() => { void tick(); }, unchangedFrames.current >= 5 ? 750 : 180);
+    const decoder = new TextDecoder();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const connect = async () => {
+      try {
+        const response = await authenticatedFetch(root + '/stream' + (viewport ? '?width=' + viewport.width + '&height=' + viewport.height : ''), { signal: controller.signal });
+        if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('application/x-ndjson')) throw new Error('Live browser stream unavailable.');
+        reader = response.body.getReader();
+        let pending = '';
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          pending += decoder.decode(value, { stream: true });
+          let newline: number;
+          while ((newline = pending.indexOf('\n')) !== -1) {
+            const line = pending.slice(0, newline); pending = pending.slice(newline + 1);
+            if (!line || controller.signal.aborted) continue;
+            const next = JSON.parse(line) as Frame;
+            if (typeof next.image !== 'string' || !isBuiltinBrowserState(next.state, sessionId) || !Number.isInteger(next.width) || !Number.isInteger(next.height) || next.width < 32 || next.height < 32) continue;
+            const before = currentState.current?.binding, after = next.state.binding;
+            if (before && after && (before.windowEpoch !== after.windowEpoch || before.documentEpoch > after.documentEpoch)) continue;
+            latest.current = next; setFrame(next); applyState(next.state);
+          }
+          if (pending.length > 16 * 1024 * 1024) throw new Error('Browser frame too large.');
+        }
+        if (!controller.signal.aborted) setError('Live browser disconnected. Reconnect to continue.');
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Live browser disconnected.');
+      } finally { reader?.releaseLock(); }
     };
-    void tick();
-    return () => { disposed = true; controller.abort(); clearTimeout(timer); };
-  }, [ready, refresh]);
+    void connect();
+    return () => { controller.abort(); void reader?.cancel().catch(() => {}); };
+  }, [ready, visible, root, viewport, sessionId, streamAttempt, applyState]);
   useEffect(() => {
     const element = surface.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     let timer: ReturnType<typeof setTimeout>;
     const observer = new ResizeObserver(() => {
       const rect = element.getBoundingClientRect();
-      const width = Math.max(32, Math.min(4096, Math.round(rect.width)));
-      const height = Math.max(32, Math.min(4096, Math.round(rect.height)));
+      if (rect.width < 32 || rect.height < 32) return;
+      const width = Math.min(4096, Math.round(rect.width));
+      const height = Math.min(4096, Math.round(rect.height));
       const ratio = Math.min(1, Math.sqrt(8_388_608 / (width * height)));
       const next = { width: Math.floor(width * ratio), height: Math.floor(height * ratio) };
-      if (viewport.current?.width === next.width && viewport.current?.height === next.height) return;
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        viewport.current = next;
-        if (ready) void refresh();
-      }, 160);
+      timer = setTimeout(() => setViewport(old => old?.width === next.width && old.height === next.height ? old : next), 160);
     });
     observer.observe(element);
     return () => { observer.disconnect(); clearTimeout(timer); };
-  }, [ready, refresh]);
+  }, []);
   async function action(suffix: string, body: unknown) {
-    const observed = latest.current;
-    const expected = observed?.state.binding;
+    const expected = currentState.current?.binding;
     if (!expected || actionPending.current) return false;
     actionPending.current = true;
-    unchangedFrames.current = 0;
     setBusy(true);
+    setError('');
     try {
-      // A pending frame may change the remote viewport. Do not queue a click
-      // behind it using coordinates from the old displayed image.
-      await inFlight.current;
-      if (suffix === '/input' && (body as { input?: { viewport?: unknown } }).input?.viewport
-        && (latest.current?.width !== observed?.width || latest.current?.height !== observed?.height)) {
-        return false;
-      }
-      await request(suffix, 'POST', { ...(body as object), expected });
-      await refresh(undefined, true);
+      const value = await request(suffix, 'POST', { ...(body as object), expected });
+      if (isBuiltinBrowserState(value, sessionId)) applyState(value);
       return true;
-    }
-    catch (reason) {
-      if (reason instanceof Error && reason.message === 'browser_viewport_changed') {
-        // Keep the server's stale-coordinate rejection; resynchronize instead
-        // of repeatedly showing the raw error or replaying an unsafe click.
-        await refresh(undefined, true);
-        return false;
-      }
+    } catch (reason) {
+      if (reason instanceof Error && reason.message === 'browser_viewport_changed') return false;
       setError(reason instanceof Error ? reason.message : 'Browser action failed.');
       return false;
-    }
-    finally { actionPending.current = false; setBusy(false); }
+    } finally { actionPending.current = false; setBusy(false); }
+  }
+  function sendInput(input: unknown) {
+    const expected = latest.current?.state.binding;
+    if (!expected || actionPending.current || inputCount.current >= 32) return;
+    inputCount.current++;
+    inputTail.current = inputTail.current.then(async () => {
+      try {
+        const value = await request('/input', 'POST', { input, expected });
+        if (isBuiltinBrowserState(value, sessionId)) applyState(value);
+      } catch (reason) {
+        if (reason instanceof Error && /browser_(viewport|document)_changed/u.test(reason.message)) return;
+        setError(reason instanceof Error ? reason.message : 'Browser input failed.');
+      }
+    }).finally(() => { inputCount.current--; });
   }
   async function navigate(command: { action: 'navigate'; url: string } | { action: 'back' | 'forward' | 'reload' }) {
     const revision = addressRevision.current;
     if (await action('/command', { command }) && addressRevision.current === revision) {
       addressDirty.current = false;
-      setAddress(latest.current?.state.tabs[0]?.url === 'about:blank' ? '' : latest.current?.state.tabs[0]?.url ?? '');
+      setAddress(currentState.current?.tabs[0]?.url === 'about:blank' ? '' : currentState.current?.tabs[0]?.url ?? '');
     }
   }
   function point(event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageElement>) {
@@ -151,8 +170,8 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     const height = latest.current?.height ?? 800;
     return { x: Math.min(width - 1, Math.max(0, (event.clientX - rect.left) / rect.width * width)), y: Math.min(height - 1, Math.max(0, (event.clientY - rect.top) / rect.height * height)), viewport: { width, height } };
   }
-  const tab = frame?.state.tabs[0];
-  const home = Boolean(frame && (!tab?.url || tab.url === 'about:blank'));
+  const tab = browserState?.tabs[0];
+  const home = Boolean(browserState && (!tab?.url || tab.url === 'about:blank'));
   const pageTitle = home ? 'New tab' : tab?.title || 'Browser';
   return <section aria-label="Interactive browser" className={expanded
     ? 'fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background'
@@ -174,17 +193,17 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     <div className="flex shrink-0 items-center gap-0.5 border-b border-border/60 bg-background px-2 py-2">
       <button type="button" aria-label="Back" title="Back" className={iconButton} disabled={!tab?.canGoBack || busy} onClick={() => { void navigate({ action: 'back' }); }}><ArrowLeft className="size-4" /></button>
       <button type="button" aria-label="Forward" title="Forward" className={iconButton} disabled={!tab?.canGoForward || busy} onClick={() => { void navigate({ action: 'forward' }); }}><ArrowRight className="size-4" /></button>
-      <button type="button" aria-label="Reload" title="Reload" className={iconButton} disabled={!frame || busy} onClick={() => { void navigate({ action: 'reload' }); }}><RotateCw className={'size-3.5' + (busy ? ' animate-spin' : '')} /></button>
+      <button type="button" aria-label="Reload" title="Reload" className={iconButton} disabled={!browserState || busy} onClick={() => { void navigate({ action: 'reload' }); }}><RotateCw className={'size-3.5' + (busy ? ' animate-spin' : '')} /></button>
       <form className="mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-border/50 bg-muted/45 px-2.5 focus-within:border-ring/50 focus-within:ring-2 focus-within:ring-ring/10" onSubmit={event => { event.preventDefault(); void navigate({ action: 'navigate', url: destination(address) }); }}>
         <Globe2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <input aria-label="Browser address" className="h-8 w-full min-w-0 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" placeholder="Search or enter a URL" autoComplete="off" spellCheck={false} value={address} onFocus={event => event.currentTarget.select()} onChange={event => { addressDirty.current = true; addressRevision.current++; setAddress(event.target.value); }} />
-        <button type="submit" aria-label="Go" title="Go" className="shrink-0 rounded text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={!frame || busy}><ArrowRight className="size-3.5" /></button>
+        <button type="submit" aria-label="Go" title="Go" className="shrink-0 rounded text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={!browserState || busy}><ArrowRight className="size-3.5" /></button>
       </form>
-      <button type="button" aria-label="New tab page" title="New tab page" className={iconButton} disabled={!frame || busy} onClick={() => { setHomeQuery(''); void navigate({ action: 'navigate', url: 'about:blank' }); }}><Home className="size-3.5" /></button>
+      <button type="button" aria-label="New tab page" title="New tab page" className={iconButton} disabled={!browserState || busy} onClick={() => { setHomeQuery(''); void navigate({ action: 'navigate', url: 'about:blank' }); }}><Home className="size-3.5" /></button>
     </div>
     <div ref={surface} className="relative min-h-0 flex-1 overflow-hidden bg-muted/15">
       {busy && <div role="progressbar" aria-label="Loading page" className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-primary/60" />}
-      {error && <div role="alert" className="absolute inset-x-0 top-0 z-20 border-b border-destructive/15 bg-background px-4 py-3 text-xs leading-relaxed text-destructive shadow-sm">{error}{!ready && <button type="button" className="mt-2 block rounded-lg border border-destructive/25 px-3 py-1.5 font-medium" onClick={() => setAttempt(value => value + 1)}>Retry opening browser</button>}</div>}
+      {error && <div role="alert" className="absolute inset-x-0 top-0 z-20 border-b border-destructive/15 bg-background px-4 py-3 text-xs leading-relaxed text-destructive shadow-sm">{error}{!ready ? <button type="button" className="mt-2 block rounded-lg border border-destructive/25 px-3 py-1.5 font-medium" onClick={() => setAttempt(value => value + 1)}>Retry opening browser</button> : <button type="button" className="mt-2 block rounded-lg border border-destructive/25 px-3 py-1.5 font-medium" onClick={() => { setError(''); setStreamAttempt(value => value + 1); }}>Reconnect browser</button>}</div>}
       {home ? <div className="absolute inset-0 overflow-auto"><div className="flex min-h-full flex-col items-center justify-center px-5 py-12 sm:px-8">
         <div className="mb-5 flex size-14 items-center justify-center rounded-2xl border border-border/60 bg-background shadow-sm"><Globe2 className="size-6 text-muted-foreground" strokeWidth={1.4} aria-hidden /></div>
         <h2 className="text-center text-2xl font-medium tracking-tight text-foreground">Browse the web</h2>
@@ -196,15 +215,23 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
         </form>
         <div className="mt-7 flex w-full max-w-md justify-center gap-3">{[{ name: 'GitHub', url: 'https://github.com', mark: 'G' }, { name: 'Wikipedia', url: 'https://www.wikipedia.org', mark: 'W' }, { name: 'Google', url: 'https://www.google.com', mark: 'G' }].map(site => <button key={site.name} type="button" disabled={busy} onClick={() => { void navigate({ action: 'navigate', url: site.url }); }} className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-xl px-3 py-3 transition-colors hover:bg-foreground/5 disabled:opacity-40"><span className="flex size-11 items-center justify-center rounded-xl border border-border/60 bg-background font-serif text-lg text-foreground shadow-xs">{site.mark}</span><span className="text-xs text-muted-foreground group-hover:text-foreground">{site.name}</span></button>)}</div>
         <p className="mt-10 max-w-xs text-center text-xs leading-relaxed text-muted-foreground/70">Your sign-ins stay with this browser across conversations.</p>
-      </div></div> : frame ? <img alt="Interactive Chromium page" className="absolute inset-0 block h-full w-full cursor-default bg-white select-none" draggable={false} src={'data:image/jpeg;base64,' + frame.image} onClick={event => { void action('/input', { input: { kind: 'click', ...point(event) } }); }} onWheel={event => { void action('/input', { input: { kind: 'scroll', ...point(event), deltaY: event.deltaY } }); }} /> : !error && <div role="status" className="flex h-full min-h-60 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" aria-hidden />Opening Chromium…</div>}
+      </div></div> : frame ? <img alt="Interactive Chromium page" className="absolute inset-0 block h-full w-full cursor-default bg-white select-none" draggable={false} tabIndex={0} src={'data:image/jpeg;base64,' + frame.image}
+        onClick={event => { event.currentTarget.focus(); sendInput({ kind: 'click', ...point(event) }); }}
+        onWheel={event => { event.stopPropagation(); sendInput({ kind: 'scroll', ...point(event), deltaY: event.deltaY }); }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+          if (event.key.length === 1) { event.preventDefault(); sendInput({ kind: 'text', text: event.key }); }
+          else if (['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Delete','Home','End'].includes(event.key)) { event.preventDefault(); sendInput({ kind: 'key', key: event.key }); }
+        }}
+        onPaste={event => { const value = event.clipboardData.getData('text/plain'); if (value) { event.preventDefault(); sendInput({ kind: 'text', text: value }); } }} /> : !error && <div role="status" className="flex h-full min-h-60 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" aria-hidden />Opening Chromium…</div>}
     </div>
     {!home && frame && <div className="shrink-0 border-t border-border/60 bg-background">
       {keyboardOpen && <div className="space-y-2 border-b border-border/50 p-3">
         <form className="flex items-center gap-2" onSubmit={event => { event.preventDefault(); if (!text) return; const submitted = text; void action('/input', { input: { kind: 'text', text: submitted } }).then(sent => { if (sent) setText(current => current === submitted ? '' : current); }); }}>
           <input aria-label="Type into focused browser field" className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-muted/30 px-3 text-sm outline-none focus:ring-2 focus:ring-ring/20" value={text} onChange={event => setText(event.target.value)} placeholder="Text for the selected field" type="password" autoComplete="off" />
-          <button type="submit" className="h-9 rounded-lg bg-foreground px-3 text-xs font-medium text-background disabled:opacity-30" disabled={!frame || busy || !text}>Type</button>
+          <button type="submit" className="h-9 rounded-lg bg-foreground px-3 text-xs font-medium text-background disabled:opacity-30" disabled={!browserState || busy || !text}>Type</button>
         </form>
-        <div className="flex flex-wrap gap-1.5">{['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown'].map(key => <button key={key} type="button" className="rounded-md border border-border/70 bg-muted/25 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-30" disabled={!frame || busy} onClick={() => { void action('/input', { input: { kind: 'key', key } }); }}>{key}</button>)}</div>
+        <div className="flex flex-wrap gap-1.5">{['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown'].map(key => <button key={key} type="button" className="rounded-md border border-border/70 bg-muted/25 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-30" disabled={!browserState || busy} onClick={() => { void action('/input', { input: { kind: 'key', key } }); }}>{key}</button>)}</div>
       </div>}
       <div className="flex h-9 items-center justify-between gap-2 px-3 text-[11px] text-muted-foreground">
         <span className="min-w-0 truncate" title={tab?.url}>{tab?.url ? (() => { try { return new URL(tab.url).hostname; } catch { return tab.url; } })() : 'Browser'}</span>

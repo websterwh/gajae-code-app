@@ -62,6 +62,34 @@ function registerBrowserRoutes(router: Router, prefix: string, service: Automati
     }
   }));
 
+  router.get(`${prefix}/:sessionId/stream`, asyncHandler(async (request, response) => {
+    const id = sessionId(request, response);
+    if (!id) return;
+    if (!service.chromium?.available()) { response.sendStatus(404); return; }
+    const controller = new AbortController();
+    const heartbeat = setInterval(() => {
+      if (!response.writableEnded && !response.writableNeedDrain) response.write('\n');
+    }, 15_000);
+    heartbeat.unref();
+    response.once('close', () => { clearInterval(heartbeat); controller.abort(); });
+    response.setHeader('Content-Type', 'application/x-ndjson');
+    response.setHeader('Cache-Control', 'no-store, no-transform');
+    response.setHeader('X-Accel-Buffering', 'no');
+    try {
+      await service.chromium.streamFrames(id, request.query.width === undefined && request.query.height === undefined ? undefined : { width: Number(request.query.width), height: Number(request.query.height) }, {
+        frame: value => {
+          if (!response.writableEnded && !response.writableNeedDrain && !controller.signal.aborted) response.write(JSON.stringify(value) + '\n');
+        },
+        end: () => { if (!response.writableEnded) response.end(); },
+      }, controller.signal);
+      if (!response.headersSent && !response.writableEnded) response.flushHeaders();
+    } catch (error) {
+      clearInterval(heartbeat);
+      controller.abort();
+      if (!response.headersSent) errorResponse(response, error);
+      else if (!response.writableEnded) response.end();
+    }
+  }));
   router.get(`${prefix}/:sessionId/frame`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;
