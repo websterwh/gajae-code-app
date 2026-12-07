@@ -74,9 +74,9 @@ for (const [eventType, fields] of Object.entries(SDK_EVENT_FIELDS_READ)) {
     assert.ok(body, `the SDK no longer declares an event of type "${eventType}"`);
 
     for (const field of fields) {
-      // Only 0.22.3 declares this optional diagnostic; 0.22.4 reports
-      // compaction failures via the existing errorMessage/aborted fields.
-      if (['0.20.0', '0.22.4'].includes(sdkVersion) && eventType === 'auto_compaction_end' && field === 'publicationError') continue;
+      // 0.22.3 declares this optional diagnostic; 0.22.4 and 0.22.5
+      // report compaction failures via the existing errorMessage/aborted fields.
+      if (['0.20.0', '0.22.4', '0.22.5'].includes(sdkVersion) && eventType === 'auto_compaction_end' && field === 'publicationError') continue;
       assert.match(
         body,
         new RegExp(`(?:^|[{;\\n])\\s*(?:/\\*\\*[\\s\\S]*?\\*/\\s*)?${field}\\??\\s*:`, 'u'),
