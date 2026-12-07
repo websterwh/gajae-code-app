@@ -102,54 +102,59 @@ const CodeBlock = ({ node, inline, className, children, ...props }: CodeBlockPro
   const language = match ? match[1] : 'text';
 
   return (
-    <div className="group relative my-2">
-      {language && language !== 'text' && (
-        <div className="absolute top-2 left-3 z-10 text-xs font-medium text-muted-foreground uppercase">{language}</div>
-      )}
-
-      <button
-        type="button"
-        onClick={() =>
-          copyTextToClipboard(raw).then((success) => {
-            if (success) {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 2000);
-            }
-          })
-        }
-        className="absolute top-2 right-2 z-10 rounded-md border border-border bg-card/90 px-2 py-1 text-xs text-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted focus:opacity-100 active:opacity-100"
-        title={copied ? t('codeBlock.copied') : t('codeBlock.copyCode')}
-        aria-label={copied ? t('codeBlock.copied') : t('codeBlock.copyCode')}
-      >
-        {copied ? (
-          <span className="flex items-center gap-1">
-            <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-              <path
-                fillRule="evenodd"
-                d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                clipRule="evenodd"
-              />
-            </svg>
-            {t('codeBlock.copied')}
-          </span>
-        ) : (
-          <span className="flex items-center gap-1">
-            <svg
-              className="h-3.5 w-3.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
-            </svg>
-            {t('codeBlock.copy')}
-          </span>
+    <div className="relative isolate my-2">
+      {/* Keep the toolbar outside the horizontally scrollable pre so it
+          follows the transcript's vertical scroll, bounded by this block.
+          The overlay reserves space at the top without creating a second
+          scroll container or covering code with an invisible hit target. */}
+      <div data-code-block-toolbar dir="ltr" className="pointer-events-none sticky top-0 z-10 -mb-9 flex h-9 items-start justify-end gap-2 px-2 pt-2">
+        {language && language !== 'text' && (
+          <span className="mr-auto rounded bg-card/90 px-1 py-0.5 text-xs font-medium text-muted-foreground uppercase">{language}</span>
         )}
-      </button>
+        <button
+          type="button"
+          onClick={() =>
+            copyTextToClipboard(raw).then((success) => {
+              if (success) {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              }
+            })
+          }
+          className="pointer-events-auto shrink-0 rounded-md border border-border bg-card/90 px-2 py-1 text-xs text-foreground/80 transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          title={copied ? t('codeBlock.copied') : t('codeBlock.copyCode')}
+          aria-label={copied ? t('codeBlock.copied') : t('codeBlock.copyCode')}
+        >
+          {copied ? (
+            <span className="flex items-center gap-1">
+              <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                <path
+                  fillRule="evenodd"
+                  d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                  clipRule="evenodd"
+                />
+              </svg>
+              {t('codeBlock.copied')}
+            </span>
+          ) : (
+            <span className="flex items-center gap-1">
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
+              </svg>
+              {t('codeBlock.copy')}
+            </span>
+          )}
+        </button>
+      </div>
 
       <SyntaxHighlighter
         language={language}
@@ -158,7 +163,7 @@ const CodeBlock = ({ node, inline, className, children, ...props }: CodeBlockPro
           margin: 0,
           borderRadius: '0.75rem',
           fontSize: '0.875rem',
-          padding: language && language !== 'text' ? '2rem 1rem 1rem 1rem' : '1rem',
+          padding: '2.5rem 1rem 1rem 1rem',
           // ChatGPT-style soft grey block in light mode; keep oneDark's own bg in dark.
           ...(isDarkMode ? {} : { background: 'hsl(var(--muted))' }),
         }}

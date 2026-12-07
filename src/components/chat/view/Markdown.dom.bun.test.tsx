@@ -4,6 +4,7 @@ import { afterEach, test } from 'node:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { registerPaletteOps, resetPaletteOps } from '../../../stores/usePaletteOpsStore';
+import { ThemeProvider } from '../../../contexts/ThemeContext';
 
 import { Markdown } from './Markdown';
 
@@ -53,4 +54,26 @@ test('a transcript link cannot carry a scheme the app would not navigate to', ()
   }
   assert.ok(screen.getByRole('link', { name: 'ok' }), 'an https link is untouched');
   view.unmount();
+});
+
+test('code and plain-text fences have a block-bounded sticky copy toolbar outside the scrolling pre', () => {
+  const view = render(
+    <ThemeProvider>
+      <Markdown>{['```python', 'print(1)', 'print(2)', '```', '', '```text', 'first', 'second', '```', '', 'inline `code`'].join('\n')}</Markdown>
+    </ThemeProvider>,
+  );
+  const toolbars = [...view.container.querySelectorAll('[data-code-block-toolbar]')];
+  assert.equal(toolbars.length, 2);
+  for (const toolbar of toolbars) {
+    assert.ok(toolbar.classList.contains('sticky'));
+    assert.ok(toolbar.classList.contains('top-0'));
+    assert.ok(toolbar.classList.contains('pointer-events-none'));
+    assert.equal(toolbar.nextElementSibling?.tagName, 'PRE');
+    assert.ok(toolbar.parentElement?.classList.contains('isolate'));
+    assert.equal(toolbar.parentElement?.classList.contains('overflow-hidden'), false);
+    const button = toolbar.querySelector('button');
+    assert.ok(button?.classList.contains('pointer-events-auto'));
+    assert.equal(button?.classList.contains('opacity-0'), false);
+  }
+  assert.equal(view.container.querySelectorAll('button').length, 2);
 });
