@@ -526,6 +526,9 @@ test('Enter continues numbered drafts instead of sending and a blank item exits 
     } as never));
     assert.equal(prevented, true);
   };
+  typeText(view, '1.');
+  enter();
+  assert.equal(view.result.current.input, '1.\n2. ');
   typeText(view, '1. First');
   enter();
   assert.equal(view.result.current.input, '1. First\n2. ');

@@ -14,8 +14,9 @@ export function orderedListContinuation(value: string, start: number, end: numbe
   const match = /^([ \t]*)(\d{1,9})([.)])(?:[ \t]+(.*))?$/u.exec(value.slice(lineStart, start));
   if (!match) return null;
   const [, indent, number, delimiter, content = ''] = match;
-  // An empty marker ends the list, leaving a blank line rather than another marker.
-  if (!content.trim()) return { start: lineStart, end, text: '' };
+  // A bare marker typed by the user (e.g. `1.`) starts a list. An empty
+  // continuation already has its separator space; Enter on that exits it.
+  if (!content.trim() && /[ \t]$/u.test(value.slice(lineStart, start))) return { start: lineStart, end, text: '' };
   const next = Number(number) + 1;
   if (next > 999999999) return null;
   return { start, end, text: `\n${indent}${next}${delimiter} ` };
