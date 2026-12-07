@@ -18,6 +18,7 @@ import { WebSocket } from 'ws';
 
 import { asyncHandler } from './shared/utils.js';
 import { transcriptionAudio } from './services/transcription-audio.js';
+import { createStreamSilenceGate } from './services/stream-silence-gate.js';
 
 const CONFIG_PATH = join(
   dirname(process.env.DATABASE_PATH || join(process.env.HOME || '/root', '.gajae-app', 'auth.db')),
@@ -439,6 +440,9 @@ export function handleVoiceStreamConnection(client, request) {
   const finals = [];
   let partial = '';
   let transcribeCommitted = '';
+  let silenceGate = null;
+  let keepalive = null;
+  const stopKeepalive = () => { if (keepalive) clearInterval(keepalive); keepalive = null; };
 
   const send = (payload) => {
     if (client.readyState !== WebSocket.OPEN) return;
@@ -460,6 +464,7 @@ export function handleVoiceStreamConnection(client, request) {
     closeClient(code);
   };
   const closeUpstream = () => {
+    stopKeepalive();
     const socket = upstream;
     upstream = null;
     try { socket?.close(); } catch { /* already closed */ }
@@ -477,7 +482,11 @@ export function handleVoiceStreamConnection(client, request) {
   const forwardAudio = (data) => {
     const socket = upstream;
     if (!ready || socket?.readyState !== WebSocket.OPEN) return;
-    const audio = resample(data);
+    let audio = resample(data);
+    if (silenceGate) {
+      try { audio = silenceGate.push(audio); } catch { return fail('Invalid PCM audio frame', 1002); }
+      if (!audio.length) return;
+    }
     if (protocol === 'openai') {
       socket.send(JSON.stringify({
         type: 'input_audio_buffer.append',
@@ -499,6 +508,17 @@ export function handleVoiceStreamConnection(client, request) {
     const socket = upstream;
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     try {
+      if (silenceGate) {
+        if (!silenceGate.heardSpeech) {
+          completed = true;
+          send({ type: 'done', text: '' });
+          closeUpstream();
+          closeClient(1000);
+          return;
+        }
+        const tail = silenceGate.finish();
+        if (tail.length) socket.send(tail);
+      }
       if (protocol === 'openai') socket.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
       else if (protocol === 'deepgram') socket.send(JSON.stringify({ type: 'CloseStream' }));
       else if (protocol === 'transcribe-server') socket.send(JSON.stringify({ type: 'stop' }));
@@ -593,6 +613,9 @@ export function handleVoiceStreamConnection(client, request) {
     if (!cfg.sttBaseUrl) return fail('No speech recognition backend configured', 1008);
     if (!isAllowedBackendUrl(cfg.sttBaseUrl)) return fail('Invalid speech recognition backend URL.', 1008);
     protocol = selectStreamProtocol(cfg.sttBaseUrl, cfg.sttStreamProtocol);
+    // transcribe-server's Silero model currently handles uploads only. Other
+    // provider protocols retain their existing audio and endpoint semantics.
+    silenceGate = protocol === 'transcribe-server' ? createStreamSilenceGate() : null;
     const model = text(frame.sttModel, 128) || cfg.sttModel;
     let endpoint;
     try {
@@ -627,6 +650,10 @@ export function handleVoiceStreamConnection(client, request) {
       }
       if (protocol === 'transcribe-server') {
         socket.send(JSON.stringify({ type: 'start', ...(model && model !== 'whisper-1' ? { model } : {}) }));
+        // Long pauses intentionally send no PCM. Ping keeps the remote
+        // WebSocket's read-idle timeout from ending an ongoing dictation.
+        keepalive = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.ping(); }, 10_000);
+        keepalive.unref?.();
         announceReady();
         return;
       }
@@ -688,6 +715,7 @@ export function handleVoiceStreamConnection(client, request) {
           closeClient(1011);
           return;
         }
+        if (silenceGate && !silenceGate.heardSpeech) return;
         if (event.type === 'final' && typeof event.text === 'string') {
           // This is the entire recording, not one more segment.
           completed = true;
@@ -710,6 +738,7 @@ export function handleVoiceStreamConnection(client, request) {
     });
 
     socket.on('close', () => {
+      stopKeepalive();
       if (upstream === socket) upstream = null;
       if (closed) return;
       if (failed) { closeClient(1000); return; }
