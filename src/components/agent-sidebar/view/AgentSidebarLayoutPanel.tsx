@@ -43,7 +43,7 @@ export default function AgentSidebarLayoutPanel({ blocks, onToggleBlock, onMoveB
     };
   }, [open]);
 
-  const nameOf = (block: AgentSidebarBlock): string => t(`agentSidebar.${block}.title`);
+  const nameOf = (block: AgentSidebarBlock): string => block === 'goal' ? t('chat:goal.title', { defaultValue: 'Goal' }) : t(`agentSidebar.${block}.title`);
 
   return (
     <div ref={container} className="relative">
