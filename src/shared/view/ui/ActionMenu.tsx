@@ -130,10 +130,12 @@ export default function ActionMenu({ label, items, icon: TriggerIcon, ariaLabel,
       tabIndex={-1}
       className={cn(
         'rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg',
-        portal ? 'fixed z-90 w-max min-w-[min(13.75rem,calc(100vw-16px))] max-w-[calc(100vw-16px)] overflow-y-auto' : 'absolute top-full z-50 mt-2 min-w-55 animate-in fade-in-0 zoom-in-95',
+        portal && 'fixed z-90 overflow-y-auto',
+        !portal && 'absolute top-full z-50 mt-2 min-w-55',
+        !portal && 'animate-in fade-in-0 zoom-in-95',
         !portal && (align === 'right' ? 'right-0' : 'left-0'),
       )}
-      style={portal ? (position ?? { left: 0, top: 0, visibility: 'hidden' }) : undefined}
+      style={portal ? { width: 'max-content', minWidth: 'min(13.75rem, calc(100vw - 16px))', maxWidth: 'calc(100vw - 16px)', ...(position ?? { left: 0, top: 0, visibility: 'hidden' }) } : undefined}
     >
       <MenuItems items={items} onChoose={menu.choose} />
     </div>
