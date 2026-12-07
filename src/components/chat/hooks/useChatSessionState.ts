@@ -574,7 +574,7 @@ export function useChatSessionState({
     };
     frameId = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frameId);
-  }, [chatMessages.length, endLandingAtTail, isFollowing, scrollContainer, sessionMessagesPending, setFollowing]);
+  }, [chatMessages.length, endLandingAtTail, isFollowing, scrollContainer, selectedProject?.projectId, selectedSession?.id, sessionMessagesPending, setFollowing]);
 
   const selectionOwnerRef = useRef({ project: selectedProject?.projectId, session: selectedSession?.id });
   useEffect(() => {
