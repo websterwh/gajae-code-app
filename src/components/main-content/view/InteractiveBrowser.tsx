@@ -35,9 +35,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
   const actionPending = useRef(false);
   const inputTail = useRef<Promise<void>>(Promise.resolve());
   const inputCount = useRef(0);
+  const inputScope = useRef<AbortController | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
-  const [visible, setVisible] = useState(() => !document.hidden);
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || !document.hidden);
   const [streamAttempt, setStreamAttempt] = useState(0);
   const root = '/api/browser/' + encodeURIComponent(sessionId);
   const request = useCallback(async (suffix: string, method = 'GET', body?: unknown, signal?: AbortSignal) => {
@@ -60,6 +61,11 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     setBrowserState(value);
     if (!addressDirty.current) setAddress(value.tabs[0]?.url === 'about:blank' ? '' : value.tabs[0]?.url ?? '');
   }, []);
+  useEffect(() => {
+    const scope = new AbortController();
+    inputScope.current = scope;
+    return () => { scope.abort(); if (inputScope.current === scope) inputScope.current = null; };
+  }, [sessionId, visible]);
   useEffect(() => {
     const changed = () => setVisible(!document.hidden);
     document.addEventListener('visibilitychange', changed);
@@ -128,31 +134,35 @@ export default function InteractiveBrowser({ sessionId, initialUrl, onClose }: {
     return () => { observer.disconnect(); clearTimeout(timer); };
   }, []);
   async function action(suffix: string, body: unknown) {
-    const expected = currentState.current?.binding;
-    if (!expected || actionPending.current) return false;
+    const expected = (suffix === '/input' ? latest.current?.state : currentState.current)?.binding;
+    const scope = inputScope.current;
+    if (!expected || !scope || scope.signal.aborted || actionPending.current) return false;
     actionPending.current = true;
     setBusy(true);
     setError('');
     try {
-      const value = await request(suffix, 'POST', { ...(body as object), expected });
+      const value = await request(suffix, 'POST', { ...(body as object), expected }, scope.signal);
+      if (scope.signal.aborted) return false;
       if (isBuiltinBrowserState(value, sessionId)) applyState(value);
       return true;
     } catch (reason) {
-      if (reason instanceof Error && reason.message === 'browser_viewport_changed') return false;
+      if (scope.signal.aborted || (reason instanceof Error && reason.message === 'browser_viewport_changed')) return false;
       setError(reason instanceof Error ? reason.message : 'Browser action failed.');
       return false;
     } finally { actionPending.current = false; setBusy(false); }
   }
   function sendInput(input: unknown) {
     const expected = latest.current?.state.binding;
-    if (!expected || actionPending.current || inputCount.current >= 32) return;
+    const scope = inputScope.current;
+    if (!expected || !scope || scope.signal.aborted || actionPending.current || inputCount.current >= 32) return;
     inputCount.current++;
     inputTail.current = inputTail.current.then(async () => {
+      if (scope.signal.aborted) return;
       try {
-        const value = await request('/input', 'POST', { input, expected });
-        if (isBuiltinBrowserState(value, sessionId)) applyState(value);
+        const value = await request('/input', 'POST', { input, expected }, scope.signal);
+        if (!scope.signal.aborted && isBuiltinBrowserState(value, sessionId)) applyState(value);
       } catch (reason) {
-        if (reason instanceof Error && /browser_(viewport|document)_changed/u.test(reason.message)) return;
+        if (scope.signal.aborted || (reason instanceof Error && /browser_(viewport|document)_changed/u.test(reason.message))) return;
         setError(reason instanceof Error ? reason.message : 'Browser input failed.');
       }
     }).finally(() => { inputCount.current--; });

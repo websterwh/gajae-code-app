@@ -17,7 +17,7 @@ type Reply = { id?: number; result?: Data; error?: { message?: string }; method?
 type Page = { target: string; cdp: string; epoch: string; document: number; root?: string; url: string; width: number; height: number; changedAt?: number };
 type LiveFrame = { state: BuiltinBrowserState; image: string; width: number; height: number };
 type FrameListener = { frame: (value: LiveFrame) => void; end: () => void };
-type Cast = { page: Page; state: BuiltinBrowserState; listeners: Set<FrameListener>; refreshing: boolean };
+type Cast = { page: Page; state: BuiltinBrowserState; listeners: Set<FrameListener>; refreshing: boolean; last?: LiveFrame };
 const sameBinding = (a: BuiltinBrowserBinding | null, b: BuiltinBrowserBinding | null) =>
   a?.windowEpoch === b?.windowEpoch && a?.documentEpoch === b?.documentEpoch && a?.origin === b?.origin;
 const WIDTH = 1280;
@@ -143,7 +143,9 @@ export class ChromiumBrowser {
     const image = params.data;
     const publish = (state: BuiltinBrowserState) => {
       if (this.casts.get(id) !== cast || page.width !== width || page.height !== height || !sameBinding(observed, binding(page)) || !sameBinding(observed, state.binding)) return;
-      for (const listener of cast.listeners) listener.frame({ state, image, width, height });
+      const value = { state, image, width, height };
+      cast.last = value;
+      for (const listener of cast.listeners) listener.frame(value);
     };
     if (sameBinding(observed, cast.state.binding)) publish(cast.state);
     else if (!cast.refreshing) {
@@ -377,7 +379,12 @@ export class ChromiumBrowser {
       const state = await this.stateFor(id);
       signal.throwIfAborted();
       const existing = this.casts.get(id);
-      if (existing) { existing.listeners.add(listener); return; }
+      if (existing) {
+        existing.listeners.add(listener);
+        const last = existing.last;
+        if (last && last.width === page.width && last.height === page.height && sameBinding(last.state.binding, state.binding)) listener.frame(last);
+        return;
+      }
       const cast: Cast = { page, state, listeners: new Set([listener]), refreshing: false };
       this.casts.set(id, cast);
       try { await this.send('Page.startScreencast', { format: 'jpeg', quality: 80, everyNthFrame: 1 }, page.cdp); }
