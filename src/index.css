@@ -404,6 +404,10 @@
   animation: search-flash 4s ease-out;
 }
 
+@utility tree-message-highlight-flash {
+  animation: tree-message-flash 4s ease-out;
+}
+
 @layer utilities {
   @keyframes spin {
     from {
@@ -434,6 +438,20 @@
     to {
       opacity: 1;
       transform: translateY(0);
+    }
+  }
+
+  /* Preserve the bubble's existing radius and fill; only its outline flashes. */
+  @keyframes tree-message-flash {
+    0%,
+    50% {
+      outline: 3px solid hsl(var(--primary));
+      outline-offset: 3px;
+    }
+
+    100% {
+      outline: 3px solid transparent;
+      outline-offset: 3px;
     }
   }
 

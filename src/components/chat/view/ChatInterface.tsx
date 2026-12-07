@@ -10,7 +10,7 @@ import { acpRequest, type Agent, type Session as AcpSession } from '../../acp/ac
 import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
 import { showErrorToast } from '../../../stores/useToastStore';
-import { revealMessageAnchor } from '../utils/revealMessageAnchor';
+import { flashTreeMessageBubble, revealMessageAnchor } from '../utils/revealMessageAnchor';
 import { authenticatedFetch } from '../../../utils/api';
 import type { NormalizedMessage } from '../../../stores/useSessionStore';
 import { normalizedToChatMessages } from '../hooks/useChatMessages';
@@ -352,8 +352,7 @@ function ChatInterface({
     });
     if (ticket !== jumpRequest.current) return;
     if (!element) { showErrorToast('Could not load the selected message. Please try again.'); return; }
-    element.classList.add('search-highlight-flash');
-    window.setTimeout(() => element.classList.remove('search-highlight-flash'), 4000);
+    flashTreeMessageBubble(element);
   }, [allMessagesLoaded, loadAllMessages, revealLoadedMessages, session.scrollContainerRef]);
 
   // Stop is offered by the composer's button and by Escape; both are routed

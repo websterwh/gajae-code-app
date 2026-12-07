@@ -189,7 +189,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
               />
             )}
             {userCopyContent.trim().length > 0 || !message.images?.length ? (
-              <div className="group relative max-w-full rounded-2xl rounded-br-md bg-chat-bubble px-3 py-2 text-chat-bubble-foreground shadow-xs sm:px-4">
+              <div data-message-highlight-target="" className="group relative max-w-full rounded-2xl rounded-br-md bg-chat-bubble px-3 py-2 text-chat-bubble-foreground shadow-xs sm:px-4">
                 <div dir="auto" className="text-base wrap-break-word whitespace-pre-wrap">
                   {provider === 'gjc' || provider === 'acp' ? <CommandText text={userCopyContent} commands={recognizedCommands} renderRest={text => <LinkedText text={text} />} /> : message.content}
                 </div>

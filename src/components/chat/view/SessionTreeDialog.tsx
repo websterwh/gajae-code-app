@@ -6,7 +6,7 @@ import { Dialog, DialogContent } from '../../../shared/view/ui';
 import type { ChatMessage } from '../types/types';
 
 /**
- * The app's `/tree`: the conversation's prompts, newest first, filterable.
+ * The app's `/tree`: the conversation's prompts, oldest first, filterable.
  *
  * The terminal command's full tree (every branch, with the ability to fork
  * from any node) is not what the app needed; the part that made it useful was
@@ -60,13 +60,11 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
     setLimit(100);
   }, [open, initialQuery]);
 
-  // Newest first: the prompt someone wants is usually the one they just sent.
+  // Positions describe transcript send order, even when timestamps coincide
+  // or a provider reports a timestamp out of order. Prompt 1 stays at the top.
   const ordered = useMemo(() => {
     if (!open) return [];
-    return [...prompts].sort((left, right) => {
-      const difference = new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime();
-      return (Number.isFinite(difference) ? difference : 0) || right.position - left.position;
-    });
+    return [...prompts].sort((left, right) => left.position - right.position);
   }, [open, prompts]);
   const visible = useMemo(() => {
     const needle = deferredQuery.trim().toLowerCase();

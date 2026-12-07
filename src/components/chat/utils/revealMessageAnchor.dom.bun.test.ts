@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { revealMessageAnchor } from './revealMessageAnchor';
+import { flashTreeMessageBubble, revealMessageAnchor } from './revealMessageAnchor';
 
 test('message navigation waits for history before beginning DOM retries', async () => {
   let finish!: () => void;
@@ -24,4 +24,18 @@ test('switching sessions during history loading prevents a late jump into the ne
   let current = true; let finish!: () => void;
   const navigation = revealMessageAnchor({ load: () => new Promise<void>(resolve => { finish = resolve; }), root: () => { throw new Error('must not inspect the next session'); }, selector: '[data-message-anchor]', isCurrent: () => current });
   current = false; finish(); assert.equal(await navigation, null);
+});
+
+
+test('tree highlight only marks the message bubble, not the full-width row', () => {
+  const row = document.createElement('div');
+  row.dataset.messageAnchor = 'prompt';
+  const bubble = document.createElement('div');
+  bubble.dataset.messageHighlightTarget = '';
+  const controls = document.createElement('div');
+  row.append(bubble, controls);
+  flashTreeMessageBubble(row);
+  assert.ok(bubble.classList.contains('tree-message-highlight-flash'));
+  assert.equal(row.classList.contains('tree-message-highlight-flash'), false);
+  assert.equal(controls.classList.contains('tree-message-highlight-flash'), false);
 });
