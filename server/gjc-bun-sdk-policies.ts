@@ -1,3 +1,7 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { invalidate } from '@gajae-code/coding-agent/discovery';
 import { resolveBrowserBackend } from '@gajae-code/coding-agent/browser-backend';
 import type { Settings } from '@gajae-code/coding-agent/config/settings';
 import type { AutomationTools } from '@gajae-code/coding-agent/sdk/session';
@@ -22,6 +26,14 @@ import { egoActivityToken } from './gjc-ego-activity.js';
  * does in the GJC CLI (owner decision 2026-09-27: the app must not narrow what
  * the CLI does). `server/gjc-mcp-autoload.bun.test.ts` pins both MCP scopes.
  */
+export function refreshGjcMcpDiscovery(cwd: string, agentDir = process.env.GJC_WORKER_AGENT_DIR || process.env.GJC_CODING_AGENT_DIR || join(homedir(), '.gjc', 'agent')): void {
+  // The SDK caches even absent/disabled MCP files for the lifetime of the Bun
+  // worker. The web server writes these files in another process, so invalidate
+  // just the two conventional registration files before opening each session.
+  invalidate(join(agentDir, 'mcp.json'));
+  invalidate(join(cwd, '.gjc', 'mcp.json'));
+}
+
 export function applyGjcToolSettingsPolicy(settings: Settings): void {
   // Default closed. The adapter enables this only after admitting a capable,
   // owned app view with scoped controls, persistence and a continuation limit.

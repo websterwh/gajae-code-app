@@ -181,6 +181,25 @@ test('the runtime\'s own keys and denylist survive a toggle or an edit', async (
   assert.equal(enabled.enabled, true);
   const second = JSON.parse(await readFile(join(root, 'mcp.json'), 'utf8')) as StoredFile;
   assert.equal(second.disabledServers, undefined);
+  assert.equal((await service.update('global', 'kept', { enabled: true })).enabled, true);
+  const third = JSON.parse(await readFile(join(root, 'mcp.json'), 'utf8')) as StoredFile;
+  assert.equal(third.mcpServers.kept?.autoload, true);
+});
+
+test('stdio verification drains and reports useful startup errors without exposing configured secrets', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mcp-diagnostics-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = join(root, 'broken.mjs');
+  await writeFile(script, "console.error('Missing Canvas configuration: ' + process.env.CANVAS_TOKEN); setInterval(() => {}, 1000);");
+  await writeFile(join(root, 'mcp.json'), JSON.stringify({ mcpServers: {
+    broken: { type: 'stdio', command: process.execPath, args: [script], env: { CANVAS_TOKEN: 'fixture-secret-token' } },
+  } }));
+  const service = new McpService({ agentDir: root, verifyTimeoutMs: 500 });
+  const result = await service.verify('global', 'broken');
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? '', /Timed out waiting for initialize/);
+  assert.match(result.error ?? '', /Missing Canvas configuration/);
+  assert.doesNotMatch(result.error ?? '', /fixture-secret-token/);
 });
 
 test('an installed package is found from a launcher spec, an installed binary, or the catalog', async (t) => {

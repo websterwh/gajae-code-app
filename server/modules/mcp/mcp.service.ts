@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { stripVTControlCharacters } from 'node:util';
 
 import {
   attachGitHubStars,
@@ -206,11 +207,11 @@ function mergeSecrets(existing: Record<string, string> | undefined, incoming: un
   return merged;
 }
 
-async function verifyStdio(entry: McpServerEntry, timeoutMs: number): Promise<VerifyResult> {
+async function verifyStdio(entry: McpServerEntry, timeoutMs: number, projectPath?: string): Promise<VerifyResult> {
   return new Promise((resolve) => {
     if (!entry.command) return resolve({ ok: false, error: 'This server has no command to start.' });
     const child = spawn(entry.command, entry.args ?? [], {
-      cwd: entry.cwd,
+      cwd: entry.cwd || projectPath,
       env: { ...process.env, ...(entry.env ?? {}) },
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
@@ -218,6 +219,20 @@ async function verifyStdio(entry: McpServerEntry, timeoutMs: number): Promise<Ve
     const lines = createInterface({ input: child.stdout! });
     const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
     let settled = false;
+    // Drain stderr: a noisy child can otherwise block before it initializes.
+    let stderr = '';
+    child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8192); });
+    // Do not echo configured credentials in diagnostics.
+    const diagnostic = (message: string) => {
+      let detail = stripVTControlCharacters(stderr).trim();
+      for (const value of [...Object.values(entry.env ?? {}), ...(entry.args ?? [])]) {
+        if (value.length >= 4) detail = detail.split(value).join('[redacted]');
+        const secret = value.match(/(?:token|password|secret|api[_-]?key)=(.+)/iu)?.[1];
+        if (secret) detail = detail.split(secret).join('[redacted]');
+      }
+      detail = detail.replace(/(Bearer\s+)\S+/giu, '$1[redacted]');
+      return detail ? `${message}\n${detail.slice(-1200)}` : message;
+    };
     const finish = (result: VerifyResult) => {
       if (settled) return;
       settled = true;
@@ -225,8 +240,9 @@ async function verifyStdio(entry: McpServerEntry, timeoutMs: number): Promise<Ve
       pending.clear();
       lines.close();
       child.kill('SIGTERM');
-      resolve(result);
+      resolve(result.ok ? result : { ...result, error: diagnostic(result.error ?? 'The server handshake failed.') });
     };
+    child.stdin?.on('error', (error) => finish({ ok: false, error: error.message }));
     const request = (id: number, method: string, params: Record<string, unknown>) => new Promise<unknown>((ok, fail) => {
       const timer = setTimeout(() => { pending.delete(id); fail(new Error(`Timed out waiting for ${method}.`)); }, timeoutMs);
       timer.unref();
@@ -324,7 +340,7 @@ export class McpService {
       ? { ...process.env, GJC_WORKER_AGENT_DIR: options.agentDir }
       : { ...process.env };
     this.runCli = options.runCli ?? defaultCliRunner;
-    this.verifyTimeoutMs = options.verifyTimeoutMs ?? 10_000;
+    this.verifyTimeoutMs = options.verifyTimeoutMs ?? 30_000;
   }
 
   private read(scope: McpScope, projectPath?: string) {
@@ -597,6 +613,9 @@ export class McpService {
       // field that nothing reads, which is why the toggle appeared to do
       // nothing; drop it and write the field the agent actually honors.
       entry.enabled = patch.enabled;
+      // Enabling in the app means it should be available to new sessions,
+      // including entries previously configured as lazy/non-autoloading.
+      if (patch.enabled && entry.autoload === false) entry.autoload = true;
       delete entry.disabled;
       if (file.disabledServers) {
         file.disabledServers = file.disabledServers.filter((serverName) => serverName !== name);
@@ -709,7 +728,7 @@ export class McpService {
     if (!entry) throw new Error('MCP server was not found.');
     const transport = transportOf(entry);
     return transport === 'stdio'
-      ? verifyStdio(entry, this.verifyTimeoutMs)
+      ? verifyStdio(entry, Math.max(this.verifyTimeoutMs, Math.min(120_000, entry.timeout ?? 0)), projectPath)
       : verifyHttp(entry, this.verifyTimeoutMs);
   }
 

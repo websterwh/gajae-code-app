@@ -61,7 +61,7 @@ import {
 import { resolveExportCommand } from './gjc-export-path.js';
 import { recordProjectExport } from './gjc-project-exports.js';
 import { readSessionSnapshot } from './gjc-session-state.js';
-import { applyGjcBrowserBackend, applyGjcCompactionPolicy, applyGjcToolSettingsPolicy, selectGjcAutomationTools } from './gjc-bun-sdk-policies.js';
+import { applyGjcBrowserBackend, applyGjcCompactionPolicy, applyGjcToolSettingsPolicy, refreshGjcMcpDiscovery, selectGjcAutomationTools } from './gjc-bun-sdk-policies.js';
 import { isCompletedAssistantTail, trimUndeliverableAssistantTail } from './gjc-bun-sdk-retry.js';
 import { GjcGoalSession, GJC_GOAL_MODEL_OPERATIONS, matchesGjcGoalOwner, readPersistedGjcGoal, type GjcGoalScope } from './gjc-goal-session.js';
 import { installGjcGoalTool } from './gjc-goal-tool.js';
@@ -1616,6 +1616,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
           delegation.setToolUIContext(askController.uiContext);
         }
         this.#assertHealthy();
+        if (!config.chatMode) refreshGjcMcpDiscovery(config.cwd, this.options.agentDir);
         const result = await Promise.resolve().then(() => (this.options.createSessionFactory ?? createAgentSession)({
           ...sessionOptions,
           // CustomTool is the public SDK replacement API. Never construct the
