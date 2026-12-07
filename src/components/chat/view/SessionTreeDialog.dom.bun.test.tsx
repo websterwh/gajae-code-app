@@ -29,11 +29,12 @@ function mount(initialQuery = '') {
   return { picked, closed: () => closed };
 }
 
-test('the list shows the newest prompt first and filters as the user types', () => {
+test('the list shows the oldest prompt first and filters as the user types', () => {
   mount();
   const options = screen.getAllByRole('option');
   assert.equal(options.length, 3);
-  assert.match(options[0]!.textContent ?? '', /pair the device again/);
+  assert.match(options[0]!.textContent ?? '', /fix the adb pairing flow/);
+  assert.match(options[2]!.textContent ?? '', /pair the device again/);
 
   fireEvent.change(screen.getByRole('textbox', { name: 'Filter prompts' }), { target: { value: 'PAIRING' } });
   const filtered = screen.getAllByRole('option');
@@ -108,9 +109,16 @@ test('large trees render a bounded initial list while filtering all loaded promp
 });
 
 
-test('tree orders prompts by timestamp even when supplied newest first', () => {
+test('tree orders prompts by transcript position even when supplied newest first', () => {
   render(createElement(SessionTreeDialog, { open: true, prompts: [...prompts].reverse(), onSelect: () => {}, onClose: () => {} }));
   const options = screen.getAllByRole('option');
-  assert.match(options[0]!.textContent ?? '', /pair the device again/);
-  assert.match(options[2]!.textContent ?? '', /fix the adb pairing flow/);
+  assert.match(options[0]!.textContent ?? '', /^1fix the adb pairing flow/);
+  assert.match(options[2]!.textContent ?? '', /^3pair the device again/);
+});
+
+
+test('prompt numbering stays ascending when timestamps tie or are out of order', () => {
+  const shuffled = [{ ...prompts[2]!, timestamp: 0 }, { ...prompts[0]!, timestamp: 100 }, { ...prompts[1]!, timestamp: 100 }];
+  render(createElement(SessionTreeDialog, { open: true, prompts: shuffled, onSelect: () => {}, onClose: () => {} }));
+  assert.deepEqual(screen.getAllByRole('option').map(option => option.firstElementChild?.textContent), ['1', '2', '3']);
 });

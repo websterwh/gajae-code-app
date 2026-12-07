@@ -23,3 +23,24 @@ export async function revealMessageAnchor({ load, root, selector, isCurrent, wai
   }
   return null;
 }
+
+
+const treeFlashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+/** Scroll anchors own row layout, but the flash belongs to the actual bubble. */
+export function flashTreeMessageBubble(row: HTMLElement): void {
+  const bubble = row.querySelector<HTMLElement>('[data-message-highlight-target]');
+  if (!bubble) return;
+  const previous = treeFlashTimers.get(bubble);
+  if (previous !== undefined) {
+    clearTimeout(previous);
+    bubble.classList.remove('tree-message-highlight-flash');
+    // Restart the animation on a repeated jump without altering the row.
+    void bubble.offsetWidth;
+  }
+  bubble.classList.add('tree-message-highlight-flash');
+  treeFlashTimers.set(bubble, setTimeout(() => {
+    bubble.classList.remove('tree-message-highlight-flash');
+    treeFlashTimers.delete(bubble);
+  }, 4000));
+}

@@ -183,7 +183,7 @@ test('the user bubble carries its own shade rather than the button accent', () =
   // body text, and filling a whole bubble with it forced a choice between
   // dark text on vivid orange or light text below AA. The bubble owns a
   // darker shade so its light text clears AA without dulling every button.
-  assert.match(html, /bg-chat-bubble/);
+  assert.match(html, /data-message-highlight-target=""[^>]*bg-chat-bubble/);
   assert.match(html, /text-chat-bubble-foreground/);
   assert.doesNotMatch(html, /rounded-2xl[^"]*bg-primary\b/);
 });
