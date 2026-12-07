@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
+import { isReviewedEventChange } from './sdk-event-compat.mjs';
+
 const sources = [
   ['@gajae-code/coding-agent', 'dist/types/session/agent-session.d.ts', 'AgentSessionEvent'],
   ['@gajae-code/agent-core', 'dist/types/types.d.ts', 'AgentEvent'],
@@ -55,33 +57,10 @@ if (mode === '--snapshot') {
     const current = declarations[name];
     for (const key of new Set([...Object.keys(previous), ...Object.keys(current)])) {
       if (previous[key] === current[key]) continue;
-      // Exact reviewed additive change: the adapter handles this field without
-      // forwarding its opaque diagnostic. Never accept unrelated drift, or
-      // extend this allowance to a different release pair.
-      if (baseline.sdkVersion === '0.20.0' && sdkVersion === '0.22.3'
-        && name === 'AgentSessionEvent' && key === 'auto_compaction_end'
-        && typeof previous[key] === 'string' && typeof current[key] === 'string') {
-        const anchor = tokens('errorMessage?: string;');
-        const insertion = tokens('publicationError?: unknown;');
-        if (previous[key].split(anchor).length === 2
-          && current[key] === previous[key].replace(anchor, anchor + ' ' + insertion)) {
-          reviewed++;
-          console.log('REVIEWED AgentSessionEvent/auto_compaction_end: publicationError?: unknown');
-          continue;
-        }
-      }
-      // 0.22.4 removed this exact diagnostic; the adapter still handles
-      // errorMessage/aborted, and retains the legacy warning for 0.22.3.
-      if (baseline.sdkVersion === '0.22.3' && sdkVersion === '0.22.4'
-        && name === 'AgentSessionEvent' && key === 'auto_compaction_end'
-        && typeof previous[key] === 'string' && typeof current[key] === 'string') {
-        const field = tokens('publicationError?: unknown;');
-        if (previous[key].split(' ' + field).length === 2
-          && current[key] === previous[key].replace(' ' + field, '')) {
-          reviewed++;
-          console.log('REVIEWED AgentSessionEvent/auto_compaction_end: removed publicationError');
-          continue;
-        }
+      if (isReviewedEventChange(name, key, previous[key], current[key])) {
+        reviewed++;
+        console.log('REVIEWED AgentSessionEvent/auto_compaction_end: optional publicationError diagnostic changed');
+        continue;
       }
       changes++;
       console.error(name + '/' + key + ': ' + (!Object.hasOwn(previous, key) ? 'added' : !Object.hasOwn(current, key) ? 'removed' : 'payload changed'));

@@ -16,7 +16,14 @@ and only if the tested base has not changed. It explicitly dispatches the Docker
 publisher because a push by GITHUB_TOKEN does not trigger other push workflows.
 An image is not published unless its Docker build succeeds.
 
-A changed or missing patch anchor, SDK event shape, manual command override,
+The event comparison automatically accepts only the exact reviewed addition
+or removal of `auto_compaction_end.publicationError?: unknown`, regardless
+of version. The runtime handles that legacy diagnostic when present and still
+checks the normal failure fields. Tests cover both directions and reject
+unrelated changes. Pull requests that edit the adapter or these compatibility
+checks also verify the actual upstream candidate before merging.
+
+A changed or missing patch anchor, unreviewed SDK event shape, manual command override,
 test failure, or permission error stops the upgrade. Review the failing run;
 do not weaken the hash contract or infer new event semantics from a rename.
 The existing app version remains usable on candidate failure. A failed Docker

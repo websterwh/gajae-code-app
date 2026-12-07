@@ -7,6 +7,8 @@ on:
       - '.github/workflows/sdk-upgrade.yml'
       - 'scripts/rebase-sdk-lifecycle.mjs'
       - 'scripts/sdk-event-surface.mjs'
+      - 'scripts/sdk-event-compat.mjs'
+      - 'server/gjc-bun-sdk-events.ts'
       - 'scripts/generate-builtin-model-profiles.mjs'
       - 'package.json'
       - 'server/modules/providers/list/gjc/gjc-builtin-model-profiles.ts'
@@ -25,6 +27,10 @@ on:
       - 'patches/gjc-sdk-lifecycle/ports/**'
       - 'scripts/rebase-sdk-lifecycle.mjs'
       - 'scripts/rebase-sdk-lifecycle.test.mjs'
+      - 'scripts/sdk-event-surface.mjs'
+      - 'scripts/sdk-event-compat*.mjs'
+      - 'server/gjc-bun-sdk-events*.ts'
+      - 'server/gjc-sdk-contract.bun.test.ts'
       - '.github/workflows/sdk-upgrade.yml'
   schedule:
     - cron: '23 * * * *'
@@ -36,7 +42,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: embedded-sdk-upgrade
+  group: embedded-sdk-upgrade-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
   cancel-in-progress: false
 
 jobs:
@@ -63,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           current="$(node -p "require('./package.json').dependencies['@gajae-code/coding-agent']")"
-          tag="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 https://api.github.com/repos/Yeachan-Heo/gajae-code/releases/latest | jq -r .tag_name)"
+          tag="$(curl --fail --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 30 https://api.github.com/repos/Yeachan-Heo/gajae-code/releases/latest | jq -r .tag_name)"
           version="${tag#v}"
           if [[ ! "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Expected exact stable SDK versions"; exit 1
@@ -73,7 +79,7 @@ jobs:
             exit 0
           fi
           for package in @gajae-code/coding-agent @gajae-code/agent-core @gajae-code/ai; do
-            published="$(npm view "$package@$version" version --fetch-retries=1 --fetch-timeout=20000)"
+            published="$(npm view "$package@$version" version --fetch-retries=3 --fetch-timeout=20000)"
             test "$published" = "$version"
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
