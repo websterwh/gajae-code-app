@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
 import { invalidate } from '@gajae-code/coding-agent/discovery';
 import { resolveBrowserBackend } from '@gajae-code/coding-agent/browser-backend';
 import type { Settings } from '@gajae-code/coding-agent/config/settings';
