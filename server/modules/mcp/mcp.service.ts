@@ -333,6 +333,34 @@ export class McpService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly runCli: McpCliRunner;
   private readonly verifyTimeoutMs: number;
+  private extensionEnableTail: Promise<void> = Promise.resolve();
+
+  private async disabledMcpExtensions(): Promise<string[]> {
+    const cwd = agentDir(this.env);
+    if (!existsSync(path.join(cwd, 'config.yml'))) return [];
+    const result = await this.runCli(['config', 'get', 'disabledExtensions', '--json'], { cwd });
+    if (result.code !== 0) throw new Error('Could not read the SDK disabled extensions setting.');
+    const value = JSON.parse(result.stdout).value;
+    if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+      throw new Error('Invalid SDK disabled extensions setting.');
+    }
+    return value;
+  }
+
+  private enableMcpExtension(name: string): Promise<void> {
+    const task = this.extensionEnableTail.then(async () => {
+      const disabled = await this.disabledMcpExtensions();
+      const remaining = disabled.filter(id => id !== `mcp:${name}`);
+      if (remaining.length === disabled.length) return;
+      const result = await this.runCli(['config', 'set', 'disabledExtensions', JSON.stringify(remaining), '--json'], { cwd: agentDir(this.env) });
+      if (result.code !== 0) throw new Error('Could not re-enable the MCP in SDK settings.');
+      if ((await this.disabledMcpExtensions()).includes(`mcp:${name}`)) {
+        throw new Error('The SDK MCP enable setting did not persist.');
+      }
+    });
+    this.extensionEnableTail = task.catch(() => undefined);
+    return task;
+  }
   private readonly versionCache = new Map<string, { version: string | null; at: number }>();
 
   constructor(private readonly options: McpServiceOptions = {}) {
@@ -480,9 +508,10 @@ export class McpService {
       ? ['global', ...(projectPath ? ['project' as const] : [])]
       : [scope];
     const servers: McpServerView[] = [];
+    const disabledExtensions = (await this.disabledMcpExtensions()).filter(id => id.startsWith('mcp:')).map(id => id.slice(4));
     for (const current of scopes) {
       const file = await this.read(current, current === 'project' ? this.requireProject(projectPath) : undefined);
-      const disabled = new Set(file.disabledServers ?? []);
+      const disabled = new Set([...(file.disabledServers ?? []), ...disabledExtensions]);
       for (const [name, entry] of Object.entries(file.mcpServers)) {
         servers.push(this.view(name, entry, current, entries, disabled));
       }
@@ -561,8 +590,9 @@ export class McpService {
   async get(scope: McpScope, name: string, projectPath?: string): Promise<McpServerView | null> {
     const file = await this.read(scope, scope === 'project' ? this.requireProject(projectPath) : undefined);
     const entry = file.mcpServers[name];
+    const disabledExtensions = (await this.disabledMcpExtensions()).filter(id => id.startsWith('mcp:')).map(id => id.slice(4));
     return entry
-      ? this.view(name, entry, scope, await this.allLedgerEntries(), new Set(file.disabledServers ?? []))
+      ? this.view(name, entry, scope, await this.allLedgerEntries(), new Set([...(file.disabledServers ?? []), ...disabledExtensions]))
       : null;
   }
 
@@ -648,13 +678,17 @@ export class McpService {
     if (validated.value.command !== undefined) nextEntry.command = validated.value.command;
     if (validated.value.args !== undefined) nextEntry.args = validated.value.args;
     file.mcpServers[name] = nextEntry;
+    // Explicit enable clears the SDK global extension deny. Disable stays
+    // per registration, so it does not unexpectedly disable other scopes.
+    if (patch.enabled === true) await this.enableMcpExtension(name);
     await this.write(scope, resolvedProject, file);
 
     // Re-read so the returned view is what actually landed on disk.
     const reread = await this.read(scope, resolvedProject);
     if (!reread.mcpServers[name]) throw new Error('The MCP config write did not persist.');
     if ('pin' in patch) await this.recordPin(name, reread.mcpServers[name]);
-    return this.view(name, reread.mcpServers[name], scope, await this.allLedgerEntries(), new Set(reread.disabledServers ?? []));
+    const disabledExtensions = (await this.disabledMcpExtensions()).filter(id => id.startsWith('mcp:')).map(id => id.slice(4));
+    return this.view(name, reread.mcpServers[name], scope, await this.allLedgerEntries(), new Set([...(reread.disabledServers ?? []), ...disabledExtensions]));
   }
 
   async remove(scope: McpScope, name: string, projectPath?: string): Promise<void> {
