@@ -51,7 +51,6 @@ function eventMemberBody(source: string, eventType: string): string | null {
 
 const sessionEvents = declarationSource('@gajae-code/coding-agent', 'dist/types/session/agent-session.d.ts');
 const coreEvents = declarationSource('@gajae-code/agent-core', 'dist/types/types.d.ts');
-const sdkVersion = JSON.parse(declarationSource('@gajae-code/coding-agent', 'package.json')).version;
 
 test('the SDK declarations that back the fan-in are present and readable', () => {
   assert.match(sessionEvents, /export type AgentSessionEvent/u);
@@ -74,9 +73,13 @@ for (const [eventType, fields] of Object.entries(SDK_EVENT_FIELDS_READ)) {
     assert.ok(body, `the SDK no longer declares an event of type "${eventType}"`);
 
     for (const field of fields) {
-      // 0.22.3 declares this optional diagnostic; 0.22.4 and 0.22.5
-      // report compaction failures via the existing errorMessage/aborted fields.
-      if (['0.20.0', '0.22.4', '0.22.5'].includes(sdkVersion) && eventType === 'auto_compaction_end' && field === 'publicationError') continue;
+      // This reviewed, optional diagnostic is capability-based, not release-
+      // based. The adapter also handles errorMessage and aborted below.
+      if (eventType === 'auto_compaction_end' && field === 'publicationError') {
+        if (!/\bpublicationError\b/u.test(body)) continue;
+        assert.match(body, /\bpublicationError\?\s*:\s*unknown\s*;/u);
+        continue;
+      }
       assert.match(
         body,
         new RegExp(`(?:^|[{;\\n])\\s*(?:/\\*\\*[\\s\\S]*?\\*/\\s*)?${field}\\??\\s*:`, 'u'),
