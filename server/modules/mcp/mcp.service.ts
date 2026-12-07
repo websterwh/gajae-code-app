@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { stripVTControlCharacters } from 'node:util';
 
 import {
   attachGitHubStars,
@@ -223,7 +224,7 @@ async function verifyStdio(entry: McpServerEntry, timeoutMs: number, projectPath
     child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8192); });
     // Do not echo configured credentials in diagnostics.
     const diagnostic = (message: string) => {
-      let detail = stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/gu, '').trim();
+      let detail = stripVTControlCharacters(stderr).trim();
       for (const value of [...Object.values(entry.env ?? {}), ...(entry.args ?? [])]) {
         if (value.length >= 4) detail = detail.split(value).join('[redacted]');
         const secret = value.match(/(?:token|password|secret|api[_-]?key)=(.+)/iu)?.[1];
