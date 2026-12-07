@@ -6,6 +6,8 @@ import {
   displayedReasoningEffort,
   filterSessionModelGroups,
   modelDisplayLabel,
+  normalizeRecentModels,
+  recentModelChoices,
   persistChosenModel,
   providerDisplayLabel,
   reasoningOptionsForModel,
@@ -308,4 +310,15 @@ test('the search narrows providers by name and models by label or id, and drops 
     ['google-antigravity/gemini-3.8-flash'],
   );
   assert.deepEqual(filterSessionModelGroups(groups, 'nothing-like-this'), []);
+});
+
+
+test('recent history is bounded, deduplicated, and filtered against the current catalog', () => {
+  const history = normalizeRecentModels(['anthropic/opus:high', 'anthropic/opus', 'acp/agent', 'default', null, 'removed/model', 'openai-codex/astra']);
+  assert.deepEqual(history, ['anthropic/opus', 'removed/model', 'openai-codex/astra']);
+  assert.equal(normalizeRecentModels(Array.from({ length: 30 }, (_, i) => 'provider/model-' + i)).length, 12);
+  const groups = deriveSessionModelOptions([{ value: 'openai-codex/astra', label: 'Astra' }, { value: 'anthropic/opus', label: 'Opus' }], [], true);
+  assert.deepEqual(recentModelChoices(groups, history).map(model => model.value), ['anthropic/opus', 'openai-codex/astra']);
+  assert.deepEqual(recentModelChoices(groups, history, 'chatgpt astra').map(model => model.value), ['openai-codex/astra']);
+  assert.deepEqual(normalizeRecentModels({ bad: true }), []);
 });

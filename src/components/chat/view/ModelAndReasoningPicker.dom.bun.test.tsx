@@ -7,10 +7,10 @@ import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testi
 import '../../../i18n/config';
 import { useEscapeToAbort } from '../hooks/useEscapeToAbort';
 
-import ModelAndReasoningPicker from './ModelAndReasoningPicker';
+import ModelAndReasoningPicker, { RECENT_MODELS_STORAGE_KEY } from './ModelAndReasoningPicker';
 import type { ReasoningEffort } from './reasoningEffort';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.removeItem(RECENT_MODELS_STORAGE_KEY); });
 
 const searchName = 'Search providers and models';
 type PickerProps = ComponentProps<typeof ModelAndReasoningPicker>;
@@ -363,4 +363,36 @@ test('a short viewport keeps the picker above if below has even less space', () 
   } finally {
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: previousHeight });
   }
+});
+
+
+test('Recent remembers successful model picks across picker remounts, newest first, without duplicates', async () => {
+  const catalog = [{ value: 'openai-codex/astra', label: 'Astra' }, { value: 'anthropic/opus', label: 'Opus' }];
+  const selected: string[] = [];
+  const props = { value: 'default', modelOptions: catalog, onSelect: (id: string) => { selected.push(id); } };
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Model and reasoning settings' }));
+  const view = renderPicker(props);
+  open();
+  fireEvent.click(screen.getByRole('option', { name: 'Recent' }));
+  assert.ok(screen.getByText('No recent models yet'));
+  fireEvent.click(screen.getByRole('option', { name: 'ChatGPT' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Astra' }));
+  await waitFor(() => assert.equal(screen.queryByRole('textbox', { name: searchName }), null));
+  open();
+  fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Opus' }));
+  await waitFor(() => assert.equal(screen.queryByRole('textbox', { name: searchName }), null));
+  view.unmount();
+  renderPicker(props);
+  open();
+  fireEvent.click(screen.getByRole('option', { name: 'Recent' }));
+  const list = screen.getByRole('listbox', { name: 'Conversation model' });
+  const ids = () => Array.from(list.querySelectorAll('[role="option"]')).map(el => el.getAttribute('title'));
+  assert.deepEqual(ids(), ['anthropic/opus', 'openai-codex/astra']);
+  fireEvent.change(screen.getByRole('textbox', { name: searchName }), { target: { value: 'chatgpt astra' } });
+  assert.deepEqual(ids(), ['openai-codex/astra']);
+  fireEvent.click(screen.getByRole('option', { name: /Astra/ }));
+  await waitFor(() => assert.equal(screen.queryByRole('textbox', { name: searchName }), null));
+  assert.deepEqual(JSON.parse(localStorage.getItem(RECENT_MODELS_STORAGE_KEY) ?? '[]'), ['openai-codex/astra', 'anthropic/opus']);
+  assert.deepEqual(selected, ['openai-codex/astra', 'anthropic/opus', 'openai-codex/astra']);
 });

@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "询问{{provider}}，使用/发送命令，或@添加文件……",
     "modelReasoning": {
+      "recent": "最近使用",
+      "noRecent": "暂无最近使用的模型",
       "label": "模型和推理设置",
       "providerTitle": "提供者",
       "modelTitle": "对话模型",

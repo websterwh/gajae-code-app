@@ -91,6 +91,8 @@
   "input": {
     "placeholder": "Ask {{provider}}, use / for commands, or @ to add files…",
     "modelReasoning": {
+      "recent": "Recent",
+      "noRecent": "No recent models yet",
       "label": "Model and reasoning settings",
       "providerTitle": "Provider",
       "modelTitle": "Conversation model",
