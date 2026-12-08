@@ -144,3 +144,14 @@ test('leaving a native chat clears its pin before choosing a default for a legac
   assert.equal(writes, 0);
   assert.equal(view.result.current.gjcModel, 'anthropic/claude-opus-5');
 });
+
+
+test('returning to the page retries an incomplete startup catalog without reloading the page', async () => {
+  catalog({ DEFAULT: 'default', OPTIONS: presets });
+  const view = provider();
+  await waitFor(() => assert.equal(view.result.current.providerModelsLoading, false));
+  assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS, undefined);
+  catalog({ DEFAULT: 'default', OPTIONS: presets, MODELS: models });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await waitFor(() => assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS?.length, 2));
+});
