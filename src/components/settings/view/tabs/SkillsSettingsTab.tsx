@@ -22,6 +22,7 @@ type Skill = {
   updatedAt: string | null;
 };
 
+type RegistrySkill = { id: string; source: string; slug: string; name: string; installs: number };
 type BundledSkill = { name: string; description: string };
 type ProjectSummary = { projectId: string; path: string; displayName: string };
 type ApiEnvelope<T> = { success?: boolean; data?: T; error?: { message?: string } };
@@ -63,6 +64,12 @@ export default function SkillsSettingsTab() {
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [registryQuery, setRegistryQuery] = useState('');
+  const [registryResults, setRegistryResults] = useState<RegistrySkill[]>([]);
+  const [registrySearched, setRegistrySearched] = useState(false);
+  const [registryLoading, setRegistryLoading] = useState(false);
+  const [registryError, setRegistryError] = useState('');
+  const [registryConfirm, setRegistryConfirm] = useState<string | null>(null);
 
   const [source, setSource] = useState<'text' | 'url'>('text');
   const [content, setContent] = useState(SKILL_TEMPLATE);
@@ -210,6 +217,37 @@ export default function SkillsSettingsTab() {
     }
   };
 
+  const searchRegistry = async () => {
+    if (registryLoading || registryQuery.trim().length < 2) return;
+    setRegistryLoading(true);
+    setRegistryError('');
+    setRegistryConfirm(null);
+    setRegistryResults([]);
+    setRegistrySearched(false);
+    try {
+      const result = await request<{ skills: RegistrySkill[] }>(`/api/skills/registry/search?q=${encodeURIComponent(registryQuery.trim())}`);
+      setRegistryResults(result.skills);
+      setRegistrySearched(true);
+    } catch (cause) { setRegistryError(messageOf(cause)); }
+    finally { setRegistryLoading(false); }
+  };
+
+  const installRegistry = async (skill: RegistrySkill) => {
+    if (!projectReady || busy !== null) return;
+    setBusy(`registry:${skill.id}`);
+    setRegistryError('');
+    try {
+      await request('/api/skills/registry/install', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: skill.id, scope: installScope, ...(installScope === 'project' ? { projectPath } : {}) }),
+      });
+      setRegistryConfirm(null);
+      await reload();
+    } catch (cause) { setRegistryError(messageOf(cause)); }
+    finally { setBusy(null); }
+  };
+
   const selectedProject = projects.find((project) => project.path === projectPath);
   const summary = useMemo(() => skills.length, [skills.length]);
 
@@ -347,6 +385,37 @@ export default function SkillsSettingsTab() {
           </SettingsCard>
         </SettingsSection>
       )}
+
+      <SettingsSection title="skills.sh" description={t('skills.registryDescription', { defaultValue: 'Discover community skills and install their full packages into the selected scope.' })}>
+        <SettingsCard divided>
+          <form className="flex flex-wrap items-center gap-2 p-4" onSubmit={(event) => { event.preventDefault(); void searchRegistry(); }}>
+            <input className={`min-w-0 flex-1 ${inputClass}`} aria-label={t('skills.registrySearch', { defaultValue: 'Search skills.sh' })} placeholder={t('skills.registrySearch', { defaultValue: 'Search skills.sh' })} value={registryQuery} maxLength={120} onChange={(event) => setRegistryQuery(event.target.value)} />
+            <button type="submit" className={primaryButtonClass} disabled={registryLoading || registryQuery.trim().length < 2}>{registryLoading ? t('skills.loading', { defaultValue: 'Loading skills…' }) : t('skills.registrySearch', { defaultValue: 'Search skills.sh' })}</button>
+          </form>
+          <div className="px-4 py-2 text-xs text-muted-foreground">
+            {t('skills.registryWarning', { defaultValue: 'Third-party skills can instruct agents to run code. Review the source before installing.' })}{' '}
+            <a className="underline" href="https://skills.sh" target="_blank" rel="noreferrer">skills.sh</a>
+          </div>
+          {registryError && <p role="alert" className="px-4 py-2 text-xs text-destructive">{registryError}</p>}
+          {registrySearched && registryResults.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{t('skills.registryEmpty', { defaultValue: 'No matching skills.' })}</p>}
+          {registryResults.map((skill) => {
+            const installed = skills.some(entry => entry.name === skill.slug && entry.scope === installScope);
+            return (
+              <div key={skill.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <a href={`https://skills.sh/${skill.id.split('/').map(encodeURIComponent).join('/')}`} target="_blank" rel="noreferrer" className="text-sm font-medium text-foreground hover:underline">{skill.name}</a>
+                  <p className="text-xs text-muted-foreground">{skill.source} · {skill.installs.toLocaleString()} {t('skills.registryInstalls', { defaultValue: 'installs' })}</p>
+                  {registryConfirm === skill.id && <p className="mt-1 text-xs text-muted-foreground">{t('skills.registryConfirm', { defaultValue: 'Install this third-party package into the selected scope?' })} {t(installScope === 'project' ? 'mcp.scopeProject' : 'mcp.scopeGlobal')}</p>}
+                </div>
+                {registryConfirm === skill.id && <button type="button" className={buttonClass} disabled={busy !== null} onClick={() => setRegistryConfirm(null)}>{t('mcp.cancel')}</button>}
+                <button type="button" className={primaryButtonClass} disabled={installed || !projectReady || busy !== null} onClick={() => registryConfirm === skill.id ? void installRegistry(skill) : setRegistryConfirm(skill.id)}>
+                  {installed ? t('skills.installed') : busy === `registry:${skill.id}` ? t('mcp.installing') : registryConfirm === skill.id ? t('skills.registryConfirmInstall', { defaultValue: 'Confirm install' }) : t('mcp.install')}
+                </button>
+              </div>
+            );
+          })}
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection title={t('skills.addTitle')}>
         <SettingsCard className="min-w-0">
