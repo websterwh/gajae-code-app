@@ -251,7 +251,7 @@ test('provider model cache rebuilds the prior schema and persists provider varia
 
   try {
     await writeFile(cachePath, JSON.stringify({
-      version: 13,
+      version: 14,
       entries: {
         gjc: {
           updatedAt: now,
@@ -285,7 +285,7 @@ test('provider model cache rebuilds the prior schema and persists provider varia
     assert.equal(memory.cache.source, 'memory');
 
     const persisted = JSON.parse(await readFile(cachePath, 'utf8'));
-    assert.equal(persisted.version, 14);
+    assert.equal(persisted.version, 15);
     assert.deepEqual(persisted.entries.gjc.models, expected);
     const restarted = await createProviderModelsService(dependencies).getProviderModels('gjc');
     assert.deepEqual(restarted.models, expected);
@@ -568,7 +568,7 @@ test('an expired catalog on disk is served while a fresh one loads behind it', a
 
   try {
     await writeFile(cachePath, JSON.stringify({
-      version: 14,
+      version: 15,
       entries: {
         gjc: { updatedAt: 1_000, expiresAt: 2_000, models: createModels('aged-catalog') },
       },
@@ -612,7 +612,7 @@ test('an upgrade adopts the catalog left beside the old home directory', async (
   try {
     await mkdir(path.dirname(legacyCachePath), { recursive: true });
     await writeFile(legacyCachePath, JSON.stringify({
-      version: 14,
+      version: 15,
       entries: {
         gjc: { updatedAt: now, expiresAt: now + PROVIDER_MODELS_CACHE_TTL_MS, models: createModels('from-old-home') },
       },
