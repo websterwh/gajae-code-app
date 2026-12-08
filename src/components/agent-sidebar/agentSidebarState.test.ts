@@ -82,7 +82,7 @@ test('writing persists the open flag and the layout, dropping a stale width', ()
   writeAgentSidebarState(storage, { open: true, blocks: layout([['environment', false], ['work', true], ['actionRequired', true], ['exports', true]]) });
 
   const persisted = JSON.parse(storage.entries.get(AGENT_SIDEBAR_STORAGE_KEY) ?? '{}');
-  assert.deepEqual(Object.keys(persisted).sort(), ['blocks', 'open']);
+  assert.deepEqual(Object.keys(persisted).sort(), ['blocks', 'layoutVersion', 'open']);
   assert.deepEqual(persisted.blocks[0], { block: 'environment', visible: false });
 });
 
@@ -103,10 +103,11 @@ test('a stored layout keeps its order, drops unknown blocks and appends a block 
 
   const state = readAgentSidebarState(storage);
   assert.deepEqual(state.blocks, [
+    // Goal used to be pinned at the top before it was configurable.
+    { block: 'goal', visible: true },
     { block: 'work', visible: false },
     { block: 'environment', visible: true },
-    // The missing blocks arrive in their default order rather than vanishing.
-    { block: 'goal', visible: true },
+    // Other missing blocks arrive in their default order.
     { block: 'git', visible: true },
     { block: 'stats', visible: true },
     { block: 'actionRequired', visible: true },
@@ -161,4 +162,21 @@ test('a storage that throws never propagates out of read or write', () => {
 
   assert.deepEqual(readAgentSidebarState(hostile), DEFAULT_AGENT_SIDEBAR_STATE);
   assert.doesNotThrow(() => writeAgentSidebarState(hostile, DEFAULT_AGENT_SIDEBAR_STATE));
+});
+
+
+test('the old default layout with Goal incorrectly appended migrates once, preserving visibility', () => {
+  const old = layout([['environment', false], ['git', true], ['stats', true], ['work', true], ['actionRequired', true], ['exports', true], ['goal', false]]);
+  const storage = createStorage({ [AGENT_SIDEBAR_STORAGE_KEY]: JSON.stringify({ open: true, blocks: old }) });
+  const state = readAgentSidebarState(storage);
+  assert.deepEqual(state.blocks, [old[6], ...old.slice(0, 6)]);
+  const moved = { ...state, blocks: reorderBlocks(state.blocks, 'goal', 6) };
+  writeAgentSidebarState(storage, moved);
+  assert.deepEqual(readAgentSidebarState(storage), moved);
+});
+
+test('a missing Goal goes first without rearranging the saved custom layout', () => {
+  const old = layout([['work', false], ['exports', true], ['git', true], ['stats', true], ['environment', true], ['actionRequired', true]]);
+  const storage = createStorage({ [AGENT_SIDEBAR_STORAGE_KEY]: JSON.stringify({ open: true, blocks: old }) });
+  assert.deepEqual(readAgentSidebarState(storage).blocks, [{ block: 'goal', visible: true }, ...old]);
 });

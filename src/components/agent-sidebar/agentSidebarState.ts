@@ -32,6 +32,7 @@ export type AgentSidebarState = {
 export type AgentSidebarStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 export const AGENT_SIDEBAR_STORAGE_KEY = 'agent-sidebar';
+const LAYOUT_VERSION = 1;
 
 /** The conversation keeps at least this much of the row beside the lane. */
 export const MIN_AGENT_SIDEBAR_CHAT_WIDTH = 200;
@@ -70,10 +71,12 @@ export function reorderBlocks(
 
 /**
  * Unknown blocks and duplicate entries are dropped, and a block the stored
- * record predates is appended in its default position - a new block must not
- * vanish from a reader's lane because they saved a layout before it existed.
+ * record predates is added without disturbing existing relative order.
+ * Goal was originally pinned above the layout; older clients appended it at
+ * the bottom when it first became configurable. Repair that legacy default
+ * once, and preserve explicit moves after the migration.
  */
-function readLayout(value: unknown): AgentSidebarLayoutEntry[] {
+function readLayout(value: unknown, version: unknown): AgentSidebarLayoutEntry[] {
   const layout: AgentSidebarLayoutEntry[] = [];
   if (Array.isArray(value)) {
     for (const entry of value) {
@@ -82,6 +85,15 @@ function readLayout(value: unknown): AgentSidebarLayoutEntry[] {
       if (!isBlock(block) || layout.some((item) => item.block === block)) continue;
       layout.push({ block, visible: visible !== false });
     }
+  }
+  const goalIndex = layout.findIndex(entry => entry.block === 'goal');
+  if (goalIndex === -1) {
+    layout.unshift({ block: 'goal', visible: true });
+  } else if (version !== LAYOUT_VERSION && goalIndex === layout.length - 1
+    && layout.length === AGENT_SIDEBAR_BLOCKS.length
+    && layout.slice(0, -1).every((entry, index) => entry.block === AGENT_SIDEBAR_BLOCKS[index + 1])) {
+    const [goal] = layout.splice(goalIndex, 1);
+    layout.unshift(goal);
   }
   for (const block of AGENT_SIDEBAR_BLOCKS) {
     if (!layout.some((entry) => entry.block === block)) layout.push({ block, visible: true });
@@ -118,7 +130,7 @@ export function readAgentSidebarState(storage: AgentSidebarStorage | null): Agen
 
   return {
     open: (parsed as Record<string, unknown>).open === true,
-    blocks: readLayout((parsed as Record<string, unknown>).blocks),
+    blocks: readLayout((parsed as Record<string, unknown>).blocks, (parsed as Record<string, unknown>).layoutVersion),
   };
 }
 
@@ -130,6 +142,7 @@ export function writeAgentSidebarState(storage: AgentSidebarStorage | null, stat
   try {
     storage.setItem(AGENT_SIDEBAR_STORAGE_KEY, JSON.stringify({
       open: state.open,
+      layoutVersion: LAYOUT_VERSION,
       blocks: state.blocks.map(({ block, visible }) => ({ block, visible })),
     }));
   } catch {

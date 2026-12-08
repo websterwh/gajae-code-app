@@ -115,7 +115,7 @@ test('a width saved by the old resizable rail is dropped on the next write, with
 
   assert.equal(persisted().open, false);
   // The stale width is gone; the layout is the record's other half.
-  assert.deepEqual(Object.keys(persisted()).sort(), ['blocks', 'open']);
+  assert.deepEqual(Object.keys(persisted()).sort(), ['blocks', 'layoutVersion', 'open']);
 });
 
 test('the desktop lane holds the environment card with the existing git summary and its refresh', async () => {
@@ -279,4 +279,25 @@ test('every sidebar block including Goal is controlled by the persisted pencil l
   assert.equal((JSON.parse(localStorage.getItem(AGENT_SIDEBAR_STORAGE_KEY)!).blocks[0]).visible, false);
   fireEvent.click(goal);
   assert.ok(screen.getByText('Test sidebar visibility'));
+});
+
+
+test('a legacy appended Goal appears first in the editor and sidebar, and moves with the editor', () => {
+  localStorage.setItem(AGENT_SIDEBAR_STORAGE_KEY, JSON.stringify({
+    open: true,
+    blocks: ['environment', 'git', 'stats', 'work', 'actionRequired', 'exports', 'goal'].map(block => ({ block, visible: true })),
+  }));
+  const goalControls = { pending: false, connected: true, control: async () => {}, refresh: () => {},
+    snapshot: { goal: { objective: 'Goal order check', status: 'active', tokensUsed: 0 }, canControl: true } } as unknown as AgentSidebarProps['goalControls'];
+  render(createElement(Harness, { goalControls }));
+  const goal = screen.getByText('Goal order check').closest('section')!;
+  const environment = within(lane()).getByRole('region', { name: 'agentSidebar.environment.title' });
+  assert.ok(goal.compareDocumentPosition(environment) & Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(screen.getByRole('button', { name: 'agentSidebar.layout.title' }));
+  const rows = within(screen.getByRole('group', { name: 'agentSidebar.layout.title' })).getAllByRole('listitem');
+  assert.match(rows[0]!.textContent ?? '', /Goal/u);
+  fireEvent.keyDown(rows[0]!, { key: 'ArrowDown' });
+  assert.ok(environment.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const reordered = within(screen.getByRole('group', { name: 'agentSidebar.layout.title' })).getAllByRole('listitem');
+  assert.match(reordered[1]!.textContent ?? '', /Goal/u);
 });
