@@ -286,6 +286,9 @@ export async function installSkillSnapshot(files: { path: string; contents: stri
   }
   const markdown = files.find(file => file.path === 'SKILL.md');
   if (!markdown || Buffer.byteLength(markdown.contents) > MAX_SKILL_BYTES) throw new Error('The package needs a valid SKILL.md.');
+  // Disallow language-tagged frontmatter (gray-matter supports executable
+  // JavaScript engines). Registry packages must use ordinary YAML metadata.
+  if (!/^---[ \t]*\r?\n/u.test(markdown.contents)) throw new Error('The package needs plain YAML frontmatter.');
   const parsed = matter(markdown.contents);
   const name = typeof parsed.data.name === 'string' ? parsed.data.name.trim() : '';
   if (!validName(name) || typeof parsed.data.description !== 'string' || !parsed.data.description.trim()) throw new Error('The package needs a valid skill name and description.');
