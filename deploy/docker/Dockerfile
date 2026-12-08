@@ -167,6 +167,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     python3-pip \
     procps \
+    tini \
     util-linux \
     tar \
     gzip \
@@ -272,5 +273,7 @@ COPY mempalace-autosave.ts /usr/local/share/gajae-app/mempalace-autosave.ts
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+## Reap orphaned worker descendants after process-group termination. A zombie
+## in the old group prevents the supervisor from proving cleanup and restarting.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["start"]

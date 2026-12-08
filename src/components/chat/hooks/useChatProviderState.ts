@@ -13,6 +13,7 @@ import type { PendingPermissionRequest, PermissionMode } from '../types/types';
 const GJC_PROVIDER: LLMProvider = 'gjc';
 const DEFAULT_GJC_MODEL = 'default';
 const DEFAULT_PERMISSION_MODE: PermissionMode = 'default';
+const MODEL_RECOVERY_INTERVAL_MS = 10_000;
 
 interface UseChatProviderStateArgs { selectedSession: ProjectSession | null; selectedProject: Project | null; }
 type ProviderModelsApiResponse = { success?: boolean; data?: { models?: ProviderModelsDefinition; cache?: ProviderModelsCacheInfo; }; };
@@ -130,6 +131,24 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   useEffect(() => {
     void loadProviderModels();
   }, [loadProviderModels]);
+
+  // A cold worker can answer with presets only (MODELS absent), or fail
+  // the first request entirely. Retry while visible without requiring F5.
+  // An explicit empty MODELS array is a valid signed-out catalog.
+  useEffect(() => {
+    if (providerModelsLoading || providerModelsRefreshing || providerModelCatalog.gjc?.MODELS !== undefined) return;
+    const retry = () => {
+      if (document.visibilityState !== 'hidden') void loadProviderModels(true);
+    };
+    const timer = window.setTimeout(retry, MODEL_RECOVERY_INTERVAL_MS);
+    window.addEventListener('focus', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [providerModelsLoading, providerModelsRefreshing, providerModelCatalog, loadProviderModels]);
 
   // The sidebar's reload re-reads the catalog on the server. Listening for it
   // here is what makes the model pickers show the same list without a page

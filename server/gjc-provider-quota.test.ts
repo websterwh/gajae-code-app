@@ -12,6 +12,7 @@ import test from 'node:test';
 import { parseProviderQuotaSnapshot, representativeRemainingPercent, type ProviderQuotaSnapshot } from '../shared/providerQuota.js';
 
 import {
+  awaitProviderQuotaProbe,
   buildProviderQuotaSnapshot,
   normalizeQuotaWindows,
   type ProviderQuotaInventoryRow,
@@ -433,4 +434,22 @@ test('no connected provider produces no entries at all', async () => {
   const snapshot = await buildProviderQuotaSnapshot({ rows: [], fetchProviderUsage: async () => [], now: NOW });
   assert.deepEqual(snapshot.providers, []);
   assert.equal(snapshot.fetchedAt, new Date(NOW).toISOString());
+});
+
+
+test('a hung provider is bounded and does not suppress a healthy provider', async () => {
+  let release!: () => void;
+  const hung = new Promise<readonly ProviderUsageReportLike[]>((resolve) => {
+    release = () => resolve([]);
+  });
+  try {
+    const snapshot = await build([row(), row({ provider: 'openai-codex' })], provider =>
+      awaitProviderQuotaProbe(provider === 'anthropic'
+        ? hung
+        : Promise.resolve([report('openai-codex', [limit({ amount: { remainingFraction: 0.63 } })])]), 20));
+    assert.equal(entryFor(snapshot, 'anthropic')?.status, 'error');
+    assert.equal(representativeRemainingPercent(entryFor(snapshot, 'openai-codex')!), 63);
+  } finally {
+    release();
+  }
 });

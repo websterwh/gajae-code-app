@@ -4,8 +4,11 @@ import { verifyRuntimeManifest } from './gjc-runtime-manifest.js';
 import { runGjcWorkerEntrypoint, type GjcWorkerRuntime } from './gjc-worker.js';
 
 async function loadBunSdkRuntime(): Promise<GjcWorkerRuntime> {
+  console.warn('GJC worker startup: verifying runtime manifest');
   const sdkPatch = await verifyRuntimeManifest();
+  console.warn('GJC worker startup: importing SDK adapter');
   const { createGjcBunSdkAdapter } = await import('./gjc-bun-sdk-adapter.js');
+  console.warn('GJC worker startup: SDK adapter imported');
   return createGjcBunSdkAdapter(undefined, sdkPatch);
 }
 

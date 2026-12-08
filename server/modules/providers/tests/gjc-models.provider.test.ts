@@ -310,6 +310,8 @@ test('a runtime that answers with no available model reports an empty MODELS; an
   // The worker is down: availability is unknown, not "none".
   const unreachable = await new GjcProviderModels(homeDir, async () => { throw new Error('worker unavailable'); }).getSupportedModels();
   assert.equal('MODELS' in unreachable, false);
+  const rejected = await new GjcProviderModels(homeDir, async () => ({ ok: false, error: { code: 'model_catalog_failed' } })).getSupportedModels();
+  assert.equal('MODELS' in rejected, false);
 });
 
 test('custom profiles with multiline fallback lists, comments, and custom providers in models.yml', async (t) => {

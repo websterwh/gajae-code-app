@@ -542,7 +542,11 @@ export class GjcProviderModels implements IProviderModels {
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    const runtimeCatalog = await this.loadRuntimeModels?.().catch(() => undefined);
+    const payload = await this.loadRuntimeModels?.().catch(() => undefined);
+    const response = record(payload);
+    const result = response?.ok === true ? record(response.result) : response;
+    // A rejected RPC is not an authoritative empty model list.
+    const runtimeCatalog = response?.ok !== false && Array.isArray(result?.models) ? payload : undefined;
     const { catalog, configuredProfiles, configuredCustom } = await getGjcPresetCatalog(this.homeDir, runtimeCatalog);
     const base = catalog.OPTIONS.length > 1 ? catalog : GJC_FALLBACK_MODELS;
     const runtimeModels = parseRuntimeModels(runtimeCatalog);

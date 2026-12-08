@@ -50,7 +50,7 @@ import { createGjcPermissionProvider, type GjcPermissionProvider } from './gjc-b
 import { forwardPromptTerminal, forwardSdkEvent, normalizeBuiltinCommandStdout, type SdkRunState } from './gjc-bun-sdk-events.js';
 import { parseGjcRunPermissions, type GjcRunPermissions } from './gjc-permission-policy.js';
 import { GjcModelResolutionError } from './gjc-model-resolution.js';
-import { buildProviderQuotaSnapshot, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
+import { awaitProviderQuotaProbe, buildProviderQuotaSnapshot, PROVIDER_QUOTA_PROBE_MS, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
 import { prepareQuotaDisplayReport, selectModelQuotaReport } from './gjc-quota-display.js';
 import {
   isGjcBrowserBackend,
@@ -1023,6 +1023,29 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
 
   #providerQuotaInFlight: { promise: Promise<JsonObject>; refresh: boolean } | undefined;
 
+  // Keep SDK operations owned and deduplicated even after the display deadline.
+  // A timeout is not cancellation, and must not make desktop restart look idle.
+  #quotaProbes = new Map<string, Promise<unknown>>();
+
+  async #quotaProbe<T>(provider: string, phase: 'check' | 'usage', deadline: number, operation: () => Promise<T>): Promise<T> {
+    const key = `${phase}:${provider}`;
+    let work = this.#quotaProbes.get(key) as Promise<T> | undefined;
+    if (!work) {
+      const request = this.#withOperation(operation).finally(() => {
+        if (this.#quotaProbes.get(key) === request) this.#quotaProbes.delete(key);
+      });
+      this.#quotaProbes.set(key, request);
+      work = request;
+    }
+    try {
+      return await awaitProviderQuotaProbe(work, Math.max(0, deadline - Date.now()));
+    } catch (error) {
+      const safeProvider = /^[a-zA-Z0-9_.-]{1,64}$/u.test(provider) ? provider : 'custom';
+      console.warn(`GJC provider quota probe failed: ${safeProvider} (${phase})`);
+      throw error;
+    }
+  }
+
   async #providerQuota(refresh: boolean, model?: string): Promise<JsonObject> {
     // The SDK's Bun source types are not fully resolved by the Node build.
     // Both inventory and fetch reports carry the complete UsageLimit scope at runtime.
@@ -1037,6 +1060,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       modelRegistry: this.modelRegistry,
     });
     let snapshot = inventory();
+    const deadline = Date.now() + PROVIDER_QUOTA_PROBE_MS;
     const baseUrlResolver = (provider: string) => this.modelRegistry.getProviderBaseUrl(provider);
     const checked = new Map<string, { reports: readonly ProviderUsageReportLike[]; failed: boolean }>();
     if (refresh) {
@@ -1047,7 +1071,10 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled && (!model || model.startsWith(`${row.provider}/`))).map((row) => row.provider))];
       await Promise.all(providers.map(async (provider) => {
         try {
-          const results: Array<{ ok: boolean | null; report?: ProviderUsageReportLike }> = await this.authStorage.checkCredentials({ provider, baseUrlResolver });
+          const check = () => this.authStorage.checkCredentials({ provider, baseUrlResolver });
+          const results: Array<{ ok: boolean | null; report?: ProviderUsageReportLike }> = await (model
+            ? check()
+            : this.#quotaProbe(provider, 'check', deadline, check));
           const reports = results.flatMap((result) => result.ok === true && result.report ? [result.report] : []);
           checked.set(provider, { reports, failed: reports.length === 0 && results.some((result) => result.ok === false) });
         } catch {
@@ -1065,13 +1092,16 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         const result = checked.get(provider);
         if (result?.failed) throw new Error('Provider usage check failed.');
         if (result && result.reports.length > 0) return result.reports.map(displayReport);
-        const reports = await this.authStorage.fetchUsageReports({
+        const fetchUsage = () => this.authStorage.fetchUsageReports({
           provider,
           baseUrlResolver,
           // Provider and account labels must not reach the worker's log sink on
           // behalf of a passive status widget.
           logDetails: false,
-        }) as readonly ProviderUsageReportLike[] | null;
+        });
+        const reports = await (model
+          ? fetchUsage()
+          : this.#quotaProbe(provider, 'usage', deadline, fetchUsage)) as readonly ProviderUsageReportLike[] | null;
         return reports?.map(displayReport) ?? null;
       },
     });
@@ -2108,13 +2138,26 @@ export async function createGjcBunSdkAdapter(agentDir: string = process.env.GJC_
   // the worker environment. The model can use the injected tools but cannot
   // print or reuse the bridge token through shell commands.
   const automationBridge = takeGjcAutomationBridgeTransport();
+  const traceStartup = async <T>(stage: string, operation: () => Promise<T>): Promise<T> => {
+    const startedAt = Date.now();
+    console.warn(`GJC worker startup: ${stage} started`);
+    try {
+      const result = await operation();
+      console.warn(`GJC worker startup: ${stage} completed in ${Date.now() - startedAt}ms`);
+      return result;
+    } catch (error) {
+      console.warn(`GJC worker startup: ${stage} failed after ${Date.now() - startedAt}ms`);
+      throw error;
+    }
+  };
   const [authStorage, , settings] = await Promise.all([
-    discoverAuthStorage(agentDir),
-    ensureSdkThemeInitialized(),
-    Settings.init({ agentDir }),
+    traceStartup('auth storage', () => discoverAuthStorage(agentDir)),
+    traceStartup('theme', () => ensureSdkThemeInitialized()),
+    traceStartup('settings', () => Settings.init({ agentDir })),
   ]);
+  console.warn('GJC worker startup: constructing model registry');
   const modelRegistry = new ModelRegistry(authStorage, undefined, settings, { agentDir });
-  await modelRegistry.refresh();
+  await traceStartup('model discovery', () => modelRegistry.refresh());
   return new GjcBunSdkAdapter(authStorage, modelRegistry, {
     sdkPatch,
     settings,

@@ -35,5 +35,10 @@ const FATAL_WORKER_DIAGNOSTIC = /^GJC worker (?:exited|uncaught exception|unhand
  */
 export function reportWorkerDiagnostic(message: string): void {
   appendWorkerDiagnostic(message);
-  if (INITIALIZATION_DIAGNOSTIC.test(message) || FATAL_WORKER_DIAGNOSTIC.test(message)) console.error(`[GJC] ${message.trimEnd()}`);
+  for (const line of message.split('\n')) {
+    if (INITIALIZATION_DIAGNOSTIC.test(line) || FATAL_WORKER_DIAGNOSTIC.test(line)
+      || /^GJC (?:worker startup:|worker tree termination failed\.|run tree termination failed\.|provider quota probe failed:)/u.test(line)) {
+      console.error(`[GJC] ${line.trimEnd()}`);
+    }
+  }
 }

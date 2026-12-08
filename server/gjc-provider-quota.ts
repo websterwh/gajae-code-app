@@ -28,6 +28,18 @@ import {
 /** Matches the runtime's per-credential usage TTL; older observations are stale. */
 export const PROVIDER_QUOTA_FRESH_MS = 5 * 60_000;
 
+/** A status widget must not wait for every upstream provider indefinitely.
+ * The underlying SDK request remains owned by its caller until it settles.
+ */
+export const PROVIDER_QUOTA_PROBE_MS = 5_000;
+
+export function awaitProviderQuotaProbe<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Provider quota probe timed out.')), timeoutMs);
+    void work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 /** Structural narrowing of the runtime's `UsageLimit`; nothing secret is read. */
 export type ProviderUsageLimitLike = {
   scope?: { modelId?: string; shared?: boolean };
