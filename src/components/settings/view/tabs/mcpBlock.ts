@@ -191,3 +191,48 @@ export function parseMcpBlock(text: string): McpBlockResult {
     },
   };
 }
+
+
+/** Import exactly one named server, without silently dropping JSON fields. */
+export function parseManualMcpBlock(text: string): (McpBlockValue & { name: string }) | null {
+  const input = text.trim();
+  if (!input || input.length > 128 * 1024) return null;
+  const validName = (name: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(name);
+  const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  const strings = (value: unknown): value is Record<string, string> => record(value) && Object.values(value).every(item => typeof item === 'string');
+  if (input.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(input);
+      if (!record(parsed)) return null;
+      const entries = Object.prototype.hasOwnProperty.call(parsed, 'mcpServers') ? parsed.mcpServers : parsed;
+      if (!record(entries) || Object.keys(entries).length !== 1) return null;
+      const [name, raw] = Object.entries(entries)[0]!;
+      if (!validName(name) || !record(raw)) return null;
+      const transport = raw.type ?? raw.transport ?? (typeof raw.url === 'string' ? 'http' : 'stdio');
+      if (transport !== 'stdio' && transport !== 'http' && transport !== 'sse') return null;
+      const allowed = transport === 'stdio' ? ['type', 'transport', 'command', 'args', 'env'] : ['type', 'transport', 'url', 'headers'];
+      if (Object.keys(raw).some(key => !allowed.includes(key))) return null;
+      if (transport === 'stdio') {
+        if (typeof raw.command !== 'string' || !raw.command.trim()) return null;
+        if (raw.args !== undefined && (!Array.isArray(raw.args) || !raw.args.every(arg => typeof arg === 'string'))) return null;
+        if (raw.env !== undefined && !strings(raw.env)) return null;
+        return { name, transport, command: raw.command, ...(raw.args !== undefined ? { args: raw.args } : {}), ...(raw.env !== undefined ? { env: raw.env } : {}) };
+      }
+      if (typeof raw.url !== 'string' || !raw.url.trim() || (raw.headers !== undefined && !strings(raw.headers))) return null;
+      return { name, transport, url: raw.url, ...(raw.headers !== undefined ? { headers: raw.headers } : {}) };
+    } catch { return null; }
+  }
+  const roots = input.split(/\r?\n/u).filter(line => line.trim() && !line.startsWith('#') && !/^\s/u.test(line));
+  if (roots.length !== 1) return null;
+  const name = roots[0]!.match(/^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):\s*$/u)?.[1];
+  if (!name) return null;
+  for (const line of input.split(/\r?\n/u)) {
+    const field = /^ {2}(\S[^:]*):/u.exec(line)?.[1];
+    if (field && !['type', 'transport', 'command', 'args', 'url', 'env', 'headers'].includes(field)) return null;
+    if ((field === 'type' || field === 'transport') && !['stdio', 'http', 'sse'].includes(line.slice(line.indexOf(':') + 1).trim())) return null;
+    if (field === 'args' && !/^ {2}args:\s*(?:\[\])?\s*$/u.test(line)) return null;
+    if ((field === 'env' || field === 'headers') && !/^ {2}(?:env|headers):\s*$/u.test(line)) return null;
+  }
+  const result = parseMcpBlock(input);
+  return result.ok ? { name, ...result.value } : null;
+}

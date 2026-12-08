@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { formatMcpBlock, parseMcpBlock } from './mcpBlock';
+import { formatMcpBlock, parseManualMcpBlock, parseMcpBlock } from './mcpBlock';
 
 test('a stdio server is emitted as the block mcp.json would hold and reads back', () => {
   const block = formatMcpBlock({
@@ -83,4 +83,12 @@ test('an empty args list stays an empty list instead of becoming one argument', 
   const parsed = parseMcpBlock('mempalace:\n  type: stdio\n  command: /root/.gjc/app/bin/mempalace-mcp\n  args: []\n');
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.ok ? parsed.value.args : null, []);
+});
+
+
+test('manual add accepts one named YAML or JSON server', () => {
+  assert.deepEqual(parseManualMcpBlock('remote:\n  type: http\n  url: https://example.com/mcp\n  headers:\n    Authorization: "Bearer token"'), { name: 'remote', transport: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer token' } });
+  assert.deepEqual(parseManualMcpBlock(JSON.stringify({ mcpServers: { local: { command: 'npx', args: ['-y', 'pkg'], env: { TOKEN: 'value' } } } })), { name: 'local', transport: 'stdio', command: 'npx', args: ['-y', 'pkg'], env: { TOKEN: 'value' } });
+  assert.equal(parseManualMcpBlock('a:\n  command: node\nb:\n  command: other'), null);
+  assert.equal(parseManualMcpBlock('a:\n  command: node\n  args: [foo]'), null);
 });

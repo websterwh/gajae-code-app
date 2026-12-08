@@ -493,3 +493,22 @@ test('a Context7 HTTP catalog entry acknowledges an installed stdio variant', as
   assert.ok(screen.getByRole('button', { name: `${english.mcp.install} HTTP` }));
   assert.equal(screen.queryByRole('button', { name: english.mcp.install }), null);
 });
+
+
+test('manual add is visible without marketplace results and submits only on confirmation', async () => {
+  const calls = fakeApi([], { inFlight: false }, []);
+  await mount();
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.addTitle }));
+  const add = screen.getByRole('button', { name: english.mcp.add }) as HTMLButtonElement;
+  assert.equal(add.disabled, true);
+  fireEvent.change(screen.getByRole('textbox', { name: new RegExp(english.mcp.configBlock) }), {
+    target: { value: JSON.stringify({ mcpServers: { custom: { type: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer test' } } } }) },
+  });
+  assert.equal(add.disabled, false);
+  assert.equal(calls.some(call => call.method === 'POST'), false);
+  await act(async () => { fireEvent.click(add); });
+  assert.deepEqual(calls.find(call => call.method === 'POST')?.body, {
+    name: 'custom', transport: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer test' }, scope: 'global',
+  });
+  assert.equal(screen.getByRole('button', { name: english.mcp.addTitle }).getAttribute('aria-expanded'), 'false');
+});
