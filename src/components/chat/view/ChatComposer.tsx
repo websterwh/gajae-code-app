@@ -106,6 +106,7 @@ interface ChatComposerProps {
   /** The run-location control, rendered first among the composer tools. */
   sessionLocationControl?: ReactNode;
   queuedDrafts: QueuedDraft[];
+  autoCompacting?: boolean;
   onEditQueuedDraft: (index: number) => void;
   onDeleteQueuedDraft: (index: number) => void;
   onMoveQueuedDraft: (from: number, to: number) => void;
@@ -200,6 +201,7 @@ export default function ChatComposer({
   sessionPinnedModel,
   sessionLocationControl,
   queuedDrafts,
+  autoCompacting = false,
   onEditQueuedDraft,
   onDeleteQueuedDraft,
   onMoveQueuedDraft,
@@ -386,6 +388,7 @@ export default function ChatComposer({
           content={draft.content}
           imageCount={draft.images.length}
           pendingSteer={draft.pendingSteer}
+          waitingForCompaction={autoCompacting && draft.pendingSteer === true}
           requiresReview={draft.requiresReview}
           position={index + 1}
           total={queuedDrafts.length}

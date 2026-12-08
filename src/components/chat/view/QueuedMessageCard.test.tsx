@@ -69,3 +69,14 @@ test('edit and delete stay available for every queued message', () => {
   assert.match(html, /aria-label="input\.queue\.edit"/);
   assert.match(html, /aria-label="input\.queue\.delete"/);
 });
+
+
+test('a pending steer waiting for compaction is identified and cannot be edited or deleted before acknowledgement', () => {
+  const html = render({ pendingSteer: true, waitingForCompaction: true });
+  assert.match(html, /Waiting for auto-compaction to finish|input\.queue\.waitingForCompaction/u);
+  assert.doesNotMatch(html, /input\.queue\.willSend/u);
+  for (const label of ['edit', 'delete']) {
+    const button = html.split('<button').find(part => part.includes(`aria-label="input.queue.${label}"`));
+    assert.match(button ?? '', /disabled=""/u);
+  }
+});

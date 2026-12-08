@@ -1527,10 +1527,13 @@ export class GjcWorkerSupervisor {
 
     const release = this.beginActivity('settling');
     try {
+      // A steer during compaction can legitimately outlive the normal 30s
+      // RPC deadline. The worker resolves on admission or run termination;
+      // timing it out could cause the client to resend an already taken steer.
       const response = await this.request('turn.steer', run.appScope, {
         runId: run.runId,
         message,
-      });
+      }, null);
       if (!response.ok) return false;
       return object(response.result)?.steered === true;
     } catch {

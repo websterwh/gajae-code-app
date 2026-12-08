@@ -258,6 +258,8 @@ type ActiveRun = {
     subscribe(listener: (event: unknown) => void): () => void;
     /** True while a turn is in flight. Absent on runtimes that never stream. */
     readonly isStreaming?: boolean;
+    /** Maintenance can temporarily own the session without streaming. */
+    readonly isCompacting?: boolean;
     createBtwConversationScope(instruction: string): BtwConversationScope;
     releaseBtwConversationScope(scope: BtwConversationScope): void;
     promptCustomMessage(message: {
@@ -1169,11 +1171,23 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
   async #steerGjcSession(runHandle: string, message: string): Promise<boolean> {
     const run = this.#runs.get(runHandle);
     if (!run || run.abortState !== 'idle' || run.settling || run.btwAbort) return false;
-    // An unknown streaming state is not permission to start a new prompt.
-    if (run.session.isStreaming !== true) return false;
-
     const text = message.trim();
     if (!text) return false;
+
+    // Auto-compaction temporarily owns the SDK session and can report
+    // isStreaming=false even though the app's run is still live. Retain the
+    // request until maintenance releases it and the SDK continuation streams.
+    // Never launch a fresh prompt into an idle/settling run. If maintenance
+    // ends the turn instead, the existing negative acknowledgement preserves
+    // the draft for the next turn.
+    if (run.session.isCompacting) {
+      do {
+        await new Promise<void>(resolve => setTimeout(resolve, 20));
+        if (this.#runs.get(runHandle) !== run || run.abortState !== 'idle' || run.settling || run.btwAbort) return false;
+      } while (run.session.isCompacting || run.session.isStreaming !== true);
+    }
+    // An unknown streaming state is not permission to start a new prompt.
+    if (run.session.isStreaming !== true) return false;
 
     // The SDK refuses a bare prompt() on a busy agent (AgentBusyError) and
     // requires the caller to say which queue the message belongs in. 'steer' is

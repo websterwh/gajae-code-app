@@ -577,6 +577,7 @@ function ChatInterface({
         ? <SessionWorktreePicker value={composer.useWorktree} onChange={composer.setUseWorktree} sessionId={locationSessionId} location={sessionLocation.data} disabled={session.isProcessing} />
         : null}
       queuedDrafts={composer.queuedDrafts}
+      autoCompacting={/auto context-full maintenance|auto-compaction|auto compaction/iu.test(session.sessionActivity?.statusText ?? '')}
       onEditQueuedDraft={composer.editQueuedDraft}
       onDeleteQueuedDraft={composer.deleteQueuedDraft}
       onMoveQueuedDraft={composer.moveQueuedDraft}

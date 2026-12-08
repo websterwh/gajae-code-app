@@ -199,9 +199,11 @@ class FakeAgentSession {
    * back after this many `isCompacting` reads, as a finishing compaction does.
    */
   compactionHoldReads = 0;
+  holdCompaction = false;
   #compactionReads = 0;
   /** Mirrors the SDK: a retry cannot start while compaction owns the session. */
   get isCompacting(): boolean {
+    if (this.holdCompaction) return true;
     if (this.#compactionReads >= this.compactionHoldReads) return false;
     this.#compactionReads += 1;
     return true;
@@ -3560,6 +3562,60 @@ test('a message sent during a run is steered into the turn already in flight', a
     session.complete();
     await run;
   } finally { await f.close(); }
+});
+
+test('steering waits for auto-compaction and the resumed stream, then admits exactly once', async () => {
+  const f = await fixture();
+  try {
+    const run = f.host.handle(request('session.start', 'steer-compacting', { message: 'hello', options: f.options }));
+    const session = await firstSession(f.sessions);
+    await session.promptStarted.promise;
+    session.holdCompaction = true;
+    session.isStreaming = false;
+    let replied = false;
+    const steer = f.host.handle(request('turn.steer', 'steer-compacting-request', { runId: 'steer-compacting', message: 'new direction' })).then(() => { replied = true; });
+    await new Promise<void>(resolve => setTimeout(resolve, 40));
+    assert.equal(replied, false);
+    assert.equal(session.promptCalls, 1);
+    session.holdCompaction = false;
+    await new Promise<void>(resolve => setTimeout(resolve, 40));
+    assert.equal(replied, false, 'maintenance ended but the continuation has not started');
+    session.isStreaming = true;
+    await steer;
+    assert.deepEqual(response(f.frames, 'steer-compacting-request').payload,
+      { ok: true, result: { runId: 'steer-compacting', steered: true } });
+    assert.deepEqual(session.steeredMessages, ['new direction']);
+    assert.deepEqual(session.steerBehaviors, ['steer']);
+    assert.equal(session.promptCalls, 2);
+    session.complete();
+    await run;
+  } finally {
+    for (const session of f.sessions) session.complete();
+    await f.close();
+  }
+});
+
+test('a deferred steer is refused if the original run settles without resuming', async () => {
+  const f = await fixture();
+  try {
+    const run = f.host.handle(request('session.start', 'steer-compacting-end', { message: 'hello', options: f.options }));
+    const session = await firstSession(f.sessions);
+    await session.promptStarted.promise;
+    session.holdCompaction = true;
+    session.isStreaming = false;
+    const steer = f.host.handle(request('turn.steer', 'steer-compacting-end-request', { runId: 'steer-compacting-end', message: 'next direction' }));
+    await new Promise<void>(resolve => setTimeout(resolve, 40));
+    session.holdCompaction = false;
+    session.complete();
+    await run;
+    await steer;
+    assert.deepEqual(response(f.frames, 'steer-compacting-end-request').payload,
+      { ok: true, result: { runId: 'steer-compacting-end', steered: false } });
+    assert.equal(session.promptCalls, 1);
+  } finally {
+    for (const session of f.sessions) session.complete();
+    await f.close();
+  }
 });
 
 test('a settled turn refuses steering rather than silently starting another one', async () => {
