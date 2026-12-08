@@ -13,7 +13,6 @@ import {
   type SkillScope,
   type SkillTarget,
 } from './skills.service.js';
-
 import { createSkillsRegistry } from './skills-registry.service.js';
 
 const registry = createSkillsRegistry();
