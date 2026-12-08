@@ -47,3 +47,32 @@ test('lists installed and bundled skills, and only opens the custom form on dema
   await screen.findByText('/skill:my-skill');
   assert.equal(screen.queryByRole('textbox', { name: english.skills.content }), null);
 });
+
+
+test('skills.sh search and explicit install use the current scope and refresh the installed list', async () => {
+  let installed: Array<{name: string; description: string; scope: string; command: string; enabled: boolean; path: string; updatedAt: null}> = [];
+  let posted: unknown;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.startsWith('/api/projects?')) return Response.json({ success: true, data: { projects: [] } });
+    if (path === '/api/skills/registry/search?q=react') return Response.json({ success: true, data: { skills: [{ id: 'vercel/skills/react', name: 'React', slug: 'react', source: 'vercel/skills', installs: 123 }] } });
+    if (path === '/api/skills/registry/install') {
+      posted = JSON.parse(String(init?.body));
+      installed = [{ name: 'react', description: 'React patterns', scope: 'global', command: '/skill:react', enabled: true, path: '/agent/skills/react/SKILL.md', updatedAt: null }];
+      return Response.json({ success: true, data: { skill: installed[0] } });
+    }
+    if (path.startsWith('/api/skills?')) return Response.json({ success: true, data: { skills: installed } });
+    return Response.json({ success: false }, { status: 404 });
+  }) as typeof fetch;
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { settings: english } }, interpolation: { escapeValue: false } });
+  render(<I18nextProvider i18n={i18n}><SkillsSettingsTab /></I18nextProvider>);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search skills.sh' }), { target: { value: 'react' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Search skills.sh' })); });
+  assert.ok(screen.getByRole('link', { name: 'React' }));
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.install }));
+  assert.equal(posted, undefined);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm install' })); });
+  assert.deepEqual(posted, { id: 'vercel/skills/react', scope: 'global' });
+  assert.ok(screen.getByText('/skill:react'));
+});

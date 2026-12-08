@@ -265,3 +265,54 @@ export async function setSkillScopes(
   }
   return skills;
 }
+
+
+/** Install an entire validated registry snapshot, not just its SKILL.md.
+ * Reserve a new directory exclusively; never overwrite a local skill. */
+export async function installSkillSnapshot(files: { path: string; contents: string }[], target: SkillTarget, env: NodeJS.ProcessEnv = process.env): Promise<PublicSkill> {
+  const scope = target.scope;
+  const directory = skillsDir(scope, target.projectPath, env);
+  if (files.length === 0 || files.length > 200) throw new Error('Invalid or oversized skill package.');
+  const seen = new Set<string>();
+  let bytes = 0;
+  for (const file of files) {
+    const parts = file.path.split('/');
+    if (file.path.length > 512 || parts.some(part => !/^[A-Za-z0-9._ -]+$/u.test(part) || part === '.' || part === '..' || part.toLowerCase() === '.git') || seen.has(file.path.toLowerCase())) {
+      throw new Error('Unsafe or duplicate skill file path.');
+    }
+    seen.add(file.path.toLowerCase());
+    bytes += Buffer.byteLength(file.contents);
+    if (bytes > 8 * 1024 * 1024) throw new Error('Skill package is too large.');
+  }
+  const markdown = files.find(file => file.path === 'SKILL.md');
+  if (!markdown || Buffer.byteLength(markdown.contents) > MAX_SKILL_BYTES) throw new Error('The package needs a valid SKILL.md.');
+  // Disallow language-tagged frontmatter (gray-matter supports executable
+  // JavaScript engines). Registry packages must use ordinary YAML metadata.
+  if (!/^---[ \t]*\r?\n/u.test(markdown.contents)) throw new Error('The package needs plain YAML frontmatter.');
+  const parsed = matter(markdown.contents);
+  const name = typeof parsed.data.name === 'string' ? parsed.data.name.trim() : '';
+  if (!validName(name) || typeof parsed.data.description !== 'string' || !parsed.data.description.trim()) throw new Error('The package needs a valid skill name and description.');
+  const destination = assertSafeTarget(directory, name);
+  await mkdir(directory, { recursive: true });
+  try {
+    await mkdir(destination, { recursive: false });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`A skill named "${name}" already exists in this scope.`);
+    throw error;
+  }
+  try {
+    // Supporting files first, then the manifest so the runtime does not discover
+    // a partially written package. No scripts are executed during installation.
+    for (const file of [...files.filter(file => file.path !== 'SKILL.md'), markdown]) {
+      const output = path.join(destination, file.path);
+      await mkdir(path.dirname(output), { recursive: true });
+      await writeFile(output, file.contents, { encoding: 'utf8', flag: 'wx' });
+    }
+    const installed = await readSkill(directory, name, scope);
+    if (!installed) throw new Error('The skill could not be read back.');
+    return installed;
+  } catch (error) {
+    await rm(destination, { recursive: true, force: true });
+    throw error;
+  }
+}

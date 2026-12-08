@@ -13,6 +13,9 @@ import {
   type SkillScope,
   type SkillTarget,
 } from './skills.service.js';
+import { createSkillsRegistry } from './skills-registry.service.js';
+
+const registry = createSkillsRegistry();
 
 const fail = (response: Response, status: number, code: string, message: string) => response
   .status(status)
@@ -68,6 +71,29 @@ export default function createSkillsRouter() {
     }
     const skills = await listSkills(scope, projectPath);
     return response.json({ success: true, data: { skills, bundledSkills: scope === 'project' ? [] : GJC_BUNDLED_SKILLS, scope, projectPath: projectPath ?? null } });
+  }));
+
+  router.get('/registry/search', asyncHandler(async (request, response) => {
+    try {
+      const skills = await registry.search(typeof request.query.q === 'string' ? request.query.q : '');
+      return response.json({ success: true, data: { skills } });
+    } catch (error) {
+      return fail(response, 400, 'SKILL_REGISTRY_SEARCH_FAILED', messageOf(error));
+    }
+  }));
+
+  router.post('/registry/install', asyncHandler(async (request, response) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    try {
+      const skill = await registry.install(typeof body.id === 'string' ? body.id : '', {
+        scope: body.scope === 'project' ? 'project' : 'global',
+        projectPath: projectOf(body.projectPath),
+      });
+      return response.status(201).json({ success: true, data: { skill } });
+    } catch (error) {
+      const message = messageOf(error);
+      return fail(response, statusFor(message), 'SKILL_REGISTRY_INSTALL_FAILED', message);
+    }
   }));
 
   router.post('/', asyncHandler(async (request, response) => {
