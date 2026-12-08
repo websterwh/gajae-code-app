@@ -204,7 +204,7 @@ export function parseManualMcpBlock(text: string): (McpBlockValue & { name: stri
     try {
       const parsed: unknown = JSON.parse(input);
       if (!record(parsed)) return null;
-      const entries = Object.hasOwn(parsed, 'mcpServers') ? parsed.mcpServers : parsed;
+      const entries = Object.prototype.hasOwnProperty.call(parsed, 'mcpServers') ? parsed.mcpServers : parsed;
       if (!record(entries) || Object.keys(entries).length !== 1) return null;
       const [name, raw] = Object.entries(entries)[0]!;
       if (!validName(name) || !record(raw)) return null;
