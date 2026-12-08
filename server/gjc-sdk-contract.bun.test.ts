@@ -1222,6 +1222,28 @@ test('model catalog restores the registered OpenRouter free router without expos
   }
 });
 
+test('model catalog preserves OpenRouter free router aliases and their credential scope', async () => {
+  const concrete = { id: 'vendor/model:free', name: 'Concrete model', provider: 'openrouter-free' };
+  const router = { id: 'openrouter/free', name: 'Free Models Router', provider: 'openrouter-free' };
+  const otherRouter = { ...router, provider: 'openrouter' };
+  const f = await fixture('openrouter-free/vendor/model:free', undefined, [concrete, router, otherRouter]);
+  try {
+    f.modelRegistry.getAvailable = () => [concrete];
+    f.authStorage.resolvableProviders.add('openrouter-free');
+    const catalog = await f.adapter.modelCatalog();
+    assert.deepEqual(catalog.models.map(model => model.value), [
+      'openrouter-free/vendor/model:free', 'openrouter-free/openrouter/free',
+    ]);
+    assert.equal(catalog.models[1]?.group, 'openrouter-free');
+    f.modelRegistry.getAvailable = () => [concrete, router];
+    assert.equal((await f.adapter.modelCatalog()).models.filter(model => model.value === 'openrouter-free/openrouter/free').length, 1);
+    f.authStorage.resolvableProviders.clear();
+    assert.deepEqual((await f.adapter.modelCatalog()).models, []);
+  } finally {
+    await f.close();
+  }
+});
+
 test('model catalog refreshes OAuth-discovered models before filtering providers', async () => {
   const antigravity = { id: 'gemini-3.8-flash-tiered', provider: 'google-antigravity' };
   const f = await fixture('google-antigravity/gemini-3.8-flash-tiered', undefined, antigravity);

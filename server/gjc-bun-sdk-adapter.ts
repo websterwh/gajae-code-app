@@ -961,10 +961,18 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     const seen = new Set<string>();
     const models = [];
     const candidates = await modelsForCredential(this.authStorage, this.modelRegistry, { kind: 'stored' });
-    // Router rows need not appear in provider discovery's concrete-model list.
-    // Offer the runtime's registered free router when OpenRouter is usable.
-    const freeRouter = this.modelRegistry.getAll().find(model => model.provider === 'openrouter' && model.id === 'openrouter/free');
-    if (freeRouter && candidates.some(model => model.provider === 'openrouter') && !candidates.includes(freeRouter)) candidates.push(freeRouter);
+    // Router rows need not appear in discovery's concrete-model list.
+    // Keep the registered router for each usable provider, including custom
+    // OpenRouter aliases such as openrouter-free. Never manufacture a model,
+    // expose an unauthenticated provider, or route an alias through another key.
+    const usableProviders = new Set(candidates.map(model => model.provider));
+    const candidateSelectors = new Set(candidates.map(model => `${model.provider}/${model.id}`));
+    for (const router of this.modelRegistry.getAll()) {
+      const selector = `${router.provider}/${router.id}`;
+      if (router.id !== 'openrouter/free' || !usableProviders.has(router.provider) || candidateSelectors.has(selector)) continue;
+      candidates.push(router);
+      candidateSelectors.add(selector);
+    }
 
     for (const model of candidates) {
       const value = `${model.provider}/${model.id}`;
