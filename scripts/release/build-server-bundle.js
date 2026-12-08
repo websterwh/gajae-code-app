@@ -425,7 +425,7 @@ async function smokeNativeRuntime(stageDir) {
         clearTimeout(timeout);
         // The worker emits fixed startup phase markers for cold-start diagnosis.
         // Keep rejecting any other unexpected diagnostic in the smoke test.
-        const unexpectedStderr = stderr.split('\n').filter((line) => line.trim() && !/^GJC worker startup: (?:verifying runtime manifest|importing SDK adapter|SDK adapter imported|constructing model registry|(?:auth storage|theme|settings|model discovery) (?:started|completed in \d+ms))\s*$/u.test(line)).join('\n');
+        const unexpectedStderr = stderr.split('\\n').filter((line) => line.trim() && !/^GJC worker startup: (?:verifying runtime manifest|importing SDK adapter|SDK adapter imported|constructing model registry|(?:auth storage|theme|settings|model discovery) (?:started|completed in \\d+ms))\\s*$/u.test(line)).join('\\n');
         if (code === 0 && initialized && shutdownResponses === 1 && !unexpectedStderr) resolve();
         else reject(new Error('staged Bun worker exited with code ' + code + ': ' + stderr));
       });
