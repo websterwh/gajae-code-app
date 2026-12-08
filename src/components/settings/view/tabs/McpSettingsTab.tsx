@@ -10,7 +10,7 @@ import SettingsSection from '../SettingsSection';
 import SettingsToggle from '../SettingsToggle';
 
 import McpScopeMenu, { type McpScopeTarget } from './McpScopeMenu';
-import { formatMcpBlock, parseMcpBlock } from './mcpBlock';
+import { formatMcpBlock, parseManualMcpBlock, parseMcpBlock } from './mcpBlock';
 
 type McpTransport = 'stdio' | 'http' | 'sse';
 type McpScope = 'global' | 'project';
@@ -153,6 +153,9 @@ export default function McpSettingsTab() {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [recentlyAdded, setRecentlyAdded] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualDraft, setManualDraft] = useState('');
+  const [manualError, setManualError] = useState('');
 
   // Global is the combined view: optionally include the selected project's
   // registrations. Project filters down to only that project's own file.
@@ -447,6 +450,28 @@ export default function McpSettingsTab() {
     }
   };
 
+  const manualBlock = parseManualMcpBlock(manualDraft);
+  const addManual = async () => {
+    if (!manualBlock || !projectReady || busy !== null) return;
+    setBusy('manual');
+    setManualError('');
+    try {
+      await request('/api/mcp/servers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...manualBlock, scope: installScope, ...(installScope === 'project' ? { projectPath } : {}) }),
+      });
+      setRecentlyAdded(manualBlock.name);
+      setManualDraft('');
+      setManualOpen(false);
+      await reload();
+    } catch (cause) {
+      setManualError(`${t('mcp.installFailed')} ${messageOf(cause)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const installEntry = async (entry: CatalogEntry) => {
     if (!projectReady) return;
     setBusy(`install:${entry.name}`);
@@ -631,6 +656,7 @@ export default function McpSettingsTab() {
               <select
                 aria-label={t('mcp.scopeFilter', { defaultValue: 'Filter by scope' })}
                 value={scope}
+                disabled={busy === 'manual'}
                 onChange={(event) => {
                   const next = event.target.value;
                   setScope(next === 'project' ? 'project' : 'global');
@@ -647,7 +673,7 @@ export default function McpSettingsTab() {
                   aria-label={t('mcp.projectPath')}
                   className={`mt-1 ${inputClass}`}
                   value={projectPath}
-                  disabled={projectsLoading}
+                  disabled={projectsLoading || busy === 'manual'}
                   onChange={(event) => setProjectPath(event.target.value)}
                 >
                   <option value="">{t('mcp.selectProject')}</option>
@@ -672,6 +698,39 @@ export default function McpSettingsTab() {
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />{t('mcp.refresh')}
             </button>
           </div>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t('mcp.addTitle')}>
+        <SettingsCard>
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t('mcp.addDescription')}</p>
+            <button type="button" className={primaryButtonClass} aria-expanded={manualOpen} disabled={busy !== null} onClick={() => { setManualOpen(value => !value); setManualError(''); }}>
+              <Plus className="h-3.5 w-3.5" aria-hidden />{t('mcp.addTitle')}
+            </button>
+          </div>
+          {manualOpen && (
+            <form className="grid min-w-0 gap-3 border-t border-border p-4" onSubmit={(event) => { event.preventDefault(); void addManual(); }}>
+              <p className="text-xs text-muted-foreground">{t('mcp.scope')}: {t(installScope === 'global' ? 'mcp.scopeGlobal' : 'mcp.scopeProject')}{installScope === 'project' && projectPath ? ` · ${projectPath}` : ''}</p>
+              <label className="text-xs text-muted-foreground">
+                {t('mcp.configBlock')}
+                <textarea className={`mt-1 ${inputClass} font-mono leading-relaxed`} rows={9} spellCheck={false} autoFocus
+                  value={manualDraft} disabled={busy === 'manual'}
+                  placeholder={'my-server:\n  type: http\n  url: https://example.com/mcp'}
+                  onChange={(event) => { setManualDraft(event.target.value); setManualError(''); }} />
+                <span className="mt-1 block font-normal">{t('mcp.manualBlockHint', { defaultValue: 'Paste one server as a YAML block or JSON (including a single entry in mcpServers). Review commands and URLs before adding.' })}</span>
+              </label>
+              {manualDraft.trim() && !manualBlock && <p role="alert" className="text-xs text-destructive">{t('mcp.blockInvalid')}</p>}
+              {!projectReady && <p className="text-xs text-muted-foreground">{t('mcp.projectRequired')}</p>}
+              {manualError && <p role="alert" className="text-xs text-destructive">{manualError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" className={buttonClass} disabled={busy === 'manual'} onClick={() => { setManualOpen(false); setManualDraft(''); setManualError(''); }}>{t('mcp.cancel')}</button>
+                <button type="submit" className={primaryButtonClass} disabled={!manualBlock || !projectReady || busy !== null}>
+                  {busy === 'manual' ? t('mcp.adding') : t('mcp.add')}
+                </button>
+              </div>
+            </form>
+          )}
         </SettingsCard>
       </SettingsSection>
 
