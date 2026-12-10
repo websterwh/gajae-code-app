@@ -155,3 +155,68 @@ test('returning to the page retries an incomplete startup catalog without reload
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   await waitFor(() => assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS?.length, 2));
 });
+
+test('catalog recovery preserves the session pin and the separate default for new chats', async () => {
+  const pinned = 'anthropic/claude-opus-5';
+  const defaultModel = 'openai-codex/gpt-6-astra';
+  localStorage.setItem('gjc-model', defaultModel);
+  let definition: ProviderModelsDefinition = { DEFAULT: 'default', OPTIONS: presets };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    if (String(url).includes('/models')) return new Response(JSON.stringify({ success: true, data: {
+      models: definition, cache: { source: 'fresh' },
+    } }));
+    return new Response(JSON.stringify({ success: true, data: { supported: true, changed: true, model: pinned } }));
+  }) as typeof fetch;
+  const view = renderHook(({ selectedSession }: { selectedSession: import('../../../types/app').ProjectSession | null }) =>
+    useChatProviderState({ selectedSession, selectedProject: null }), {
+    initialProps: { selectedSession: { id: 'pinned-chat', provider: 'gjc' } },
+  });
+  await waitFor(() => {
+    assert.equal(view.result.current.sessionPinnedModel, pinned);
+    assert.equal(view.result.current.providerModelsLoading, false);
+  });
+  definition = { DEFAULT: 'default', OPTIONS: presets, MODELS: models };
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await waitFor(() => assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS?.length, 2));
+  assert.equal(view.result.current.gjcModel, pinned);
+  assert.equal(localStorage.getItem('gjc-model'), defaultModel);
+
+  // An authenticated catalog may temporarily omit the model used by a session.
+  definition = { DEFAULT: 'default', OPTIONS: presets, MODELS: [models[0]] };
+  await act(async () => { await view.result.current.hardRefreshProviderModels(); });
+  assert.equal(view.result.current.gjcModel, pinned);
+  assert.equal(localStorage.getItem('gjc-model'), defaultModel);
+
+  view.rerender({ selectedSession: null });
+  await waitFor(() => assert.equal(view.result.current.sessionPinnedModel, null));
+  assert.equal(view.result.current.gjcModel, defaultModel);
+});
+
+test('switching sessions never renders the previous session model while the new pin is loading', async () => {
+  const pinned = 'anthropic/claude-opus-5';
+  const defaultModel = 'openai-codex/gpt-6-astra';
+  localStorage.setItem('gjc-model', defaultModel);
+  let resolveSecondPin!: (response: Response) => void;
+  const secondPin = new Promise<Response>(resolve => { resolveSecondPin = resolve; });
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const path = String(url);
+    if (path.includes('/models')) return new Response(JSON.stringify({ success: true, data: {
+      models: { DEFAULT: 'default', OPTIONS: presets, MODELS: models }, cache: { source: 'fresh' },
+    } }));
+    if (path.includes('/second-chat/')) return secondPin;
+    return new Response(JSON.stringify({ success: true, data: { supported: true, changed: true, model: pinned } }));
+  }) as typeof fetch;
+  const observed: Array<{ id: string; model: string; pin: string | null }> = [];
+  const view = renderHook(({ id }: { id: string }) => {
+    const value = useChatProviderState({ selectedSession: { id, provider: 'gjc' }, selectedProject: null });
+    observed.push({ id, model: value.gjcModel, pin: value.sessionPinnedModel });
+    return value;
+  }, { initialProps: { id: 'first-chat' } });
+  await waitFor(() => assert.equal(view.result.current.gjcModel, pinned));
+  view.rerender({ id: 'second-chat' });
+  assert.deepEqual(observed.filter(value => value.id === 'second-chat')[0], {
+    id: 'second-chat', model: defaultModel, pin: null,
+  });
+  await act(async () => { resolveSecondPin(new Response(JSON.stringify({ success: true, data: { supported: true, changed: true, model: defaultModel } }))); });
+  await waitFor(() => assert.equal(view.result.current.sessionPinnedModel, defaultModel));
+});

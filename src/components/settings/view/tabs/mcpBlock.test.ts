@@ -92,3 +92,21 @@ test('manual add accepts one named YAML or JSON server', () => {
   assert.equal(parseManualMcpBlock('a:\n  command: node\nb:\n  command: other'), null);
   assert.equal(parseManualMcpBlock('a:\n  command: node\n  args: [foo]'), null);
 });
+
+test('manual YAML registration retains indentless sequence arguments and the following field', () => {
+  const input = [
+    'canvas:',
+    '  command: uvx',
+    '  args:',
+    '  - "--from"',
+    '  - canvas-mcp-server',
+    '  - "https://example.com/path"',
+    '  env:',
+    '    TOKEN: value',
+  ].join('\n');
+  assert.deepEqual(parseManualMcpBlock(input), {
+    name: 'canvas', transport: 'stdio', command: 'uvx',
+    args: ['--from', 'canvas-mcp-server', 'https://example.com/path'],
+    env: { TOKEN: 'value' },
+  });
+});
