@@ -59,6 +59,7 @@ export class ChromiumBrowser {
   private queue: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private stopping = false;
+  private closingChild?: ChildProcess;
   private frameReads = new Map<string, Promise<{ state: BuiltinBrowserState; image: unknown; width: number; height: number }>>();
   private casts = new Map<string, Cast>();
   private userAgent = '';
@@ -77,7 +78,10 @@ export class ChromiumBrowser {
     if (this.child !== child) return;
     // A broken CDP pipe can leave Chromium alive holding the profile lock.
     // Reap that exact child before allowing another launch.
-    if (child.exitCode === null && !child.killed) child.kill();
+    // During Browser.close the DevTools transport can end before Chromium
+    // finishes flushing its persistent profile. Shutdown owns that child's
+    // termination and must let it exit normally within its grace period.
+    if (this.closingChild !== child && child.exitCode === null && !child.killed) child.kill();
     this.child = undefined;
     this.pipe = undefined;
     this.incoming = Buffer.alloc(0);
@@ -450,12 +454,24 @@ export class ChromiumBrowser {
     await this.queue.catch(() => {});
     const child = this.child;
     if (!child) return;
-    const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
-    await this.send('Browser.close').catch(() => {});
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([exited, new Promise<void>(resolve => { timeout = setTimeout(resolve, 3000); })]);
-    if (timeout) clearTimeout(timeout);
-    if (this.child === child) child.kill();
-    this.fail(child, new Error('browser_shutdown'));
+    this.closingChild = child;
+    const closed = new Promise<true>(resolve => child.once('close', () => resolve(true)));
+    const waitForClose = async (ms: number) => {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([closed, new Promise<false>(resolve => { timeout = setTimeout(() => resolve(false), ms); })]);
+      } finally { if (timeout) clearTimeout(timeout); }
+    };
+    // Bound the entire close handshake, including a missing CDP reply.
+    void this.send('Browser.close').catch(() => {});
+    try {
+      if (!await waitForClose(15_000)) {
+        child.kill('SIGKILL');
+        if (!await waitForClose(5_000)) throw new Error('browser_shutdown_timeout');
+      }
+    } finally {
+      this.fail(child, new Error('browser_shutdown'));
+      this.closingChild = undefined;
+    }
   }
 }

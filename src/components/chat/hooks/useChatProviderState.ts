@@ -46,8 +46,11 @@ function catalogOffers(definition: ProviderModelsDefinition, candidate: string |
 }
 
 export function useChatProviderState({ selectedSession, selectedProject: _selectedProject }: UseChatProviderStateArgs) {
-  const [gjcModel, setGjcModelState] = useState(savedModel);
-  const [sessionPinnedModel, setSessionPinnedModel] = useState<string | null>(null);
+  const [defaultModel, setDefaultModel] = useState(savedModel);
+  const [sessionPin, setSessionPin] = useState<{ sessionId: string; model: string } | null>(null);
+  const sessionProvider = selectedSession?.__provider ?? selectedSession?.provider;
+  const activeSessionId = !sessionProvider || sessionProvider === GJC_PROVIDER ? selectedSession?.id?.trim() : undefined;
+  const sessionPinnedModel = sessionPin && sessionPin.sessionId === activeSessionId ? sessionPin.model : null;
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   const [providerModelCatalog, setProviderModelCatalog] = useState<Partial<Record<LLMProvider, ProviderModelsDefinition>>>({});
   const [providerModelCacheCatalog, setProviderModelCacheCatalog] = useState<Partial<Record<LLMProvider, ProviderModelsCacheInfo>>>({});
@@ -57,14 +60,13 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
   const setGjcModel = useCallback((nextModel: string) => {
     localStorage.setItem('gjc-model', nextModel);
-    setGjcModelState(nextModel);
+    setDefaultModel(nextModel);
   }, []);
 
   useEffect(() => {
-    const sessionId = selectedSession?.id?.trim();
-    const sessionProvider = selectedSession?.__provider ?? selectedSession?.provider;
-    setSessionPinnedModel(null);
-    if (!sessionId || (sessionProvider && sessionProvider !== GJC_PROVIDER)) return undefined;
+    const sessionId = activeSessionId;
+    setSessionPin(null);
+    if (!sessionId) return undefined;
 
     let disposed = false;
 
@@ -79,8 +81,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
         const pin = result.data?.supported && result.data.changed
           ? result.data.model?.trim() || ''
           : '';
-        setSessionPinnedModel(pin || null);
-        setGjcModelState(pin || savedModel());
+        setSessionPin(pin ? { sessionId, model: pin } : null);
       } catch {
         // The server remains authoritative when this display-only request fails.
       }
@@ -88,7 +89,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
     void loadSessionChoice();
     return () => { disposed = true; };
-  }, [selectedSession?.id, selectedSession?.__provider, selectedSession?.provider]);
+  }, [activeSessionId]);
 
   const loadProviderModels = useCallback(async (bypassCache = false) => {
     const requestNumber = latestModelsRequest.current + 1;
@@ -108,7 +109,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
       setProviderModelCatalog({ gjc: definition });
       setProviderModelCacheCatalog({ gjc: cache });
-      setGjcModelState((current) => {
+      // Catalog validation applies to the browser-wide default only. An
+      // existing session's server-confirmed pin remains authoritative even
+      // if it is absent from the current catalog.
+      setDefaultModel((current) => {
         const stored = localStorage.getItem('gjc-model');
         const selected = catalogOffers(definition, stored)
           ? stored
@@ -183,13 +187,13 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
     const activeModel = result.data.model || model;
     setGjcModel(model);
-    setSessionPinnedModel(activeModel);
+    setSessionPin({ sessionId: targetSession, model: activeModel });
     return { scope: 'session' as const, changed: result.data.changed === true, model: activeModel };
   }, [selectedSession, setGjcModel]);
 
   return {
     provider: GJC_PROVIDER,
-    gjcModel,
+    gjcModel: sessionPinnedModel || defaultModel,
     sessionPinnedModel,
     setGjcModel,
     permissionMode: DEFAULT_PERMISSION_MODE,

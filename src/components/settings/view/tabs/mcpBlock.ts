@@ -129,7 +129,9 @@ export function parseMcpBlock(text: string): McpBlockResult {
     let cursor = index + 1;
     while (cursor < rows.length) {
       const next = rows[cursor];
-      if (!next || next.indent <= 2) break;
+      // YAML permits a block sequence at the same indentation as its key.
+      const indentlessArg = next && row.key.toLowerCase() === 'args' && row.value === undefined && next.indent === row.indent && 'item' in next;
+      if (!next || (next.indent <= 2 && !indentlessArg)) break;
       nested.push(next);
       cursor += 1;
     }
@@ -227,6 +229,8 @@ export function parseManualMcpBlock(text: string): (McpBlockValue & { name: stri
   const name = roots[0]!.match(/^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):\s*$/u)?.[1];
   if (!name) return null;
   for (const line of input.split(/\r?\n/u)) {
+    // Sequence entries are not mapping fields, even when an argument contains a colon.
+    if (/^ {2}-(?:\s|$)/u.test(line)) continue;
     const field = /^ {2}(\S[^:]*):/u.exec(line)?.[1];
     if (field && !['type', 'transport', 'command', 'args', 'url', 'env', 'headers'].includes(field)) return null;
     if ((field === 'type' || field === 'transport') && !['stdio', 'http', 'sse'].includes(line.slice(line.indexOf(':') + 1).trim())) return null;
