@@ -1,4 +1,4 @@
-export interface MentionableFile { name: string; path: string; relativePath?: string; }
+export interface MentionableFile { name: string; path: string; relativePath?: string; type?: 'file' | 'directory'; }
 
 /** Prefer the filename the user is typing over incidental path matches. */
 export function rankFiles(files: readonly MentionableFile[], query: string): MentionableFile[] {
