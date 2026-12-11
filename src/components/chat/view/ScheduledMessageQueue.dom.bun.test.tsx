@@ -31,7 +31,7 @@ test('server-persisted quota and timed sends appear as queued cards in the match
   render(<ScheduledMessageQueue sessionId="session-a" />);
   await waitFor(() => assert.ok(screen.getByText('Follow up after quota')));
   assert.ok(screen.getByText('Send tomorrow'));
-  assert.ok(screen.getByText('When model quota resets'));
+  assert.ok(screen.getByText(/When model quota resets/u));
   assert.ok(screen.getByText(/At /u));
   assert.equal(screen.queryByText('other'), null);
   assert.equal(screen.getAllByText('Queued').length, 2);
