@@ -35,6 +35,18 @@ function sessionId(request: Request, response: Response): string | null {
   return value;
 }
 
+/** Gate an OIDC-enrolled desktop even when the rest of Gajae permits
+ * passwordless trusted-LAN access. The unprivileged LAN bypass must not grant
+ * remote access to a separate computer or its selected filesystem roots. */
+function mayControlDevice(request: Request, response: Response, service: AutomationService, id: string | undefined): boolean {
+  if (!id || !service.remoteDevices.needsOidcOwner(id)) return true;
+  const config = readOidcConfig();
+  const session = oidcEnforcing(config) ? readSession(request.headers.cookie) : null;
+  if (session?.idToken && session.sub && service.remoteDevices.isOidcOwner(id, { issuer: config.issuer, sub: session.sub })) return true;
+  response.status(403).json({ error: 'Remote control of this desktop requires its enrolling Pocket ID account.' });
+  return false;
+}
+
 function registerBrowserRoutes(router: Router, prefix: string, service: AutomationService): void {
   router.get(`${prefix}/:sessionId`, asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
@@ -163,6 +175,7 @@ export function createAutomationRouter(service: AutomationService = automationSe
   }));
 
   router.put('/computer-use', asyncHandler(async (request, response) => {
+    if (!mayControlDevice(request, response, service, service.remoteDevices.selectedDeviceId())) return;
     try {
       const enabled = service.setComputerUseEnabled(request.body?.enabled);
       if (enabled) await service.startBridge();
@@ -256,6 +269,8 @@ export function createAutomationRouter(service: AutomationService = automationSe
   router.put('/remote-computers/selected', asyncHandler(async (request, response) => {
     try {
       const id = request.body?.deviceId;
+      if (!mayControlDevice(request, response, service, service.remoteDevices.selectedDeviceId())) return;
+      if (typeof id === 'string' && !mayControlDevice(request, response, service, id)) return;
       if (id !== undefined && typeof id !== 'string') throw new Error('deviceId must be a string.');
       service.remoteDevices.select(id);
       // startBridge() only opens the automation socket when some computer
@@ -269,6 +284,7 @@ export function createAutomationRouter(service: AutomationService = automationSe
   router.patch('/remote-computers/:deviceId', asyncHandler((request, response) => {
     try {
       const deviceId = routeParam(request.params.deviceId);
+      if (!mayControlDevice(request, response, service, deviceId)) return;
       const { name, enabled } = request.body ?? {};
       if (name !== undefined && typeof name !== 'string') throw new Error('name must be a string.');
       if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('enabled must be true or false.');
@@ -288,6 +304,7 @@ export function createAutomationRouter(service: AutomationService = automationSe
   router.delete('/remote-computers/:deviceId', asyncHandler((request, response) => {
     try {
       const deviceId = routeParam(request.params.deviceId);
+      if (!mayControlDevice(request, response, service, deviceId)) return;
       service.remoteComputerHub.disconnect(deviceId, 'revoked');
       service.remoteDevices.revoke(deviceId);
       service.remoteComputerHub.notifyDevicesChanged();
@@ -388,6 +405,8 @@ export function createAutomationRouter(service: AutomationService = automationSe
   router.post('/computer/:sessionId/call', asyncHandler(async (request, response) => {
     const id = sessionId(request, response);
     if (!id) return;
+    const target = typeof request.body?.deviceId === 'string' ? request.body.deviceId : service.remoteDevices.selectedDeviceId();
+    if (!mayControlDevice(request, response, service, target)) return;
     const tool = request.body?.tool;
     if (!isAgentDesktopSafeTool(tool) && !isLocalMachineTool(tool)) {
       response.status(400).json({ error: 'Unsupported computer tool.' });
@@ -412,6 +431,7 @@ export function createAutomationRouter(service: AutomationService = automationSe
 
   router.post('/grants', asyncHandler((request, response) => {
     const { kind, value, scope, sessionId: requestedSessionId } = request.body ?? {};
+    if (kind === 'application' && !mayControlDevice(request, response, service, service.remoteDevices.selectedDeviceId())) return;
     if ((kind !== 'origin' && kind !== 'application') || (scope !== 'session' && scope !== 'always')
         || typeof value !== 'string' || !value || value.length > 512
         || (scope === 'session' && !safeSessionId(requestedSessionId))) {
@@ -427,6 +447,7 @@ export function createAutomationRouter(service: AutomationService = automationSe
   }));
 
   router.delete('/grants', asyncHandler((request, response) => {
+    if (!mayControlDevice(request, response, service, service.remoteDevices.selectedDeviceId())) return;
     try {
       const filter = parseAutomationGrantFilter(request.body ?? {});
       service.grants.revoke(filter);

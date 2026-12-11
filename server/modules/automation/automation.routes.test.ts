@@ -97,6 +97,8 @@ function fakeService(calls: RecordedCall[]): AutomationService {
     startBridge: async () => { calls.push({ method: 'startBridge' }); },
     remoteDevices: {
       list: () => [],
+      needsOidcOwner: () => false,
+      isOidcOwner: () => false,
       selectedDeviceId: () => undefined,
       issuePairing: () => ({ token: 'fake-token', expiresAt: Date.now() + 1000 }),
       select: () => { calls.push({ method: 'remoteDevices.select' }); },
@@ -191,6 +193,28 @@ test('native enrollment requires an active OIDC session and preserves server rev
     assert.equal(JSON.stringify(body).includes(credential), false);
     assert.equal(registry.verifyLiveCredential(deviceId, credential), true);
     assert.equal(registry.selectedDeviceId(), deviceId, 'first signed-in desktop is selected automatically');
+    // Owning this computer is stronger than the app's trusted-LAN bypass.
+    // A second signed-in person and a passwordless LAN client may use Gajae
+    // itself, but they cannot act on the enrolled desktop or revoke its grant.
+    const attemptComputer = (token?: string) => server.request('/computer/qa-session/call', {
+      ...json({ tool: 'desktop_list_apps', arguments: {} }),
+      headers: { 'content-type': 'application/json', ...(token ? { Cookie: `${SESSION_COOKIE}=${token}` } : {}) },
+    });
+    assert.equal((await attemptComputer()).status, 403, 'unauthenticated LAN cannot control enrolled desktop');
+    assert.equal((await attemptComputer(local.token)).status, 403, 'local password session cannot control enrolled desktop');
+    assert.equal((await attemptComputer(other.token)).status, 403, 'another Pocket ID identity cannot control enrolled desktop');
+    assert.equal((await attemptComputer(owner.token)).status, 200, 'enrolling identity can use authorized desktop tools');
+    assert.equal((await server.request('/remote-computers/selected', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: undefined }),
+    })).status, 403, 'LAN client cannot de-select owner desktop');
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, { method: 'DELETE' })).status, 403);
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, {
+      method: 'DELETE', headers: { Cookie: `${SESSION_COOKIE}=${other.token}` },
+    })).status, 403);
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }),
+    })).status, 403);
+
     const repeated = await enroll(owner.token);
     assert.equal(repeated.status, 200);
     assert.deepEqual(await repeated.json(), body);
@@ -198,7 +222,9 @@ test('native enrollment requires an active OIDC session and preserves server rev
     assert.equal((await enroll(owner.token, { 'X-Gajae-Device-Credential': randomBytes(32).toString('base64url') })).status, 403);
     registry.update(deviceId, { enabled: false });
     assert.equal((await enroll(owner.token)).status, 403);
-    registry.revoke(deviceId);
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, {
+      method: 'DELETE', headers: { Cookie: `${SESSION_COOKIE}=${owner.token}` },
+    })).status, 204, 'the enrolling identity can revoke the device via the native toggle endpoint');
     assert.equal((await enroll(owner.token)).status, 403);
     assert.deepEqual(registry.list(), []);
     revokeAllSessions();

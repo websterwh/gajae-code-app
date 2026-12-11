@@ -65,6 +65,18 @@ export class RemoteComputerDeviceRegistry {
 
   list() { return read(this.storage).devices.map(publicDevice); }
   selectedDeviceId(): string | undefined { return read(this.storage).selectedDeviceId; }
+  /** A Pocket ID enrolled desktop can only be controlled by the exact
+   * issuer + subject that enrolled it; legacy paired devices retain their
+   * previous single-owner server semantics. Neither owner key nor credential
+   * is part of the public device-list DTO. */
+  needsOidcOwner(id: string): boolean {
+    return read(this.storage).devices.some(device => device.id === id && Boolean(device.enrollmentOwner));
+  }
+  isOidcOwner(id: string, owner: { issuer: string; sub: string }): boolean {
+    const device = read(this.storage).devices.find(candidate => candidate.id === id);
+    return Boolean(device?.enrollmentOwner && device.enrollmentOwner === hash(JSON.stringify([owner.issuer, owner.sub])));
+  }
+
   select(id: string | undefined): void {
     const state = read(this.storage);
     if (id && !state.devices.some(device => device.id === id && device.enabled && !device.revoked)) {
