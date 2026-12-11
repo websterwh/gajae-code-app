@@ -78,7 +78,7 @@ export function isHistoricalNonGjcReadOnlySession(selectedSession: ProjectSessio
 function ChatInterface({
   selectedProject, selectedSession, ws, sendMessage, onFileOpen, onInputFocusChange,
   onSessionProcessing, onSessionIdle, processingSessions, onNavigateToSession,
-  onSessionEstablished, onShowSettings, toolOutputDensity,
+  onSessionEstablished, onShowSettings, onGoalCommand, toolOutputDensity,
   showImagePreviews, sendByCtrlEnter, newSessionTrigger, draftTabId, sessionStore,
 }: ChatInterfaceProps) {
   const { subscribe } = useWebSocket();
@@ -290,6 +290,7 @@ function ChatInterface({
     onOpenSessionTree: (query) => {
       setSessionTreeQuery(query);
     },
+    onGoalCommand,
   });
 
   const { allMessagesLoaded, loadAllMessages, revealLoadedMessages } = session;

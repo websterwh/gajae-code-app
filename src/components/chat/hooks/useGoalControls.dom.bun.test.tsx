@@ -45,6 +45,33 @@ test('goal control requests bind the visible app session, project, goal and exac
   await waitFor(() => assert.equal(view.result.current.snapshot?.goal?.status, 'paused'));
 });
 
+test('creating a goal uses the authenticated idle session and a null goal id, never chat.send', async () => {
+  const view = mount();
+  await waitFor(() => assert.equal(sent.length, 1));
+  const empty = { ...snapshot, goal: null, runId: null };
+  emit({ kind: 'chat_goal', sessionId: 'app-a', requestId: sent[0].requestId, result: empty });
+  await waitFor(() => assert.equal(view.result.current.snapshot?.canControl, true));
+
+  let created!: Promise<void>;
+  act(() => { created = view.result.current.control({ operation: 'create', objective: 'Implement the web goal command' }); });
+  await waitFor(() => assert.equal(sent.length, 2));
+  assert.deepEqual({ ...sent[1], requestId: 'request' }, {
+    type: 'chat.goal', sessionId: 'app-a', projectId: 'project-a', requestId: 'request',
+    operation: 'create', runId: null, goalId: null, objective: 'Implement the web goal command',
+  });
+  // Creating a new goal starts a server run, rather than returning an inline
+  // goal snapshot. The hook must fetch the actual goal state after admission.
+  emit({ kind: 'chat_goal', sessionId: 'app-a', requestId: sent[1].requestId, result: { started: true } });
+  await waitFor(() => assert.equal(sent.length, 3));
+  assert.equal(sent[2].operation, 'get');
+  const started = { ...snapshot, goal: { ...goal, objective: 'Implement the web goal command' } };
+  emit({ kind: 'chat_goal', sessionId: 'app-a', requestId: sent[2].requestId, result: started });
+  await act(async () => created);
+  // The authoritative goal state is broadcast when the worker begins the run.
+  emit({ kind: 'status', sessionId: 'app-a', text: 'session_state', sessionState: { goal: started } });
+  await waitFor(() => assert.equal(view.result.current.snapshot?.goal?.objective, 'Implement the web goal command'));
+});
+
 test('newer goal events win over in-flight snapshots and cannot grant another viewer control', async () => {
   const view = mount();
   await waitFor(() => assert.equal(sent.length, 1));

@@ -62,8 +62,6 @@ const GROUP_A: readonly Row[] = [
 const GROUP_B: readonly Row[] = [
   // TUI-only commands, bare and with arguments. Arguments must not smuggle one
   // past the notice.
-  ['B03', '/goal', 'notice'],
-  ['B04', '/goal set e2e-arg', 'notice'],
   ['B05', '/agents', 'notice'],
   ['B06', '/agents e2e-arg', 'notice'],
   ['B07', '/monitors', 'notice'],
@@ -127,6 +125,9 @@ const GROUP_C: readonly Row[] = [
   // rather than a new prompt.
   ['C25', '/tree', 'app-action'],
   ['C26', '/tree e2e-arg', 'app-action'],
+  // `/goal` now uses the web goal protocol instead of printing a TUI notice.
+  ['C27', '/goal', 'app-action'],
+  ['C28', '/goal set e2e-arg', 'app-action'],
 ];
 
 const GROUP_D: readonly Row[] = [
@@ -330,8 +331,8 @@ test('runtime forms, skills and forms the app has never seen all reach the runti
 
 test('the matrix has not silently shrunk', () => {
   assert.equal(GROUP_A.length, 17);
-  assert.equal(GROUP_B.length, 22);
-  assert.equal(GROUP_C.length, 26);
+  assert.equal(GROUP_B.length, 20);
+  assert.equal(GROUP_C.length, 28);
   assert.equal(GROUP_D.length, 87);
   assert.equal(GROUP_E.length, 24);
   assert.equal(GROUP_F.length, 4);
