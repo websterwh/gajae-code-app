@@ -166,6 +166,24 @@ const typeText = (view: ReturnType<typeof composer>, text: string) => act(() => 
   view.result.current.handleInputChange({ target: { value: text, selectionStart: text.length } } as never);
 });
 
+test('pasting a Unix directory path sends as a normal message and queues normally during a run', async () => {
+  const path = '/mnt/cache/downloads/shows/The Last Man on Earth (2015) S01-S04 (1080p AMZN WEB-DL x265 10bit EAC3 5.1 Celdra) [QxR]';
+  const sent: Array<{ type: string; content: string }> = [];
+  const messages: unknown[] = [];
+  const callbacks = { sendMessage: (message: unknown) => { sent.push(message as typeof sent[number]); }, addMessage: (message: unknown) => { messages.push(message); } };
+  const view = composer({ selectedSession: session('a'), ...callbacks });
+  typeText(view, path);
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.deepEqual(sent.map(({ type, content }) => ({ type, content })), [{ type: 'chat.send', content: path }]);
+  assert.equal(messages.some((message) => (message as { type?: string }).type === 'error'), false);
+
+  view.rerender({ selectedSession: session('a'), isLoading: true, ...callbacks });
+  typeText(view, path);
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), [path]);
+  assert.equal(sent.length, 1, 'the busy path must queue rather than dispatch a runtime command');
+});
+
 test('a /btw question opens immediately during a running turn without touching the queue', async () => {
   const sent: unknown[] = [];
   const questions: string[] = [];

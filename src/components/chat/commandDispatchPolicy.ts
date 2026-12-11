@@ -43,6 +43,15 @@ export function parseCommandName(text: string): { commandName: string; args: str
   const isHelpAlias = commandInput.trim().toLowerCase() === 'help';
   if (!commandInput.startsWith('/') && !isHelpAlias) return null;
 
+  // Slash commands have one leading slash followed by a command name. A
+  // pasted absolute Unix path has further directory separators before its
+  // first whitespace (which may occur in a filename). Do not mistake the
+  // latter for an unknown runtime command: it is ordinary message text, even
+  // while another turn is running and the composer offers Queue/Steer.
+  // Single-segment unknown forms such as `/future-command` still reach the
+  // runtime, including commands introduced by a newer GJC SDK.
+  if (/^\/[^/\s]+\//u.test(commandInput)) return null;
+
   const firstSpace = commandInput.indexOf(' ');
   const commandName = isHelpAlias
     ? '/help'
