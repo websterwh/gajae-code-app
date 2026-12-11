@@ -22,7 +22,7 @@ test('schedule menu is compact, escapes the clipped composer and closes on Escap
   const popup = screen.getByRole('dialog', { name: 'Schedule send' });
   assert.equal(screen.getByTestId('clipped-composer').contains(popup), false);
   assert.equal(popup.classList.contains('fixed'), true);
-  assert.equal(popup.classList.contains('w-[300px]'), true);
+  assert.equal(popup.classList.contains('w-75'), true);
   assert.equal(screen.queryByRole('button', { name: 'When session is idle' }), null);
   assert.equal((screen.getByRole('button', { name: 'Queue message' }) as HTMLButtonElement).disabled, true);
   fireEvent.keyDown(document, { key: 'Escape' });
