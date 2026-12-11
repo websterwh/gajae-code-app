@@ -103,15 +103,18 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
     const fromMarker = input.slice(mentionStartPosition);
     const firstSpace = fromMarker.indexOf(' ');
     const suffix = firstSpace < 0 ? '' : fromMarker.slice(firstSpace);
-    const nextInput = `${prefix}${file.path} ${suffix}`;
-    const nextPosition = prefix.length + file.path.length + 1;
+    const directory = mention?.kind === 'path' && file.type === 'directory';
+    // Selecting a directory continues completion; selecting a file ends it.
+    const chosen = directory ? `${file.path.replace(/\/+$/u, '')}/` : file.path;
+    const nextInput = `${prefix}${chosen}${directory ? '' : ' '}${suffix}`;
+    const nextPosition = prefix.length + chosen.length + (directory ? 0 : 1);
     const textarea = textareaRef.current;
 
     if (textarea && !textarea.matches(':focus')) textarea.focus();
     setInput(nextInput);
     setCursorPosition(nextPosition);
     setMentions((previous) => previous.includes(file.path) ? previous : [...previous, file.path]);
-    setShowFileDropdown(false);
+    setShowFileDropdown(directory);
     setMentionStartPosition(-1);
 
     if (!textarea) return;
@@ -121,7 +124,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
       current.setSelectionRange(nextPosition, nextPosition);
       if (!current.matches(':focus')) current.focus();
     });
-  }, [mentionStartPosition, input, setInput, textareaRef]);
+  }, [mentionStartPosition, input, mention?.kind, setInput, textareaRef]);
 
   const handleFileMentionsKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (!showFileDropdown) return false;
