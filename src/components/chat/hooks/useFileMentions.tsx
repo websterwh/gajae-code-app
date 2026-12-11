@@ -43,10 +43,23 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
 
     const load = async () => {
       try {
-        const response = await api.mentionFiles(projectId, query, { signal: request.signal }, sessionId ?? undefined);
+        const response = mention?.kind === 'path'
+          ? await api.browseFilesystem(pathDirectory, { signal: request.signal })
+          : await api.mentionFiles(projectId, query, { signal: request.signal }, sessionId ?? undefined);
         if (response.ok) {
-          const payload = await response.json() as { files?: MentionableFile[] };
-          const files = Array.isArray(payload.files) ? payload.files : [];
+          const payload = await response.json() as {
+            files?: MentionableFile[];
+            suggestions?: Array<{ name?: unknown; path?: unknown; type?: unknown }>;
+          };
+          const files: MentionableFile[] = mention?.kind === 'path'
+            ? (Array.isArray(payload.suggestions) ? payload.suggestions : [])
+              .filter((entry) => typeof entry.name === 'string' && typeof entry.path === 'string' && entry.path.startsWith('/'))
+              .map((entry) => ({
+                name: entry.name as string,
+                path: entry.path as string,
+                type: entry.type === 'directory' ? 'directory' : 'file',
+              }))
+            : (Array.isArray(payload.files) ? payload.files : []);
           if (!request.signal.aborted) {
             setFailedScope(null);
             setListing({ scope, files, at: Date.now() });
@@ -59,7 +72,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
 
     const timer = window.setTimeout(() => void load(), query ? 150 : 0);
     return () => { window.clearTimeout(timer); request.abort(); };
-  }, [projectId, sessionId, scope, wantsFiles, fresh, query]);
+  }, [projectId, sessionId, scope, wantsFiles, fresh, query, mention?.kind, pathDirectory]);
 
   useEffect(() => {
     if (!mention) {
