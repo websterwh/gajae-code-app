@@ -9,7 +9,7 @@ import { useFileMentions } from './useFileMentions';
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 
-function probe() {
+function useProbe() {
   const [input, setInput] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const files = useFileMentions({
@@ -38,7 +38,7 @@ test('bare absolute paths list actual directories and files, with folder drilldo
     }
     throw new Error('Unexpected fetch: ' + url);
   }) as typeof fetch;
-  const view = renderHook(probe);
+  const view = renderHook(useProbe);
   act(() => {
     view.result.current.setInput('/mnt/cache/');
     view.result.current.files.setCursorPosition('/mnt/cache/'.length);
@@ -65,7 +65,7 @@ test('the existing @ picker still uses the project-aware mention endpoint', asyn
     });
     throw new Error('Unexpected fetch: ' + url);
   }) as typeof fetch;
-  const view = renderHook(probe);
+  const view = renderHook(useProbe);
   act(() => {
     view.result.current.setInput('@read');
     view.result.current.files.setCursorPosition('@read'.length);
