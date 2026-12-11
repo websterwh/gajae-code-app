@@ -42,19 +42,19 @@ test('websites are embedded directly, without any screenshot or streaming reques
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('Google home and search URLs use its iframe-compatible variant without weakening other site policies', () => {
+test('navigation preserves requested websites without per-domain URL rewrites', () => {
   render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
   navigate('google.com');
-  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/webhp?igu=1');
-  assert.equal(address().value, 'https://www.google.com/webhp?igu=1');
+  assert.equal(embedded().getAttribute('src'), 'https://google.com/');
+  assert.equal(address().value, 'https://google.com/');
   navigate('https://www.google.com/');
-  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/webhp?igu=1');
-  navigate('http://google.com/');
-  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/webhp?igu=1');
-  navigate('https://google.com/search?q=hello%20world');
-  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/search?q=hello+world&igu=1');
+  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/');
+  navigate('http://google.com/search?q=hello%20world');
+  assert.equal(embedded().getAttribute('src'), 'http://google.com/search?q=hello%20world');
   navigate('https://mail.google.com/');
   assert.equal(embedded().getAttribute('src'), 'https://mail.google.com/');
+  navigate('amazon.com');
+  assert.equal(embedded().getAttribute('src'), 'https://amazon.com/');
   navigate('https://github.com/');
   assert.equal(embedded().getAttribute('src'), 'https://github.com/');
 });
