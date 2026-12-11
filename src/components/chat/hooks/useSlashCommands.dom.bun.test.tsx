@@ -26,3 +26,30 @@ test('Enter uses the current slash token before the debounced menu catches up', 
   fireEvent.keyDown(composer, { key: 'Enter' });
   assert.deepEqual(invoked, ['/tree']);
 });
+
+test('absolute paths close slash commands while /goal still opens command suggestions', async () => {
+  globalThis.fetch = (async () => Response.json({ success: true, data: { commands: [], skills: [] } })) as typeof fetch;
+  let open = false;
+  function Probe() {
+    const [input, setInput] = useState('');
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const commands = useSlashCommands({
+      selectedProject: { projectId: 'qa', fullPath: '/qa', displayName: 'QA' },
+      provider: 'gjc', input, setInput, textareaRef,
+    });
+    open = commands.showCommandMenu;
+    return <textarea aria-label="Composer" ref={textareaRef} value={input}
+      onChange={event => {
+        setInput(event.target.value);
+        commands.handleCommandInputChange(event.target.value, event.target.value.length);
+      }} />;
+  }
+  const view = render(<Probe />);
+  const composer = view.getByRole('textbox', { name: 'Composer' });
+  fireEvent.change(composer, { target: { value: '/goal' } });
+  await waitFor(() => assert.equal(open, true));
+  fireEvent.change(composer, { target: { value: '/mnt/cache/file.txt' } });
+  await waitFor(() => assert.equal(open, false));
+  fireEvent.change(composer, { target: { value: '/run' } });
+  await waitFor(() => assert.equal(open, true));
+});
