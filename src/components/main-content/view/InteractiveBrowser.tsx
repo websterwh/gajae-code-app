@@ -3,32 +3,18 @@ import { useEffect, useRef, useState } from 'react';
 
 const iconButton = 'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-30';
 
-/** Google refuses to frame its ordinary homepage and search URLs. Its `igu=1`
- * variants currently omit that restriction; do not rewrite unrelated Google
- * products, since they have their own embedding and sign-in requirements. */
-function embeddableGooglePage(value: string): string {
-  const parsed = new URL(value);
-  if (parsed.hostname !== 'google.com' && parsed.hostname !== 'www.google.com') return value;
-  if (parsed.pathname === '/' || parsed.pathname === '/webhp') parsed.pathname = '/webhp';
-  else if (parsed.pathname !== '/search') return value;
-  parsed.protocol = 'https:';
-  parsed.hostname = 'www.google.com';
-  parsed.searchParams.set('igu', '1');
-  return parsed.href;
-}
-
 /** An iframe can only navigate to normal webpages. Never hand it a typed script or local-file URL. */
 function destination(value: string): string {
   const trimmed = value.trim();
   if (!trimmed || trimmed === 'about:blank') return 'about:blank';
   if (/^https?:\/\//iu.test(trimmed)) {
-    try { return embeddableGooglePage(new URL(trimmed).href); } catch { /* Treat malformed URLs as searches. */ }
+    try { return new URL(trimmed).href; } catch { /* Treat malformed URLs as searches. */ }
   } else if (!/^[a-z][a-z\d+.-]*:/iu.test(trimmed) && !/\s/u.test(trimmed) && (trimmed.includes('.') || /^localhost(?::|$)/iu.test(trimmed))) {
     const local = /^(?:localhost|127\.0\.0\.1)(?::|\/|$)/iu.test(trimmed);
-    try { return embeddableGooglePage(new URL((local ? 'http://' : 'https://') + trimmed).href); } catch { /* Search instead. */ }
+    try { return new URL((local ? 'http://' : 'https://') + trimmed).href; } catch { /* Search instead. */ }
   }
-  // Bing currently serves real search results inside frames. Google sometimes
-  // redirects even its `igu=1` search variant to an unembeddable challenge.
+  // Free-text search uses the ordinary search URL. Third-party sites may
+  // still refuse iframe embedding; that is not controllable by this web app.
   return 'https://www.bing.com/search?q=' + encodeURIComponent(trimmed);
 }
 
