@@ -5,6 +5,7 @@ import { authenticatedFetch } from '../../../utils/api';
 import { safeLocalStorage } from '../utils/chatStorage';
 import type { LLMProvider, Project } from '../../../types/app';
 import { APP_UI_COMMANDS, isAppUiCommand, isAppUsableCommand } from '../appUiCommands';
+import { isAbsolutePathReferenceToken } from '../utils/fileMentionToken';
 
 const COMMAND_QUERY_DEBOUNCE_MS = 150;
 
@@ -250,6 +251,11 @@ export function useSlashCommands({ selectedProject, sessionId, executionCwd, pro
       return;
     }
     const token = match[1];
+    // A filesystem path is a file reference, not a slash command menu query.
+    if (isAbsolutePathReferenceToken(token)) {
+      resetCommandMenuState();
+      return;
+    }
     setSlashPosition(match.index! + match[0].length - token.length);
     setShowCommandMenu(true);
     setSelectedCommandIndex(-1);
