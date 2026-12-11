@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 
 import { sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
+import { automationService } from '@/modules/automation/index.js';
+import { oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
 import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules/projects/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
@@ -487,6 +489,13 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
   connectedClients.add(ws);
 
   const userId = requestUserId(request);
+  const rememberDesktopOwner = (sessionId: unknown) => {
+    if (typeof sessionId !== 'string') return;
+    const config = readOidcConfig();
+    const session = oidcEnforcing(config) ? readSession(request.headers.cookie) : null;
+    automationService.rememberComputerSessionOwner(sessionId, session?.idToken && session.sub
+      ? { issuer: config.issuer, sub: session.sub, expiresAt: session.exp } : null);
+  };
   const userKey = oauthKey(userId);
   const unsubscribe = dependencies.oauthSupervisor?.subscribeOAuth((event) => {
     const eventAttemptId = typeof event.payload.attemptId === 'string' ? event.payload.attemptId : '';
@@ -495,6 +504,7 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
   }) ?? (() => {});
   const chatHandlers: Record<string, (data: AnyRecord) => Promise<void> | void> = {
     'chat.goal': async (data) => {
+      rememberDesktopOwner(data.sessionId);
       if (typeof data.requestId !== 'string' || !data.requestId || data.requestId.length > 120) return protocolFailure(ws, 'INVALID_GOAL_REQUEST', 'A goal request ID is required.');
       try {
         if (!dependencies.goalSupervisor) throw new Error('Goal controls are unavailable on this server.');
@@ -514,7 +524,7 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
         sendFrame(ws, { kind: 'chat_goal', sessionId: data.sessionId, requestId: data.requestId, error: error instanceof Error ? error.message : 'Goal control failed.' });
       }
     },
-    'chat.send': (data) => sendChat(ws, userId, data, dependencies),
+    'chat.send': (data) => { rememberDesktopOwner(data.sessionId); return sendChat(ws, userId, data, dependencies); },
     'chat.abort': (data) => abortChat(ws, data, dependencies),
     'chat.steer': (data) => steerChat(ws, data, dependencies),
     'chat.subscribe': (data) => subscribeChat(ws, data, dependencies),

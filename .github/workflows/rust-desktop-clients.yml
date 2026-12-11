@@ -1,0 +1,298 @@
+name: Rust desktop clients
+
+on:
+  # Only versioned desktop preview tags publish GitHub Releases. A validation
+  # job below enforces the stricter vX.Y.Z-desktop.N convention.
+  push:
+    tags:
+      - 'v*-desktop*'
+  pull_request:
+    paths:
+      - 'desktop-rs/**'
+      - 'src/utils/remoteDesktopBrowser*'
+      - 'src/components/main-content/view/MainContent.tsx'
+      - 'companion-rs/**'
+      - '.github/workflows/rust-desktop-clients.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate desktop release tag
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      release_tag: ${{ steps.tag.outputs.release_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify tag, versions and main history
+        id: tag
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF_TYPE" != tag ]]; then
+            echo 'QA build: publishing disabled.'
+            exit 0
+          fi
+
+          if [[ ! "$RELEASE_REF" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)-desktop\.([1-9][0-9]*)$ ]]; then
+            echo '::error::Use a tag like v0.1.0-desktop.1.'
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          python3 - "$version" <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          expected = sys.argv[1]
+          tauri = json.loads(pathlib.Path('desktop-rs/src-tauri/tauri.conf.json').read_text())['version']
+          npm = json.loads(pathlib.Path('desktop-rs/package.json').read_text())['version']
+          cargo = pathlib.Path('desktop-rs/src-tauri/Cargo.toml').read_text()
+          package = re.search(r'(?ms)^\[package\]\s*\n(.*?)(?=^\[|\Z)', cargo)
+          cargo_version = re.search(r'(?m)^version\s*=\s*"([^"]+)"\s*$', package.group(1)) if package else None
+          versions = {'Tauri': tauri, 'npm': npm, 'Cargo': cargo_version.group(1) if cargo_version else None}
+          for name, actual in versions.items():
+              if actual != expected:
+                  sys.exit(f'{name} version {actual!r} must match release version {expected!r}')
+          PY
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo '::error::Desktop release tags must point to a commit already on main.'
+            exit 1
+          fi
+          echo "release_tag=$RELEASE_REF" >> "$GITHUB_OUTPUT"
+          echo "Desktop preview release: $RELEASE_REF" >> "$GITHUB_STEP_SUMMARY"
+
+  native:
+    name: ${{ matrix.name }} native Rust desktop
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos-15
+            bundle: dmg
+            ext: dmg
+            target: aarch64-apple-darwin
+            artifact: macos-arm64
+          - name: macOS Intel
+            os: macos-15-intel
+            bundle: dmg
+            ext: dmg
+            target: x86_64-apple-darwin
+            artifact: macos-x64
+          - name: Windows
+            os: windows-2022
+            bundle: nsis
+            ext: exe
+            target: x86_64-pc-windows-msvc
+            artifact: windows-x64
+          - name: Linux
+            os: ubuntu-22.04
+            bundle: deb
+            ext: deb
+            target: x86_64-unknown-linux-gnu
+            artifact: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    # The repository's root rust-toolchain.toml deliberately pins 1.85.1
+    # for the existing native core. Current Tauri 2.13 requires newer Rust;
+    # isolate desktop builds without changing the server toolchain.
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux WebKit and tray dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl wget file unzip \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            libxdo-dev libssl-dev librsvg2-dev patchelf xdg-utils
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: desktop-rs/package-lock.json
+
+      - name: Setup Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          rustc --version
+
+      - name: Compile Rust companion for this host
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path companion-rs/Cargo.toml
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          if [[ "$target" != "$EXPECTED_TARGET" ]]; then
+            echo "::error::Expected $EXPECTED_TARGET, got Rust host $target"
+            exit 1
+          fi
+          suffix=""
+          if [ "${{ runner.os }}" = Windows ]; then suffix=.exe; fi
+          mkdir -p desktop-rs/src-tauri/binaries
+          cp "companion-rs/target/release/agent-desktop-companion${suffix}" \
+             "desktop-rs/src-tauri/binaries/agent-desktop-companion-${target}${suffix}"
+
+      - name: Check Rust format and tests
+        shell: bash
+        run: |
+          cargo fmt --manifest-path desktop-rs/src-tauri/Cargo.toml -- --check
+          cargo test --locked --manifest-path desktop-rs/src-tauri/Cargo.toml
+
+      - name: Install Tauri CLI
+        run: npm ci --prefix desktop-rs
+
+      - name: Package native desktop client
+        working-directory: desktop-rs
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        shell: bash
+        run: npm run tauri -- build --config src-tauri/tauri.sidecar.conf.json --bundles "$BUNDLE" --no-sign --ci
+
+      - name: Stage one versioned installer
+        shell: bash
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+          EXT: ${{ matrix.ext }}
+          TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          bundle_dir="desktop-rs/src-tauri/target/release/bundle/$BUNDLE"
+          if [[ ! -d "$bundle_dir" ]]; then
+            echo "::error::Missing Tauri bundle directory: $bundle_dir"
+            exit 1
+          fi
+          # macOS runners still ship Bash 3.2 (no mapfile built-in).
+          shopt -s nullglob
+          installers=("$bundle_dir"/*."$EXT")
+          if [[ "${#installers[@]}" -ne 1 || ! -f "${installers[0]:-}" || ! -s "${installers[0]:-}" ]]; then
+            echo "::error::Expected exactly one nonempty .$EXT installer in $bundle_dir"
+            exit 1
+          fi
+          tag="${RELEASE_TAG:-qa-${GITHUB_SHA:0:12}}"
+          mkdir -p release/desktop
+          cp "${installers[0]}" "release/desktop/gajae-desktop-${tag}-${TARGET}.${EXT}"
+
+      - name: Upload unsigned installer artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: gajae-rust-desktop-${{ matrix.artifact }}
+          path: release/desktop/gajae-desktop-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish verified unsigned desktop preview
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [validate, native]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download all four installers
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v4.3.0
+        with:
+          pattern: gajae-rust-desktop-*
+          path: release/desktop
+          merge-multiple: true
+
+      - name: Check installer set and create SHA256SUMS
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          cd release/desktop
+          for expected in \
+            "gajae-desktop-${RELEASE_TAG}-aarch64-apple-darwin.dmg" \
+            "gajae-desktop-${RELEASE_TAG}-x86_64-apple-darwin.dmg" \
+            "gajae-desktop-${RELEASE_TAG}-x86_64-pc-windows-msvc.exe" \
+            "gajae-desktop-${RELEASE_TAG}-x86_64-unknown-linux-gnu.deb"; do
+            test -s "$expected" || { echo "::error::Missing $expected"; exit 1; }
+          done
+          if [[ "$(find . -maxdepth 1 -type f | wc -l | tr -d ' ')" -ne 4 ]]; then
+            echo '::error::Unexpected installer files; refusing a partial or ambiguous release.'
+            exit 1
+          fi
+          sha256sum gajae-desktop-* > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Publish or resume GitHub prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/desktop-existing-release.json" 2>/dev/null; then
+            if [[ "$(jq -r .isPrerelease "$RUNNER_TEMP/desktop-existing-release.json")" != true ]]; then
+              echo '::error::Existing release is not a desktop prerelease; refusing to overwrite it.'
+              exit 1
+            fi
+            if [[ "$(jq -r .isDraft "$RUNNER_TEMP/desktop-existing-release.json")" == false ]]; then
+              # Published releases may be immutable. A replay succeeds only when
+              # the existing set of files and their recorded hashes are equal.
+              gh release download "$RELEASE_TAG" --pattern SHA256SUMS --output "$RUNNER_TEMP/desktop-SHA256SUMS"
+              if ! cmp -s release/desktop/SHA256SUMS "$RUNNER_TEMP/desktop-SHA256SUMS"; then
+                echo '::error::Published checksums differ; refusing to replace a published release.'
+                exit 1
+              fi
+              expected="$(find release/desktop -maxdepth 1 -type f -exec basename {} \; | sort)"
+              actual="$(jq -r '.assets[].name' "$RUNNER_TEMP/desktop-existing-release.json" | sort)"
+              if [[ "$expected" != "$actual" ]]; then
+                echo '::error::Published installer assets differ; refusing to replace a published release.'
+                exit 1
+              fi
+              for file in release/desktop/*; do
+                name="${file##*/}"
+                local_size="$(stat -c %s "$file")"
+                remote_size="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .size' "$RUNNER_TEMP/desktop-existing-release.json")"
+                if [[ "$local_size" != "$remote_size" ]]; then
+                  echo "::error::Published asset size differs for $name."
+                  exit 1
+                fi
+              done
+              echo "Already published and verified: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease --latest=false \
+              --title "Gajae Desktop $RELEASE_TAG (unsigned preview)" \
+              --notes "Unsigned preview installers for macOS (Apple Silicon and Intel), Windows (x64 NSIS), and Linux (x64 DEB). Each installer bundles the Rust desktop companion. For testing only; Apple notarization and Windows code signing are not included. Check SHA256SUMS before installing."
+          fi
+          gh release upload "$RELEASE_TAG" release/desktop/* --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=true --latest=false
+          echo "Published https://github.com/${GH_REPO}/releases/tag/${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"

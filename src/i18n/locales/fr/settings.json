@@ -77,6 +77,7 @@
   },
   "close": "Fermer les paramètres",
   "title": "Options",
+  "downloadDesktopApp": "Télécharger l’application de bureau",
   "account": {
     "language": "Langue affichée",
     "languageLabel": "Langue de l'interface",

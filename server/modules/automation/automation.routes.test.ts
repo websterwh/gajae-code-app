@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import express, { type Router } from 'express';
 
+import { closeConnection } from '@/modules/database/index.js';
+import { createSession, mergeOidcConfig, revokeAllSessions, SESSION_COOKIE, writeOidcConfig } from '@/modules/oidc/index.js';
+
 import type { AutomationService } from './automation.service.js';
 import { createAutomationRouter, createBrowserAutomationRouter } from './automation.routes.js';
 import { BrowserBackendStore } from './browser-backend.js';
+import { RemoteComputerDeviceRegistry } from './remote-computer-devices.js';
 
 type RecordedCall = { method: string; sessionId?: string; payload?: unknown };
 
@@ -84,8 +92,13 @@ function fakeService(calls: RecordedCall[]): AutomationService {
         grants.length = 0;
       },
     },
+    computerUseStatus: () => ({ enabled: stored.get('computerUse') === '1', usable: true }),
+    setComputerUseEnabled: (value: boolean) => { stored.set('computerUse', value ? '1' : '0'); calls.push({ method: 'computerUse.set', payload: value }); return value; },
+    startBridge: async () => { calls.push({ method: 'startBridge' }); },
     remoteDevices: {
       list: () => [],
+      needsOidcOwner: () => false,
+      isOidcOwner: () => false,
       selectedDeviceId: () => undefined,
       issuePairing: () => ({ token: 'fake-token', expiresAt: Date.now() + 1000 }),
       select: () => { calls.push({ method: 'remoteDevices.select' }); },
@@ -127,6 +140,99 @@ async function serve(router: Router) {
     },
   };
 }
+
+test('native enrollment requires an active OIDC session and preserves server revocation', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'gajae-desktop-enrollment-'));
+  const previousDb = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = join(directory, 'auth.sqlite');
+  t.after(async () => {
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    await rm(directory, { recursive: true, force: true });
+  });
+  writeOidcConfig(mergeOidcConfig({
+    enabled: true, issuer: 'https://id.example.test', clientId: 'fixture', clientSecret: 'fixture', allowLocal: true,
+  }));
+  const owner = createSession({ sub: 'owner', email: 'owner@example.test', idToken: 'oidc-fixture' });
+  const other = createSession({ sub: 'other', email: 'owner@example.test', idToken: 'oidc-fixture' });
+  const local = createSession({ sub: 'local:owner', email: 'owner@example.test' });
+  const registry = new RemoteComputerDeviceRegistry();
+  const service = fakeService([]);
+  const server = await serve(createAutomationRouter(Object.assign(service, { remoteDevices: registry })));
+  try {
+    const deviceId = randomUUID();
+    const credential = randomBytes(32).toString('base64url');
+    const enroll = (token?: string, extraHeaders: Record<string, string> = {}) => server.request('/remote-computers/enroll', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Gajae-Desktop-Enrollment': '1',
+        'X-Gajae-Device-Credential': credential,
+        ...(token ? { Cookie: `${SESSION_COOKIE}=${token}` } : {}),
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ deviceId, name: 'Laptop', os: 'darwin' }),
+    });
+    assert.equal((await enroll()).status, 401);
+    assert.equal((await enroll(local.token)).status, 401);
+    assert.equal((await enroll(owner.token, { Origin: 'https://app.example.test' })).status, 403);
+    assert.equal((await enroll(owner.token, { 'Sec-Fetch-Site': 'same-origin' })).status, 403);
+    assert.equal((await enroll(owner.token, { 'X-Gajae-Device-Credential': 'invalid' })).status, 400);
+    assert.deepEqual(registry.list(), []);
+
+    const enrolled = await enroll(owner.token);
+    assert.equal(enrolled.status, 201);
+    assert.equal(enrolled.headers.get('cache-control'), 'no-store');
+    const body = await enrolled.json() as { device: { id: string; enabled: boolean; enrollmentOwner?: string; credentialHash?: string } };
+    assert.equal(body.device.id, deviceId);
+    assert.equal(body.device.enabled, true);
+    assert.equal(body.device.enrollmentOwner, undefined);
+    assert.equal(body.device.credentialHash, undefined);
+    assert.equal(JSON.stringify(body).includes(credential), false);
+    assert.equal(registry.verifyLiveCredential(deviceId, credential), true);
+    assert.equal(registry.selectedDeviceId(), deviceId, 'first signed-in desktop is selected automatically');
+    // Owning this computer is stronger than the app's trusted-LAN bypass.
+    // A second signed-in person and a passwordless LAN client may use Gajae
+    // itself, but they cannot act on the enrolled desktop or revoke its grant.
+    const attemptComputer = (token?: string) => server.request('/computer/qa-session/call', {
+      ...json({ tool: 'desktop_list_apps', arguments: {} }),
+      headers: { 'content-type': 'application/json', ...(token ? { Cookie: `${SESSION_COOKIE}=${token}` } : {}) },
+    });
+    assert.equal((await attemptComputer()).status, 403, 'unauthenticated LAN cannot control enrolled desktop');
+    assert.equal((await attemptComputer(local.token)).status, 403, 'local password session cannot control enrolled desktop');
+    assert.equal((await attemptComputer(other.token)).status, 403, 'another Pocket ID identity cannot control enrolled desktop');
+    assert.equal((await attemptComputer(owner.token)).status, 200, 'enrolling identity can use authorized desktop tools');
+    assert.equal((await server.request('/remote-computers/selected', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: undefined }),
+    })).status, 403, 'LAN client cannot de-select owner desktop');
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, { method: 'DELETE' })).status, 403);
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, {
+      method: 'DELETE', headers: { Cookie: `${SESSION_COOKIE}=${other.token}` },
+    })).status, 403);
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }),
+    })).status, 403);
+
+    const repeated = await enroll(owner.token);
+    assert.equal(repeated.status, 200);
+    assert.deepEqual(await repeated.json(), body);
+    assert.equal((await enroll(other.token)).status, 403);
+    assert.equal((await enroll(owner.token, { 'X-Gajae-Device-Credential': randomBytes(32).toString('base64url') })).status, 403);
+    registry.update(deviceId, { enabled: false });
+    assert.equal((await enroll(owner.token)).status, 403);
+    assert.equal((await server.request(`/remote-computers/${deviceId}`, {
+      method: 'DELETE', headers: { Cookie: `${SESSION_COOKIE}=${owner.token}` },
+    })).status, 204, 'the enrolling identity can revoke the device via the native toggle endpoint');
+    assert.equal((await enroll(owner.token)).status, 403);
+    assert.deepEqual(registry.list(), []);
+    revokeAllSessions();
+    assert.equal((await enroll(owner.token)).status, 401);
+  } finally {
+    await server.close();
+  }
+});
 
 const json = (body: unknown): RequestInit => ({
   method: 'POST',

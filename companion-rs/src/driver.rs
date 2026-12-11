@@ -29,7 +29,11 @@ struct Running {
 
 impl Driver {
     pub fn new(executable: String) -> Self {
-        Self { executable, inner: Mutex::new(None), next_id: AtomicI64::new(1) }
+        Self {
+            executable,
+            inner: Mutex::new(None),
+            next_id: AtomicI64::new(1),
+        }
     }
 
     async fn spawn(&self) -> std::io::Result<Running> {
@@ -41,7 +45,11 @@ impl Driver {
             .spawn()?;
         let stdin = child.stdin.take().expect("stdin piped");
         let stdout = BufReader::new(child.stdout.take().expect("stdout piped"));
-        let mut running = Running { child, stdin, stdout };
+        let mut running = Running {
+            child,
+            stdin,
+            stdout,
+        };
         initialize(&mut running).await?;
         Ok(running)
     }
@@ -53,10 +61,17 @@ impl Driver {
         let mut guard = self.inner.lock().await;
         let needs_spawn = match guard.as_mut() {
             None => true,
-            Some(running) => running.child.try_wait().map(|status| status.is_some()).unwrap_or(true),
+            Some(running) => running
+                .child
+                .try_wait()
+                .map(|status| status.is_some())
+                .unwrap_or(true),
         };
         if needs_spawn {
-            let running = self.spawn().await.map_err(|cause| format!("failed to start agent-desktop: {cause}"))?;
+            let running = self
+                .spawn()
+                .await
+                .map_err(|cause| format!("failed to start agent-desktop: {cause}"))?;
             *guard = Some(running);
         }
         let running = guard.as_mut().expect("just spawned or already present");
@@ -67,10 +82,18 @@ impl Driver {
             "method": "tools/call",
             "params": { "name": tool_name, "arguments": arguments },
         });
-        send(running, &request).await.map_err(|cause| cause.to_string())?;
-        let response = recv_matching(running, id).await.map_err(|cause| cause.to_string())?;
+        send(running, &request)
+            .await
+            .map_err(|cause| cause.to_string())?;
+        let response = recv_matching(running, id)
+            .await
+            .map_err(|cause| cause.to_string())?;
         if let Some(error) = response.get("error") {
-            return Err(error.get("message").and_then(Value::as_str).unwrap_or("agent-desktop error").to_string());
+            return Err(error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("agent-desktop error")
+                .to_string());
         }
         let result = response.get("result").cloned().unwrap_or(Value::Null);
         if let Some(message) = tool_failure_message(&result) {
@@ -100,15 +123,19 @@ fn tool_failure_message(result: &Value) -> Option<String> {
     if result.get("isError").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    let message = result.get("structuredContent")
+    let message = result
+        .get("structuredContent")
         .and_then(|value| value.get("error"))
         .and_then(|error| error.get("message"))
         .and_then(Value::as_str)
-        .or_else(|| result.get("content")
-            .and_then(Value::as_array)
-            .and_then(|items| items.first())
-            .and_then(|item| item.get("text"))
-            .and_then(Value::as_str))
+        .or_else(|| {
+            result
+                .get("content")
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(|item| item.get("text"))
+                .and_then(Value::as_str)
+        })
         .unwrap_or("agent-desktop reported a tool failure");
     Some(message.to_string())
 }
@@ -148,13 +175,18 @@ async fn recv_matching(running: &mut Running, id: i64) -> std::io::Result<Value>
         let mut line = String::new();
         let bytes = running.stdout.read_line(&mut line).await?;
         if bytes == 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "agent-desktop exited"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "agent-desktop exited",
+            ));
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else { continue };
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
         if value.get("id").and_then(Value::as_i64) == Some(id) {
             return Ok(value);
         }

@@ -5,10 +5,7 @@
 //! native binary per platform instead of running under Bun's JIT (which is
 //! what the AVX2 workaround at the top of the old `.mjs` exists to fight).
 //!
-//! It deliberately exposes no shell, filesystem, browser, clipboard, or
-//! generic MCP forwarding surface: only the commands in `tools::SAFE_COMMANDS`
-//! are ever dispatched, and the server independently enforces the same
-//! policy (defense in depth, not a single point of trust).
+//! Desktop commands and explicitly enabled local tools have separate allowlists.
 
 mod driver;
 mod install;
@@ -41,6 +38,7 @@ struct Args {
     grant_permissions: bool,
     install_agent_desktop: bool,
     local_shell: bool,
+    folders: Vec<std::path::PathBuf>,
     update: bool,
     version: bool,
     no_auto_update: bool,
@@ -95,12 +93,16 @@ OPTIONS:
                           On the normal --server connect path this also runs automatically,
                           exactly once, right after this device is approved in Settings -
                           never before approval.
+  --folder=<path>       Allow only local file reads, writes, listing, and search in
+                          this absolute directory. Repeat the flag for multiple folders.
+                          Folder mode keeps reviewed desktop commands enabled;
+                          it disables automatic updates and never enables a shell.
   --shell          Also let the paired app use this machine's shell and files,
                           the way running the GJC CLI here would: local_exec (a shell
                           command), local_read_file, local_write_file,
                           local_list_files and local_search. Off by default and never
-                          enabled by any other flag - a companion started without it
-                          refuses every local_* request, whatever the server asks.
+                          enabled by any other flag. With --shell, filesystem access
+                          is unrestricted by folder grants.
                           Only use it with a server you would trust with this machine:
                           it gives the agent the reach your own terminal has, within
                           the documented command, write, output and timeout caps.
@@ -122,11 +124,14 @@ fn parse_args() -> Args {
     // A prior --install-agent-desktop takes effect with no further flags
     // needed: an explicit --executable (checked below, after this loop)
     // still overrides it.
-    let mut executable = install::find_installed().map(|path| path.display().to_string()).unwrap_or_else(|| "agent-desktop".to_string());
+    let mut executable = install::find_installed()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "agent-desktop".to_string());
     let mut help = false;
     let mut grant_permissions = false;
     let mut install_agent_desktop = false;
     let mut local_shell = false;
+    let mut folders = Vec::new();
     let mut update = false;
     let mut version = false;
     let mut no_auto_update = false;
@@ -145,6 +150,10 @@ fn parse_args() -> Args {
             install_agent_desktop = true;
         } else if arg == "--shell" {
             local_shell = true;
+        } else if arg == "--folder" {
+            folders.push(std::path::PathBuf::new());
+        } else if let Some(value) = arg.strip_prefix("--folder=") {
+            folders.push(value.into());
         } else if let Some(value) = arg.strip_prefix("--server=") {
             server = value.to_string();
         } else if let Some(value) = arg.strip_prefix("--pair=") {
@@ -157,7 +166,21 @@ fn parse_args() -> Args {
             executable = value.to_string();
         }
     }
-    Args { server, pairing_token, device_name, state_path, executable, help, grant_permissions, install_agent_desktop, local_shell, update, version, no_auto_update }
+    Args {
+        server,
+        pairing_token,
+        device_name,
+        state_path,
+        executable,
+        help,
+        grant_permissions,
+        install_agent_desktop,
+        local_shell,
+        folders,
+        update,
+        version,
+        no_auto_update,
+    }
 }
 
 /// Real device hostname, used as the default `--name`. Neither `HOSTNAME`
@@ -203,7 +226,8 @@ fn normalize_server_url(server: &str) -> Result<url::Url, String> {
     } else {
         format!("wss://{server}")
     };
-    let mut parsed = url::Url::parse(&candidate).map_err(|cause| format!("invalid --server value: {cause}"))?;
+    let mut parsed =
+        url::Url::parse(&candidate).map_err(|cause| format!("invalid --server value: {cause}"))?;
     if parsed.path() == "/" || parsed.path().is_empty() {
         parsed.set_path("/remote");
     }
@@ -211,7 +235,10 @@ fn normalize_server_url(server: &str) -> Result<url::Url, String> {
         let host = parsed.host_str().unwrap_or("");
         let is_localhost = host == "localhost" || host == "127.0.0.1" || host == "::1";
         if !is_localhost {
-            return Err("ws:// is limited to localhost development; use wss:// for any other host.".to_string());
+            return Err(
+                "ws:// is limited to localhost development; use wss:// for any other host."
+                    .to_string(),
+            );
         }
     }
     Ok(parsed)
@@ -242,7 +269,10 @@ async fn main() {
     if args.install_agent_desktop {
         match install::install().await {
             Ok(_) => std::process::exit(0),
-            Err(cause) => { eprintln!("[error] {cause}"); std::process::exit(1); }
+            Err(cause) => {
+                eprintln!("[error] {cause}");
+                std::process::exit(1);
+            }
         }
     }
     if args.grant_permissions {
@@ -258,15 +288,25 @@ async fn main() {
         eprintln!("[error] {cause}");
         std::process::exit(1);
     }
+    let folders = match local::FolderGrants::new(&args.folders) {
+        Ok(folders) => folders,
+        Err(cause) => {
+            eprintln!("[error] {cause}");
+            std::process::exit(1);
+        }
+    };
     // Update before connecting so an active tool call is never interrupted.
     // A slow or unavailable GitHub must not prevent this companion connecting.
-    if !args.no_auto_update {
+    if !args.no_auto_update && args.folders.is_empty() {
         // Resolve the path before replacing the running image. On Linux
         // /proc/self/exe can point at the deleted inode after replacement.
         let restart_path = std::env::current_exe();
         match tokio::time::timeout(std::time::Duration::from_secs(10), update::run()).await {
             Ok(Ok(true)) => {
-                if let Err(cause) = restart_path.map_err(|e| e.to_string()).and_then(|path| update::restart(&path)) {
+                if let Err(cause) = restart_path
+                    .map_err(|e| e.to_string())
+                    .and_then(|path| update::restart(&path))
+                {
                     eprintln!("[warn] Updated, but could not restart: {cause}. Continuing with the current process; restart manually.");
                 }
             }
@@ -283,7 +323,7 @@ async fn main() {
     let state = Arc::new(Mutex::new(state::load(&args.state_path).await));
 
     loop {
-        match connect_once(&args, &driver, &state).await {
+        match connect_once(&args, &driver, &state, &folders).await {
             Ok(()) => {}
             Err(cause) if cause.starts_with("rejected:") => {
                 eprintln!("[error] {}", cause.trim_start_matches("rejected:"));
@@ -302,16 +342,23 @@ async fn connect_once(
     args: &Args,
     driver: &Arc<Driver>,
     state: &Arc<Mutex<Option<state::DeviceState>>>,
+    folders: &local::FolderGrants,
 ) -> Result<(), String> {
     let url = normalize_server_url(&args.server)?;
+    let folder_only = !args.local_shell && !folders.is_empty();
     // Identify the native client explicitly. Some reverse proxies reject
     // requests without a User-Agent even though WebSocket does not require it.
-    let mut request = url.as_str().into_client_request()
+    let mut request = url
+        .as_str()
+        .into_client_request()
         .map_err(|cause| format!("invalid WebSocket request: {cause}"))?;
     request.headers_mut().insert(
         USER_AGENT,
-        HeaderValue::from_str(&format!("Gajae-Agent-Desktop-Companion/{}", update::version()))
-            .map_err(|cause| format!("invalid companion version: {cause}"))?,
+        HeaderValue::from_str(&format!(
+            "Gajae-Agent-Desktop-Companion/{}",
+            update::version()
+        ))
+        .map_err(|cause| format!("invalid companion version: {cause}"))?,
     );
     let (socket, response) = tokio_tungstenite::connect_async(request)
         .await
@@ -333,7 +380,10 @@ async fn connect_once(
             cause => format!("connect failed: {cause}"),
         })?;
     if response.status().as_u16() >= 400 {
-        return Err(format!("rejected:server rejected the connection (HTTP {})", response.status()));
+        return Err(format!(
+            "rejected:server rejected the connection (HTTP {})",
+            response.status()
+        ));
     }
     let (mut write, mut read) = socket.split();
     println!("[info] Connected. Authenticating...");
@@ -363,12 +413,16 @@ async fn connect_once(
     let completed: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut printed_pending_notice = false;
     let mut permissions_checked = false;
+    let mut approved = false;
 
     while let Some(message) = read.next().await {
         let message = message.map_err(|cause| cause.to_string())?;
         if let Message::Close(frame) = &message {
             let code = frame.as_ref().map(|f| u16::from(f.code)).unwrap_or(0);
-            let reason = frame.as_ref().map(|f| f.reason.to_string()).unwrap_or_default();
+            let reason = frame
+                .as_ref()
+                .map(|f| f.reason.to_string())
+                .unwrap_or_default();
             // 1008 (policy violation) is this server's rejection code for a
             // bad/expired/already-used pairing token or an unknown, revoked,
             // or disabled device credential - none of those become true by
@@ -380,18 +434,34 @@ async fn connect_once(
             }
             continue;
         }
-        let Message::Text(text) = message else { continue };
-        let Ok(incoming) = serde_json::from_str::<Incoming>(&text) else { continue };
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let Ok(incoming) = serde_json::from_str::<Incoming>(&text) else {
+            continue;
+        };
         match incoming {
-            Incoming::Paired { device_id, credential, .. } => {
-                let new_state = state::DeviceState { device_id: device_id.clone(), credential: credential.clone() };
-                state::save(&args.state_path, &new_state).await.map_err(|cause| cause.to_string())?;
+            Incoming::Paired {
+                device_id,
+                credential,
+                ..
+            } => {
+                let new_state = state::DeviceState {
+                    device_id: device_id.clone(),
+                    credential: credential.clone(),
+                };
+                state::save(&args.state_path, &new_state)
+                    .await
+                    .map_err(|cause| cause.to_string())?;
                 *state.lock().await = Some(new_state);
                 // No readiness probe here: approval state is reported by the
                 // pong that follows immediately after, and agent-desktop is
                 // never touched for an unapproved device (see below).
             }
-            Incoming::Pong { pending_approval, .. } => {
+            Incoming::Pong {
+                pending_approval, ..
+            } => {
+                approved = !pending_approval;
                 if pending_approval {
                     if !printed_pending_notice {
                         println!("[info] Connected but not yet approved - check the web UI's Settings > Automation > Remote devices page and Trust this device.");
@@ -405,7 +475,7 @@ async fn connect_once(
                     continue;
                 }
                 if printed_pending_notice {
-                    println!("[info] Approved. Loading agent-desktop...");
+                    println!("[info] Approved.");
                     printed_pending_notice = false;
                 }
                 if !permissions_checked {
@@ -418,8 +488,8 @@ async fn connect_once(
                     permissions_checked = true;
                     maybe_prompt_permissions(driver).await;
                 }
-                if let Some(active) = state.lock().await.clone() {
-                    send_readiness(&mut write, &active.device_id, args, driver).await?;
+                if state.lock().await.is_some() {
+                    send_readiness(&mut write, args, driver, folder_only).await?;
                 }
             }
             Incoming::Disconnect { reason, .. } => {
@@ -427,19 +497,20 @@ async fn connect_once(
                 return Ok(());
             }
             Incoming::Approved { .. } => {
+                approved = true;
                 // Pushed live the instant Trust is clicked on an
                 // already-connected pending device - without this there is
                 // no other signal in between reconnects.
                 if printed_pending_notice {
-                    println!("[info] Approved. Loading agent-desktop...");
+                    println!("[info] Approved.");
                     printed_pending_notice = false;
                 }
                 if !permissions_checked {
                     permissions_checked = true;
                     maybe_prompt_permissions(driver).await;
                 }
-                if let Some(active) = state.lock().await.clone() {
-                    send_readiness(&mut write, &active.device_id, args, driver).await?;
+                if state.lock().await.is_some() {
+                    send_readiness(&mut write, args, driver, folder_only).await?;
                 }
             }
             Incoming::Cancel { .. } => {
@@ -447,22 +518,35 @@ async fn connect_once(
                 // cancellation tokens yet; the request will simply complete
                 // or fail on its own.
             }
-            Incoming::ComputerRequest { request_id, device_id, tool, arguments, deadline, .. } => {
+            Incoming::ComputerRequest {
+                request_id,
+                device_id,
+                tool,
+                arguments,
+                deadline,
+                ..
+            } => {
                 let already = {
                     let mut set = completed.lock().await;
                     let is_new = set.insert(request_id.clone());
                     !is_new
                 };
                 let active_device_id = state.lock().await.as_ref().map(|s| s.device_id.clone());
-                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
-                let refusal = if active_device_id.as_deref() != Some(device_id.as_str())
-                {
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as i64;
+                let refusal = if active_device_id.as_deref() != Some(device_id.as_str()) {
                     Some("device ID mismatch".to_string())
+                } else if folder_only && !approved {
+                    Some("folder access requires an approved connection".to_string())
                 } else if already {
                     Some("duplicate request ID".to_string())
                 } else if now_ms >= deadline {
                     Some("expired deadline".to_string())
-                } else if !tools::is_safe_command(&tool) && !(args.local_shell && local::is_local_tool(&tool)) {
+                } else if !(tools::is_safe_command(&tool)
+                    || local::allowed(&tool, args.local_shell, folder_only))
+                {
                     Some("cua_policy_denied: command not in companion allowlist".to_string())
                 } else {
                     None
@@ -474,11 +558,8 @@ async fn connect_once(
                     }
                     None => {
                         println!("[info] Running {tool} ...");
-                        // `--shell` tools never touch agent-desktop: they run
-                        // on this machine directly. The flag was already enforced
-                        // by the allowlist check above.
                         let outcome = if local::is_local_tool(&tool) {
-                            local::call(&tool, &arguments).await
+                            local::call(&tool, &arguments, args.local_shell, folders).await
                         } else {
                             driver.call(&tool, arguments).await
                         };
@@ -518,7 +599,9 @@ async fn connect_once(
 /// the normal in-session readiness reporting, and `--grant-permissions`
 /// remains available to run manually at any time.
 async fn maybe_prompt_permissions(driver: &Arc<Driver>) {
-    let granted = driver.call("desktop_permissions", serde_json::json!({})).await
+    let granted = driver
+        .call("desktop_permissions", serde_json::json!({}))
+        .await
         .ok()
         .and_then(|value| all_permissions_granted(&value));
     if granted == Some(false) {
@@ -563,12 +646,22 @@ async fn grant_permissions(driver: &Arc<Driver>) {
 /// Prints the current per-permission state and returns whether everything
 /// required is granted (`None` if the response shape was unrecognized).
 async fn report_permissions(driver: &Arc<Driver>) -> Option<bool> {
-    match driver.call("desktop_permissions", serde_json::json!({})).await {
+    match driver
+        .call("desktop_permissions", serde_json::json!({}))
+        .await
+    {
         Ok(value) => {
-            if let Some(data) = value.get("structuredContent").and_then(|v| v.get("data")).and_then(serde_json::Value::as_object) {
+            if let Some(data) = value
+                .get("structuredContent")
+                .and_then(|v| v.get("data"))
+                .and_then(serde_json::Value::as_object)
+            {
                 let mut undetermined = Vec::new();
                 for (name, entry) in data {
-                    let state = entry.get("state").and_then(serde_json::Value::as_str).unwrap_or("unknown");
+                    let state = entry
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("unknown");
                     println!("[info]   {name}: {state}");
                     if is_undetermined(state) {
                         undetermined.push(name.as_str());
@@ -585,7 +678,10 @@ async fn report_permissions(driver: &Arc<Driver>) -> Option<bool> {
             }
             all_permissions_granted(&value)
         }
-        Err(cause) => { println!("[warn] Could not read current permission state: {cause}"); None }
+        Err(cause) => {
+            println!("[warn] Could not read current permission state: {cause}");
+            None
+        }
     }
 }
 
@@ -597,7 +693,8 @@ async fn report_permissions(driver: &Arc<Driver>) -> Option<bool> {
 /// that as "missing" made the companion claim the machine was missing
 /// permissions that were already granted, then request them again and print
 /// the same unknown state - three misleading lines per connect.
-const DENIED_PERMISSION_STATES: &[&str] = &["denied", "not_granted", "missing", "blocked", "restricted"];
+const DENIED_PERMISSION_STATES: &[&str] =
+    &["denied", "not_granted", "missing", "blocked", "restricted"];
 
 fn is_undetermined(state: &str) -> bool {
     let normalized = state.trim().to_ascii_lowercase();
@@ -615,31 +712,39 @@ fn all_permissions_granted(value: &serde_json::Value) -> Option<bool> {
         return None;
     }
     Some(data.values().all(|entry| {
-        let state = entry.get("state").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+        let state = entry
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         !DENIED_PERMISSION_STATES.contains(&state.as_str())
     }))
 }
 
 async fn send_readiness(
     write: &mut (impl SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin),
-    device_id: &str,
     args: &Args,
     driver: &Arc<Driver>,
+    folder_only: bool,
 ) -> Result<(), String> {
-    let _ = device_id;
     // A cheap read-only probe to report driver availability, matching the
     // old companion's readiness ping. `desktop_list_apps` is the live MCP
     // tool name (not the CLI command name `list-apps`); succeeding proves
     // agent-desktop is installed, speaking MCP, and can reach a display.
-    let desktop_ready = driver.call("desktop_list_apps", serde_json::json!({})).await.is_ok();
-    // Local tools are advertised only when `--shell` was actually passed:
-    // the server gates every local_* call on seeing them here, so a companion
-    // restarted without the flag loses that surface immediately.
+    let desktop_ready = driver
+        .call("desktop_list_apps", serde_json::json!({}))
+        .await
+        .is_ok();
     let mut safe_tools = tools::SAFE_COMMANDS.to_vec();
-    if args.local_shell {
-        safe_tools.extend_from_slice(local::LOCAL_TOOLS);
-    }
-    let schema_supported = desktop_ready || args.local_shell;
+    safe_tools.extend(
+        local::LOCAL_TOOLS
+            .iter()
+            .copied()
+            .filter(|tool| local::allowed(tool, args.local_shell, folder_only)),
+    );
+    let command_count = safe_tools.len();
+    let schema_supported = desktop_ready || args.local_shell || folder_only;
     let readiness = Readiness {
         driver_version: None,
         schema_supported,
@@ -648,14 +753,30 @@ async fn send_readiness(
         device_name: args.device_name.clone(),
         os: os_label(),
     };
-    let state = match (desktop_ready, args.local_shell) {
-        (true, true) => "agent-desktop ready, local shell enabled",
-        (true, false) => "agent-desktop ready",
-        (false, true) => "local shell enabled - agent-desktop not available, desktop tool calls will fail",
-        (false, false) => "agent-desktop not available - tool calls will fail",
+    let state = match (desktop_ready, args.local_shell, folder_only) {
+        (true, _, true) => "agent-desktop ready, selected folders enabled",
+        (false, _, true) => "selected folders enabled; desktop agent unavailable",
+        (true, true, false) => "agent-desktop ready, local shell enabled",
+        (true, false, false) => "agent-desktop ready",
+        (false, true, false) => {
+            "local shell enabled - agent-desktop not available, desktop tool calls will fail"
+        }
+        (false, false, false) => "agent-desktop not available - tool calls will fail",
     };
-    println!("[info] Status: device \"{}\" ({}) - {state} - {} commands reviewed.", args.device_name, os_label(), tools::SAFE_COMMANDS.len());
-    send(write, &Outgoing::Readiness { protocol_version: PROTOCOL_VERSION, readiness }).await
+    println!(
+        "[info] Status: device \"{}\" ({}) - {state} - {} commands reviewed.",
+        args.device_name,
+        os_label(),
+        command_count
+    );
+    send(
+        write,
+        &Outgoing::Readiness {
+            protocol_version: PROTOCOL_VERSION,
+            readiness,
+        },
+    )
+    .await
 }
 
 async fn send<S>(write: &mut S, message: &Outgoing) -> Result<(), String>
@@ -663,7 +784,10 @@ where
     S: SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
     let text = serde_json::to_string(message).expect("serializable");
-    write.send(Message::Text(text)).await.map_err(|cause| cause.to_string())
+    write
+        .send(Message::Text(text))
+        .await
+        .map_err(|cause| cause.to_string())
 }
 
 #[cfg(test)]
@@ -672,7 +796,15 @@ mod endpoint_tests {
 
     #[test]
     fn bare_host_uses_current_remote_endpoint() {
-        assert_eq!(normalize_server_url("gjc.example.com").unwrap().as_str(), "wss://gjc.example.com/remote");
-        assert_eq!(normalize_server_url("wss://gjc.example.com:8443/custom").unwrap().as_str(), "wss://gjc.example.com:8443/custom");
+        assert_eq!(
+            normalize_server_url("gjc.example.com").unwrap().as_str(),
+            "wss://gjc.example.com/remote"
+        );
+        assert_eq!(
+            normalize_server_url("wss://gjc.example.com:8443/custom")
+                .unwrap()
+                .as_str(),
+            "wss://gjc.example.com:8443/custom"
+        );
     }
 }

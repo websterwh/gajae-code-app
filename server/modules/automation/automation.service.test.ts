@@ -300,6 +300,31 @@ test('a disabled selected device refuses computer calls instead of falling back 
   assert.equal((await service.status()).computerSupported, false);
 });
 
+test('OIDC-enrolled desktop computer tools require the initiating session owner even through the internal bridge', async () => {
+  const { service, dispatched } = withComputer(new AutomationService());
+  const devices = new RemoteComputerDeviceRegistry(memoryStorage());
+  const enrolled = devices.enroll({ issuer: 'https://identity.example', sub: 'owner' }, {
+    id: '11111111-1111-4111-8111-111111111111', name: 'Laptop', os: 'macos', credential: 'x'.repeat(43),
+  });
+  assert.ok(enrolled);
+  devices.select(enrolled.device.id);
+  Object.defineProperty(service, 'remoteDevices', { value: devices });
+
+  await assert.rejects(service.callComputer('session-a', 'desktop_list_apps', {}), /Pocket ID account/u);
+  service.rememberComputerSessionOwner('session-a', { issuer: 'https://identity.example', sub: 'other', expiresAt: Date.now() + 60_000 });
+  await assert.rejects(service.callComputer('session-a', 'desktop_list_apps', {}), /Pocket ID account/u);
+  service.rememberComputerSessionOwner('session-a', { issuer: 'https://identity.example', sub: 'owner', expiresAt: Date.now() - 1 });
+  await assert.rejects(service.callComputer('session-a', 'desktop_list_apps', {}), /Pocket ID account/u);
+  assert.equal(dispatched.length, 0, 'denied requests never reach the companion');
+
+  service.rememberComputerSessionOwner('session-a', { issuer: 'https://identity.example', sub: 'owner', expiresAt: Date.now() + 60_000 });
+  await service.callComputer('session-a', 'desktop_list_apps', {});
+  assert.equal(dispatched.length, 1);
+  await assert.rejects(service.callComputer('session-b', 'desktop_list_apps', {}), /Pocket ID account/u);
+  service.rememberComputerSessionOwner('session-a', null);
+  await assert.rejects(service.callComputer('session-a', 'desktop_list_apps', {}), /Pocket ID account/u);
+});
+
 test('a non-macOS server is computer-capable once a remote device is paired and selected', async () => {
   const service = withComputer(new AutomationService()).service;
   Object.defineProperty(service, 'grants', { value: new AutomationGrantStore(memoryStorage()) });

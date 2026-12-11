@@ -21,7 +21,13 @@ export type RemoteComputerDevice = {
 };
 
 type Pairing = { hash: string; expiresAt: number; used: boolean };
-type Stored = { devices: RemoteComputerDevice[]; pairings: Pairing[]; selectedDeviceId?: string };
+type StoredDevice = RemoteComputerDevice & { enrollmentOwner?: string };
+type Stored = {
+  devices: StoredDevice[];
+  pairings: Pairing[];
+  selectedDeviceId?: string;
+  revokedEnrollmentIds?: string[];
+};
 type Storage = Pick<typeof appConfigDb, 'get' | 'set'>;
 
 function hash(value: string): string {
@@ -35,8 +41,8 @@ function read(storage: Storage): Stored {
     return Array.isArray(parsed.devices) && Array.isArray(parsed.pairings) ? parsed : { devices: [], pairings: [] };
   } catch { return { devices: [], pairings: [] }; }
 }
-function publicDevice(device: RemoteComputerDevice): Omit<RemoteComputerDevice, 'credentialHash'> {
-  const { credentialHash: _credentialHash, ...result } = device;
+function publicDevice(device: StoredDevice): Omit<RemoteComputerDevice, 'credentialHash'> {
+  const { credentialHash: _credentialHash, enrollmentOwner: _enrollmentOwner, ...result } = device;
   return result;
 }
 
@@ -59,6 +65,18 @@ export class RemoteComputerDeviceRegistry {
 
   list() { return read(this.storage).devices.map(publicDevice); }
   selectedDeviceId(): string | undefined { return read(this.storage).selectedDeviceId; }
+  /** A Pocket ID enrolled desktop can only be controlled by the exact
+   * issuer + subject that enrolled it; legacy paired devices retain their
+   * previous single-owner server semantics. Neither owner key nor credential
+   * is part of the public device-list DTO. */
+  needsOidcOwner(id: string): boolean {
+    return read(this.storage).devices.some(device => device.id === id && Boolean(device.enrollmentOwner));
+  }
+  isOidcOwner(id: string, owner: { issuer: string; sub: string }): boolean {
+    const device = read(this.storage).devices.find(candidate => candidate.id === id);
+    return Boolean(device?.enrollmentOwner && device.enrollmentOwner === hash(JSON.stringify([owner.issuer, owner.sub])));
+  }
+
   select(id: string | undefined): void {
     const state = read(this.storage);
     if (id && !state.devices.some(device => device.id === id && device.enabled && !device.revoked)) {
@@ -75,6 +93,32 @@ export class RemoteComputerDeviceRegistry {
     state.pairings.push({ hash: hash(token), expiresAt, used: false });
     this.save(state);
     return { token, expiresAt };
+  }
+  /** Called only after a native request has established the OIDC identity. */
+  enroll(owner: { issuer: string; sub: string }, input: { id: string; name: string; os: string; credential: string }) {
+    const state = read(this.storage);
+    const ownerKey = hash(JSON.stringify([owner.issuer, owner.sub]));
+    if (state.revokedEnrollmentIds?.includes(input.id)) return null;
+    const existing = state.devices.find(device => device.id === input.id);
+    if (existing) {
+      if (existing.enrollmentOwner !== ownerKey || !existing.enabled || existing.revoked
+        || !matchesCredential(existing, input.credential)) return null;
+      return { device: publicDevice(existing), created: false };
+    }
+    const device: StoredDevice = {
+      id: input.id,
+      name: input.name.trim().slice(0, 100) || 'Remote computer',
+      os: input.os.trim().slice(0, 100) || 'unknown',
+      enabled: true,
+      revoked: false,
+      credentialHash: hash(input.credential),
+      publicIdentity: randomBytes(32).toString('base64url'),
+      pairedAt: this.now(),
+      enrollmentOwner: ownerKey,
+    };
+    state.devices.push(device);
+    this.save(state);
+    return { device: publicDevice(device), created: true };
   }
   /**
    * A manually-issued pairing token already is the approval step - it was
@@ -165,8 +209,9 @@ export class RemoteComputerDeviceRegistry {
    */
   revoke(id: string): void {
     const state = read(this.storage);
-    const existed = state.devices.some(candidate => candidate.id === id);
-    if (!existed) throw new Error('Remote computer device was not found.');
+    const device = state.devices.find(candidate => candidate.id === id);
+    if (!device) throw new Error('Remote computer device was not found.');
+    if (device.enrollmentOwner) (state.revokedEnrollmentIds ??= []).push(id);
     state.devices = state.devices.filter(candidate => candidate.id !== id);
     if (state.selectedDeviceId === id) state.selectedDeviceId = undefined;
     this.save(state);

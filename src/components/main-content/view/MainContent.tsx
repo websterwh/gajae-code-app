@@ -12,6 +12,7 @@ import { useAgentSidebar } from '../../agent-sidebar/hooks/useAgentSidebar';
 import { MIN_AGENT_SIDEBAR_CHAT_WIDTH } from '../../agent-sidebar/agentSidebarState';
 import { api } from '../../../utils/api';
 import { openBrowserUrl } from '../../../utils/externalLink';
+import { hasRemoteDesktopNativeBrowser, openRemoteDesktopNativeBrowser } from '../../../utils/remoteDesktopBrowser';
 import { hasBuiltinBrowserBridge, builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as requestBuiltinBrowser, type BuiltinBrowserFailure } from '../../../utils/builtinBrowser';
 import { useGoalControls } from '../../chat/hooks/useGoalControls';
 import { parseGoalSlashArgs } from '../../chat/utils/goalSlashCommand';
@@ -130,6 +131,7 @@ function MainContent({
     openFile: revealFile,
     openFileInEditor: resolveFile,
     openBuiltinBrowser: (address: string) => {
+      if (openRemoteDesktopNativeBrowser(address)) return;
       if (!automationSessionId) {
         return;
       }
@@ -191,7 +193,11 @@ function MainContent({
         chatMode={chatMode || sourceProvider === 'acp'}
         onToggleSidebar={agentSidebar.toggle}
         browserOpen={browserView?.id === automationSessionId}
-        onOpenBrowser={sourceProvider !== 'acp' && !hasBuiltinBrowserBridge() && selectedSession?.id ? () => setBrowserView(current => current?.id === selectedSession.id ? null : { id: selectedSession.id }) : undefined}
+        onOpenBrowser={sourceProvider !== 'acp' && !hasBuiltinBrowserBridge() && selectedSession?.id
+          ? hasRemoteDesktopNativeBrowser()
+            ? () => { openRemoteDesktopNativeBrowser(); }
+            : () => setBrowserView(current => current?.id === selectedSession.id ? null : { id: selectedSession.id })
+          : undefined}
       />
       {browserFailureNotice}
 
