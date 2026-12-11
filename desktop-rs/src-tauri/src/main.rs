@@ -120,12 +120,52 @@ fn restart_companion(app: &tauri::AppHandle, state: &AppState) -> Result<(), Str
     start_companion(app, state)
 }
 
+/// The existing Rust companion implements verified SHA-256 download/install
+/// of the native agent-desktop automation driver. Run it only after the user
+/// explicitly enables desktop control, and never grant shell privileges.
+async fn ensure_desktop_driver(app: &tauri::AppHandle) -> Result<(), String> {
+    let filename = if cfg!(windows) {
+        "agent-desktop.exe"
+    } else {
+        "agent-desktop"
+    };
+    let path = app
+        .path()
+        .config_dir()
+        .map_err(|e| e.to_string())?
+        .join("gajae-agent-desktop-companion")
+        .join("agent-desktop")
+        .join(filename);
+    if path.is_file() {
+        return Ok(());
+    }
+    let output = app
+        .shell()
+        .sidecar("agent-desktop-companion")
+        .map_err(|e| format!("Native companion missing: {e}"))?
+        .arg("--install-agent-desktop")
+        .output()
+        .await
+        .map_err(|e| format!("Desktop control driver installer failed: {e}"))?;
+    if !output.status.success() {
+        return Err("Desktop control driver could not be installed. Remote folder tools remain available, but desktop automation requires the agent-desktop driver.".into());
+    }
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteControlResult {
+    settings: config::Settings,
+    driver_warning: Option<String>,
+}
+
 #[tauri::command]
 async fn toggle_remote_control(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     enabled: bool,
-) -> Result<config::Settings, String> {
+) -> Result<RemoteControlResult, String> {
     if !enabled {
         // Stop local execution first. Remote peers cannot run commands while
         // the outbound companion is disconnected, even if the server is down.
@@ -141,7 +181,10 @@ async fn toggle_remote_control(
                 remote::credential_path(state.path.parent().ok_or("Invalid config path")?, &origin);
             remote::revoke(&app, &origin, &secret_path).await?;
         }
-        return Ok(updated);
+        return Ok(RemoteControlResult {
+            settings: updated,
+            driver_warning: None,
+        });
     }
     let origin = state
         .settings
@@ -158,6 +201,7 @@ async fn toggle_remote_control(
         settings.remote_control_enabled = true;
         config::save(&state.path, &settings)?;
     }
+    let driver_warning = ensure_desktop_driver(&app).await.err();
     if let Err(error) = restart_companion(&app, &state) {
         let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
         settings.remote_control_enabled = false;
@@ -165,7 +209,10 @@ async fn toggle_remote_control(
         return Err(error);
     }
     let result = state.settings.lock().map_err(|e| e.to_string())?.clone();
-    Ok(result)
+    Ok(RemoteControlResult {
+        settings: result,
+        driver_warning,
+    })
 }
 
 #[tauri::command]

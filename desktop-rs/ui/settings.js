@@ -42,9 +42,10 @@ document.querySelector('#remote').addEventListener('change', async event => {
   event.target.disabled = true;
   message(enabled ? 'Authorizing this computer through your signed-in Gajae session…' : 'Stopping remote access…');
   try {
-    const settings = await invoke('toggle_remote_control', { enabled });
+    const outcome = await invoke('toggle_remote_control', { enabled });
+    const settings = outcome.settings;
     render(settings);
-    message(settings.remoteControlEnabled ? 'This computer is enabled for remote control.' : 'Remote control disabled on this computer.');
+    message(outcome.driverWarning ?? (settings.remoteControlEnabled ? 'This computer is enabled for remote control.' : 'Remote control disabled on this computer.'), Boolean(outcome.driverWarning));
   } catch (error) {
     try { render(await invoke('get_settings')); }
     catch { event.target.checked = !enabled; }

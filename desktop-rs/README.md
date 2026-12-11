@@ -10,7 +10,7 @@ This is a **new**, separate Tauri 2 native client that connects to the current D
 - An independent, **top-level** native browser view for sites including Amazon. This is a real browser view, *not* an iframe, pixel stream, or browser proxy. Integration as in-app tabs is a subsequent step.
 - Native notification infrastructure and a test action; server event notifications are **not wired yet**.
 - Explicit local folder selection with persistent canonical folder grants, forwarded only to a strictly path-scoped companion mode. Arbitrary shell commands are not implied by folder selection.
-- A native remote-control toggle that authorizes the device through the current Gajae OIDC session, without a pairing token or second Trust click; launches the existing Rust companion as a bundled sidecar. The server enrollment endpoint and companion folder enforcement must be deployed at matching versions before enabling it.
+- A native remote-control toggle that authorizes the device through the current Gajae OIDC session, without a pairing token or second Trust click; launches the existing Rust companion as a bundled sidecar. It automatically offers the checksum-verified agent-desktop driver installer on first enable; if driver installation fails, the UI reports that desktop automation is unavailable while folder tools remain usable. The server enrollment endpoint and companion folder enforcement must be deployed at matching versions before enabling it.
 - The remote Gajae window and native browser windows are excluded from Tauri capability grants; only the local settings window can invoke native code.
 
 ## Developer build
