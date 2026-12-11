@@ -4,18 +4,11 @@ import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 import { api } from '../../../utils/api';
 import { escapeRegExp } from '../utils/chatFormatting';
 import { rankFiles, type MentionableFile } from '../utils/fileMentionRanking';
+import { findFileMentionToken } from '../utils/fileMentionToken';
 export type { MentionableFile } from '../utils/fileMentionRanking';
 import type { Project } from '../../../types/app';
 
 interface UseFileMentionsOptions { selectedProject: Project | null; sessionId?: string | null; executionCwd?: string | null; input: string; setInput: Dispatch<SetStateAction<string>>; textareaRef: RefObject<HTMLTextAreaElement | null>; }
-
-const findMention = (text: string, position: number) => {
-  const beforeCaret = text.slice(0, position);
-  const marker = beforeCaret.lastIndexOf('@');
-  if (marker < 0) return null;
-  const query = beforeCaret.slice(marker + 1);
-  return /\s/u.test(query) ? null : { marker, query };
-};
 
 const EMPTY_FILES: MentionableFile[] = [];
 
@@ -26,12 +19,18 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
   const [showFileDropdown, setShowFileDropdown] = useState(false);
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
   const [cursorPosition, setCursorPosition] = useState(0);
-  const [atSymbolPosition, setAtSymbolPosition] = useState(-1);
+  const [mentionStartPosition, setMentionStartPosition] = useState(-1);
 
   const projectId = selectedProject?.projectId;
-  const mention = useMemo(() => findMention(input, cursorPosition), [input, cursorPosition]);
+  const mention = useMemo(() => {
+    const token = findFileMentionToken(input, cursorPosition);
+    // /move already has its own dedicated directory picker.
+    return token?.kind === 'path' && /^\/move(?:\s|$)/u.test(input) ? null : token;
+  }, [input, cursorPosition]);
   const query = mention?.query ?? '';
-  const scope = JSON.stringify([projectId, sessionId, executionCwd, query]);
+  const pathDirectory = mention?.kind === 'path' ? query.slice(0, query.lastIndexOf('/') + 1) : null;
+  // A directory listing remains cached as the user types more of its last segment.
+  const scope = JSON.stringify([projectId, sessionId, executionCwd, mention?.kind, pathDirectory ?? query]);
   const wantsFiles = mention !== null;
   const loaded = listing?.scope === scope;
   const fresh = loaded && Date.now() - listing.at < 30_000;
@@ -65,11 +64,11 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
   useEffect(() => {
     if (!mention) {
       setShowFileDropdown(false);
-      setAtSymbolPosition(-1);
+      setMentionStartPosition(-1);
       return;
     }
 
-    setAtSymbolPosition(mention.marker);
+    setMentionStartPosition(mention.marker);
     setShowFileDropdown(true);
     setSelectedFileIndex(-1);
   }, [mention]);
@@ -87,8 +86,8 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
   }, [mentionExpression, mentionPathSet]);
 
   const selectFile = useCallback((file: MentionableFile) => {
-    const prefix = input.slice(0, atSymbolPosition);
-    const fromMarker = input.slice(atSymbolPosition);
+    const prefix = input.slice(0, mentionStartPosition);
+    const fromMarker = input.slice(mentionStartPosition);
     const firstSpace = fromMarker.indexOf(' ');
     const suffix = firstSpace < 0 ? '' : fromMarker.slice(firstSpace);
     const nextInput = `${prefix}${file.path} ${suffix}`;
@@ -100,7 +99,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
     setCursorPosition(nextPosition);
     setMentions((previous) => previous.includes(file.path) ? previous : [...previous, file.path]);
     setShowFileDropdown(false);
-    setAtSymbolPosition(-1);
+    setMentionStartPosition(-1);
 
     if (!textarea) return;
     requestAnimationFrame(() => {
@@ -109,7 +108,7 @@ export function useFileMentions({ selectedProject, sessionId, executionCwd, inpu
       current.setSelectionRange(nextPosition, nextPosition);
       if (!current.matches(':focus')) current.focus();
     });
-  }, [atSymbolPosition, input, setInput, textareaRef]);
+  }, [mentionStartPosition, input, setInput, textareaRef]);
 
   const handleFileMentionsKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (!showFileDropdown) return false;
