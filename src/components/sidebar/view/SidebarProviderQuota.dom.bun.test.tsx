@@ -299,7 +299,7 @@ test('quota arc changes from green to yellow to red as remaining quota falls', a
 });
 
 
-test('short browser switches skip quota refresh; a full minute away refreshes even a warm cache', async () => {
+test('short app switches do not recheck credentials, and five-minute-old quota refreshes passively', async () => {
   const realNow = Date.now;
   let offset = 0;
   Date.now = () => realNow() + offset;
@@ -315,19 +315,20 @@ test('short browser switches skip quota refresh; a full minute away refreshes ev
     fireEvent(window, new Event('blur'));
     offset += 60_000;
     fireEvent(window, new Event('focus'));
-    fireEvent(document, new Event('visibilitychange'));
+    assert.deepEqual(requestedUrls, [], 'one-minute app switches must not force upstream credential checks');
+    fireEvent(window, new Event('blur'));
+    offset += 5 * 60_000;
+    fireEvent(window, new Event('focus'));
     await waitFor(() => assert.equal(remainingOf('anthropic'), 84));
-    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota'], 'refocus is passive, never ?refresh=true');
     fireEvent(window, new Event('blur'));
     offset += 5_000;
     fireEvent(window, new Event('focus'));
-    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
-  } finally {
-    Date.now = realNow;
-  }
+    assert.deepEqual(requestedUrls, ['/api/providers/quota']);
+  } finally { Date.now = realNow; }
 });
 
-test('hidden tabs refresh after a minute away and unmount removes listeners', async () => {
+test('hidden tabs respect five-minute cache age, and unmount removes focus listeners', async () => {
   const original = Object.getOwnPropertyDescriptor(document, 'visibilityState');
   const realNow = Date.now;
   let offset = 0;
@@ -345,15 +346,21 @@ test('hidden tabs refresh after a minute away and unmount removes listeners', as
     fireEvent(document, new Event('visibilitychange'));
     offset += 21_000;
     fireEvent(window, new Event('focus'));
-    assert.deepEqual(requestedUrls, []);
+    visibility = 'visible';
+    fireEvent(document, new Event('visibilitychange'));
+    assert.deepEqual(requestedUrls, [], 'brief tab switches cannot bypass provider TTL');
+    fireEvent(window, new Event('blur'));
+    visibility = 'hidden';
+    fireEvent(document, new Event('visibilitychange'));
+    offset += 5 * 60_000;
     visibility = 'visible';
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => assert.equal(remainingOf('anthropic'), 19));
-    assert.deepEqual(requestedUrls, ['/api/providers/quota?refresh=true']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota']);
     view.unmount();
     requestedUrls.length = 0;
     fireEvent(window, new Event('blur'));
-    offset += 61_000;
+    offset += 5 * 60_000;
     fireEvent(window, new Event('focus'));
     assert.deepEqual(requestedUrls, []);
   } finally {
@@ -363,8 +370,7 @@ test('hidden tabs refresh after a minute away and unmount removes listeners', as
   }
 });
 
-
-test('hover refresh waits for intent and shares one cooldown across provider rings', async () => {
+test('hover respects the five-minute cache across all provider rings', async () => {
   const realNow = Date.now;
   let offset = 0;
   Date.now = () => realNow() + offset;
@@ -383,8 +389,13 @@ test('hover refresh waits for intent and shares one cooldown across provider rin
     await new Promise(resolve => setTimeout(resolve, 450));
     assert.deepEqual(requestedUrls, []);
     fireEvent.mouseEnter(claudeRing);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.deepEqual(requestedUrls, [], 'hover with a fresh query cache does not request quota');
+    offset += 5 * 60_000;
+    fireEvent.mouseLeave(claudeRing);
+    fireEvent.mouseEnter(claudeRing);
     await waitFor(() => assert.equal(remainingOf('anthropic'), 82), { timeout: 2000 });
-    assert.deepEqual(requestedUrls, ['/api/providers/quota?hover=true']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota']);
     fireEvent.mouseLeave(claudeRing);
     fireEvent.mouseEnter(codexRing);
     await new Promise(resolve => setTimeout(resolve, 450));
@@ -392,8 +403,13 @@ test('hover refresh waits for intent and shares one cooldown across provider rin
     fireEvent.mouseLeave(codexRing);
     offset += 60_000;
     fireEvent.mouseEnter(codexRing);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.equal(requestedUrls.length, 1, 'one-minute hover cannot trigger a second probe');
+    fireEvent.mouseLeave(codexRing);
+    offset += 5 * 60_000;
+    fireEvent.mouseEnter(codexRing);
     await waitFor(() => assert.equal(requestedUrls.length, 2), { timeout: 2000 });
-    assert.deepEqual(requestedUrls, ['/api/providers/quota?hover=true', '/api/providers/quota?hover=true']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota', '/api/providers/quota']);
   } finally {
     Date.now = realNow;
   }

@@ -251,6 +251,33 @@ test('an active credential whose health check failed reports reauth, not a quota
   assert.equal(representativeRemainingPercent(entry), undefined);
 });
 
+test('temporary quota health failures do not falsely request OAuth reauthentication', async () => {
+  for (const reason of [
+    'Provider quota probe timed out.',
+    'request returned 429 Too Many Requests',
+    'upstream returned 503',
+    'oauth refresh failed: network timeout',
+  ]) {
+    const snapshot = await build(
+      [row({ provider: 'openai-codex', health: { status: 'failed', reason } })],
+      async () => [report('openai-codex', [limit({ amount: { remainingFraction: 0.55 } })])],
+    );
+    const result = entryFor(snapshot, 'openai-codex')!;
+    assert.equal(result.status, 'error', reason);
+    assert.equal(result.reason, 'fetch_failed');
+    assert.equal(representativeRemainingPercent(result), undefined, 'stale numeric cache must not appear current');
+    assert.ok(result.windows.length > 0, 'preserve previous windows for last-known details');
+  }
+});
+
+test('a definitive OAuth invalid_grant is treated as reauthentication required', async () => {
+  const snapshot = await build(
+    [row({ provider: 'openai-codex', health: { status: 'failed', reason: 'oauth refresh failed: invalid_grant' } })],
+    async () => [],
+  );
+  assert.equal(entryFor(snapshot, 'openai-codex')?.status, 'reauth');
+});
+
 test('a credential removed by the user is not a connected provider', async () => {
   const snapshot = await build([row({ disabled: true, disabledCause: 'user_removed' })], async () => []);
 

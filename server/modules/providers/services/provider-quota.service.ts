@@ -12,8 +12,6 @@ import { parseProviderQuotaSnapshot, type ProviderQuotaSnapshot } from '../../..
  * trips, it does not own quota freshness.
  */
 const QUOTA_MEMO_MS = 30_000;
-const HOVER_REFRESH_COOLDOWN_MS = 60_000;
-let lastForcedAt: number | null = null;
 
 type Memo = { snapshot: ProviderQuotaSnapshot; storedAt: number };
 
@@ -40,22 +38,18 @@ export const providerQuotaService = {
    */
   async getProviderQuota(options: { refresh?: boolean; hover?: boolean } = {}): Promise<ProviderQuotaSnapshot> {
     const now = Date.now();
-    const hover = options.hover === true;
-    const refresh = options.refresh === true || hover;
+    // Old desktop/browser clients still send ?hover=true: treat it as a
+    // passive memoized read. Only ?refresh=true after an explicit action
+    // may call the worker's live checkCredentials() probe.
+    const refresh = options.refresh === true;
     if (!refresh && memo && now - memo.storedAt < QUOTA_MEMO_MS) return memo.snapshot;
-    // Unlike an explicit reload/sign-in, hover cannot bypass this shared
-    // budget even if a browser is reloaded or several tabs are open.
-    if (hover && lastForcedAt !== null && now - lastForcedAt < HOVER_REFRESH_COOLDOWN_MS) {
-      return inFlight?.promise ?? memo?.snapshot ?? emptySnapshot();
-    }
     if (inFlight) {
       if (!refresh || inFlight.refresh) return inFlight.promise;
       // A manual reload arriving during a passive read must still probe live.
       await inFlight.promise;
-      return providerQuotaService.getProviderQuota({ refresh: true, hover });
+      return providerQuotaService.getProviderQuota({ refresh: true });
     }
 
-    if (refresh) lastForcedAt = now;
     const request = readSnapshot(refresh)
       .then((snapshot) => {
         memo = { snapshot, storedAt: Date.now() };
@@ -85,6 +79,5 @@ export const providerQuotaService = {
   resetProviderQuotaCache(): void {
     memo = null;
     inFlight = null;
-    lastForcedAt = null;
   },
 };

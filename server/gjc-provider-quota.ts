@@ -239,7 +239,15 @@ type ProviderGroup = {
   activeRows: ProviderQuotaInventoryRow[];
   hasAuthFailure: boolean;
   allActiveFailed: boolean;
+  allActiveAuthFailed: boolean;
 };
+
+/** An upstream failure, timeout, or 429 is not proof that an OAuth session
+ * was revoked. Only explicit authentication failures warrant a re-login. */
+function definitivelyUnauthorized(reason: unknown): boolean {
+  if (typeof reason !== 'string') return false;
+  return /(?:\b401\b|\bunauthori[sz]ed\b|\binvalid[_ -]grant\b|\binvalid[_ -]token\b|\btoken[_ -]revoked\b|\bauthentication (?:failed|required)\b)/iu.test(reason);
+}
 
 function groupRows(rows: readonly ProviderQuotaInventoryRow[]): ProviderGroup[] {
   const groups = new Map<string, ProviderQuotaInventoryRow[]>();
@@ -260,6 +268,7 @@ function groupRows(rows: readonly ProviderQuotaInventoryRow[]): ProviderGroup[] 
         activeRows,
         hasAuthFailure: providerRows.some((row) => row.disabled && row.disabledCause === 'auth_failure'),
         allActiveFailed: activeRows.length > 0 && activeRows.every((row) => row.health?.status === 'failed'),
+        allActiveAuthFailed: activeRows.length > 0 && activeRows.every((row) => row.health?.status === 'failed' && definitivelyUnauthorized(row.health.reason)),
       };
     })
     .sort((left, right) => left.provider.localeCompare(right.provider));
@@ -335,7 +344,11 @@ export async function buildProviderQuotaSnapshot(input: ProviderQuotaBuildInput)
     const observations = fetched.length > 0 ? fetched : cached;
 
     if (group.allActiveFailed) {
-      return entryOf(group, 'reauth', 'reauth_required', representativeObservation(observations), now);
+      // Credential health includes transient failures; do not tell the user
+      // to sign in again for a 429, timeout, DNS issue, or 5xx response.
+      return group.allActiveAuthFailed
+        ? entryOf(group, 'reauth', 'reauth_required', representativeObservation(observations), now)
+        : entryOf(group, 'error', 'fetch_failed', representativeObservation(observations), now);
     }
     if (observations.length === 0) {
       return entryOf(group, 'unsupported', 'usage_unsupported', undefined, now);
