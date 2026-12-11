@@ -2,8 +2,7 @@
 //! notification WebSocket channel. No browser-supplied Tauri IPC or polling.
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{fs, path::Path, time::Duration};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tokio_tungstenite::{
@@ -52,11 +51,24 @@ fn ws_address(origin: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn endpoint_id(origin: &str, path: &std::path::Path) -> String {
-    // Stable on one installed desktop, never a login credential or a provider
-    // account id. The server scopes this endpoint to the authenticated user.
-    let digest = Sha256::digest(format!("{}:{}", origin, path.display()).as_bytes());
-    format!("gajae-rust-desktop-{digest:x}")
+fn endpoint_id(settings_file: &Path) -> Result<String, String> {
+    // This must be random per installation, not a hash of the username and
+    // settings path: two laptops can share that path and must both receive
+    // notifications instead of replacing one another's endpoint.
+    let parent = settings_file.parent().ok_or("Invalid settings path")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let state_path = parent.join("desktop-notification-id");
+    let stored = fs::read_to_string(&state_path)
+        .ok()
+        .and_then(|text| uuid::Uuid::parse_str(text.trim()).ok());
+    let id = if let Some(value) = stored {
+        value
+    } else {
+        let created = uuid::Uuid::new_v4();
+        fs::write(&state_path, created.to_string()).map_err(|e| e.to_string())?;
+        created
+    };
+    Ok(format!("gajae-rust-desktop-{id}"))
 }
 
 async fn connect_once(app: &AppHandle, origin: &str, identity: &str) -> Result<(), String> {
@@ -115,10 +127,11 @@ pub fn start(app: AppHandle) {
                 .ok()
                 .and_then(|s| s.server_url.clone());
             if let Some(origin) = server {
-                let id = endpoint_id(&origin, &state.path);
-                // Never log OIDC session cookies, upstream WebSocket response
-                // bodies, or device bearer credentials on a failed handshake.
-                let _ = connect_once(&app, &origin, &id).await;
+                if let Ok(id) = endpoint_id(&state.path) {
+                    // Never log session cookies, upstream WebSocket responses,
+                    // or device bearer credentials on a failed handshake.
+                    let _ = connect_once(&app, &origin, &id).await;
+                }
             }
             tokio::time::sleep(RECONNECT_DELAY).await;
         }
@@ -147,14 +160,25 @@ mod tests {
         .is_none());
     }
     #[test]
-    fn notification_channel_is_authenticated_and_origin_scoped() {
+    fn notification_channel_is_authenticated_and_endpoints_are_per_install() {
         assert_eq!(
             ws_address("https://gjc.example.com/").unwrap().as_str(),
             "wss://gjc.example.com/desktop-notifications"
         );
-        assert_ne!(
-            endpoint_id("https://one.example/", std::path::Path::new("/tmp/a")),
-            endpoint_id("https://two.example/", std::path::Path::new("/tmp/a"))
+        let first = std::env::temp_dir().join(format!("gajae-notify-a-{}", uuid::Uuid::new_v4()));
+        let second = std::env::temp_dir().join(format!("gajae-notify-b-{}", uuid::Uuid::new_v4()));
+        let a = endpoint_id(&first.join("settings.json")).unwrap();
+        assert_eq!(
+            a,
+            endpoint_id(&first.join("settings.json")).unwrap(),
+            "same installation keeps a stable notification endpoint"
         );
+        assert_ne!(
+            a,
+            endpoint_id(&second.join("settings.json")).unwrap(),
+            "different installations cannot replace each other"
+        );
+        fs::remove_dir_all(first).unwrap();
+        fs::remove_dir_all(second).unwrap();
     }
 }
