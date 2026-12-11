@@ -198,20 +198,40 @@ test('native launch failures are visible only for the session that made the requ
   client.clear();
 });
 
-test('a goal opens the agent sidebar once and token updates respect a manual close', async () => {
-  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as typeof fetch;
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const goal = { id: 'goal-one', objective: 'Existing objective', status: 'active', tokensUsed: 1, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1 };
-  const key = ['gjc-goal', project.projectId, session.id];
-  client.setQueryData(key, { supported: true, goal, runId: null, canControl: false, resumeRequired: true });
-  render(createElement(QueryClientProvider, { client }, createElement(MainContent, props(session))));
-  await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, true));
-  act(() => usePaletteOps().toggleAgentPanel());
-  await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false));
-  act(() => { client.setQueryData(key, { supported: true, goal: { ...goal, tokensUsed: 20 }, runId: null, canControl: false, resumeRequired: true }); });
-  await act(async () => {});
-  assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false);
-});
+for (const mobile of [false, true]) {
+  test(`goal lifecycle and session refresh never force the ${mobile ? 'mobile' : 'desktop'} sidebar open`, async () => {
+    globalThis.fetch = (async () => new Response('{}', { status: 404 })) as typeof fetch;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const goal = { id: 'goal-one', objective: 'Existing objective', status: 'active', tokensUsed: 1, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1 };
+    const key = ['gjc-goal', project.projectId, session.id];
+    client.setQueryData(key, { supported: true, goal, runId: null, canControl: false, resumeRequired: true });
+    render(createElement(QueryClientProvider, { client }, createElement(MainContent, { ...props(session), isMobile: mobile })));
+    await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false));
+
+    // A new goal, pause/resume change, and routine token updates should not
+    // reveal the sidebar behind the user's back.
+    for (const update of [
+      { ...goal, tokensUsed: 20 },
+      { ...goal, status: 'paused', updatedAt: 2 },
+      { ...goal, status: 'active', updatedAt: 3 },
+      { ...goal, id: 'goal-two', updatedAt: 4 },
+    ]) {
+      act(() => { client.setQueryData(key, { supported: true, goal: update, runId: null, canControl: false, resumeRequired: true }); });
+      await act(async () => {});
+      assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false);
+    }
+
+    // User controls still work, and a manual close remains respected.
+    act(() => usePaletteOps().toggleAgentPanel());
+    await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, true));
+    act(() => usePaletteOps().toggleAgentPanel());
+    await waitFor(() => assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false));
+    act(() => { client.setQueryData(key, { supported: true, goal: { ...goal, status: 'complete' }, runId: null, canControl: false, resumeRequired: false }); });
+    await act(async () => {});
+    assert.equal(JSON.parse(localStorage.getItem('agent-sidebar') ?? '{}').open, false);
+    client.clear();
+  });
+}
 
 test('browser button toggles the same panel and its resize handle persists an independent width', async () => {
   const state = { sessionId: session.id, activeTabId: 'target', tabs: [{ id: 'target', title: 'QA', url: 'https://example.org/', loading: false, canGoBack: false, canGoForward: false }], binding: { windowEpoch: 'epoch', documentEpoch: 1, origin: null }, profileMode: 'persistent' };
