@@ -40,10 +40,11 @@ test('server-persisted quota and timed sends appear as queued cards in the match
 
 test('cancel delegates to the native schedule API and removes the queued card', async () => {
   const requests: { path: string; method: string | undefined }[] = [];
+  let active = true;
   globalThis.fetch = (async (input, init) => {
     requests.push({ path: String(input), method: init?.method });
-    if (init?.method === 'POST') return new Response(JSON.stringify({ success: true }), { status: 200 });
-    return new Response(JSON.stringify({ items: [quotaTask], next: null }), { status: 200 });
+    if (init?.method === 'POST') { active = false; return new Response(JSON.stringify({ success: true }), { status: 200 }); }
+    return new Response(JSON.stringify({ items: active ? [quotaTask] : [], next: null }), { status: 200 });
   }) as typeof fetch;
   render(<ScheduledMessageQueue sessionId="session-a" />);
   await waitFor(() => assert.ok(screen.getByText('Follow up after quota')));
