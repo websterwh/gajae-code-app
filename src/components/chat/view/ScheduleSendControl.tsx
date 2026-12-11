@@ -95,7 +95,7 @@ export default function ScheduleSendControl({ sessionId, model, effort, prompt, 
         role="dialog"
         aria-label="Schedule send"
         style={position}
-        className="fixed z-[100] w-[300px] max-w-[calc(100vw-16px)] space-y-3 overflow-y-auto rounded-2xl border border-border/70 bg-popover p-3 text-popover-foreground shadow-2xl"
+        className="fixed z-100 w-75 max-w-[calc(100vw-16px)] space-y-3 overflow-y-auto rounded-2xl border border-border/70 bg-popover p-3 text-popover-foreground shadow-2xl"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold">
