@@ -56,6 +56,7 @@ import type { ReasoningEffort } from './reasoningEffort';
 import SkillPicker from './SkillPicker';
 import WorkspaceTargetChip from './WorkspaceTargetChip';
 import ScheduleSendControl from './ScheduleSendControl';
+import ScheduledMessageQueue from './ScheduledMessageQueue';
 
 interface MentionableFile {
   name: string;
@@ -80,6 +81,7 @@ interface ChatComposerProps {
   /** Page freeze is reversible; typing revokes its receipt instead of losing input. */
   composerFrozen?: boolean;
   scheduleSessionId?: string;
+  onScheduleSent?: (prompt: string) => void;
   chatMode?: boolean;
   voiceOwnerKey?: string;
   onVoiceStart?: () => void;
@@ -182,6 +184,7 @@ interface ChatComposerProps {
 
 export default function ChatComposer({
   scheduleSessionId,
+  onScheduleSent,
   composerFrozen = false,
   chatMode = false,
   voiceOwnerKey,
@@ -365,6 +368,7 @@ export default function ChatComposer({
   // lives in the transcript, and Escape does the same thing as this button.
   // A typed draft does not take the button back: Enter queues it, and the
   // arrow beside Stop does the same for a click.
+  const [scheduleRevision, setScheduleRevision] = useState(0);
   const stopLabel = `${t('input.stop')} · Esc`;
   const queueDraft = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -398,6 +402,8 @@ export default function ChatComposer({
           onMoveDown={index < queuedDrafts.length - 1 ? () => onMoveQueuedDraft(index, index + 1) : undefined}
         />
       ))}
+
+      {scheduleSessionId && <ScheduledMessageQueue key={scheduleSessionId} sessionId={scheduleSessionId} refreshKey={scheduleRevision} />}
 
       {draftPersistence?.phase === 'error' && onRetryDraftPersistence && (
         <div role="alert" className="mx-auto mb-2 flex max-w-chat items-center justify-between gap-2 rounded-md border border-destructive/30 p-2 text-xs text-destructive">
@@ -671,7 +677,7 @@ export default function ChatComposer({
 
           <div data-slot="prompt-input-actions" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {capabilities.context !== false && <ContextUsageRing sessionState={sessionState} onClick={onShowTokenUsage} />}
-            {scheduleSessionId && <ScheduleSendControl sessionId={scheduleSessionId} model={sessionPinnedModel || modelPreset} effort={reasoningEffort} prompt={[input, ...pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n')} disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'} />}
+            {scheduleSessionId && <ScheduleSendControl sessionId={scheduleSessionId} model={sessionPinnedModel || modelPreset} effort={reasoningEffort} prompt={[input, ...pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n')} disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'} onScheduled={(scheduledPrompt) => { setScheduleRevision(value => value + 1); onScheduleSent?.(scheduledPrompt); }} />}
             {canSteer && (
               <PromptInputButton
                 onClick={onSteer}
