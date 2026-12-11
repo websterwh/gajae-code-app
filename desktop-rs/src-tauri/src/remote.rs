@@ -134,7 +134,10 @@ pub fn write_credential(path: &Path, device: &DeviceCredential) -> Result<(), St
 
 /// Read HttpOnly cookies in Rust; cookie getters must not run synchronously in
 /// a Tauri command on Windows, where WebView2 can deadlock the UI thread.
-async fn authenticated_cookie(app: &tauri::AppHandle, origin: &str) -> Result<String, String> {
+pub(crate) async fn authenticated_cookie(
+    app: &tauri::AppHandle,
+    origin: &str,
+) -> Result<String, String> {
     let workspace = app
         .get_webview_window("workspace")
         .ok_or("Open your Gajae workspace and sign in first.")?;

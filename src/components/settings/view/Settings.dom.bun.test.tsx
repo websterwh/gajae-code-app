@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 
 import { ThemeProvider } from '../../../contexts/ThemeContext';
+import { DESKTOP_RELEASES_URL } from '../../../constants/branding';
 import english from '../../../i18n/locales/en/settings.json';
 import { useEscapeToAbort } from '../../chat/hooks/useEscapeToAbort';
 
@@ -113,7 +114,8 @@ test('desktop settings navigation can scroll independently of the settings conte
   const dialog = screen.getByRole('dialog', { name: 'Settings' });
   const nav = within(dialog).getByRole('navigation', { name: 'Settings' });
   assert.ok(nav.classList.contains('min-h-0'), 'navigation can shrink in a short modal');
-  assert.ok(nav.classList.contains('overflow-y-auto'), 'navigation scrolls vertically');
+  assert.ok(nav.firstElementChild?.classList.contains('overflow-y-auto'), 'main navigation scrolls vertically');
+  assert.ok(nav.firstElementChild?.classList.contains('min-h-0'), 'scrollable main navigation can shrink');
   assert.ok(nav.parentElement?.classList.contains('min-h-0'));
   for (const button of within(nav).getAllByRole('button')) assert.ok(button.classList.contains('shrink-0'), 'rows keep their height rather than compressing');
   const main = within(dialog).getByRole('main');
@@ -122,7 +124,19 @@ test('desktop settings navigation can scroll independently of the settings conte
   assert.ok(main.classList.contains('overscroll-contain'));
   assert.ok(main.firstElementChild?.classList.contains('settings-content-enter'), 'preserve the tab entrance animation');
   assert.ok(dialog.previousElementSibling?.classList.contains('backdrop-blur-xs'), 'preserve the dialog blur');
-  const about = within(nav).getByRole('button', { name: english.mainTabs.about });
-  fireEvent.click(about);
+  const pinnedFooter = nav.lastElementChild as HTMLElement;
+  assert.ok(pinnedFooter.classList.contains('shrink-0'), 'About and download stay pinned at the bottom of the sidebar');
+  const about = within(pinnedFooter).getByRole('button', { name: english.mainTabs.about });
+  const desktopDownload = within(pinnedFooter).getByRole('link', { name: english.downloadDesktopApp });
+  assert.equal(desktopDownload.previousElementSibling, about, 'Download desktop app appears directly below About');
+  assert.equal(desktopDownload.getAttribute('href'), DESKTOP_RELEASES_URL, 'download opens the official releases page');
+  assert.equal(desktopDownload.getAttribute('target'), '_blank');
+  assert.equal(desktopDownload.getAttribute('rel'), 'noopener noreferrer');
+  const downloads = within(dialog).getAllByRole('link', { name: english.downloadDesktopApp });
+  assert.equal(downloads.length, 2, 'desktop and mobile both expose the download link');
+  assert.equal(downloads[1].getAttribute('href'), DESKTOP_RELEASES_URL);
+  const mobileAbout = within(dialog).getAllByRole('button', { name: english.mainTabs.about })[1];
+  assert.equal(downloads[1].previousElementSibling, mobileAbout, 'mobile download follows About in the navigation');
+  await act(async () => { fireEvent.click(about); });
   assert.ok(about.classList.contains('bg-accent'));
 });

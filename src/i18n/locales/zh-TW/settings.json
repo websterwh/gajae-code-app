@@ -77,6 +77,7 @@
   },
   "close": "關閉設定",
   "title": "設定",
+  "downloadDesktopApp": "下載桌面應用程式",
   "account": {
     "language": "語言",
     "languageLabel": "介面語言",

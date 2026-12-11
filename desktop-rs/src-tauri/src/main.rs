@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod notifications;
 mod remote;
 
 use std::{path::PathBuf, sync::Mutex};
@@ -402,6 +403,7 @@ fn main() {
                 }
             }
             create_tray(app)?;
+            notifications::start(app.handle().clone());
             if let Some(server) = origin {
                 if let Err(error) = open_workspace(app.handle(), &server) {
                     eprintln!("Desktop connection error: {error}");
@@ -419,6 +421,15 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("failed to launch Gajae Desktop");
+        .build(tauri::generate_context!())
+        .expect("failed to build Gajae Desktop")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // A hidden tray window is not a shutdown. Explicit Quit or
+                // OS process exit must terminate our paired sidecar too, so
+                // no remote-control agent survives after the user quits.
+                let state = app.state::<AppState>();
+                let _ = stop_companion(&state);
+            }
+        });
 }

@@ -215,6 +215,31 @@ export class AutomationService {
   /** Pairing state for outbound-only agent-desktop companions. */
   readonly remoteDevices = new RemoteComputerDeviceRegistry();
   readonly remoteComputerHub = new RemoteComputerHub(this.remoteDevices);
+  /** Scoped to a run's authenticated initiator; no implicit trusted-LAN
+   * principal can claim a desktop enrolled by a Pocket ID account. */
+  private readonly sessionDeviceOwners = new Map<string, { issuer: string; sub: string; expiresAt: number }>();
+  rememberComputerSessionOwner(sessionId: string, owner: { issuer: string; sub: string; expiresAt: number } | null): void {
+    if (!safeBridgeId(sessionId)) return;
+    if (!owner || !owner.issuer || !owner.sub || owner.expiresAt <= Date.now()) {
+      this.sessionDeviceOwners.delete(sessionId);
+      return;
+    }
+    this.sessionDeviceOwners.delete(sessionId);
+    this.sessionDeviceOwners.set(sessionId, owner);
+    if (this.sessionDeviceOwners.size > 256) this.sessionDeviceOwners.delete(this.sessionDeviceOwners.keys().next().value!);
+  }
+  private requireSessionDeviceOwner(sessionId: string, explicitId?: string): void {
+    const deviceId = explicitId ?? this.remoteDevices.selectedDeviceId()
+      ?? this.remoteDevices.list().find(device => device.enabled && !device.revoked)?.id;
+    // The existing transport/feature checks own missing-device errors. Only
+    // enrolled devices need additional account isolation.
+    if (!deviceId || !this.remoteDevices.needsOidcOwner(deviceId)) return;
+    const owner = this.sessionDeviceOwners.get(sessionId);
+    if (!owner || owner.expiresAt <= Date.now() || !this.remoteDevices.isOidcOwner(deviceId, owner)) {
+      throw new Error('This desktop requires the enrolling Pocket ID account. Start the run from that signed-in account to control it.');
+    }
+  }
+
 
   /**
    * Computer calls route only to a paired companion. This server never drives a
@@ -484,6 +509,7 @@ export class AutomationService {
     this.requireComputerSupported();
     const release = this.enter('computer.authorize');
     try {
+      this.requireSessionDeviceOwner(sessionId, typeof payload.deviceId === 'string' ? payload.deviceId : undefined);
       // local_* has no application to approve: the companion's own
       // --shell launch flag is the consent, and the execute path below
       // re-checks it so a companion restarted without the flag loses the
@@ -666,18 +692,21 @@ export class AutomationService {
   }
 
   private async inventoryWindows(sessionId: string, deviceId?: string, signal?: AbortSignal): Promise<AgentDesktopWindow[]> {
+    this.requireSessionDeviceOwner(sessionId, deviceId);
     return await this.inventoryRead(sessionId, 'windows', deviceId, async () => windowRecords(
       await this.transport(deviceId).call(sessionId, 'desktop_list_windows', {}, signal),
     ));
   }
 
   private async inventoryApps(sessionId: string, deviceId?: string, signal?: AbortSignal): Promise<AgentDesktopApplication[]> {
+    this.requireSessionDeviceOwner(sessionId, deviceId);
     return await this.inventoryRead(sessionId, 'apps', deviceId, async () => applicationRecords(
       await this.transport(deviceId).call(sessionId, 'desktop_list_apps', {}, signal),
     ));
   }
 
   async callComputer(sessionId: string, tool: ComputerTool, args: Record<string, unknown>, signal?: AbortSignal, deviceId?: string): Promise<unknown> {
+    this.requireSessionDeviceOwner(sessionId, deviceId);
     // A local_* call needs no agent-desktop transport on this machine, so the
     // local path checks the opt-in switch itself instead of failing here with
     // "no computer transport" - which would be true but not the real reason.

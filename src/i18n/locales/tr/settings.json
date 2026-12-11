@@ -77,6 +77,7 @@
   },
   "close": "Ayarları kapat",
   "title": "Uygulama ayarları",
+  "downloadDesktopApp": "Masaüstü uygulamasını indir",
   "account": {
     "language": "Seçilen dil",
     "languageLabel": "Arayüz dili",
