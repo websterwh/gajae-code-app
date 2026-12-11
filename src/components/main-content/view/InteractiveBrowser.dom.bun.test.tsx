@@ -37,9 +37,26 @@ test('websites are embedded directly, without any screenshot or streaming reques
     navigate('example.net/path');
     assert.equal(embedded().getAttribute('src'), 'https://example.net/path');
     navigate('hello browser');
-    assert.equal(embedded().getAttribute('src'), 'https://www.google.com/search?igu=1&q=hello%20browser');
+    assert.equal(embedded().getAttribute('src'), 'https://www.bing.com/search?q=hello%20browser');
     assert.equal(requests, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Google home and search URLs use its iframe-compatible variant without weakening other site policies', () => {
+  render(<InteractiveBrowser sessionId="qa" onClose={() => {}} />);
+  navigate('google.com');
+  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/webhp?igu=1');
+  assert.equal(address().value, 'https://www.google.com/webhp?igu=1');
+  navigate('https://www.google.com/');
+  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/webhp?igu=1');
+  navigate('http://google.com/');
+  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/webhp?igu=1');
+  navigate('https://google.com/search?q=hello%20world');
+  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/search?q=hello+world&igu=1');
+  navigate('https://mail.google.com/');
+  assert.equal(embedded().getAttribute('src'), 'https://mail.google.com/');
+  navigate('https://github.com/');
+  assert.equal(embedded().getAttribute('src'), 'https://github.com/');
 });
 
 test('toolbar history, reload and blank new tab navigate embedded content', () => {
@@ -69,7 +86,7 @@ test('blocked-frame fallback opens the destination in another tab and avoids scr
   assert.equal(link.getAttribute('target'), '_blank');
   assert.match(link.getAttribute('rel') ?? '', /noopener/);
   navigate('javascript:alert(1)');
-  assert.equal(embedded().getAttribute('src'), 'https://www.google.com/search?igu=1&q=javascript%3Aalert(1)');
+  assert.equal(embedded().getAttribute('src'), 'https://www.bing.com/search?q=javascript%3Aalert(1)');
   fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
   assert.equal(closed, 1);
 });
