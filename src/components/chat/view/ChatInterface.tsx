@@ -570,6 +570,13 @@ function ChatInterface({
       onShowTokenUsage={composer.showCostModal}
       onSubmit={composer.handleSubmit}
       scheduleSessionId={selectedSession?.id ?? session.currentSessionId ?? undefined}
+      onScheduleSent={(scheduledPrompt) => {
+        const draft = [composer.input, ...composer.pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n');
+        // Keep any new edits made during the async schedule request.
+        if (draft !== scheduledPrompt) return;
+        composer.setInput('');
+        for (const block of composer.pastedTextBlocks) composer.removePastedText(block.id);
+      }}
       onSteer={composer.handleSteer}
       isDragActive={composer.isDragActive}
       sessionPinnedModel={sessionPinnedModel}
