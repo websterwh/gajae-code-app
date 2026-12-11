@@ -7,6 +7,7 @@ import {
   parseOAuthAttempt,
   parseOAuthProvider,
   safeOAuthAuthorizationUrl,
+  shouldApplyOAuthAttempt,
 } from '../hooks/useOAuthLogin';
 import { shouldDisplayOAuthAuthorizationLink } from '../OAuthLoginDialog';
 
@@ -91,10 +92,26 @@ test('provider sign-in link remains visible while manual input is requested', ()
   }), false);
 });
 
-test('OAuth failure messages distinguish disconnect and persisted-login refresh failure', () => {
+test('delayed OAuth responses cannot roll back completed login or replace a current attempt', () => {
+  const attempt = { attemptId: 'oauth-a', providerId: 'openai-codex' } as const;
+  const previous = { ...attempt, phase: 'completed' } as const;
+  assert.equal(shouldApplyOAuthAttempt(previous, { ...attempt, phase: 'persisting' }), false);
+  assert.equal(shouldApplyOAuthAttempt(previous, { ...attempt, phase: 'awaiting_input' }), false);
+  assert.equal(shouldApplyOAuthAttempt(previous, { ...attempt, phase: 'completed' }), true);
+  assert.equal(shouldApplyOAuthAttempt({ ...attempt, phase: 'persisting' }, {
+    attemptId: 'oauth-previous', providerId: 'openai-codex', phase: 'completed',
+  }), false);
+  assert.equal(shouldApplyOAuthAttempt(null, { ...attempt, phase: 'starting' }), true);
+});
+
+test('OAuth failure messages distinguish disconnect, invalid callback and provider timeout', () => {
   assert.match(oauthFailureForCode('oauth_disconnected').message, /Connection lost/);
   assert.match(oauthFailureForCode('oauth_model_refresh_failed').message, /Sign-in was saved/);
   assert.match(oauthFailureForCode('oauth_browser_open_failed').message, /Open sign-in link/);
+  assert.match(oauthFailureForCode('oauth_callback_invalid').message, /no authorization code/);
+  assert.match(oauthFailureForCode('oauth_callback_port_unavailable').message, /headless\/device/);
+  assert.match(oauthFailureForCode('oauth_token_exchange_failed').message, /new callback URL/);
+  assert.match(oauthFailureForCode('oauth_timed_out').message, /Sign-in timed out/);
   assert.equal(oauthFailureForCode('raw-provider-error').code, 'oauth_failed');
 });
 
@@ -106,7 +123,7 @@ test('a state mismatch tells the person to use the newest link', () => {
 });
 
 test('OAuth terminal failures expose safe retry messages without raw provider errors', () => {
-  for (const code of ['oauth_login_failed', 'oauth_timed_out', 'raw-provider-error']) {
+  for (const code of ['oauth_login_failed', 'raw-provider-error']) {
     const failure = oauthFailureForCode(code);
     assert.equal(failure.code, 'oauth_failed');
     assert.match(failure.message, /Try again/);

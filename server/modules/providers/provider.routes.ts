@@ -176,6 +176,17 @@ router.get('/capabilities', asyncHandler(async (_req: Request, res: Response) =>
 router.get('/quota', asyncHandler(async (req: Request, res: Response) => {
   const refresh = queryFlag(req.query.refresh, 'refresh') === true;
   const hover = queryFlag(req.query.hover, 'hover') === true;
+  const inventory = queryFlag(req.query.inventory, 'inventory') === true;
+  const provider = req.query.provider;
+  if (inventory && !refresh && provider === undefined) {
+    res.json(createApiSuccessResponse(await providerQuotaService.getInventory()));
+    return;
+  }
+  if (!inventory && typeof provider === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/u.test(provider)) {
+    res.json(createApiSuccessResponse(await providerQuotaService.getIndividualQuota(provider, refresh)));
+    return;
+  }
+  if (inventory || provider !== undefined) { res.status(400).json({ success: false, error: 'Invalid quota scope' }); return; }
   res.json(createApiSuccessResponse(await providerQuotaService.getProviderQuota({ refresh, hover })));
 }));
 

@@ -48,6 +48,7 @@ function ProviderGlyph({ entry }: { entry: ProviderQuotaEntry }) {
 }
 
 function StatusNote({ entry, t }: { entry: ProviderQuotaEntry; t: TFunction }) {
+  if (entry.status === 'loading') return <span className="text-muted-foreground">{t('providerQuota.loading', { defaultValue: 'Loading usage…' })}</span>;
   if (entry.status === 'reauth') return <span className="text-destructive">{t('providerQuota.reauth')}</span>;
   if (entry.status === 'error') return <span className="text-muted-foreground">{t('providerQuota.error')}</span>;
   if (entry.stale) return <span className="text-muted-foreground">{t('providerQuota.stale')}</span>;

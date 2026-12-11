@@ -22,7 +22,8 @@ import type {
 } from '@/shared/types.js';
 
 type GjcRuntimeModelCatalogLoader = () => Promise<unknown>;
-type GjcRuntimeProviderQuotaLoader = (refresh?: boolean, model?: string) => Promise<unknown>;
+export type ProviderQuotaScope = { inventory?: boolean; provider?: string };
+type GjcRuntimeProviderQuotaLoader = (refresh?: boolean, model?: string, scope?: ProviderQuotaScope) => Promise<unknown>;
 type NormalizedMessageInput = { kind: NormalizedMessage['kind']; provider: NormalizedMessage['provider']; id?: string | null; sessionId?: string | null; timestamp?: string | null } & Record<string, unknown>;
 type ProviderSessionActiveModelChangeCacheEntry = ProviderSessionActiveModelChange & { updatedAt: string };
 type ProviderSessionActiveModelChangeCacheFile = { version: number; entries: Record<string, ProviderSessionActiveModelChangeCacheEntry> };
@@ -45,9 +46,9 @@ export function registerGjcRuntimeProviderQuotaLoader(loader: GjcRuntimeProvider
   providerQuotaReader = loader;
 }
 
-export function loadGjcRuntimeProviderQuota(refresh = false, model?: string): Promise<unknown> {
+export function loadGjcRuntimeProviderQuota(refresh = false, model?: string, scope?: ProviderQuotaScope): Promise<unknown> {
   return providerQuotaReader
-    ? providerQuotaReader(refresh, model)
+    ? providerQuotaReader(refresh, model, scope)
     : Promise.reject(new Error('GJC runtime provider quota is unavailable.'));
 }
 

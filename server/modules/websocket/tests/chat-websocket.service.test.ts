@@ -1057,6 +1057,42 @@ test('OAuth websocket requests and events use the global supervisor without expo
   socket.emit('close');
   assert.equal(emitOAuth, undefined);
 });
+
+test('OAuth start replays early provider phases that arrive before ownership is recorded', async () => {
+  const socket = new FakeWebSocket();
+  let emitOAuth: ((event: { method: 'oauth.phase'; payload: Record<string, unknown> }) => void) | undefined;
+  handleChatConnection(socket as unknown as WebSocket, { user: { id: 'early-oauth-owner' } } as never, {
+    spawnFns: {} as never,
+    abortFns: {} as never,
+    resolveToolApproval() {},
+    getPendingApprovalsForSession: () => [],
+    oauthSupervisor: {
+      oauthProviders: async () => ({ ok: true, result: { providers: [] } }),
+      oauthStatus: async () => ({ ok: true, result: {} }),
+      oauthStart: async () => {
+        emitOAuth?.({ method: 'oauth.phase', payload: { attemptId: 'early-attempt', providerId: 'openai', phase: 'awaiting_browser' } });
+        emitOAuth?.({ method: 'oauth.phase', payload: { attemptId: 'unrelated-attempt', providerId: 'openai', phase: 'awaiting_input' } });
+        emitOAuth?.({ method: 'oauth.phase', payload: { attemptId: 'early-attempt', providerId: 'openai', phase: 'awaiting_input', valueKind: 'manual_code' } });
+        return { ok: true, result: { attemptId: 'early-attempt', providerId: 'openai', phase: 'starting' } };
+      },
+      oauthSubmit: async () => ({ ok: true }),
+      oauthCancel: async () => ({ ok: true }),
+      subscribeOAuth(listener) {
+        emitOAuth = listener as typeof emitOAuth;
+        return () => { emitOAuth = undefined; };
+      },
+    },
+  });
+  socket.emit('message', JSON.stringify({ type: 'oauth.start', providerId: 'openai' }));
+  await flushMessages();
+  assert.deepEqual(socket.sent.map((frame) => frame.kind), ['oauth.start', 'oauth.phase']);
+  assert.deepEqual(socket.sent[1]?.payload, {
+    attemptId: 'early-attempt', providerId: 'openai', phase: 'awaiting_input', valueKind: 'manual_code',
+  });
+  assert.equal(JSON.stringify(socket.sent).includes('unrelated-attempt'), false);
+  socket.emit('close');
+});
+
 test('OAuth attempt control and phase events are isolated to the authenticated owner', async () => {
   const owner = new FakeWebSocket();
   const otherUser = new FakeWebSocket();

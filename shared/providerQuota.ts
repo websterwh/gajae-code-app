@@ -9,7 +9,7 @@
  * raw provider response.
  */
 
-export const PROVIDER_QUOTA_STATUSES = ['ok', 'unsupported', 'reauth', 'error'] as const;
+export const PROVIDER_QUOTA_STATUSES = ['ok', 'unsupported', 'reauth', 'error', 'loading'] as const;
 export type ProviderQuotaStatus = (typeof PROVIDER_QUOTA_STATUSES)[number];
 
 /**

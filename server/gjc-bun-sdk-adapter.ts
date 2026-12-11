@@ -50,7 +50,7 @@ import { createGjcPermissionProvider, type GjcPermissionProvider } from './gjc-b
 import { forwardPromptTerminal, forwardSdkEvent, normalizeBuiltinCommandStdout, type SdkRunState } from './gjc-bun-sdk-events.js';
 import { parseGjcRunPermissions, type GjcRunPermissions } from './gjc-permission-policy.js';
 import { GjcModelResolutionError } from './gjc-model-resolution.js';
-import { awaitProviderQuotaProbe, buildProviderQuotaSnapshot, PROVIDER_QUOTA_PROBE_MS, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
+import { awaitProviderQuotaProbe, buildProviderQuotaInventory, buildProviderQuotaSnapshot, PROVIDER_QUOTA_PROBE_MS, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
 import { prepareQuotaDisplayReport, selectModelQuotaReport } from './gjc-quota-display.js';
 import {
   isGjcBrowserBackend,
@@ -1011,9 +1011,9 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
    * Only the normalized DTO leaves this method. Credentials, tokens, account
    * identities and raw provider responses stay inside the worker.
    */
-  async providerQuota(refresh = false, model?: string): Promise<JsonObject> {
+  async providerQuota(refresh = false, model?: string, scope?: { inventory?: boolean; provider?: string }): Promise<JsonObject> {
     this.#assertAdmission();
-    if (model) return this.#withOperation(() => this.#providerQuota(refresh, model));
+    if (model || scope) return this.#withOperation(() => this.#providerQuota(refresh, model, scope));
     // Coalesce explicit refreshes too, but never let a passive cache read
     // consume a manual request. Serialize the live check behind any poll.
     const inFlight = this.#providerQuotaInFlight;
@@ -1054,7 +1054,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     }
   }
 
-  async #providerQuota(refresh: boolean, model?: string): Promise<JsonObject> {
+  async #providerQuota(refresh: boolean, model?: string, scope?: { inventory?: boolean; provider?: string }): Promise<JsonObject> {
     // The SDK's Bun source types are not fully resolved by the Node build.
     // Both inventory and fetch reports carry the complete UsageLimit scope at runtime.
     const displayReport = (raw: ProviderUsageReportLike): ProviderUsageReportLike => {
@@ -1068,6 +1068,8 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       modelRegistry: this.modelRegistry,
     });
     let snapshot = inventory();
+    if (scope?.inventory) return buildProviderQuotaInventory(snapshot.rows as readonly ProviderQuotaInventoryRow[]) as unknown as JsonObject;
+    const matches = (row: { provider: string }) => (!scope?.provider || row.provider === scope.provider) && (!model || model.startsWith(`${row.provider}/`));
     const deadline = Date.now() + PROVIDER_QUOTA_PROBE_MS;
     const baseUrlResolver = (provider: string) => this.modelRegistry.getProviderBaseUrl(provider);
     const checked = new Map<string, { reports: readonly ProviderUsageReportLike[]; failed: boolean }>();
@@ -1076,7 +1078,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       // report/health in the SDK cache; fetchUsageReports alone honors its TTL.
       // Do not clear credentials, refresh tokens unconditionally or reset rate
       // limit state. The SDK handles expired OAuth and per-request timeouts.
-      const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled && (!model || model.startsWith(`${row.provider}/`))).map((row) => row.provider))];
+      const providers = [...new Set(snapshot.rows.filter((row) => !row.disabled && matches(row)).map((row) => row.provider))];
       await Promise.all(providers.map(async (provider) => {
         try {
           const check = () => this.authStorage.checkCredentials({ provider, baseUrlResolver });
@@ -1095,7 +1097,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // holds no `undefined` member and is genuinely JSON; only its static type
     // carries the optionality the protocol's JsonObject cannot express.
     const quota: ProviderQuotaSnapshot = await buildProviderQuotaSnapshot({
-      rows: (snapshot.rows as readonly ProviderQuotaInventoryRow[]).filter(row => !model || model.startsWith(`${row.provider}/`)).map(row => row.usage ? { ...row, usage: { ...row.usage, report: displayReport(row.usage.report) } } : row),
+      rows: (snapshot.rows as readonly ProviderQuotaInventoryRow[]).filter(matches).map(row => row.usage ? { ...row, usage: { ...row.usage, report: displayReport(row.usage.report) } } : row),
       fetchProviderUsage: async (provider) => {
         const result = checked.get(provider);
         if (result?.failed) throw new Error('Provider usage check failed.');

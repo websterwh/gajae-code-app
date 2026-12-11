@@ -18,10 +18,13 @@ type Memo = { snapshot: ProviderQuotaSnapshot; storedAt: number };
 let memo: Memo | null = null;
 let inFlight: { promise: Promise<ProviderQuotaSnapshot>; refresh: boolean } | null = null;
 
+const individualMemo = new Map<string, Memo>();
+const individualInFlight = new Map<string, { promise: Promise<ProviderQuotaSnapshot>; refresh: boolean }>();
+
 const emptySnapshot = (): ProviderQuotaSnapshot => ({ providers: [], fetchedAt: new Date().toISOString() });
 
-async function readSnapshot(refresh: boolean, model?: string): Promise<ProviderQuotaSnapshot> {
-  const payload = await loadGjcRuntimeProviderQuota(refresh, model);
+async function readSnapshot(refresh: boolean, model?: string, scope?: { inventory?: boolean; provider?: string }): Promise<ProviderQuotaSnapshot> {
+  const payload = await loadGjcRuntimeProviderQuota(refresh, model, scope);
   const response = payload as { ok?: boolean; result?: unknown; error?: { message?: string } } | null;
   if (response && response.ok === false) {
     throw new Error(response.error?.message ?? 'Provider quota is unavailable.');
@@ -70,6 +73,39 @@ export const providerQuotaService = {
     return request;
   },
 
+  async getInventory(): Promise<ProviderQuotaSnapshot> {
+    return readSnapshot(false, undefined, { inventory: true });
+  },
+
+  async getIndividualQuota(provider: string, refresh: boolean): Promise<ProviderQuotaSnapshot> {
+    const cached = individualMemo.get(provider);
+    const active = individualInFlight.get(provider);
+    if (active) {
+      if (!refresh || active.refresh) return active.promise;
+      await active.promise.catch(() => undefined);
+      return providerQuotaService.getIndividualQuota(provider, true);
+    }
+    if (!refresh && cached && Date.now() - cached.storedAt < QUOTA_MEMO_MS) return cached.snapshot;
+    const request = readSnapshot(refresh, undefined, { provider })
+      .then(snapshot => {
+        if (individualInFlight.get(provider)?.promise === request)
+          individualMemo.set(provider, { snapshot, storedAt: Date.now() });
+        return snapshot;
+      })
+      .catch(error => {
+        const previous = individualMemo.get(provider)?.snapshot;
+        if (!previous) throw error;
+        return { ...previous, providers: previous.providers.map(entry => ({
+          ...entry, status: 'error' as const, reason: 'fetch_failed' as const, stale: true,
+        })) };
+      })
+      .finally(() => {
+        if (individualInFlight.get(provider)?.promise === request) individualInFlight.delete(provider);
+      });
+    individualInFlight.set(provider, { promise: request, refresh });
+    return request;
+  },
+
   /** Model-scoped snapshots bypass the display memo and never fall back to a stale success. */
   async getModelQuota(model: string): Promise<ProviderQuotaSnapshot> {
     return readSnapshot(true, model);
@@ -79,5 +115,7 @@ export const providerQuotaService = {
   resetProviderQuotaCache(): void {
     memo = null;
     inFlight = null;
+    individualMemo.clear();
+    individualInFlight.clear();
   },
 };

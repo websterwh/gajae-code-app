@@ -311,6 +311,18 @@ function entryOf(
  * semantics so a single provider's outage, timeout or re-auth requirement
  * cannot suppress the others.
  */
+/** Inventory-only snapshot: no provider network requests are made. */
+export function buildProviderQuotaInventory(rows: readonly ProviderQuotaInventoryRow[], now = Date.now()): ProviderQuotaSnapshot {
+  const providers = groupRows(rows).filter(group => group.activeRows.length > 0 || group.hasAuthFailure).map(group => {
+    const observation = representativeObservation(cachedObservations(group, now));
+    if (!group.activeRows.length || group.allActiveAuthFailed) return entryOf(group, 'reauth', 'reauth_required', observation, now);
+    if (group.allActiveFailed) return entryOf(group, 'error', 'fetch_failed', observation, now);
+    if (observation && representativeQuotaWindow(observation.windows)) return entryOf(group, 'ok', undefined, observation, now);
+    return entryOf(group, 'loading', undefined, observation, now);
+  });
+  return { providers: providers.sort(compareForDisplay), fetchedAt: new Date(now).toISOString() };
+}
+
 export async function buildProviderQuotaSnapshot(input: ProviderQuotaBuildInput): Promise<ProviderQuotaSnapshot> {
   const now = input.now ?? Date.now();
   const groups = groupRows(input.rows);
@@ -380,7 +392,8 @@ const STATUS_ORDER: Readonly<Record<ProviderQuotaStatus, number>> = {
   ok: 0,
   reauth: 1,
   error: 2,
-  unsupported: 3,
+  unsupported: 4,
+  loading: 3,
 };
 
 function compareForDisplay(left: ProviderQuotaEntry, right: ProviderQuotaEntry): number {
