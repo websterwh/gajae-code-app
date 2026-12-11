@@ -77,6 +77,7 @@ test('runAppUiCommand dispatches each action id to its action', () => {
     renameSession: () => { calls.push('rename-session'); },
     moveSession: () => { calls.push('move-session'); },
     openSessionTree: () => { calls.push('open-session-tree'); },
+    openGoalControls: () => { calls.push('open-goal-controls'); },
     runShellCommand: () => { calls.push('run-shell-command'); },
   };
 
@@ -91,12 +92,13 @@ test('getTuiOnlyCommandNotice covers a TUI-only key and skips app/unknown comman
   assert.match(getTuiOnlyCommandNotice('/agents') ?? '', /not available in the app/);
   // /tree and /retry are app commands now, so they must not get the TUI notice.
   assert.equal(getTuiOnlyCommandNotice('/tree'), null);
+  assert.equal(getTuiOnlyCommandNotice('/goal'), null);
   assert.equal(getTuiOnlyCommandNotice('/retry'), null);
   assert.equal(getTuiOnlyCommandNotice('/resume'), null);
   assert.equal(getTuiOnlyCommandNotice('/definitely-not-a-command'), null);
 });
 
-function captureComposer(sentMessages: unknown[], addedMessages: unknown[], onRetryLastTurn?: () => void, onOpenSideChat?: (question: string) => void, onOpenSessionTree?: (query: string) => void) {
+function captureComposer(sentMessages: unknown[], addedMessages: unknown[], onRetryLastTurn?: () => void, onOpenSideChat?: (question: string) => void, onOpenSessionTree?: (query: string) => void, onGoalCommand?: (args: string) => void) {
   // Each command case starts with its own empty draft; pending confirmations
   // now deliberately survive instead of clearing the previous case's text.
   storage.clear();
@@ -119,6 +121,7 @@ function captureComposer(sentMessages: unknown[], addedMessages: unknown[], onRe
       ...(onRetryLastTurn ? { onRetryLastTurn } : {}),
       ...(onOpenSideChat ? { onOpenSideChat } : {}),
       ...(onOpenSessionTree ? { onOpenSessionTree } : {}),
+      ...(onGoalCommand ? { onGoalCommand } : {}),
     });
     return null;
   }
@@ -153,6 +156,24 @@ test('typed /retry re-runs the last turn instead of printing a TUI notice', asyn
   // also send the literal text or answer with the "TUI only" notice anymore.
   assert.equal(retried, 1);
   assert.equal(getTuiOnlyCommandNotice('/retry'), null);
+  assert.deepEqual(sentMessages, []);
+  assert.deepEqual(addedMessages, []);
+});
+
+test('bare /goal and goal subcommands stay in the app instead of reaching the model', async () => {
+  const sentMessages: unknown[] = [];
+  const addedMessages: unknown[] = [];
+  const commands: string[] = [];
+  const composer = captureComposer(sentMessages, addedMessages, undefined, undefined, undefined, (args) => { commands.push(args); });
+
+  for (const form of ['/goal', '/goal set Fix goal controls', '/goal pause', '/goal resume', '/goal show', '/goal drop']) {
+    composer.handleVoiceTranscript(form);
+    await composer.handleSubmit(submitEvent);
+  }
+
+  assert.deepEqual(commands, ['', 'set Fix goal controls', 'pause', 'resume', 'show', 'drop']);
+  assert.equal(findAppUiCommand('/goal')?.actionId, 'open-goal-controls');
+  assert.equal(getTuiOnlyCommandNotice('/goal'), null);
   assert.deepEqual(sentMessages, []);
   assert.deepEqual(addedMessages, []);
 });

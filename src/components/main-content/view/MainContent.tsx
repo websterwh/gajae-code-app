@@ -14,6 +14,10 @@ import { api } from '../../../utils/api';
 import { openBrowserUrl } from '../../../utils/externalLink';
 import { hasBuiltinBrowserBridge, builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as requestBuiltinBrowser, type BuiltinBrowserFailure } from '../../../utils/builtinBrowser';
 import { useGoalControls } from '../../chat/hooks/useGoalControls';
+import { parseGoalSlashArgs } from '../../chat/utils/goalSlashCommand';
+import { GJC_GOAL_MAX_OBJECTIVE } from '../../../../shared/gjc-goal';
+import { showErrorToast } from '../../../stores/useToastStore';
+import GoalSlashDialog from '../../chat/view/GoalSlashDialog';
 import { useSessionLocation } from '../../chat/hooks/useSessionLocation';
 
 import MainContentHeader from './MainContentHeader';
@@ -58,9 +62,58 @@ function MainContent({
   const chatMode = isChatProject(selectedProject);
   const sourceProvider = selectedSession?.id.startsWith('acp:') ? 'acp' : selectedSession?.provider ?? selectedSession?.__provider;
   const goalControls = useGoalControls(chatMode || (sourceProvider && sourceProvider !== 'gjc') ? null : selectedSession?.id ?? null, selectedProject?.projectId ?? null);
+  const openGoalSidebar = agentSidebar.open;
+  const [goalDialog, setGoalDialog] = useState<{ sessionId: string | null; initialObjective: string; confirmDrop: boolean } | null>(null);
+  const goalSessionRef = useRef(selectedSession?.id ?? null);
+  goalSessionRef.current = selectedSession?.id ?? null;
+  const handleGoalCommand = useCallback((args: string) => {
+    if (chatMode || sourceProvider === 'acp' || (sourceProvider && sourceProvider !== 'gjc')) {
+      showErrorToast('Goal mode is available in GJC Code sessions only.');
+      return;
+    }
+    const sessionId = selectedSession?.id ?? null;
+    const command = parseGoalSlashArgs(args);
+    const openDialog = (initialObjective = '', confirmDrop = false) => {
+      setGoalDialog({ sessionId, initialObjective, confirmDrop });
+    };
+    if (command.kind === 'open' || command.kind === 'show') { openDialog(); return; }
+    if (command.kind === 'control' && command.operation === 'drop') { openDialog('', true); return; }
+    if (!sessionId) { openDialog(command.kind === 'create' ? command.objective : ''); return; }
+    if (command.kind === 'create' && command.objective.length > GJC_GOAL_MAX_OBJECTIVE) {
+      showErrorToast(`Goal objective must be at most ${GJC_GOAL_MAX_OBJECTIVE.toLocaleString()} characters.`);
+      openDialog(command.objective);
+      return;
+    }
+    void (async () => {
+      // The active-session query can still be loading when a slash command is
+      // sent. Refresh first, then mutate the authenticated, goal-ID-bound view.
+      const fresh = await goalControls.refresh();
+      if (fresh.error) throw fresh.error;
+      if (!fresh.data?.canControl) throw new Error('Goal controls are unavailable for this session or owner.');
+      if (command.kind === 'create') {
+        if (fresh.data.goal && fresh.data.goal.status !== 'complete') {
+          throw new Error('A goal already exists. Pause, resume, or drop it before starting another.');
+        }
+        await goalControls.control({ operation: 'create', objective: command.objective });
+      } else if (command.kind === 'control') {
+        if (!fresh.data.goal) throw new Error('No goal exists in this session. Use /goal to create one.');
+        await goalControls.control({ operation: command.operation });
+      }
+      if (goalSessionRef.current === sessionId) openGoalSidebar();
+    })().catch((error: unknown) => {
+      if (goalSessionRef.current !== sessionId) return;
+      showErrorToast(error instanceof Error ? error.message : 'Goal command failed.');
+      // A rejected inline objective is still the user's unsent work. The
+      // composer has consumed the slash command, so retain the objective in
+      // the goal editor where the user can review or retry it.
+      if (command.kind === 'create') openDialog(command.objective);
+    });
+  }, [chatMode, goalControls, openGoalSidebar, selectedSession?.id, sourceProvider]);
+  useEffect(() => {
+    if (goalDialog && goalDialog.sessionId !== (selectedSession?.id ?? null)) setGoalDialog(null);
+  }, [goalDialog, selectedSession?.id]);
   const shownGoals = useRef(new Set<string>());
   const goal = goalControls.snapshot?.goal;
-  const openGoalSidebar = agentSidebar.open;
   useEffect(() => {
     if (chatMode || !goal) return;
     const identity = JSON.stringify([selectedSession?.id, goal.id, goal.status, goalControls.snapshot?.resumeRequired]);
@@ -180,6 +233,7 @@ function MainContent({
                   onNavigateToSession={onNavigateToSession}
                   onSessionEstablished={onSessionEstablished}
                   onShowSettings={onShowSettings}
+                  onGoalCommand={handleGoalCommand}
                   toolOutputDensity={toolOutputDensity}
                   showImagePreviews={showImagePreviews}
                   sendByCtrlEnter={sendByCtrlEnter}
@@ -211,6 +265,14 @@ function MainContent({
         )}
       </div>
       </SessionStatusProvider>
+      <GoalSlashDialog
+        open={Boolean(goalDialog && goalDialog.sessionId === (selectedSession?.id ?? null))}
+        initialObjective={goalDialog?.initialObjective}
+        confirmDrop={goalDialog?.confirmDrop}
+        sessionAvailable={Boolean(selectedSession?.id && !chatMode && (!sourceProvider || sourceProvider === 'gjc'))}
+        {...goalControls}
+        onClose={() => setGoalDialog(null)}
+      />
     </div>
   );
 }

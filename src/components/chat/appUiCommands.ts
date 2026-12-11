@@ -32,6 +32,7 @@ type AppUiCommandActionId =
   | 'rename-session'
   | 'move-session'
   | 'open-session-tree'
+  | 'open-goal-controls'
   | 'run-shell-command';
 
 export type AppUiCommand = {
@@ -72,6 +73,8 @@ export type AppUiCommandActions = {
   moveSession: (folder: string) => void;
   /** Opens the conversation's prompts, filtered by the typed query. */
   openSessionTree: (query: string) => void;
+  /** Handles `/goal`, including objective and lifecycle forms, in this app session. */
+  openGoalControls: (args: string) => void;
   /** Runs one shell command in the session's project and reports the result. */
   runShellCommand: (command: string) => void;
   /** Runs a MemPalace command in the session's project. */
@@ -189,6 +192,13 @@ export const APP_UI_COMMANDS: readonly AppUiCommand[] = [
     actionId: 'open-session-tree',
   },
   {
+    name: '/goal',
+    description: 'Create or manage a goal in this session (set, show, pause, resume, drop)',
+    namespace: 'app',
+    type: 'app',
+    actionId: 'open-goal-controls',
+  },
+  {
     name: '/run',
     description: 'Run a shell command here and show its output',
     namespace: 'app',
@@ -254,6 +264,9 @@ export function runAppUiCommand(command: AppUiCommand, actions: AppUiCommandActi
       // thing the bare command could not do in the terminal either.
       actions.openSessionTree(args.trim());
       break;
+    case 'open-goal-controls':
+      actions.openGoalControls(args.trim());
+      break;
     case 'run-shell-command':
       actions.runShellCommand(args);
       break;
@@ -288,7 +301,6 @@ export function resolveCommandAlias(commandName: string): string {
  * Values are optional extra hints appended to the generic notice.
  */
 export const TUI_ONLY_COMMAND_HINTS: Readonly<Record<string, string>> = {
-  '/goal': 'Use New goal above the chat to enter an objective. The goal badge shows tokens and Pause, Resume, and Cancel controls; Stop also pauses the goal.',
   '/agents': '',
   '/monitors': '',
   '/background': 'App sessions already keep running when you navigate away.',
