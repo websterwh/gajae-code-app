@@ -62,7 +62,6 @@ function MainContent({
   const chatMode = isChatProject(selectedProject);
   const sourceProvider = selectedSession?.id.startsWith('acp:') ? 'acp' : selectedSession?.provider ?? selectedSession?.__provider;
   const goalControls = useGoalControls(chatMode || (sourceProvider && sourceProvider !== 'gjc') ? null : selectedSession?.id ?? null, selectedProject?.projectId ?? null);
-  const openGoalSidebar = agentSidebar.open;
   const [goalDialog, setGoalDialog] = useState<{ sessionId: string | null; initialObjective: string; confirmDrop: boolean } | null>(null);
   const goalSessionRef = useRef(selectedSession?.id ?? null);
   goalSessionRef.current = selectedSession?.id ?? null;
@@ -99,7 +98,6 @@ function MainContent({
         if (!fresh.data.goal) throw new Error('No goal exists in this session. Use /goal to create one.');
         await goalControls.control({ operation: command.operation });
       }
-      if (goalSessionRef.current === sessionId) openGoalSidebar();
     })().catch((error: unknown) => {
       if (goalSessionRef.current !== sessionId) return;
       showErrorToast(error instanceof Error ? error.message : 'Goal command failed.');
@@ -108,19 +106,10 @@ function MainContent({
       // the goal editor where the user can review or retry it.
       if (command.kind === 'create') openDialog(command.objective);
     });
-  }, [chatMode, goalControls, openGoalSidebar, selectedSession?.id, sourceProvider]);
+  }, [chatMode, goalControls, selectedSession?.id, sourceProvider]);
   useEffect(() => {
     if (goalDialog && goalDialog.sessionId !== (selectedSession?.id ?? null)) setGoalDialog(null);
   }, [goalDialog, selectedSession?.id]);
-  const shownGoals = useRef(new Set<string>());
-  const goal = goalControls.snapshot?.goal;
-  useEffect(() => {
-    if (chatMode || !goal) return;
-    const identity = JSON.stringify([selectedSession?.id, goal.id, goal.status, goalControls.snapshot?.resumeRequired]);
-    if (shownGoals.current.has(identity)) return;
-    shownGoals.current.add(identity);
-    openGoalSidebar();
-  }, [chatMode, goal, goalControls.snapshot?.resumeRequired, openGoalSidebar, selectedSession?.id]);
 
   const executionPath = selectedSession ? sessionLocation.data?.cwd ?? undefined : selectedProject?.fullPath;
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
