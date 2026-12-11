@@ -1,0 +1,60 @@
+'use strict';
+const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
+const status = document.querySelector('#status');
+function message(text, error = false) { status.textContent = text; status.classList.toggle('error', error); }
+function button(text, handler) {
+  const node = document.createElement('button');
+  node.type = 'button'; node.textContent = text;
+  node.addEventListener('click', handler);
+  return node;
+}
+function render(settings) {
+  document.querySelector('#server').value = settings.serverUrl ?? '';
+  document.querySelector('#remote').checked = settings.remoteControlEnabled === true;
+  const folders = document.querySelector('#folders');
+  folders.replaceChildren();
+  for (const path of settings.sharedDirectories ?? []) {
+    const row = document.createElement('li');
+    const name = document.createElement('span'); name.textContent = path;
+    row.append(name, button('Remove', async () => {
+      try { render(await invoke('remove_shared_directory', { path })); message('Folder grant removed.'); }
+      catch (error) { message(String(error), true); }
+    }));
+    folders.append(row);
+  }
+}
+document.querySelector('#server-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try { await invoke('connect_server', { url: document.querySelector('#server').value }); message('Connected to Gajae.'); }
+  catch (error) { message(String(error), true); }
+});
+document.querySelector('#browser-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try { await invoke('open_native_browser', { url: document.querySelector('#browser').value }); message('Opened native browser.'); }
+  catch (error) { message(String(error), true); }
+});
+document.querySelector('#add-folder').addEventListener('click', async () => {
+  try { const result = await invoke('pick_shared_directory'); if (result) { render(result); message('Folder grant saved.'); } }
+  catch (error) { message(String(error), true); }
+});
+document.querySelector('#remote').addEventListener('change', async event => {
+  const enabled = event.target.checked;
+  event.target.disabled = true;
+  message(enabled ? 'Authorizing this computer through your signed-in Gajae session…' : 'Stopping remote access…');
+  try {
+    const settings = await invoke('toggle_remote_control', { enabled });
+    render(settings);
+    message(settings.remoteControlEnabled ? 'This computer is enabled for remote control.' : 'Remote control disabled on this computer.');
+  } catch (error) {
+    try { render(await invoke('get_settings')); }
+    catch { event.target.checked = !enabled; }
+    message(String(error), true);
+  } finally {
+    event.target.disabled = false;
+  }
+});
+document.querySelector('#test-notification').addEventListener('click', async () => {
+  try { await invoke('test_notification'); message('Notification requested from the OS.'); }
+  catch (error) { message(String(error), true); }
+});
+invoke('get_settings').then(render).catch(error => message(String(error), true));

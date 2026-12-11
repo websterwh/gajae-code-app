@@ -17,11 +17,18 @@ const RELEASES_API: &str = "https://api.github.com/repos/vercel-labs/agent-deskt
 /// credential state directory so a user who deletes `device.json` by hand
 /// to re-pair does not also delete the installed binary.
 pub fn install_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("gajae-agent-desktop-companion").join("agent-desktop")
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("gajae-agent-desktop-companion")
+        .join("agent-desktop")
 }
 
 pub fn installed_executable_path() -> PathBuf {
-    let name = if cfg!(windows) { "agent-desktop.exe" } else { "agent-desktop" };
+    let name = if cfg!(windows) {
+        "agent-desktop.exe"
+    } else {
+        "agent-desktop"
+    };
     install_dir().join(name)
 }
 
@@ -47,41 +54,79 @@ pub async fn install() -> Result<PathBuf, String> {
         .build()
         .map_err(|cause| format!("failed to build HTTP client: {cause}"))?;
 
-    let release: serde_json::Value = client.get(RELEASES_API).send().await
+    let release: serde_json::Value = client
+        .get(RELEASES_API)
+        .send()
+        .await
         .map_err(|cause| format!("failed to reach GitHub releases API: {cause}"))?
-        .error_for_status().map_err(|cause| format!("GitHub releases API returned an error: {cause}"))?
-        .json().await.map_err(|cause| format!("unexpected GitHub releases API response: {cause}"))?;
-    let version = release.get("tag_name").and_then(serde_json::Value::as_str).unwrap_or("latest");
+        .error_for_status()
+        .map_err(|cause| format!("GitHub releases API returned an error: {cause}"))?
+        .json()
+        .await
+        .map_err(|cause| format!("unexpected GitHub releases API response: {cause}"))?;
+    let version = release
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("latest");
     let asset_name = format!("agent-desktop-{version}-{triple}.tar.gz");
-    let assets = release.get("assets").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
-    let tarball_url = assets.iter()
-        .find(|asset| asset.get("name").and_then(serde_json::Value::as_str) == Some(asset_name.as_str()))
-        .and_then(|asset| asset.get("browser_download_url")).and_then(serde_json::Value::as_str)
+    let assets = release
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let tarball_url = assets
+        .iter()
+        .find(|asset| {
+            asset.get("name").and_then(serde_json::Value::as_str) == Some(asset_name.as_str())
+        })
+        .and_then(|asset| asset.get("browser_download_url"))
+        .and_then(serde_json::Value::as_str)
         .ok_or_else(|| format!("release {version} has no asset named {asset_name}"))?
         .to_string();
-    let checksums_url = assets.iter()
-        .find(|asset| asset.get("name").and_then(serde_json::Value::as_str) == Some("checksums.txt"))
-        .and_then(|asset| asset.get("browser_download_url")).and_then(serde_json::Value::as_str)
+    let checksums_url = assets
+        .iter()
+        .find(|asset| {
+            asset.get("name").and_then(serde_json::Value::as_str) == Some("checksums.txt")
+        })
+        .and_then(|asset| asset.get("browser_download_url"))
+        .and_then(serde_json::Value::as_str)
         .ok_or_else(|| format!("release {version} has no checksums.txt"))?
         .to_string();
 
     println!("[info] Downloading {asset_name} ({version})...");
-    let tarball = client.get(&tarball_url).send().await
+    let tarball = client
+        .get(&tarball_url)
+        .send()
+        .await
         .map_err(|cause| format!("download failed: {cause}"))?
-        .error_for_status().map_err(|cause| format!("download failed: {cause}"))?
-        .bytes().await.map_err(|cause| format!("download failed: {cause}"))?;
+        .error_for_status()
+        .map_err(|cause| format!("download failed: {cause}"))?
+        .bytes()
+        .await
+        .map_err(|cause| format!("download failed: {cause}"))?;
 
     println!("[info] Verifying checksum...");
-    let checksums = client.get(&checksums_url).send().await
+    let checksums = client
+        .get(&checksums_url)
+        .send()
+        .await
         .map_err(|cause| format!("failed to fetch checksums.txt: {cause}"))?
-        .error_for_status().map_err(|cause| format!("failed to fetch checksums.txt: {cause}"))?
-        .text().await.map_err(|cause| format!("failed to fetch checksums.txt: {cause}"))?;
-    let expected = checksums.lines()
+        .error_for_status()
+        .map_err(|cause| format!("failed to fetch checksums.txt: {cause}"))?
+        .text()
+        .await
+        .map_err(|cause| format!("failed to fetch checksums.txt: {cause}"))?;
+    let expected = checksums
+        .lines()
         .find_map(|line| {
             let mut parts = line.split_whitespace();
             let hash = parts.next()?;
             let name = parts.next()?;
-            if name == asset_name { Some(hash.to_string()) } else { None }
+            if name == asset_name {
+                Some(hash.to_string())
+            } else {
+                None
+            }
         })
         .ok_or_else(|| format!("checksums.txt has no entry for {asset_name}"))?;
     let actual = {
@@ -95,7 +140,9 @@ pub async fn install() -> Result<PathBuf, String> {
     }
 
     let target = install_dir();
-    tokio::fs::create_dir_all(&target).await.map_err(|cause| format!("failed to create {}: {cause}", target.display()))?;
+    tokio::fs::create_dir_all(&target)
+        .await
+        .map_err(|cause| format!("failed to create {}: {cause}", target.display()))?;
     println!("[info] Extracting to {}...", target.display());
     extract(&tarball, &target)?;
 
@@ -107,7 +154,10 @@ pub async fn install() -> Result<PathBuf, String> {
             set_executable(&helper)?;
         }
     }
-    println!("[info] Installed agent-desktop {version} to {}", executable.display());
+    println!(
+        "[info] Installed agent-desktop {version} to {}",
+        executable.display()
+    );
     println!("[info] Pass --executable={} (or move it onto PATH) so the companion uses it, or just rerun with --server - the companion now checks here automatically when \"agent-desktop\" is not on PATH.", executable.display());
     Ok(executable)
 }
@@ -115,14 +165,18 @@ pub async fn install() -> Result<PathBuf, String> {
 fn extract(tarball: &[u8], target: &std::path::Path) -> Result<(), String> {
     let decompressed = flate2::read::GzDecoder::new(tarball);
     let mut archive = tar::Archive::new(decompressed);
-    archive.unpack(target).map_err(|cause| format!("failed to extract archive: {cause}"))?;
+    archive
+        .unpack(target)
+        .map_err(|cause| format!("failed to extract archive: {cause}"))?;
     Ok(())
 }
 
 #[cfg(unix)]
 fn set_executable(path: &std::path::Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(path).map_err(|cause| cause.to_string())?.permissions();
+    let mut permissions = std::fs::metadata(path)
+        .map_err(|cause| cause.to_string())?
+        .permissions();
     permissions.set_mode(0o755);
     std::fs::set_permissions(path, permissions).map_err(|cause| cause.to_string())
 }
@@ -148,14 +202,26 @@ pub fn find_installed() -> Option<PathBuf> {
         return Some(bundled);
     }
     let path = installed_executable_path();
-    if path.exists() { Some(path) } else { None }
+    if path.exists() {
+        Some(path)
+    } else {
+        None
+    }
 }
 
 /// `agent-desktop` alongside the running companion executable, which is how a
 /// bundled release archive lays the two binaries out.
 fn bundled_executable() -> Option<PathBuf> {
     let current = std::env::current_exe().ok()?;
-    let name = if cfg!(windows) { "agent-desktop.exe" } else { "agent-desktop" };
+    let name = if cfg!(windows) {
+        "agent-desktop.exe"
+    } else {
+        "agent-desktop"
+    };
     let candidate = current.parent()?.join(name);
-    if candidate.exists() { Some(candidate) } else { None }
+    if candidate.exists() {
+        Some(candidate)
+    } else {
+        None
+    }
 }

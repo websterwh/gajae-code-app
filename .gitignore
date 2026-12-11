@@ -183,3 +183,8 @@ __pycache__/
 
 # Local planning notes
 /PLANNED_FEATURES.md
+
+# Remote-first Rust desktop client build outputs and generated Tauri schemas
+/desktop-rs/src-tauri/target/
+/desktop-rs/src-tauri/binaries/
+/desktop-rs/src-tauri/gen/

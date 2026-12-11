@@ -1,0 +1,15 @@
+{
+  "name": "gajae-remote-desktop-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-platform Rust/Tauri desktop frontend for Gajae",
+  "scripts": {
+    "tauri": "tauri",
+    "build:macos": "tauri build --config src-tauri/tauri.sidecar.conf.json --bundles dmg --no-sign --ci",
+    "build:linux": "tauri build --config src-tauri/tauri.sidecar.conf.json --bundles deb --no-sign --ci",
+    "build:windows": "tauri build --config src-tauri/tauri.sidecar.conf.json --bundles nsis --no-sign --ci"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.0"
+  }
+}

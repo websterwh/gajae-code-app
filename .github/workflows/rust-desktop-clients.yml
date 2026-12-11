@@ -1,0 +1,97 @@
+name: Rust desktop clients
+
+on:
+  pull_request:
+    paths:
+      - 'desktop-rs/**'
+      - 'src/utils/remoteDesktopBrowser*'
+      - 'src/components/main-content/view/MainContent.tsx'
+      - 'companion-rs/**'
+      - '.github/workflows/rust-desktop-clients.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.name }} native Rust desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-15
+            bundle: dmg
+          - name: Windows
+            os: windows-2022
+            bundle: nsis
+          - name: Linux
+            os: ubuntu-22.04
+            bundle: deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux WebKit and tray dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl wget file unzip \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            libxdo-dev libssl-dev librsvg2-dev patchelf xdg-utils
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: desktop-rs/package-lock.json
+
+      - name: Setup Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          rustc --version
+
+      - name: Compile Rust companion for this host
+        shell: bash
+        run: |
+          cargo build --locked --release --manifest-path companion-rs/Cargo.toml
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          suffix=""
+          if [ "${{ runner.os }}" = Windows ]; then suffix=.exe; fi
+          mkdir -p desktop-rs/src-tauri/binaries
+          cp "companion-rs/target/release/agent-desktop-companion${suffix}" \
+             "desktop-rs/src-tauri/binaries/agent-desktop-companion-${target}${suffix}"
+
+      - name: Check Rust format and tests
+        shell: bash
+        run: |
+          cargo fmt --manifest-path desktop-rs/src-tauri/Cargo.toml -- --check
+          cargo test --locked --manifest-path desktop-rs/src-tauri/Cargo.toml
+
+      - name: Install Tauri CLI
+        run: npm ci --prefix desktop-rs
+
+      - name: Package native desktop client
+        working-directory: desktop-rs
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        shell: bash
+        run: npm run tauri -- build --config src-tauri/tauri.sidecar.conf.json --bundles "$BUNDLE" --no-sign --ci
+
+      - name: Upload unsigned QA bundles
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: gajae-rust-desktop-${{ runner.os }}-${{ runner.arch }}
+          path: desktop-rs/src-tauri/target/release/bundle/
+          if-no-files-found: error
+          retention-days: 7

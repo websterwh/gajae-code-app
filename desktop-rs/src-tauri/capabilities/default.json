@@ -1,0 +1,6 @@
+{
+  "identifier": "trusted-settings-only",
+  "description": "Only bundled local settings can invoke desktop commands. Remote Gajae and native browser pages have no native API permissions.",
+  "windows": ["settings"],
+  "permissions": ["core:default"]
+}

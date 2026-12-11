@@ -21,6 +21,9 @@ export function builtinBrowserOwnerId(
 
 export function hasBuiltinBrowserBridge(): boolean {
   if (typeof window === 'undefined') return false;
+  // The new remote-first Tauri shell advertises a native browser URL bridge,
+  // not the old privileged macOS automation bridge.
+  if ((window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean }).__GAJAE_REMOTE_NATIVE__ === true) return false;
   const scope = window as TauriWindow;
   return typeof (scope.__TAURI__?.core?.invoke ?? scope.__TAURI_INTERNALS__?.invoke) === 'function';
 }
