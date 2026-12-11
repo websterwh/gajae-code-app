@@ -182,6 +182,21 @@ for (const sendByCtrlEnter of [false, true]) {
   });
 }
 
+test('pasted absolute paths offer the ordinary send or queue buttons, not Run command', async () => {
+  await i18n.changeLanguage('en');
+  const path = '/mnt/cache/downloads/shows/The Last Man on Earth (2015) S01-S04 (1080p AMZN WEB-DL x265 10bit EAC3 5.1 Celdra) [QxR]';
+  const props = composerProps({ input: path });
+  const view = render(composer(props));
+  assert.ok(view.getByRole('button', { name: english.input.send }));
+  assert.equal(view.queryByRole('button', { name: 'Run command' }), null);
+  assert.equal(view.container.querySelector('[data-command-chip]'), null);
+
+  view.rerender(composer({ ...props, isLoading: true }));
+  assert.ok(view.getByRole('button', { name: english.input.queue.sendNext }));
+  assert.ok(view.getByRole('button', { name: english.input.queue.steerNow }));
+  assert.equal(view.queryByRole('button', { name: 'Run command' }), null);
+});
+
 test('model and permission slots retain bounded sizing as metadata loads beside a hidden hint', async () => {
   await i18n.changeLanguage('en');
   const props = composerProps({ input: 'Draft message' });

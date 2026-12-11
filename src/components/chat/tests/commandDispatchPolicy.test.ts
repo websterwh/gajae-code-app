@@ -28,6 +28,28 @@ test('plain prose is allowed', () => {
   }
 });
 
+export const PASTED_TV_DIRECTORY = '/mnt/cache/downloads/shows/The Last Man on Earth (2015) S01-S04 (1080p AMZN WEB-DL x265 10bit EAC3 5.1 Celdra) [QxR]';
+
+test('pasted absolute filesystem paths are messages rather than slash commands', () => {
+  const paths = [
+    PASTED_TV_DIRECTORY,
+    '/mnt/cache/downloads/shows/',
+    '/Users/someone/Documents/project name/file.txt',
+    '/tmp/foo',
+    '/etc/hosts',
+  ];
+  for (const path of paths) {
+    assert.equal(parseCommandName(path), null, path);
+    assert.deepEqual(classifyCommandInput(path), { kind: 'allow' }, path);
+    assert.equal(isAutoSendable(classifyCommandInput(path)), true, path);
+  }
+  // A real command can still take an absolute path as an argument.
+  assert.equal(classifyCommandInput('/move /mnt/cache/downloads/shows').kind, 'app-action');
+  assert.equal(classifyCommandInput('/run ls /tmp').kind, 'app-action');
+  assert.equal(classifyCommandInput('/skill:review /tmp/foo').kind, 'command');
+  assert.equal(classifyCommandInput('/some-future-command with args').kind, 'command');
+});
+
 test('every app UI command classifies as an app action in its bare form', () => {
   for (const command of APP_UI_COMMANDS) {
     const disposition = classifyCommandInput(command.name);
