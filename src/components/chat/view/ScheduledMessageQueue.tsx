@@ -90,7 +90,7 @@ export default function ScheduledMessageQueue({ sessionId, refreshKey = 0 }: { s
         <CalendarClock aria-hidden className="mt-0.5 size-4 shrink-0 text-primary/70" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-medium">
-            <span className="uppercase tracking-wide text-primary/75">{task.state === 'scheduled' ? 'Queued' : task.state === 'running' ? 'Sending' : task.state === 'uncertain' ? 'Needs review' : task.state}</span>
+            <span className="tracking-wide text-primary/75 uppercase">{task.state === 'scheduled' ? 'Queued' : task.state === 'running' ? 'Sending' : task.state === 'uncertain' ? 'Needs review' : task.state}</span>
             <span className="text-muted-foreground">· {triggerLabel(task)}</span>
           </div>
           <p className="mt-0.5 line-clamp-2 text-sm wrap-break-word text-foreground/90">{task.prompt}</p>
