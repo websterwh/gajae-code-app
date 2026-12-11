@@ -11,7 +11,7 @@ export const PROVIDER_QUOTA_QUERY_KEY = ['provider-quota'] as const;
  * usage report for five minutes, so refetching more eagerly than this only
  * re-reads the same numbers back through the worker.
  */
-const PROVIDER_QUOTA_STALE_MS = 2 * 60_000;
+const PROVIDER_QUOTA_STALE_MS = 5 * 60_000;
 /**
  * Background cadence while the row is mounted. With the runtime's own
  * per-credential TTL this is at most one provider request per five minutes, and
@@ -20,8 +20,9 @@ const PROVIDER_QUOTA_STALE_MS = 2 * 60_000;
 const PROVIDER_QUOTA_REFETCH_MS = 5 * 60_000;
 // Brief app/tab switches do not warrant a forced provider API request.
 const MIN_FOCUS_AWAY_MS = 60_000;
-// Coalesce foreground refreshes across mounted consumers and paired events.
-export const QUOTA_AMBIENT_REFRESH_COOLDOWN_MS = 60_000;
+// Automatic foreground and hover reads share the runtime's five-minute TTL.
+// Only explicit reloads / OAuth completion may bypass that TTL.
+export const QUOTA_AMBIENT_REFRESH_COOLDOWN_MS = 5 * 60_000;
 const lastRefresh = new WeakMap<QueryClient, number>();
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -61,24 +62,37 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
   return request;
 }
 
-/** A hover is ambient, never interrupts a running read, and shares one budget
- * across the entire row because the endpoint returns every provider. */
-export function refreshProviderQuotaOnHover(client: QueryClient): void {
+/** A hover or focus event may only request a passive (cache-respecting)
+ * snapshot after the runtime's five-minute usage TTL. Query readers share
+ * their most recent successful fetch time, not just event-local cooldowns. */
+function ambientQuotaCanRefresh(client: QueryClient): boolean {
   if (document.visibilityState === 'hidden' || manualRefreshes.has(client)
-    || client.isFetching({ queryKey: PROVIDER_QUOTA_QUERY_KEY, exact: true })) return;
+    || client.isFetching({ queryKey: PROVIDER_QUOTA_QUERY_KEY, exact: true })) return false;
   const now = Date.now();
-  const previous = lastRefresh.get(client);
-  if (previous !== undefined && now - previous < QUOTA_AMBIENT_REFRESH_COOLDOWN_MS) return;
-  lastRefresh.set(client, now);
-  void client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(false, true), staleTime: 0, retry: false }).catch(() => undefined);
+  const fetchedAt = client.getQueryState(PROVIDER_QUOTA_QUERY_KEY)?.dataUpdatedAt ?? 0;
+  const lastAttempt = lastRefresh.get(client) ?? 0;
+  return now - Math.max(fetchedAt, lastAttempt) >= QUOTA_AMBIENT_REFRESH_COOLDOWN_MS;
+}
+
+function refreshProviderQuotaAmbient(client: QueryClient): void {
+  if (!ambientQuotaCanRefresh(client)) return;
+  lastRefresh.set(client, Date.now());
+  // A hover or browser refocus MUST NOT trigger checkCredentials(), which
+  // bypasses the SDK cache and can hammer an upstream OAuth usage endpoint.
+  void client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(), staleTime: 0, retry: false }).catch(() => undefined);
+}
+
+export function refreshProviderQuotaOnHover(client: QueryClient): void {
+  refreshProviderQuotaAmbient(client);
 }
 
 /**
  * Reads the normalized provider quota snapshot.
  *
- * Refresh triggers: mount, five-minute polling, and an explicit fresh provider
- * read on returning after at least one minute hidden or unfocused.
- * Concurrent readers share one query and foreground refreshes are rate limited.
+ * Refresh triggers: mount, five-minute passive polling, and a passive
+ * read on returning after a minute away only if the last successful fetch
+ * is five minutes old. Only a user reload / completed OAuth login forces a
+ * provider credential check. Concurrent readers share the same query.
  */
 export function useProviderQuota() {
   const client = useQueryClient();
@@ -88,8 +102,8 @@ export function useProviderQuota() {
     queryFn: () => fetchProviderQuota(),
     staleTime: PROVIDER_QUOTA_STALE_MS,
     gcTime: 10 * 60_000,
-    // TanStack's default focus handler only refetches stale data and uses the
-    // passive endpoint. The explicit listener below bypasses both caches.
+    // We own focus policy below; TanStack's separate focus refresh would
+    // duplicate the same probe.
     refetchOnWindowFocus: false,
     refetchInterval: PROVIDER_QUOTA_REFETCH_MS,
     retry: 1,
@@ -111,10 +125,7 @@ export function useProviderQuota() {
       const elapsed = now - awaySince;
       awaySince = null;
       if (elapsed < MIN_FOCUS_AWAY_MS) return;
-      const previous = lastRefresh.get(client);
-      if (previous !== undefined && now - previous < QUOTA_AMBIENT_REFRESH_COOLDOWN_MS) return;
-      // An ambient event must never produce an unhandled rejection or toast.
-      void refreshProviderQuota(client).catch(() => undefined);
+      refreshProviderQuotaAmbient(client);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') onAway();

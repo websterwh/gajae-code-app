@@ -139,24 +139,29 @@ test('model quota never reuses the display memo or another model and propagates 
 });
 
 
-test('hover refresh is shared across tabs, expires after a minute and does not block manual reload', async () => {
+test('hover stays passive across tabs while only an explicit reload bypasses the provider cache', async () => {
   const originalNow = Date.now;
   let now = 100_000;
   Date.now = () => now;
-  let calls = 0;
-  registerGjcRuntimeProviderQuotaLoader(async () => ({ ok: true, result: snapshot(++calls) }));
+  const requests: boolean[] = [];
+  registerGjcRuntimeProviderQuotaLoader(async refresh => {
+    requests.push(refresh === true);
+    return { ok: true, result: snapshot(requests.length) };
+  });
   try {
     assert.equal(remainingOf(await providerQuotaService.getProviderQuota()), 1);
     const results = await Promise.all(Array.from({ length: 20 }, () => providerQuotaService.getProviderQuota({ hover: true })));
-    assert.deepEqual(results.map(remainingOf), Array(20).fill(2));
-    assert.equal(calls, 2);
-    now += 59_999;
+    assert.deepEqual(results.map(remainingOf), Array(20).fill(1));
+    assert.deepEqual(requests, [false], 'hover cannot bypass a fresh server memo');
+    now += 30_000;
     assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 2);
-    now += 1;
+    assert.deepEqual(requests, [false, false], 'a hover after memo expiry must use passive SDK cache reads');
+    assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 2);
+    now += 60_000;
     assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 3);
     assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ refresh: true })), 4);
     assert.equal(remainingOf(await providerQuotaService.getProviderQuota({ hover: true })), 4);
-    assert.equal(calls, 4);
+    assert.deepEqual(requests, [false, false, false, true]);
   } finally {
     Date.now = originalNow;
   }
