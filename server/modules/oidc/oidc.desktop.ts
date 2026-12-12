@@ -37,12 +37,14 @@ const proofMatches = (actual: string, expected: string) => {
 
 type Approved = { issuer: string; sub: string; email: string; name?: string };
 type Pending = {
-  id: string; deviceId: string; name: string; os: string;
-  exchangeHash: string; accessHash: string; renewalHash: string;
+  id: string; name: string; os: string;
+  exchangeHash: string;
   csrf: string; expiresAt: number; policyHash: string;
   approved?: Approved;
-};
-type Ticket = { hash: string; deviceId: string; policyHash: string; expiresAt: number };
+} & ({ signInOnly: true } | { signInOnly?: false; deviceId: string; accessHash: string; renewalHash: string });
+type Ticket = { hash: string; policyHash: string; expiresAt: number } & (
+  { deviceId: string; identity?: never } | { identity: Approved; deviceId?: never }
+);
 
 function currentPolicyHash(): string | null {
   const config = readOidcConfig();
@@ -111,16 +113,20 @@ const defaultAutomation = async (): Promise<NativeAutomation> =>
 export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutomation> = defaultAutomation) {
   const router = express.Router();
 
-  router.post('/desktop/start', (request, response) => {
+  // A different endpoint prevents older servers interpreting a sign-in as enrollment.
+  router.post(['/desktop/start', '/desktop/sign-in'], (request, response) => {
     response.set('Cache-Control', 'no-store');
     if (!nativeHeader(request)) return response.status(403).json(deny(403));
     if (!allowStart(clientAddress(request))) return response.status(429).json(deny(429));
     const policyHash = currentPolicyHash();
     if (!policyHash) return response.status(403).json(deny(403));
     const { deviceId, name, os, exchangeHash, accessHash, renewalHash } = request.body ?? {};
-    if (!deviceIdValid(deviceId) || typeof name !== 'string' || !name.trim() || name.length > 100
+    const signInOnly = request.path === '/desktop/sign-in';
+    if (typeof name !== 'string' || !name.trim() || name.length > 100
       || typeof os !== 'string' || !os.trim() || os.length > 100
-      || !hexProof(exchangeHash) || !hexProof(accessHash) || !hexProof(renewalHash)) {
+      || !hexProof(exchangeHash) || (signInOnly
+        ? deviceId !== undefined || accessHash !== undefined || renewalHash !== undefined
+        : !deviceIdValid(deviceId) || !hexProof(accessHash) || !hexProof(renewalHash))) {
       return response.status(400).json(deny(400));
     }
     const items = pending();
@@ -128,8 +134,8 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     const id = randomUUID();
     const expiresAt = Date.now() + PENDING_MS;
     items.push({
-      id, deviceId, name: name.trim(), os: os.trim(),
-      exchangeHash, accessHash, renewalHash, expiresAt, policyHash,
+      id, name: name.trim(), os: os.trim(), exchangeHash, expiresAt, policyHash,
+      ...(signInOnly ? { signInOnly: true as const } : { deviceId, accessHash, renewalHash }),
       csrf: randomBytes(32).toString('base64url'),
     });
     persistPending(items);
@@ -158,7 +164,11 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     // only the origin, never the URL containing the pending request ID.
     response.set('Referrer-Policy', 'strict-origin');
     response.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'");
-    return response.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Gajae Desktop</title><style>body{font:16px system-ui,sans-serif;max-width:30rem;padding:2rem;margin:6vh auto;line-height:1.6}button{background:#2563eb;color:white;padding:.85rem 1.4rem;border:0;border-radius:8px;cursor:pointer}small{color:#555}</style></head><body><h1>Authorize this Gajae Desktop?</h1><p>Allow <strong>${escapeHtml(current.name)}</strong> (${escapeHtml(current.os)}) to sign in as <strong>${escapeHtml(owner.email)}</strong> and access this account's remote computer features.</p><p><small>Only approve a computer you just connected yourself. You can revoke it in Gajae Settings.</small></p><form method="post" action="/api/auth/oidc/desktop/authorize"><input type="hidden" name="id" value="${current.id}"><input type="hidden" name="csrf" value="${current.csrf}"><button type="submit">Authorize this computer</button></form></body></html>`);
+    const action = current.signInOnly ? 'Sign in to Gajae Desktop' : 'Authorize this computer';
+    const scope = current.signInOnly
+      ? 'This signs in to the workspace only. It does not enable remote control.'
+      : "This also enables access to this account's remote computer features.";
+    return response.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Gajae Desktop</title><style>body{font:16px system-ui,sans-serif;max-width:30rem;padding:2rem;margin:6vh auto;line-height:1.6}button{background:#2563eb;color:white;padding:.85rem 1.4rem;border:0;border-radius:8px;cursor:pointer}small{color:#555}</style></head><body><h1>${action}?</h1><p>Allow <strong>${escapeHtml(current.name)}</strong> (${escapeHtml(current.os)}) to sign in as <strong>${escapeHtml(owner.email)}</strong>? ${scope}</p><p><small>Only approve a computer you just connected yourself. You can revoke it in Gajae Settings.</small></p><form method="post" action="/api/auth/oidc/desktop/authorize"><input type="hidden" name="id" value="${current.id}"><input type="hidden" name="csrf" value="${current.csrf}"><button type="submit">${action}</button></form></body></html>`);
   });
 
   router.post('/desktop/authorize', express.urlencoded({ extended: false }), (request, response) => {
@@ -172,6 +182,7 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
       || current.approved || request.body?.csrf !== current.csrf) return response.status(403).send('Desktop request unavailable.');
     current.approved = owner;
     persistPending(items);
+    if (current.signInOnly) return response.type('html').send('<!doctype html><meta charset="utf-8"><title>Gajae sign-in</title><p>Return to Gajae Desktop to finish signing in.</p>');
     return response.type('html').send('<!doctype html><meta charset="utf-8"><title>Gajae Desktop authorized</title><p>This computer has been authorized. Return to Gajae Desktop to finish connecting.</p>');
   });
 
@@ -188,6 +199,14 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     // simultaneous HTTP exchanges must not both observe the same approved
     // request as redeemable, even while a lazy service is initializing.
     persistPending(items.filter(item => item.id !== current.id));
+    if (current.signInOnly) {
+      const ticket = randomBytes(32).toString('base64url');
+      const available = tickets();
+      available.push({ hash: hexHash(ticket), identity: current.approved,
+        policyHash: current.policyHash, expiresAt: Date.now() + TICKET_MS });
+      persistTickets(available.slice(-MAX_PENDING));
+      return response.status(201).json({ bootstrapUrl: `/api/auth/oidc/desktop/bootstrap?ticket=${ticket}` });
+    }
     const service = await getAutomation();
     const result = service.remoteDevices.enrollNativeHashed(
       { issuer: current.approved.issuer, sub: current.approved.sub },
@@ -257,6 +276,13 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     // Ticket lookup is single-use even when a later policy check refuses it.
     if (!current) return response.status(401).send('Desktop sign-in ticket expired.');
     persistTickets(items.filter(item => item !== current));
+    if (current.policyHash !== currentPolicyHash()) return response.status(401).send('Desktop sign-in is no longer authorized.');
+    if (current.identity) {
+      const { sub, email, name } = current.identity;
+      const session = createSession({ sub, email, ...(name ? { name } : {}) });
+      response.set('Set-Cookie', serializeCookie(SESSION_COOKIE, session.token, cookieAttributes(request.secure, session.maxAgeSeconds)));
+      return response.redirect(303, '/');
+    }
     const service = await getAutomation();
     const identity = service.remoteDevices.nativeSessionIdentity(current.deviceId, current.policyHash);
     if (!identity || !service.remoteDevices.needsOidcOwner(current.deviceId)

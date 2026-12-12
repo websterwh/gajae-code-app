@@ -88,18 +88,31 @@ test('OS vault restart, native renewal, scoped dispatch and owner revocation', {
     try { await run('clean'); } finally { await rm(root, { recursive: true, force: true }); }
   });
   for (const name of ['first', 'second']) await mkdir(join(root, name));
-  const enrollment = launch('enroll');
-  children.add(enrollment);
-  const done = once(enrollment, 'close');
-  const authorize = new URL(String((await once(enrollment.stdout, 'data'))[0]).trim(), origin);
-  assert.equal(authorize.origin, origin);
-  const form = await (await fetch(authorize, { headers: { cookie: owner } })).text();
-  const csrf = form.match(/name="csrf" value="([^"]+)"/u)?.[1];
-  assert.ok(csrf);
-  const approval = await fetch(origin + authorize.pathname, { method: 'POST', headers: { origin, cookie: owner },
-    body: new URLSearchParams({ id: authorize.searchParams.get('id')!, csrf }) });
-  assert.equal(approval.status, 200);
-  assert.equal((await done)[0], 0);
+  const approve = async (action: 'enroll' | 'sign-in') => {
+    const enrollment = launch(action);
+    children.add(enrollment);
+    const done = once(enrollment, 'close');
+    const authorize = new URL(String((await once(enrollment.stdout, 'data'))[0]).trim(), origin);
+    assert.equal(authorize.origin, origin);
+    const form = await (await fetch(authorize, { headers: { cookie: owner } })).text();
+    if (action === 'sign-in') assert.match(form, /does not enable remote control/u);
+    else assert.match(form, /Authorize this computer/u);
+    const csrf = form.match(/name="csrf" value="([^"]+)"/u)?.[1];
+    assert.ok(csrf);
+    const approval = await fetch(origin + authorize.pathname, { method: 'POST', headers: { origin, cookie: owner },
+      body: new URLSearchParams({ id: authorize.searchParams.get('id')!, csrf }) });
+    assert.equal(approval.status, 200);
+    assert.equal((await done)[0], 0);
+  };
+  await approve('sign-in');
+  assert.equal(readSession(restored)?.sub, 'owner');
+  assert.equal(readSession(restored)?.desktopDeviceId, undefined);
+  assert.equal(readSession(restored)?.idToken, undefined);
+  assert.deepEqual(registry.list(), []);
+  assert.equal((await fetch(origin + '/api/auth/oidc/logout', { method: 'POST', headers: { cookie: restored } })).status, 200);
+  assert.equal(readSession(restored), null);
+  assert.ok(readSession(owner));
+  await approve('enroll');
   const id = registry.selectedDeviceId()!;
   assert.ok(registry.isOidcOwner(id, { issuer, sub: 'owner' }));
   await run('restore');

@@ -479,7 +479,60 @@ pub(crate) async fn enroll_with_opener(
         .send()
         .await
         .map_err(|e| format!("Could not start Pocket ID sign-in: {e}"))?;
-    if !started.status().is_success() {
+    let response = browser_exchange(origin, started, &verifier, open).await?;
+    let completed: BrowserEnrollmentCompleted = response
+        .json()
+        .await
+        .map_err(|_| "Gajae returned an invalid desktop authorization result.".to_owned())?;
+    if completed.device.id != device.device_id || !completed.device.enabled {
+        return Err("Gajae returned a mismatched desktop authorization.".into());
+    }
+    let mut ready = device;
+    ready.access_expires_at = Some(completed.access_expires_at);
+    ready.renewal_expires_at = Some(completed.renewal_expires_at);
+    write_credential(secret_path, &ready)?;
+    Ok(ready)
+}
+
+pub(crate) async fn sign_in_with_opener(
+    origin: &str,
+    open: impl FnOnce(Url) -> Result<(), String>,
+) -> Result<Url, String> {
+    let verifier = random_secret();
+    let started = native_client()?
+        .post(native_endpoint(origin, "/api/auth/oidc/desktop/sign-in")?)
+        .header("X-Gajae-Desktop-Client", "1")
+        .json(&serde_json::json!({
+            "name": companion_name(), "os": std::env::consts::OS, "exchangeHash": digest(&verifier)
+        }))
+        .send()
+        .await
+        .map_err(|_| "Could not reach the Gajae sign-in service.")?;
+    let ticket: DesktopSessionTicket = browser_exchange(origin, started, &verifier, open)
+        .await?
+        .json()
+        .await
+        .map_err(|_| "Invalid desktop sign-in ticket.")?;
+    // Only the configured server may receive the single-use ticket.
+    if !ticket
+        .bootstrap_url
+        .starts_with("/api/auth/oidc/desktop/bootstrap?ticket=")
+    {
+        return Err("Unexpected desktop sign-in destination.".into());
+    }
+    Url::parse(&crate::config::server_url(origin)?)
+        .and_then(|base| base.join(&ticket.bootstrap_url))
+        .map_err(|_| "Invalid desktop sign-in destination.".to_owned())
+}
+
+async fn browser_exchange(
+    origin: &str,
+    started: reqwest::Response,
+    verifier: &str,
+    open: impl FnOnce(Url) -> Result<(), String>,
+) -> Result<reqwest::Response, String> {
+    let client = native_client()?;
+    if started.status() != reqwest::StatusCode::CREATED {
         return Err(format!(
             "Gajae could not start desktop authorization (HTTP {}).",
             started.status()
@@ -499,7 +552,8 @@ pub(crate) async fn enroll_with_opener(
     let authorize = expected
         .join(&flow.authorize_url)
         .map_err(|_| "Gajae returned an invalid browser authorization URL.")?;
-    if authorize.origin() != expected.origin()
+    if authorize.fragment().is_some()
+        || authorize.origin() != expected.origin()
         || authorize.path() != "/api/auth/oidc/desktop/authorize"
         || authorize.query_pairs().count() != 1
         || !authorize
@@ -516,7 +570,7 @@ pub(crate) async fn enroll_with_opener(
             .header("X-Gajae-Desktop-Client", "1")
             .json(&BrowserEnrollmentExchange {
                 request_id: &flow.request_id,
-                verifier: &verifier,
+                verifier,
             })
             .send()
             .await
@@ -531,18 +585,7 @@ pub(crate) async fn enroll_with_opener(
                 response.status()
             ));
         }
-        let completed: BrowserEnrollmentCompleted = response
-            .json()
-            .await
-            .map_err(|_| "Gajae returned an invalid desktop authorization result.".to_owned())?;
-        if completed.device.id != device.device_id || !completed.device.enabled {
-            return Err("Gajae returned a mismatched desktop authorization.".into());
-        }
-        let mut ready = device;
-        ready.access_expires_at = Some(completed.access_expires_at);
-        ready.renewal_expires_at = Some(completed.renewal_expires_at);
-        write_credential(secret_path, &ready)?;
-        return Ok(ready);
+        return Ok(response);
     }
     Err("Pocket ID sign-in expired. Start desktop authorization again.".into())
 }

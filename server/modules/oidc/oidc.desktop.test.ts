@@ -70,6 +70,47 @@ test('native Pocket ID authorization is explicit, single-use, renewable and inde
     body: JSON.stringify(payload),
   });
 
+  // A session-only approval must never create a companion, even when a
+  // request body also contains valid-looking enrollment fields.
+  const signInProof = secret();
+  const signIn = { name: 'Workspace', os: 'macos', exchangeHash: hash(signInProof) };
+  const begin = (payload: unknown, headers: Record<string, string> = {}) =>
+    fetch(url('/desktop/sign-in'), json(payload, headers));
+  assert.equal((await begin(signIn, { Origin: origin })).status, 403);
+  assert.equal((await begin({ ...signIn, deviceId: randomUUID(), accessHash: hash(secret()), renewalHash: hash(secret()) })).status, 400);
+  const loginRequest = await begin(signIn);
+  assert.equal(loginRequest.status, 201);
+  const login = await loginRequest.json() as { requestId: string; authorizeUrl: string };
+  const viewLogin = await fetch(origin + login.authorizeUrl, { headers: { Cookie: `${SESSION_COOKIE}=${owner.token}` } });
+  const loginHtml = await viewLogin.text();
+  assert.match(loginHtml, /does not enable remote control/u);
+  const loginCsrf = loginHtml.match(/name="csrf" value="([^"]+)"/u)?.[1];
+  assert.ok(loginCsrf);
+  const consent = (source: string, csrf: string) => fetch(url('/desktop/authorize'), {
+    method: 'POST', headers: { Origin: source, Cookie: `${SESSION_COOKIE}=${owner.token}` },
+    body: new URLSearchParams({ id: login.requestId, csrf }),
+  });
+  const redeem = (verifier: string) => fetch(url('/desktop/exchange'), json({ requestId: login.requestId, verifier }));
+  assert.equal((await consent('null', loginCsrf)).status, 403);
+  assert.equal((await consent(origin, 'wrong')).status, 403);
+  assert.equal((await redeem(signInProof)).status, 202);
+  assert.equal((await consent(origin, loginCsrf)).status, 200);
+  assert.equal((await redeem(secret())).status, 401);
+  const approved = await redeem(signInProof);
+  assert.equal(approved.status, 201);
+  assert.equal((await redeem(signInProof)).status, 401);
+  const payload = await approved.json() as { bootstrapUrl: string };
+  assert.deepEqual(Object.keys(payload), ['bootstrapUrl']);
+  const consume = () => fetch(origin + payload.bootstrapUrl, { redirect: 'manual' });
+  const signedIn = await consume();
+  assert.equal(signedIn.status, 303);
+  const loginSession = readSession(signedIn.headers.get('set-cookie') ?? '');
+  assert.equal(loginSession?.sub, 'owner-123');
+  assert.equal(loginSession?.desktopDeviceId, undefined);
+  assert.equal(loginSession?.idToken, undefined);
+  assert.equal((await consume()).status, 401);
+  assert.deepEqual(registry.list(), []);
+
   const deviceId = randomUUID();
   const access = secret();
   const renewal = secret();

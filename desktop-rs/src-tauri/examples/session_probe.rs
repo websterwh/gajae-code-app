@@ -51,10 +51,25 @@ fn main() -> Result<(), String> {
                 })
                 .await?;
             }
-            "restore" => {
-                let ticket = remote::workspace_bootstrap_url(&origin, &path)
-                    .await?
-                    .ok_or("missing ticket")?;
+            "restore" | "sign-in" => {
+                let ticket = if action == "sign-in" {
+                    let url = remote::sign_in_with_opener(&origin, |authorize| {
+                        println!(
+                            "{}",
+                            authorize.path().to_owned()
+                                + "?"
+                                + authorize.query().unwrap_or_default()
+                        );
+                        Ok(())
+                    })
+                    .await?;
+                    assert!(remote::read_credential_checked(&path)?.is_none());
+                    url
+                } else {
+                    remote::workspace_bootstrap_url(&origin, &path)
+                        .await?
+                        .ok_or("missing ticket")?
+                };
                 let client = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
