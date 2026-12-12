@@ -544,3 +544,32 @@ test('removing and reinstalling the same name clears its failed handshake', asyn
   await screen.findByRole('button', { name: english.mcp.verify });
   assert.equal(screen.queryByText(/obsolete failure/u), null);
 });
+
+test('late verification cannot replace the result of a recreated MCP with the same name', async () => {
+  fakeApi([installedServer({ name: 'github', packageName: '@modelcontextprotocol/server-github' })]);
+  const request = globalThis.fetch;
+  let complete!: (response: Response) => void;
+  const stale = new Promise<Response>(resolve => { complete = resolve; });
+  let first = true;
+  globalThis.fetch = (async (input, init) => {
+    if (first && String(input).includes('/verify')) {
+      first = false;
+      return stale;
+    }
+    return request(input, init);
+  }) as typeof fetch;
+  await mount();
+  const verify = () => screen.findByRole('button', { name: english.mcp.verify });
+  fireEvent.click(await verify());
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.remove }));
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.confirmRemove }));
+  fireEvent.click(await screen.findByRole('button', { name: english.mcp.install }));
+  fireEvent.click(await verify());
+  await screen.findByText(/3 tools/u);
+  await act(async () => {
+    complete(new Response(JSON.stringify({ success: true, data: { ok: false, error: 'old transport failed' } })));
+    await stale;
+  });
+  assert.equal(screen.queryByText(/old transport failed/u), null);
+  assert.ok(screen.getByText(/3 tools/u));
+});
