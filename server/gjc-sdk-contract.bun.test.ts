@@ -1393,10 +1393,12 @@ test('OAuth provider list exposes canonical safe descriptors', async () => {
   }
 });
 
-test('OAuth callbacks emit safe phases and refresh before auth update completion', async () => {
+test('OAuth callbacks finish immediately after persistence without awaiting model refresh', async () => {
   const manualCanary = 'manual-oauth-canary';
   const promptCanary = 'prompt-oauth-canary';
   const passwordCanary = 'password-oauth-canary';
+  let releaseRefresh: (() => void) | undefined;
+  const blockedRefresh = new Promise<void>((resolve) => { releaseRefresh = resolve; });
   const f = await fixture(
     'contract-model',
     undefined,
@@ -1411,6 +1413,10 @@ test('OAuth callbacks emit safe phases and refresh before auth update completion
       assert.equal(await callbacks.onPrompt({ message: 'Enter your password', placeholder: 'Password' }), passwordCanary);
     },
   );
+  f.modelRegistry.refresh = async () => {
+    f.trace.push('modelRegistry.refresh');
+    await blockedRefresh;
+  };
   try {
     await f.host.handle(request('oauth.start', 'oauth-start', { providerId: 'openai-codex' }));
     const start = ((response(f.frames, 'oauth-start').payload as Record<string, unknown>).result ?? {}) as Record<string, unknown>;
@@ -1444,15 +1450,21 @@ test('OAuth callbacks emit safe phases and refresh before auth update completion
       .map((frame) => frame.payload as Record<string, unknown>)
       .find((phase) => phase.attemptId === attemptId && phase.phase === 'completed'));
 
-    assert.deepEqual(f.trace, ['login.persist', 'modelRegistry.refresh']);
+    // Discovery deliberately remains pending. The saved credential, completed
+    // phase and authenticated provider update must be visible without it.
+    assert.equal(f.trace[0], 'login.persist');
+    assert.equal(f.authStorage.credentials.some((credential) => credential.provider === 'openai-codex'), true);
     const providerAuthEvent = f.frames.findIndex((frame) => frame.method === 'provider.auth.updated');
     const completedPhase = f.frames.findIndex((frame) => frame.method === 'oauth.phase'
       && (frame.payload as Record<string, unknown>).phase === 'completed');
-    assert.ok(providerAuthEvent >= 0 && providerAuthEvent < completedPhase);
+    assert.ok(completedPhase >= 0 && completedPhase < providerAuthEvent);
+    assert.equal((f.frames[providerAuthEvent]?.payload as Record<string, unknown>).authenticated, true);
+    await waitFor(() => f.trace.includes('modelRegistry.refresh') ? true : undefined);
     assert.equal(JSON.stringify(f.frames).includes(manualCanary), false);
     assert.equal(JSON.stringify(f.frames).includes(promptCanary), false);
     assert.equal(JSON.stringify(f.frames).includes(passwordCanary), false);
   } finally {
+    releaseRefresh?.();
     await f.close();
   }
 });
@@ -1482,7 +1494,7 @@ test('attached images reach the model as an images_input block while the title u
   } finally { await f.close(); }
 });
 
-test('OAuth refresh failure preserves persisted auth state and reports a distinct safe error', async () => {
+test('OAuth background refresh failure never reverses a persisted successful login', async () => {
   const f = await fixture(
     'contract-model',
     undefined,
@@ -1499,14 +1511,16 @@ test('OAuth refresh failure preserves persisted auth state and reports a distinc
     await f.host.handle(request('oauth.start', 'oauth-refresh-failure', { providerId: 'openai-codex' }));
     const start = ((response(f.frames, 'oauth-refresh-failure').payload as Record<string, unknown>).result ?? {}) as Record<string, unknown>;
     const attemptId = start.attemptId as string;
-    const failed = await waitFor(() => f.frames
+    await waitFor(() => f.frames
       .filter((frame) => frame.method === 'oauth.phase')
       .map((frame) => frame.payload as Record<string, unknown>)
-      .find((phase) => phase.attemptId === attemptId && phase.phase === 'failed'));
+      .find((phase) => phase.attemptId === attemptId && phase.phase === 'completed'));
+    await waitFor(() => f.trace.includes('modelRegistry.refresh') ? true : undefined);
 
     assert.deepEqual(f.trace, ['login.persist', 'modelRegistry.refresh']);
     assert.equal(f.authStorage.credentials.some((credential) => credential.provider === 'openai-codex'), true);
-    assert.equal(failed.errorCode, 'oauth_model_refresh_failed');
+    assert.equal(f.frames.some((frame) => frame.method === 'oauth.phase'
+      && (frame.payload as Record<string, unknown>).phase === 'failed'), false);
     assert.equal(f.frames.some((frame) => frame.method === 'provider.auth.updated'
       && (frame.payload as Record<string, unknown>).authenticated === true), true);
     assert.equal(f.frames.some((frame) => frame.method === 'oauth.providers.updated'), true);
