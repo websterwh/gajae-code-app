@@ -94,6 +94,7 @@ test('native Pocket ID authorization is explicit, single-use, renewable and inde
   assert.equal(passwordLogin.status, 302);
   const view = await fetch(origin + started.authorizeUrl, { headers: { Cookie: `${SESSION_COOKIE}=${owner.token}` } });
   assert.equal(view.status, 200);
+  assert.equal(view.headers.get('referrer-policy'), 'strict-origin');
   const html = await view.text();
   assert.ok(html.includes('My &lt;Laptop&gt;'));
   assert.equal(html.includes(access), false);
@@ -109,6 +110,7 @@ test('native Pocket ID authorization is explicit, single-use, renewable and inde
     },
     body: form,
   });
+  assert.equal((await approval('null')).status, 403);
   assert.equal((await approval('https://attacker.example.test')).status, 403);
   assert.equal((await exchange()).status, 202);
   assert.equal((await approval(origin.replace('http://', 'https://'))).status, 200, 'HTTPS system-browser approval works behind HTTP TLS termination');
