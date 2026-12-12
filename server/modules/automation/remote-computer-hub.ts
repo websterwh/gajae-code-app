@@ -35,7 +35,7 @@ type Pending = {
   signal?: AbortSignal;
   onAbort?: () => void;
 };
-type Connection = { socket: WebSocket; pending: Map<string, Pending>; seen: Set<string> };
+type Connection = { grantHash: string; pendingApproval: boolean; expiry?: NodeJS.Timeout; socket: WebSocket; pending: Map<string, Pending>; seen: Set<string> };
 
 /** Multiplexes authenticated companion connections; no desktop capability lives on the server. */
 export class RemoteComputerHub {
@@ -66,6 +66,7 @@ export class RemoteComputerHub {
   /** A replacement socket owns the device immediately. Never leave calls to
    * its predecessor pending for the entire 180-second request timeout. */
   private retireConnection(deviceId: string, connection: Connection, error: string): void {
+    clearTimeout(connection.expiry);
     for (const requestId of connection.pending.keys()) {
       this.releasePending(connection, requestId)?.reject(new Error(error));
     }
@@ -148,7 +149,18 @@ export class RemoteComputerHub {
           }
           deviceId = identity.id;
           clearTimeout(helloDeadline);
-          this.connections.set(deviceId, { socket, pending: new Map(), seen: new Set() });
+          const grant = this.devices.connectionGrant(deviceId);
+          if (!grant) { reject('expired credential'); return; }
+          const connection: Connection = {
+            socket, pending: new Map(), seen: new Set(), grantHash: grant.hash, pendingApproval,
+          };
+          this.connections.set(deviceId, connection);
+          if (grant.remaining !== undefined) {
+            connection.expiry = setTimeout(() => {
+              if (this.connections.get(identity.id) === connection) this.disconnect(identity.id);
+            }, grant.remaining);
+            connection.expiry.unref();
+          }
           socket.send(JSON.stringify({
             type: 'pong', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION,
             ...(pendingApproval ? { pendingApproval: true } : {}),
@@ -160,6 +172,12 @@ export class RemoteComputerHub {
       if (!deviceId) { reject('hello required'); return; }
       const connection = this.connections.get(deviceId);
       if (!connection || connection.socket !== socket) { reject('stale connection'); return; }
+      const grant = this.devices.connectionGrant(deviceId);
+      if (!grant || grant.hash !== connection.grantHash || (!grant.enabled && !connection.pendingApproval)) {
+        this.disconnect(deviceId);
+        return;
+      }
+      if (connection.pendingApproval && message.type !== 'ping') return;
       if (message.type === 'readiness') {
         this.devices.update(deviceId, { readiness: message.readiness });
         this.notifyChanged();
@@ -171,7 +189,9 @@ export class RemoteComputerHub {
         if (message.error) pending.reject(new Error(message.error));
         else pending.resolve(message.result);
       } else if (message.type === 'ping') {
-        socket.send(JSON.stringify({ type: 'pong', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION }));
+        socket.send(JSON.stringify({ type: 'pong', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION,
+          ...(connection.pendingApproval ? { pendingApproval: true } : {}),
+        }));
       }
     });
     const transportClosed = () => {
@@ -190,9 +210,12 @@ export class RemoteComputerHub {
 
   async call(deviceId: string, appSessionId: string, tool: ComputerTool, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) throw new Error('Remote computer request cancelled.');
-    this.devices.dispatchable(deviceId);
+    const device = this.devices.dispatchable(deviceId);
     const connection = this.connections.get(deviceId);
     if (!connection || connection.socket.readyState !== connection.socket.OPEN) throw new Error('Remote computer is offline.');
+    if (connection.pendingApproval || connection.grantHash !== device.credentialHash) {
+      throw new Error('Remote computer approval or credential changed.');
+    }
     if (!isAgentDesktopSafeTool(tool) && !isLocalMachineTool(tool)) throw new Error('Unreviewed computer tool.');
     // Desktop tools and the opt-in local machine tools have separate policies;
     // the companion enforces the --shell boundary again on its side.
@@ -254,6 +277,9 @@ export class RemoteComputerHub {
   notifyApproved(deviceId: string): void {
     const connection = this.connections.get(deviceId);
     if (!connection || connection.socket.readyState !== connection.socket.OPEN) return;
+    const grant = this.devices.connectionGrant(deviceId);
+    if (!grant?.enabled || grant.hash !== connection.grantHash) return;
+    connection.pendingApproval = false;
     connection.socket.send(JSON.stringify({ type: 'approved', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION }));
   }
   readiness(deviceId: string): RemoteCuaReadiness | undefined {

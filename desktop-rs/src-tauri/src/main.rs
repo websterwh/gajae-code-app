@@ -710,14 +710,19 @@ fn main() {
                             let _ = stop_companion(&handle.state::<AppState>());
                         }
                     }
-                    let bootstrap =
+                    // A failed enrollment or disabled device may still have a
+                    // vault entry. Only restore an explicitly enabled installation.
+                    let bootstrap = if auto_connect {
                         match remote::workspace_bootstrap_url(&server, &secret_path).await {
                             Ok(ticket) => ticket,
                             Err(error) => {
                                 eprintln!("Desktop session restore unavailable: {error}");
                                 None
                             }
-                        };
+                        }
+                    } else {
+                        None
+                    };
                     let for_window = handle.clone();
                     let _ = handle.run_on_main_thread(move || {
                         let latest = for_window
@@ -725,10 +730,14 @@ fn main() {
                             .settings
                             .lock()
                             .ok()
-                            .and_then(|saved| saved.server_url.clone());
-                        if latest.as_deref() != Some(&server) {
+                            .map(|saved| saved.clone());
+                        let Some(latest) = latest else {
+                            return;
+                        };
+                        if latest.server_url.as_deref() != Some(&server) {
                             return;
                         }
+                        let bootstrap = bootstrap.filter(|_| latest.remote_control_enabled);
                         if let Err(error) = open_workspace_at(&for_window, &server, bootstrap) {
                             eprintln!("Desktop connection error: {error}");
                         } else if let Some(window) = for_window.get_webview_window("settings") {

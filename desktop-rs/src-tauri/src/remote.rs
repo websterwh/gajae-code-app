@@ -392,6 +392,13 @@ pub fn companion_credential_path(secret_path: &Path) -> PathBuf {
 pub fn sync_companion_credential(secret_path: &Path) -> Result<PathBuf, String> {
     let native =
         read_credential_checked(secret_path)?.ok_or("No valid desktop authorization is saved.")?;
+    if native.renewal.is_some()
+        && native
+            .access_expires_at
+            .is_none_or(|expiry| expiry <= current_epoch_ms())
+    {
+        return Err("Desktop access must be renewed before launching the companion.".into());
+    }
     let limited = DeviceCredential {
         device_id: native.device_id,
         credential: native.credential,
@@ -434,6 +441,21 @@ pub async fn enroll_with_browser(
     app: &tauri::AppHandle,
     origin: &str,
     secret_path: &Path,
+) -> Result<DeviceCredential, String> {
+    enroll_with_opener(origin, secret_path, |authorize| {
+        app.shell()
+            .open(authorize.to_string(), None)
+            .map_err(|e| format!("Could not open Pocket ID in the system browser: {e}"))
+    })
+    .await
+}
+
+// The system browser owns consent. Only the non-secret authorization URL
+// crosses this boundary, allowing the same protocol to run in a loopback test.
+pub(crate) async fn enroll_with_opener(
+    origin: &str,
+    secret_path: &Path,
+    open: impl FnOnce(Url) -> Result<(), String>,
 ) -> Result<DeviceCredential, String> {
     let device = new_native_device();
     let verifier = random_secret();
@@ -486,9 +508,7 @@ pub async fn enroll_with_browser(
     {
         return Err("Gajae returned a browser authorization URL on an unexpected origin.".into());
     }
-    app.shell()
-        .open(authorize.to_string(), None)
-        .map_err(|e| format!("Could not open Pocket ID in the system browser: {e}"))?;
+    open(authorize)?;
     let exchange_url = native_endpoint(origin, "/api/auth/oidc/desktop/exchange")?;
     for _ in 0..290 {
         let response = client
@@ -545,8 +565,8 @@ pub async fn renew_credential(
     let mut record = load_record(secret_path)?.ok_or("No desktop authorization is saved.")?;
     if record.staged.is_some() {
         recover_staged_renewal(origin, secret_path, &mut record).await?;
-        // The staged renewal is already the server's live authorization.
-        return Ok(record.active);
+        // The proof is live but the old bearer may already be expired.
+        // Rotate again to obtain authoritative access and renewal deadlines.
     }
     let existing = &record.active;
     let old_renewal = existing
@@ -585,6 +605,8 @@ pub async fn renew_credential(
                 | reqwest::StatusCode::FORBIDDEN
         ) {
             record.staged = None;
+            record.needs_rotation = true;
+            record.active.access_expires_at = None;
             store_record(secret_path, &record)?;
         }
         return Err(format!(
@@ -640,26 +662,19 @@ async fn recover_staged_renewal(
         .as_ref()
         .ok_or("No staged desktop renewal to recover.")?;
     if renewal_is_live(origin, staged).await? {
-        // It is possible for the response to have been lost after the server
-        // committed renewal, so the authoritative new expiry can be inferred
-        // conservatively and refreshed on next rotation.
-        let mut promoted = staged.clone();
-        promoted.access_expires_at = Some(current_epoch_ms() + 23 * 60 * 60 * 1000);
-        promoted.renewal_expires_at = Some(current_epoch_ms() + 89 * 24 * 60 * 60 * 1000);
-        record.active = promoted;
-        record.staged = None;
-        record.needs_rotation = false;
-        store_record(path, record)?;
-        return Ok(());
+        record.active = staged.clone();
+    } else if !renewal_is_live(origin, &record.active).await? {
+        return Err(
+            "Neither credential can restore this installation. Sign in with Pocket ID again."
+                .into(),
+        );
     }
-    if renewal_is_live(origin, &record.active).await? {
-        // Server rejected the update without rotating. A retried rotation can
-        // now safely generate a fresh, independently staged pair.
-        record.staged = None;
-        store_record(path, record)?;
-        return Err("The previous desktop renewal was not accepted; retry to renew.".into());
-    }
-    Err("Neither credential can restore this installation. Sign in with Pocket ID again.".into())
+    // An accepted session request only proves the independent renewal
+    // secret. Never reconstruct a 24-hour access lease from recovery time.
+    record.active.access_expires_at = None;
+    record.needs_rotation = true;
+    record.staged = None;
+    store_record(path, record)
 }
 
 /// A short-lived, one-use URL sets the normal HttpOnly workspace session
@@ -778,25 +793,24 @@ pub async fn enroll(
         if saved.staged.is_some() {
             return renew_credential(&safe_origin, secret_path).await;
         }
+        let needs_rotation = saved.needs_rotation;
         let saved = saved.active;
         if saved.renewal.is_some() {
-            // A saved installation never needs a new Pocket ID sign-in while
-            // its independent renewal proof remains valid on the server.
-            let needs_rotation =
-                load_record(secret_path)?.is_some_and(|record| record.needs_rotation);
-            if !needs_rotation
-                && saved.access_expires_at.is_some_and(|expiry| {
-                    expiry > current_epoch_ms().saturating_add(60 * 60 * 1000)
-                })
-                && workspace_bootstrap_url(&safe_origin, secret_path)
-                    .await
-                    .is_ok()
+            // Only an explicit enable action may start new browser consent.
+            // A network error is not permission to replace a stored grant.
+            if !renewal_is_live(&safe_origin, &saved).await? {
+                return enroll_with_browser(app, &safe_origin, secret_path).await;
+            }
+            if saved
+                .access_expires_at
+                .is_some_and(|expiry| expiry > current_epoch_ms().saturating_add(60 * 60 * 1000))
+                && !needs_rotation
             {
                 return Ok(saved);
             }
-            if let Ok(renewed) = renew_credential(&safe_origin, secret_path).await {
-                return Ok(renewed);
-            }
+            // Native credentials must never fall back to the legacy cookie
+            // enrollment path after a denied or ambiguous rotation.
+            return renew_credential(&safe_origin, secret_path).await;
         }
     } else {
         // Fresh installations use the durable native approval grant from the
@@ -1016,7 +1030,14 @@ mod tests {
             std::env::temp_dir().join(format!("gajae-remote-credential-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let native_path = credential_path(&directory, "https://example.test/");
-        let native = new_native_device();
+        let mut native = new_native_device();
+        write_credential(&native_path, &native).unwrap();
+        assert!(sync_companion_credential(&native_path).is_err());
+        native.access_expires_at = Some(current_epoch_ms() - 1);
+        write_credential(&native_path, &native).unwrap();
+        assert!(sync_companion_credential(&native_path).is_err());
+        assert!(!companion_credential_path(&native_path).exists());
+        native.access_expires_at = Some(current_epoch_ms() + 60_000);
         let renewal = native.renewal.clone().unwrap();
         write_credential(&native_path, &native).unwrap();
         let companion_path = sync_companion_credential(&native_path).unwrap();
@@ -1092,7 +1113,8 @@ mod tests {
             std::env::temp_dir().join(format!("gajae-vault-lock-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let path = credential_path(&directory, "https://secure.example.test/");
-        let device = new_native_device();
+        let mut device = new_native_device();
+        device.access_expires_at = Some(current_epoch_ms() + 60_000);
         write_credential(&path, &device).unwrap();
         sync_companion_credential(&path).unwrap();
         credential_vault::test_set_unavailable(&vault_account(&path), true);
@@ -1155,7 +1177,8 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("gajae-revoke-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let path = credential_path(&directory, "https://revocation.example.test/");
-        let device = new_native_device();
+        let mut device = new_native_device();
+        device.access_expires_at = Some(current_epoch_ms() + 60_000);
         write_credential(&path, &device).unwrap();
         sync_companion_credential(&path).unwrap();
         mark_revocation(&path, false).unwrap();
@@ -1215,7 +1238,8 @@ mod tests {
         responder.join().unwrap();
         assert!(record.staged.is_none());
         assert_eq!(record.active.credential, staged.credential);
-        assert!(record.active.access_expires_at.unwrap() > current_epoch_ms());
+        assert!(record.active.access_expires_at.is_none());
+        assert!(record.needs_rotation);
         assert_eq!(
             read_credential_checked(&path).unwrap().unwrap().renewal,
             staged.renewal

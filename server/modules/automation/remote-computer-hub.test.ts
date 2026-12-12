@@ -26,13 +26,11 @@ function connected() {
   const registered = devices.registerUnattended('laptop', 'macos x86_64');
   devices.update(registered.device.id, { enabled: true });
   const hub = new RemoteComputerHub(devices);
-  const sent: Array<Record<string, unknown>> = [];
-  const socket = {
-    readyState: 1, OPEN: 1, close() {},
-    send: (data: string) => { sent.push(JSON.parse(data) as Record<string, unknown>); },
-  };
-  const internals = hub as unknown as { connections: Map<string, { socket: unknown; pending: Map<string, unknown>; seen: Set<string> }> };
-  internals.connections.set(registered.device.id, { socket, pending: new Map(), seen: new Set() });
+  const peer = fakePeer();
+  hub.handle(peer as never);
+  peer.receive({ type: 'hello', protocolVersion: 1, deviceId: registered.device.id, credential: registered.credential });
+  const sent = peer.sent;
+  sent.length = 0;
   return { hub, deviceId: registered.device.id, sent };
 }
 
@@ -192,4 +190,42 @@ test('WebSocket transport errors retire pending requests instead of propagating 
   peer.emit('close');
   peer.emit('error', new Error('late transport close'));
   assert.equal(hub.isConnected(enrolled.device.id), false);
+});
+
+test('unapproved heartbeats never grant approval or publish readiness', () => {
+  const devices = new RemoteComputerDeviceRegistry(memoryStorage());
+  const hub = new RemoteComputerHub(devices);
+  const peer = fakePeer();
+  hub.handle(peer as never);
+  peer.receive({ type: 'hello', protocolVersion: 1, deviceName: 'pending', os: 'macos' });
+  const id = devices.list()[0]!.id;
+  peer.receive({ type: 'ping', protocolVersion: 1 });
+  assert.equal(peer.sent.at(-1)?.pendingApproval, true);
+  peer.receive({ type: 'readiness', protocolVersion: 1, readiness: { safeTools: ['local_exec'] } });
+  assert.equal(hub.readiness(id), undefined);
+  devices.update(id, { enabled: true });
+  hub.notifyApproved(id);
+  peer.receive({ type: 'ping', protocolVersion: 1 });
+  assert.equal(peer.sent.at(-1)?.pendingApproval, undefined);
+  peer.close();
+});
+
+test('live socket cannot complete in-flight work after access expiry', async () => {
+  let now = Date.now();
+  const devices = new RemoteComputerDeviceRegistry(memoryStorage(), () => now);
+  const hub = new RemoteComputerHub(devices);
+  const id = randomUUID();
+  const access = randomBytes(32).toString('base64url');
+  const enrolled = devices.enrollNativeHashed({ issuer: 'https://id.example', sub: 'owner' }, {
+    id, name: 'laptop', os: 'macos', credentialHash: createHash('sha256').update(access).digest('hex'),
+    renewalHash: 'f'.repeat(64), policyHash: 'policy', identity: { sub: 'owner', email: 'test@example.com' },
+  });
+  const peer = fakePeer();
+  hub.handle(peer as never);
+  peer.receive({ type: 'hello', protocolVersion: 1, deviceId: id, credential: access });
+  const call = hub.call(id, 'test', 'desktop_status', {});
+  now = enrolled!.device.accessExpiresAt!;
+  peer.receive({ type: 'computer.result', protocolVersion: 1, deviceId: id, requestId: peer.sent.at(-1)?.requestId, result: 'late' });
+  await assert.rejects(call, /expired|revoked|unavailable/u);
+  assert.equal(hub.isConnected(id), false);
 });
