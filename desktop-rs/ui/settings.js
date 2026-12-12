@@ -30,7 +30,7 @@ document.querySelector('#server-form').addEventListener('submit', async event =>
 });
 document.querySelector('#browser-form').addEventListener('submit', async event => {
   event.preventDefault();
-  try { await invoke('open_native_browser', { url: document.querySelector('#browser').value }); message('Opened native browser.'); }
+  try { await invoke('open_native_browser', { url: document.querySelector('#browser').value }); message('Opened the browser panel inside Gajae.'); }
   catch (error) { message(String(error), true); }
 });
 document.querySelector('#add-folder').addEventListener('click', async () => {
@@ -40,7 +40,7 @@ document.querySelector('#add-folder').addEventListener('click', async () => {
 document.querySelector('#remote').addEventListener('change', async event => {
   const enabled = event.target.checked;
   event.target.disabled = true;
-  message(enabled ? 'Authorizing this computer through your signed-in Gajae session…' : 'Stopping remote access…');
+  message(enabled ? 'Opening Pocket ID in your system browser to authorize this computer…' : 'Stopping remote access…');
   try {
     const outcome = await invoke('toggle_remote_control', { enabled });
     const settings = outcome.settings;

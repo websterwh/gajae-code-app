@@ -21,6 +21,8 @@ export type OidcSession = {
    * `id_token_hint` for RP-initiated logout; retained only on the server.
    */
   idToken?: string;
+  /** Issued only after a native installation's independent renewal proof. */
+  desktopDeviceId?: string;
   /** Epoch milliseconds. */
   exp: number;
 };
@@ -143,6 +145,26 @@ export function revokeSession(cookieHeader: string | undefined): void {
 
 export function revokeAllSessions(): void {
   getConnection().prepare('DELETE FROM auth_sessions').run();
+}
+
+/** Installation revocation must also end workspace sessions that installation
+ * minted. Ordinary Pocket ID browser sessions and other installations are
+ * unaffected. This is a rare owner action, so scanning the small session table
+ * avoids adding another identity index to the existing database schema. */
+export function revokeDesktopSessions(deviceId: string): void {
+  const db = getConnection();
+  const rows = db.prepare('SELECT token_hash, identity_json FROM auth_sessions').all() as Array<{
+    token_hash: string; identity_json: string;
+  }>;
+  const deletion = db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?');
+  for (const row of rows) {
+    try {
+      const identity = JSON.parse(row.identity_json) as { desktopDeviceId?: unknown };
+      if (identity.desktopDeviceId === deviceId) deletion.run(row.token_hash);
+    } catch {
+      // An unreadable session is never used as authorization by readSession.
+    }
+  }
 }
 
 /** Whether the request carries a valid sign-in cookie, without exposing the claims. */

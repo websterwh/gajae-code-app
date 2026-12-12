@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { RemoteComputerDeviceRegistry } from './remote-computer-devices.js';
@@ -71,4 +72,54 @@ test('removing a device actually drops it from the list, not just marks it revok
   assert.deepEqual(registry.list(), []);
   assert.throws(() => registry.update(paired.device.id, { enabled: true }), /was not found/u);
   assert.throws(() => registry.revoke(paired.device.id), /was not found/u);
+});
+
+test('system-browser enrolled credentials rotate independently and expire without weakening owner isolation', () => {
+  let now = 1_800_000_000_000;
+  const values = storage();
+  const registry = new RemoteComputerDeviceRegistry(values, () => now);
+  const id = randomUUID();
+  const access = randomBytes(32).toString('base64url');
+  const renewal = randomBytes(32).toString('base64url');
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const owner = { issuer: 'https://pocket.example', sub: 'owner-1' };
+  const enrolled = registry.enrollNativeHashed(owner, {
+    id, name: 'Laptop', os: 'darwin',
+    credentialHash: hash(access), renewalHash: hash(renewal), policyHash: 'policy-a',
+    identity: { sub: owner.sub, email: 'owner@example.test', name: 'Owner' },
+  });
+  assert.equal(enrolled?.device.id, id);
+  assert.equal(registry.verifyLiveCredential(id, access), true);
+  assert.equal(registry.isOidcOwner(id, owner), true);
+  assert.equal(registry.isOidcOwner(id, { ...owner, sub: 'someone-else' }), false);
+  assert.deepEqual(registry.nativeSessionIdentity(id), { sub: owner.sub, email: 'owner@example.test', name: 'Owner' });
+  assert.equal(registry.verifyNativeRenewal(id, renewal, 'wrong-policy'), false);
+  assert.equal(registry.verifyNativeRenewal(id, renewal, 'policy-a'), true);
+  const publicJson = JSON.stringify(registry.list());
+  assert.equal(publicJson.includes('owner@example.test'), false);
+  assert.equal(publicJson.includes(hash(renewal)), false);
+  const otherAccess = randomBytes(32).toString('base64url');
+  const otherRenewal = randomBytes(32).toString('base64url');
+  assert.equal(registry.renewNative(id, 'wrong', {
+    credential: hash(otherAccess), renewalCredential: hash(otherRenewal), policyHash: 'policy-a',
+  }), null);
+  assert.ok(registry.renewNative(id, renewal, {
+    credential: hash(otherAccess), renewalCredential: hash(otherRenewal), policyHash: 'policy-a',
+  }));
+  assert.equal(registry.verifyLiveCredential(id, access), false, 'old access bearer is invalidated immediately');
+  assert.equal(registry.verifyNativeRenewal(id, renewal, 'policy-a'), false, 'old renewal proof is invalidated immediately');
+  assert.equal(registry.verifyLiveCredential(id, otherAccess), true);
+  now += 25 * 60 * 60 * 1000;
+  assert.equal(registry.verifyLiveCredential(id, otherAccess), false, 'access expires independently');
+  assert.throws(() => registry.dispatchable(id), /unavailable/u);
+  assert.equal(registry.verifyNativeRenewal(id, otherRenewal, 'policy-a'), true, 'renewal survives access expiry');
+  registry.revoke(id);
+  assert.equal(registry.verifyNativeRenewal(id, otherRenewal, 'policy-a'), false, 'revocation prevents renewal');
+  assert.equal(registry.verifyRevokedNativeRenewal(id, otherRenewal), true, 'lost native revoke acknowledgments can be retried');
+  assert.equal(registry.verifyRevokedNativeRenewal(id, renewal), false, 'rotated proof cannot confirm revocation');
+  assert.equal(registry.enrollNativeHashed(owner, {
+    id, name: 'Laptop', os: 'darwin', credentialHash: hash(access),
+    renewalHash: hash(renewal), policyHash: 'policy-a',
+    identity: { sub: owner.sub, email: 'owner@example.test' },
+  }), null, 'a revoked installation cannot silently re-enroll with the same id');
 });

@@ -2,7 +2,7 @@ import { useAgentSidebarResize } from '../../agent-sidebar/hooks/useAgentSidebar
 
 import InteractiveBrowser from './InteractiveBrowser';
 
-export default function BrowserPanel({ isMobile, ...browser }: { isMobile: boolean; sessionId: string; initialUrl?: string; onClose: () => void }) {
+export default function BrowserPanel({ isMobile, ...browser }: { isMobile: boolean; sessionId: string; initialUrl?: string; launchId?: number; launchUrls?: Array<string | undefined>; onClose: () => void }) {
   const resize = useAgentSidebarResize<HTMLDivElement>(isMobile, { key: 'interactive-browser-width', initial: 560, min: 260, max: 1000, reserveSelector: ':scope > aside' });
   return <div ref={resize.ref} style={isMobile ? undefined : { width: resize.width }} className={isMobile ? 'absolute inset-0 z-40 min-w-0 bg-background' : 'relative min-h-0 min-w-0 shrink-0 bg-background'}>
     <InteractiveBrowser {...browser} />

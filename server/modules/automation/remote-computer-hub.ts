@@ -84,6 +84,12 @@ export class RemoteComputerHub {
               } else if (!(error instanceof Error && error.message === 'device-not-registered')) {
                 throw error;
               }
+              if (message.deviceId && this.devices.wasNativeEnrollmentId(message.deviceId)) {
+                // Rotating a native installation's bearer invalidates the old
+                // secret immediately. It must never be able to auto-register
+                // an ownerless fallback device during the restart window.
+                throw new Error('device-not-registered');
+              }
               // device-not-registered falls through to the pairingToken /
               // registerUnattended branches below instead of rejecting.
             }

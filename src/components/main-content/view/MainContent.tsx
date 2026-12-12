@@ -12,7 +12,7 @@ import { useAgentSidebar } from '../../agent-sidebar/hooks/useAgentSidebar';
 import { MIN_AGENT_SIDEBAR_CHAT_WIDTH } from '../../agent-sidebar/agentSidebarState';
 import { api } from '../../../utils/api';
 import { openBrowserUrl } from '../../../utils/externalLink';
-import { hasRemoteDesktopNativeBrowser, openRemoteDesktopNativeBrowser } from '../../../utils/remoteDesktopBrowser';
+import { hasNativeEmbeddedBrowser } from '../../../utils/nativeEmbeddedBrowser';
 import { hasBuiltinBrowserBridge, builtinBrowserFailure, builtinBrowserOwnerId, openBuiltinBrowser as requestBuiltinBrowser, type BuiltinBrowserFailure } from '../../../utils/builtinBrowser';
 import { useGoalControls } from '../../chat/hooks/useGoalControls';
 import { parseGoalSlashArgs } from '../../chat/utils/goalSlashCommand';
@@ -29,6 +29,34 @@ import ErrorBoundary from './ErrorBoundary';
 const AcpConversation = lazy(() => import('../../acp/AcpConversation'));
 const ChatInterface = lazy(() => import('../../chat/view/ChatInterface'));
 const AgentSidebar = lazy(() => import('../../agent-sidebar/view/AgentSidebar'));
+
+type BrowserViewState = {
+  id: string;
+  url?: string;
+  launchId: number;
+  launchUrls: Array<string | undefined>;
+  standalone: boolean;
+};
+
+const DESKTOP_BROWSER_PANEL_KEY = 'gajae-native-browser-panel-v1';
+
+function restoreDesktopBrowserPanel(): BrowserViewState | null {
+  if (!hasNativeEmbeddedBrowser()) return null;
+  try {
+    const raw = sessionStorage.getItem(DESKTOP_BROWSER_PANEL_KEY);
+    if (!raw || raw.length > 32_768) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object') return null;
+    const { id, launchUrls } = value as { id?: unknown; launchUrls?: unknown };
+    if (typeof id !== 'string' || !id || id.length > 256
+      || !Array.isArray(launchUrls) || launchUrls.length < 1 || launchUrls.length > 24
+      || launchUrls.some(url => url !== null && typeof url !== 'string')) return null;
+    const urls = launchUrls.map((url: string | null) => url ?? undefined);
+    return { id, url: urls[0], launchId: urls.length - 1, launchUrls: urls, standalone: true };
+  } catch {
+    return null;
+  }
+}
 
 function MainContent({
   selectedProject,
@@ -116,8 +144,55 @@ function MainContent({
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
   const automationSessionIdRef = useRef(automationSessionId);
   automationSessionIdRef.current = automationSessionId;
-  const [browserView, setBrowserView] = useState<{ id: string; url?: string } | null>(null);
+  const browserOwnerId = automationSessionId ?? 'desktop-workspace';
+  const browserOwnerIdRef = useRef(browserOwnerId);
+  browserOwnerIdRef.current = browserOwnerId;
+  const [browserView, setBrowserView] = useState<BrowserViewState | null>(restoreDesktopBrowserPanel);
   const [browserFailure, setBrowserFailure] = useState<{ kind: BuiltinBrowserFailure; sessionId: string } | null>(null);
+  const launchBrowserPanel = useCallback((owner: string, url?: string) => {
+    setBrowserView(current => current && (current.id === owner || current.standalone)
+      ? { ...current, launchId: current.launchId + 1, launchUrls: [...current.launchUrls, url] }
+      : { id: owner, url, launchId: 0, launchUrls: [url], standalone: isLoading || !selectedProject });
+  }, [isLoading, selectedProject]);
+
+  useEffect(() => {
+    if (!hasNativeEmbeddedBrowser()) return;
+    try {
+      if (browserView) {
+        sessionStorage.setItem(DESKTOP_BROWSER_PANEL_KEY, JSON.stringify({
+          id: browserView.id,
+          launchUrls: browserView.launchUrls,
+        }));
+      } else {
+        sessionStorage.removeItem(DESKTOP_BROWSER_PANEL_KEY);
+      }
+    } catch { /* A disabled storage quota should not prevent browsing. */ }
+  }, [browserView]);
+
+  useEffect(() => {
+    if (!hasNativeEmbeddedBrowser()) return;
+    // Settings and the tray ask Rust to dispatch this trusted-workspace
+    // event. Rust also queues the request in the page before dispatch so a
+    // launch during startup is handled after React mounts.
+    type BrowserLaunch = { url?: unknown };
+    const desktopWindow = window as Window & { __GAJAE_DESKTOP_PENDING_BROWSER_OPENS__?: BrowserLaunch[] };
+    const launch = (detail?: BrowserLaunch) => {
+      if (detail && (typeof detail !== 'object' || (detail.url !== undefined && typeof detail.url !== 'string'))) return;
+      launchBrowserPanel(browserOwnerIdRef.current, typeof detail?.url === 'string' ? detail.url : undefined);
+    };
+    const drain = (): boolean => {
+      const queue = desktopWindow.__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__;
+      if (!Array.isArray(queue) || queue.length === 0) return false;
+      for (const detail of queue.splice(0)) launch(detail);
+      return true;
+    };
+    const onOpen = (event: Event) => {
+      if (!drain()) launch((event as CustomEvent<BrowserLaunch>).detail);
+    };
+    window.addEventListener('gajae-desktop-open-browser', onOpen);
+    drain();
+    return () => window.removeEventListener('gajae-desktop-open-browser', onOpen);
+  }, [launchBrowserPanel]);
 
   const revealFile = useCallback((path: string) => {
     void api.system.openFile(path).catch((error) => {
@@ -131,13 +206,16 @@ function MainContent({
     openFile: revealFile,
     openFileInEditor: resolveFile,
     openBuiltinBrowser: (address: string) => {
-      if (openRemoteDesktopNativeBrowser(address)) return;
       if (!automationSessionId) {
         return;
       }
       const requestSessionId = automationSessionId;
       setBrowserFailure(null);
-      if (!hasBuiltinBrowserBridge()) { setBrowserView({ id: requestSessionId, url: address }); return; }
+      if (hasNativeEmbeddedBrowser()) {
+        launchBrowserPanel(requestSessionId, address);
+        return;
+      }
+      if (!hasBuiltinBrowserBridge()) { launchBrowserPanel(requestSessionId, address); return; }
       void requestBuiltinBrowser(requestSessionId, address).catch((error) => {
         console.error('Failed to open the built-in browser:', error);
         if (automationSessionIdRef.current === requestSessionId) {
@@ -156,33 +234,47 @@ function MainContent({
       {t(`automation.builtinBrowser.errors.${visibleBrowserFailure.kind}`, { ns: 'settings' })}
     </p>
   ) : null;
+  const standaloneBrowser = browserView?.standalone && hasNativeEmbeddedBrowser()
+    ? <div className="absolute inset-0 z-40 bg-background">
+        <BrowserPanel isMobile sessionId={browserView.id} initialUrl={browserView.url} launchId={browserView.launchId} launchUrls={browserView.launchUrls} onClose={() => setBrowserView(null)} />
+      </div>
+    : null;
 
   if (isLoading) {
     return (
-      <>
-        {browserFailureNotice}
-        <MainContentStateView
-          mode="loading"
-          isMobile={isMobile}
-          onMenuClick={onMenuClick}
-          onNewSession={onNewSession}
-        />
-      </>
+      <div className="relative h-full">
+        <div className="h-full">
+          {browserFailureNotice}
+          <MainContentStateView
+            mode="loading"
+            isMobile={isMobile}
+            onMenuClick={onMenuClick}
+            onNewSession={onNewSession}
+          />
+        </div>
+        {standaloneBrowser}
+      </div>
     );
   }
 
   if (!selectedProject) {
     return (
-      <MainContentStateView
-        mode="empty"
-        isMobile={isMobile}
-        onMenuClick={onMenuClick}
-        onNewSession={onNewSession}
-      />
+      <div className="relative h-full">
+        <div className="h-full">
+          <MainContentStateView
+            mode="empty"
+            isMobile={isMobile}
+            onMenuClick={onMenuClick}
+            onNewSession={onNewSession}
+          />
+        </div>
+        {standaloneBrowser}
+      </div>
     );
   }
 
   return (
+    <div className="relative h-full">
     <div className="flex h-full flex-col">
       <MainContentHeader
         selectedProject={selectedProject}
@@ -192,11 +284,9 @@ function MainContent({
         sidebarOpen={!chatMode && sourceProvider !== 'acp' && agentSidebar.isOpen}
         chatMode={chatMode || sourceProvider === 'acp'}
         onToggleSidebar={agentSidebar.toggle}
-        browserOpen={browserView?.id === automationSessionId}
-        onOpenBrowser={sourceProvider !== 'acp' && !hasBuiltinBrowserBridge() && selectedSession?.id
-          ? hasRemoteDesktopNativeBrowser()
-            ? () => { openRemoteDesktopNativeBrowser(); }
-            : () => setBrowserView(current => current?.id === selectedSession.id ? null : { id: selectedSession.id })
+        browserOpen={Boolean(browserView && (browserView.standalone || browserView.id === automationSessionId))}
+        onOpenBrowser={sourceProvider !== 'acp' && (hasNativeEmbeddedBrowser() || !hasBuiltinBrowserBridge()) && selectedSession?.id
+          ? () => setBrowserView(current => current?.standalone || current?.id === selectedSession.id ? null : { id: selectedSession.id, launchId: 0, launchUrls: [undefined], standalone: false })
           : undefined}
       />
       {browserFailureNotice}
@@ -240,7 +330,7 @@ function MainContent({
           </div>
         </div>
 
-        {browserView && browserView.id === automationSessionId && <BrowserPanel key={browserView.id + (browserView.url ?? '')} isMobile={isMobile} sessionId={browserView.id} initialUrl={browserView.url} onClose={() => setBrowserView(null)} />}
+        {browserView && !browserView.standalone && browserView.id === automationSessionId && <BrowserPanel key={browserView.id} isMobile={isMobile} sessionId={browserView.id} initialUrl={browserView.url} launchId={browserView.launchId} launchUrls={browserView.launchUrls} onClose={() => setBrowserView(null)} />}
         {!chatMode && sourceProvider !== 'acp' && agentSidebar.isOpen && (
           <Suspense fallback={null}>
             <AgentSidebar
@@ -268,6 +358,8 @@ function MainContent({
         {...goalControls}
         onClose={() => setGoalDialog(null)}
       />
+    </div>
+    {standaloneBrowser}
     </div>
   );
 }

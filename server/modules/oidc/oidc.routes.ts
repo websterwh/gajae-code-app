@@ -37,6 +37,7 @@ import {
   seal,
   serializeCookie,
 } from './oidc.sessions.js';
+import { createDesktopAuthRouter } from './oidc.desktop.js';
 
 /**
  * A deliberately high ceiling on sign-in traffic. Only the endpoints that make
@@ -119,6 +120,7 @@ function requireOwnerWhenEnforced(request: Request, response: Response): boolean
 
 export function createOidcRouter() {
   const router = express.Router();
+  router.use(createDesktopAuthRouter());
 
   router.get('/status', asyncHandler((_request, response) => {
     const config = readOidcConfig();

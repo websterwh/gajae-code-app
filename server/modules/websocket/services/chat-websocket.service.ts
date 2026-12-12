@@ -2,9 +2,10 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
+import { hasExplicitCredential } from '@/middleware/auth.js';
 import { sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
 import { automationService } from '@/modules/automation/index.js';
-import { oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
+import { admitsWithoutSession, oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
 import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules/projects/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
@@ -505,8 +506,12 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
     if (typeof sessionId !== 'string') return;
     const config = readOidcConfig();
     const session = oidcEnforcing(config) ? readSession(request.headers.cookie) : null;
-    automationService.rememberComputerSessionOwner(sessionId, session?.idToken && session.sub
-      ? { issuer: config.issuer, sub: session.sub, expiresAt: session.exp } : null);
+    const nativeDeviceId = session?.desktopDeviceId;
+    const trustedNative = nativeDeviceId && session?.sub
+      && automationService.remoteDevices.isOidcOwner(nativeDeviceId, { issuer: config.issuer, sub: session.sub });
+    automationService.rememberComputerSessionOwner(sessionId, session?.sub && (session.idToken || trustedNative)
+      ? { issuer: config.issuer, sub: session.sub, expiresAt: session.exp, ...(nativeDeviceId && !session.idToken ? { deviceId: nativeDeviceId } : {}) }
+      : null);
   };
   const userKey = oauthKey(userId);
   // The worker can emit awaiting_browser/awaiting_input while oauth.start is
@@ -561,6 +566,17 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
   ws.on('message', async (raw) => {
     let release: (() => void) | undefined;
     try {
+      // A websocket upgrade authenticates once. An installation can be
+      // revoked and an OIDC session can expire while its socket remains open,
+      // so repeat the gate before any projection, subscription, or action.
+      // Explicit deployment API keys and intentionally open LAN access retain
+      // their preexisting semantics; only cookie-granted sockets expire.
+      if (request.headers && !admitsWithoutSession(request)
+        && !hasExplicitCredential(request)
+        && !readSession(request.headers.cookie)) {
+        ws.close(1008, 'sign-in-required');
+        return;
+      }
       const data = parseIncomingJsonObject(raw);
       if (!data) throw new Error('Invalid websocket payload');
       const type = typeof data.type === 'string' ? data.type : '';

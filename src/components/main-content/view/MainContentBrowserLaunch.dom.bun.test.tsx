@@ -35,6 +35,9 @@ afterEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  delete (window as Window & { __GAJAE_REMOTE_NATIVE__?: unknown }).__GAJAE_REMOTE_NATIVE__;
+  delete (window as Window & { __GAJAE_NATIVE_BROWSER_TOKEN__?: unknown }).__GAJAE_NATIVE_BROWSER_TOKEN__;
+  delete (window as Window & { __GAJAE_DESKTOP_PENDING_BROWSER_OPENS__?: unknown }).__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__;
 });
 
 const project: Project = { projectId: 'project-a', displayName: 'Alpha', fullPath: '/work/alpha' };
@@ -257,4 +260,88 @@ test('browser button toggles the same panel and its resize handle persists an in
   assert.equal(view.queryByRole('region', { name: 'Interactive browser' }), null);
   fireEvent.click(view.getByRole('button', { name: 'Open interactive browser' }));
   await waitFor(() => assert.equal(view.getByRole('separator', { name: 'Resize browser' }).getAttribute('aria-valuenow'), '570'));
+});
+
+test('settings and tray browser events target the integrated tabs, including repeated URLs', async () => {
+  const nativeScope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
+  nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'trusted-injection';
+  globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(createElement(QueryClientProvider, { client }, createElement(MainContent, { ...props(session), isLoading: false })));
+
+  const launch = () => window.dispatchEvent(new CustomEvent('gajae-desktop-open-browser', { detail: { url: 'https://example.net/login' } }));
+  act(launch);
+  await waitFor(() => assert.ok(view.getByRole('region', { name: 'Interactive browser' })));
+  assert.equal(view.getAllByRole('tab').length, 1);
+  act(launch);
+  await waitFor(() => assert.equal(view.getAllByRole('tab').length, 2));
+  assert.ok(view.getByDisplayValue('https://example.net/login'));
+  client.clear();
+});
+
+for (const emptyProject of [true, false]) {
+  test(`queued desktop browser opens after React mounts with ${emptyProject ? 'no selected project' : 'a loading session'}`, async () => {
+    const nativeScope = window as Window & {
+      __GAJAE_REMOTE_NATIVE__?: boolean;
+      __GAJAE_NATIVE_BROWSER_TOKEN__?: string;
+      __GAJAE_DESKTOP_PENDING_BROWSER_OPENS__?: Array<{ url?: string }>;
+    };
+    nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
+    nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'trusted-injection';
+    nativeScope.__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__ = [
+      { url: 'https://example.org/queued' },
+      { url: 'https://example.net/second' },
+    ];
+    globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(createElement(QueryClientProvider, { client }, createElement(MainContent, {
+      ...props(emptyProject ? null : session),
+      selectedProject: emptyProject ? null : project,
+      isLoading: !emptyProject,
+    })));
+
+    await waitFor(() => assert.ok(view.getByRole('region', { name: 'Interactive browser' })));
+    await waitFor(() => assert.equal(view.getAllByRole('tab').length, 2));
+    assert.ok(view.getByDisplayValue('https://example.net/second'));
+    assert.deepEqual(nativeScope.__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__, []);
+    const existingBrowser = view.getByRole('region', { name: 'Interactive browser' });
+    view.rerender(createElement(QueryClientProvider, { client }, createElement(MainContent, {
+      ...props(emptyProject ? null : session),
+      selectedProject: project,
+      isLoading: false,
+    })));
+    await waitFor(() => assert.equal(view.getByRole('region', { name: 'Interactive browser' }), existingBrowser));
+    assert.equal(view.getAllByRole('tab').length, 2);
+    client.clear();
+  });
+}
+
+test('returning from an OIDC document navigation restores the standalone native browser', async () => {
+  const nativeScope = window as Window & {
+    __GAJAE_REMOTE_NATIVE__?: boolean;
+    __GAJAE_NATIVE_BROWSER_TOKEN__?: string;
+  };
+  nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
+  nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'trusted-injection';
+  globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const makeView = () => createElement(QueryClientProvider, { client }, createElement(MainContent, {
+    ...props(null), selectedProject: null, isLoading: false,
+  }));
+  const first = render(makeView());
+  act(() => {
+    window.dispatchEvent(new CustomEvent('gajae-desktop-open-browser', {
+      detail: { url: 'https://example.org/previous-document' },
+    }));
+  });
+  await waitFor(() => assert.ok(first.getByDisplayValue('https://example.org/previous-document')));
+  const tabId = first.getByRole('tab').getAttribute('data-browser-tab-id');
+  window.dispatchEvent(new Event('pagehide'));
+  first.unmount();
+
+  const restored = render(makeView());
+  await waitFor(() => assert.ok(restored.getByDisplayValue('https://example.org/previous-document')));
+  assert.equal(restored.getByRole('tab').getAttribute('data-browser-tab-id'), tabId);
+  client.clear();
 });

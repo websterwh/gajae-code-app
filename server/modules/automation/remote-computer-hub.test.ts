@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import { RemoteComputerHub } from './remote-computer-hub.js';
@@ -67,4 +69,44 @@ test('a policy-denied call never reaches the companion', async () => {
   const { hub, deviceId, sent } = connected();
   await assert.rejects(hub.call(deviceId, 'session', 'desktop_launch', { app_name: 'Safari' }), /does not document an argument named "app_name"/u);
   assert.deepEqual(sent, []);
+});
+
+test('a rotated or revoked native device cannot reconnect as an ownerless unattended device', () => {
+  const registry = new RemoteComputerDeviceRegistry(memoryStorage());
+  const id = randomUUID();
+  const access = randomBytes(32).toString('base64url');
+  const renewal = randomBytes(32).toString('base64url');
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const owner = { issuer: 'https://identity.example', sub: 'owner' };
+  registry.enrollNativeHashed(owner, {
+    id, name: 'Laptop', os: 'linux', credentialHash: hash(access),
+    renewalHash: hash(renewal), policyHash: 'policy',
+    identity: { sub: 'owner', email: 'owner@example.test' },
+  });
+  const connectWithStaleAccess = () => {
+    const hub = new RemoteComputerHub(registry);
+    const socket = Object.assign(new EventEmitter(), {
+      sent: [] as unknown[],
+      closed: null as null | { code: number; reason: string },
+      send(payload: string) { this.sent.push(JSON.parse(payload) as unknown); },
+      close(code: number, reason: string) { this.closed = { code, reason }; },
+      terminate() { this.close(1008, 'timeout'); },
+    });
+    hub.handle(socket as never);
+    socket.emit('message', Buffer.from(JSON.stringify({
+      type: 'hello', protocolVersion: 1, deviceId: id,
+      credential: access, deviceName: 'Laptop', os: 'linux',
+    })));
+    return socket;
+  };
+  const nextAccess = randomBytes(32).toString('base64url');
+  const nextRenewal = randomBytes(32).toString('base64url');
+  assert.ok(registry.renewNative(id, renewal, {
+    credential: hash(nextAccess), renewalCredential: hash(nextRenewal), policyHash: 'policy',
+  }));
+  assert.deepEqual(connectWithStaleAccess().closed, { code: 1008, reason: 'device-not-registered' });
+  assert.equal(registry.list().length, 1, 'rotated device did not create a separate unowned registration');
+  registry.revoke(id);
+  assert.deepEqual(connectWithStaleAccess().closed, { code: 1008, reason: 'device-not-registered' });
+  assert.equal(registry.list().length, 0, 'revoked installation remains revoked');
 });
