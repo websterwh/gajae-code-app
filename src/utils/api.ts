@@ -157,8 +157,14 @@ export const api = {
     }),
   // Normalized provider quota DTO; carries no credential material. The backend
   // accepts only the literal `true`/`false` spelling for boolean query flags.
-  providerQuota: (options: { refresh?: boolean; hover?: boolean } = {}) =>
-    authenticatedFetch(`/api/providers/quota${options.hover ? '?hover=true' : options.refresh ? '?refresh=true' : ''}`),
+  providerQuota: (options: { refresh?: boolean; hover?: boolean; inventory?: boolean; provider?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.hover) params.set('hover', 'true');
+    else if (options.refresh) params.set('refresh', 'true');
+    if (options.inventory) params.set('inventory', 'true');
+    if (options.provider) params.set('provider', options.provider);
+    return authenticatedFetch(`/api/providers/quota${params.size ? `?${params}` : ''}`);
+  },
   runningSessions: () =>
     authenticatedFetch('/api/providers/sessions/running'),
   restoreSession: (sessionId: string) =>

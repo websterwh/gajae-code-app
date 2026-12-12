@@ -166,3 +166,36 @@ test('hover stays passive across tabs while only an explicit reload bypasses the
     Date.now = originalNow;
   }
 });
+
+test('scoped reads coalesce independently and explicit refresh supersedes passive work', async () => {
+  const calls: Array<[string | undefined, boolean | undefined]> = [];
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  registerGjcRuntimeProviderQuotaLoader(async (refresh, _model, scope) => {
+    calls.push([scope?.provider, refresh]);
+    if (scope?.provider === 'anthropic' && !refresh) await blocked;
+    return { ok: true, result: snapshot(refresh ? 11 : 70) };
+  });
+  const passive = providerQuotaService.getIndividualQuota('anthropic', false);
+  const duplicate = providerQuotaService.getIndividualQuota('anthropic', false);
+  const manual = providerQuotaService.getIndividualQuota('anthropic', true);
+  const other = await providerQuotaService.getIndividualQuota('google', false);
+  assert.equal(remainingOf(other), 70);
+  release();
+  assert.equal(remainingOf(await passive), 70);
+  assert.equal(remainingOf(await duplicate), 70);
+  assert.equal(remainingOf(await manual), 11);
+  assert.equal(remainingOf(await providerQuotaService.getIndividualQuota('anthropic', false)), 11);
+  assert.deepEqual(calls, [['anthropic', false], ['google', false], ['anthropic', true]]);
+});
+
+test('scoped transport failures retain last known quota as stale error', async () => {
+  registerGjcRuntimeProviderQuotaLoader(async () => ({ ok: true, result: snapshot(43) }));
+  await providerQuotaService.getIndividualQuota('anthropic', false);
+  registerGjcRuntimeProviderQuotaLoader(async () => { throw new Error('offline'); });
+  const result = await providerQuotaService.getIndividualQuota('anthropic', true);
+  assert.equal(remainingOf(result), 43);
+  assert.equal(result.providers[0]?.status, 'error');
+  assert.equal(result.providers[0]?.stale, true);
+  await assert.rejects(providerQuotaService.getIndividualQuota('google', true), /offline/);
+});

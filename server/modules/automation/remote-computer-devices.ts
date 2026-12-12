@@ -18,15 +18,25 @@ export type RemoteComputerDevice = {
   pairedAt: number;
   lastSeenAt?: number;
   readiness?: RemoteCuaReadiness;
+  /** Short-lived native access grant; legacy paired clients have no expiry. */
+  accessExpiresAt?: number;
 };
 
 type Pairing = { hash: string; expiresAt: number; used: boolean };
-type StoredDevice = RemoteComputerDevice & { enrollmentOwner?: string };
+type StoredDevice = RemoteComputerDevice & {
+  enrollmentOwner?: string;
+  renewalHash?: string;
+  renewalExpiresAt?: number;
+  oidcPolicyHash?: string;
+  desktopIdentity?: { sub: string; email: string; name?: string };
+};
 type Stored = {
   devices: StoredDevice[];
   pairings: Pairing[];
   selectedDeviceId?: string;
   revokedEnrollmentIds?: string[];
+  /** Hashed renewal proofs for idempotent native offline revoke retries. */
+  revokedRenewalHashes?: Record<string, string>;
 };
 type Storage = Pick<typeof appConfigDb, 'get' | 'set'>;
 
@@ -42,7 +52,11 @@ function read(storage: Storage): Stored {
   } catch { return { devices: [], pairings: [] }; }
 }
 function publicDevice(device: StoredDevice): Omit<RemoteComputerDevice, 'credentialHash'> {
-  const { credentialHash: _credentialHash, enrollmentOwner: _enrollmentOwner, ...result } = device;
+  const {
+    credentialHash: _credentialHash, enrollmentOwner: _enrollmentOwner,
+    renewalHash: _renewalHash, renewalExpiresAt: _renewalExpiresAt,
+    oidcPolicyHash: _oidcPolicyHash, desktopIdentity: _desktopIdentity, ...result
+  } = device;
   return result;
 }
 
@@ -57,6 +71,13 @@ function matchesCredential(device: RemoteComputerDevice, credential: string): bo
   const candidate = Buffer.from(hash(credential));
   return stored.length === candidate.length && timingSafeEqual(stored, candidate);
 }
+
+function accessLive(device: RemoteComputerDevice, now: number): boolean {
+  return device.accessExpiresAt === undefined || device.accessExpiresAt > now;
+}
+
+export const NATIVE_ACCESS_LIFETIME_MS = 24 * 60 * 60 * 1000;
+export const NATIVE_RENEWAL_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** Durable pairing and device state. Plain credentials are never persisted. */
 export class RemoteComputerDeviceRegistry {
@@ -95,7 +116,11 @@ export class RemoteComputerDeviceRegistry {
     return { token, expiresAt };
   }
   /** Called only after a native request has established the OIDC identity. */
-  enroll(owner: { issuer: string; sub: string }, input: { id: string; name: string; os: string; credential: string }) {
+  enroll(owner: { issuer: string; sub: string }, input: {
+    id: string; name: string; os: string; credential: string;
+    renewalCredential?: string; policyHash?: string;
+    identity?: { sub: string; email: string; name?: string };
+  }) {
     const state = read(this.storage);
     const ownerKey = hash(JSON.stringify([owner.issuer, owner.sub]));
     if (state.revokedEnrollmentIds?.includes(input.id)) return null;
@@ -112,6 +137,13 @@ export class RemoteComputerDeviceRegistry {
       enabled: true,
       revoked: false,
       credentialHash: hash(input.credential),
+      ...(input.renewalCredential && input.policyHash ? {
+        renewalHash: hash(input.renewalCredential),
+        renewalExpiresAt: this.now() + NATIVE_RENEWAL_LIFETIME_MS,
+        oidcPolicyHash: input.policyHash,
+        accessExpiresAt: this.now() + NATIVE_ACCESS_LIFETIME_MS,
+        ...(input.identity ? { desktopIdentity: input.identity } : {}),
+      } : {}),
       publicIdentity: randomBytes(32).toString('base64url'),
       pairedAt: this.now(),
       enrollmentOwner: ownerKey,
@@ -119,6 +151,93 @@ export class RemoteComputerDeviceRegistry {
     state.devices.push(device);
     this.save(state);
     return { device: publicDevice(device), created: true };
+  }
+  /** The system-browser approval exchange never needs to persist plaintext
+   * bearer credentials, including in its short-lived pending request. */
+  enrollNativeHashed(owner: { issuer: string; sub: string }, input: {
+    id: string; name: string; os: string; credentialHash: string;
+    renewalHash: string; policyHash: string;
+    identity: { sub: string; email: string; name?: string };
+  }): { device: Omit<RemoteComputerDevice, 'credentialHash'>; renewalExpiresAt: number } | null {
+    const state = read(this.storage);
+    if (state.revokedEnrollmentIds?.includes(input.id) || state.devices.some(device => device.id === input.id)) return null;
+    const device: StoredDevice = {
+      id: input.id,
+      name: input.name.trim().slice(0, 100) || 'Remote computer',
+      os: input.os.trim().slice(0, 100) || 'unknown',
+      enabled: true, revoked: false,
+      credentialHash: input.credentialHash,
+      renewalHash: input.renewalHash,
+      oidcPolicyHash: input.policyHash,
+      desktopIdentity: input.identity,
+      enrollmentOwner: hash(JSON.stringify([owner.issuer, owner.sub])),
+      accessExpiresAt: this.now() + NATIVE_ACCESS_LIFETIME_MS,
+      renewalExpiresAt: this.now() + NATIVE_RENEWAL_LIFETIME_MS,
+      publicIdentity: randomBytes(32).toString('base64url'),
+      pairedAt: this.now(),
+    };
+    state.devices.push(device);
+    this.save(state);
+    return { device: publicDevice(device), renewalExpiresAt: device.renewalExpiresAt! };
+  }
+
+  /** A distinct per-installation renewal secret can rotate an expiring access
+   * credential after its predecessor expires. A server-side removal/revocation
+   * makes renewal impossible, even when the client still has its secret. */
+  renewNative(id: string, currentRenewal: string, next: {
+    credential: string; renewalCredential: string; policyHash: string;
+  }): { accessExpiresAt: number; renewalExpiresAt: number } | null {
+    const state = read(this.storage);
+    const device = state.devices.find(candidate => candidate.id === id);
+    if (!device || !device.enrollmentOwner || !device.enabled || device.revoked
+      || !device.renewalHash || !device.renewalExpiresAt
+      || device.renewalExpiresAt <= this.now() || device.oidcPolicyHash !== next.policyHash
+      || !matchesCredential({ ...device, credentialHash: device.renewalHash }, currentRenewal)) return null;
+    // The native request sends only hashes of freshly generated secrets.
+    device.credentialHash = next.credential;
+    device.renewalHash = next.renewalCredential;
+    device.accessExpiresAt = this.now() + NATIVE_ACCESS_LIFETIME_MS;
+    device.renewalExpiresAt = this.now() + NATIVE_RENEWAL_LIFETIME_MS;
+    this.save(state);
+    return { accessExpiresAt: device.accessExpiresAt, renewalExpiresAt: device.renewalExpiresAt };
+  }
+
+  /** Native session bootstrap checks the renewal credential without rotating
+   * it. A browser cannot access this proof stored outside its cookie jar. */
+  verifyNativeRenewal(id: string, renewal: string, policyHash?: string, allowDisabled = false): boolean {
+    const device = read(this.storage).devices.find(candidate => candidate.id === id);
+    return Boolean(device?.enrollmentOwner && (device.enabled || allowDisabled) && !device.revoked
+      && device.renewalHash && device.renewalExpiresAt && device.renewalExpiresAt > this.now()
+      && (policyHash === undefined || device.oidcPolicyHash === policyHash)
+      && matchesCredential({ ...device, credentialHash: device.renewalHash }, renewal));
+  }
+  /** An interrupted revocation can retry after the server already removed
+   * this device. The deleted bearer remains unusable for every other action. */
+  verifyRevokedNativeRenewal(id: string, renewal: string): boolean {
+    const previous = read(this.storage).revokedRenewalHashes?.[id];
+    if (!previous || !renewal) return false;
+    const candidate = Buffer.from(hash(renewal));
+    const stored = Buffer.from(previous);
+    return stored.length === candidate.length && timingSafeEqual(stored, candidate);
+  }
+
+  /** The verified server owner is resolved from an opaque hash of the OIDC
+   * issuer/subject pair; no user identity is exposed in the device list. */
+  nativeOwnerKey(id: string): string | null {
+    return read(this.storage).devices.find(candidate => candidate.id === id)?.enrollmentOwner ?? null;
+  }
+  nativeSessionIdentity(id: string, policyHash?: string): { sub: string; email: string; name?: string } | null {
+    const device = read(this.storage).devices.find(candidate => candidate.id === id);
+    return device?.desktopIdentity && device.enabled && !device.revoked
+      && (policyHash === undefined || device.oidcPolicyHash === policyHash)
+      ? { ...device.desktopIdentity } : null;
+  }
+  /** A rotated or revoked native identity must not silently downgrade into a
+   * fresh, unowned unattended pairing when its old companion reconnects. */
+  wasNativeEnrollmentId(id: string): boolean {
+    const state = read(this.storage);
+    return Boolean(state.revokedEnrollmentIds?.includes(id)
+      || state.devices.some(device => device.id === id && device.enrollmentOwner));
   }
   /**
    * A manually-issued pairing token already is the approval step - it was
@@ -152,7 +271,7 @@ export class RemoteComputerDeviceRegistry {
    */
   authenticate(id: string, credential: string): RemoteComputerDevice {
     const device = read(this.storage).devices.find(candidate => candidate.id === id);
-    if (!device || !matchesCredential(device, credential)) {
+    if (!device || !accessLive(device, this.now()) || !matchesCredential(device, credential)) {
       throw new Error('device-not-registered');
     }
     if (!device.enabled) throw new Error('not-yet-approved');
@@ -162,7 +281,7 @@ export class RemoteComputerDeviceRegistry {
   /** True only for a stored, trusted device credential - the HTTP gate's check. */
   verifyLiveCredential(id: string, credential: string): boolean {
     const device = read(this.storage).devices.find(candidate => candidate.id === id);
-    return Boolean(device && device.enabled && !device.revoked && matchesCredential(device, credential));
+    return Boolean(device && device.enabled && !device.revoked && accessLive(device, this.now()) && matchesCredential(device, credential));
   }
   /**
    * Registers a brand-new device without a pairing token, for a companion
@@ -187,7 +306,7 @@ export class RemoteComputerDeviceRegistry {
   }
   dispatchable(id: string): RemoteComputerDevice {
     const device = read(this.storage).devices.find(candidate => candidate.id === id);
-    if (!device || !device.enabled) throw new Error('Remote computer device is unavailable.');
+    if (!device || !device.enabled || !accessLive(device, this.now())) throw new Error('Remote computer device is unavailable.');
     return device;
   }
   update(id: string, patch: { name?: string; enabled?: boolean; readiness?: RemoteCuaReadiness }): void {
@@ -211,7 +330,10 @@ export class RemoteComputerDeviceRegistry {
     const state = read(this.storage);
     const device = state.devices.find(candidate => candidate.id === id);
     if (!device) throw new Error('Remote computer device was not found.');
-    if (device.enrollmentOwner) (state.revokedEnrollmentIds ??= []).push(id);
+    if (device.enrollmentOwner) {
+      (state.revokedEnrollmentIds ??= []).push(id);
+      if (device.renewalHash) (state.revokedRenewalHashes ??= {})[id] = device.renewalHash;
+    }
     state.devices = state.devices.filter(candidate => candidate.id !== id);
     if (state.selectedDeviceId === id) state.selectedDeviceId = undefined;
     this.save(state);

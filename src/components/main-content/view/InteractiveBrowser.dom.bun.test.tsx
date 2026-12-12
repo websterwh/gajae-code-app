@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import InteractiveBrowser from './InteractiveBrowser';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.removeItem('gajae-native-browser-tabs-v1');
+  const nativeScope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  delete nativeScope.__GAJAE_REMOTE_NATIVE__;
+  delete nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__;
+});
 
 function embedded() { return screen.getByTitle('Embedded webpage') as HTMLIFrameElement; }
 function address() { return screen.getByLabelText('Browser address') as HTMLInputElement; }
@@ -89,4 +95,97 @@ test('blocked-frame fallback opens the destination in another tab and avoids scr
   assert.equal(embedded().getAttribute('src'), 'https://www.bing.com/search?q=javascript%3Aalert(1)');
   fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
   assert.equal(closed, 1);
+});
+
+test('switching and closing tabs retains their separate addresses and history', () => {
+  render(<InteractiveBrowser sessionId="multi-tab" onClose={() => {}} />);
+  navigate('example.org/start');
+  navigate('example.org/next');
+  fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
+  assert.equal(address().value, '');
+  navigate('example.net/other');
+  assert.equal(embedded().getAttribute('src'), 'https://example.net/other');
+
+  const first = screen.getByRole('tab', { name: /example\.org/u });
+  fireEvent.click(first);
+  assert.equal(address().value, 'https://example.org/next');
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  assert.equal(address().value, 'https://example.org/start');
+
+  const second = screen.getByRole('tab', { name: /example\.net/u });
+  fireEvent.click(second);
+  assert.equal(address().value, 'https://example.net/other');
+  fireEvent.click(second.parentElement!.querySelector('[aria-label="Close tab"]')!);
+  assert.equal(screen.getAllByRole('tab').length, 1);
+  assert.equal(address().value, 'https://example.org/start');
+});
+
+test('repeated desktop launches open separate tabs even with the same destination', () => {
+  const view = render(<InteractiveBrowser sessionId="launch" initialUrl="https://example.org/login" launchId={0} onClose={() => {}} />);
+  assert.equal(screen.getAllByRole('tab').length, 1);
+  view.rerender(<InteractiveBrowser sessionId="launch" initialUrl="https://example.org/login" launchId={1} onClose={() => {}} />);
+  assert.equal(screen.getAllByRole('tab').length, 2);
+  assert.equal(address().value, 'https://example.org/login');
+  assert.equal(screen.getAllByRole('tab').filter(tab => tab.getAttribute('aria-selected') === 'true').length, 1);
+});
+
+test('an allowed native popup becomes a separate tab and foreign tab events are ignored', () => {
+  const nativeScope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
+  nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'test-token';
+  try {
+    const view = render(<InteractiveBrowser sessionId="popup" onClose={() => {}} />);
+    const sourceId = screen.getByRole('tab').getAttribute('data-browser-tab-id')!;
+    act(() => {
+      window.dispatchEvent(new CustomEvent('gajae-native-browser-state', {
+        detail: { id: sourceId, kind: 'popup', url: 'https://example.org/login' },
+      }));
+    });
+    assert.equal(screen.getAllByRole('tab').length, 2);
+    assert.equal(address().value, 'https://example.org/login');
+    act(() => {
+      window.dispatchEvent(new CustomEvent('gajae-native-browser-state', {
+        detail: { id: 'different:session:0', kind: 'popup', url: 'https://evil.example/' },
+      }));
+      window.dispatchEvent(new CustomEvent('gajae-native-browser-state', {
+        detail: { id: sourceId, kind: 'popup', url: 'file:///private/secret' },
+      }));
+    });
+    assert.equal(screen.getAllByRole('tab').length, 2);
+    // Allow the component to dispose of the known native children while the
+    // test still has its native bridge marker.
+    view.unmount();
+  } finally {
+    delete nativeScope.__GAJAE_REMOTE_NATIVE__;
+    delete nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__;
+  }
+});
+
+test('OIDC pagehide preserves native tab identities and restores each tab history after return', () => {
+  const nativeScope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
+  nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'test-token';
+
+  const first = render(<InteractiveBrowser sessionId="oidc-persist" onClose={() => {}} />);
+  navigate('example.org/start');
+  navigate('example.org/second');
+  fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
+  navigate('example.net/other');
+  const before = screen.getAllByRole('tab').map(tab => tab.getAttribute('data-browser-tab-id'));
+  window.dispatchEvent(new Event('pagehide'));
+  first.unmount();
+
+  const returned = render(<InteractiveBrowser sessionId="oidc-persist" onClose={() => {}} />);
+  assert.deepEqual(screen.getAllByRole('tab').map(tab => tab.getAttribute('data-browser-tab-id')), before);
+  assert.equal(address().value, 'https://example.net/other');
+  fireEvent.click(screen.getByRole('tab', { name: /example\.org/u }));
+  assert.equal(address().value, 'https://example.org/second');
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  act(() => {
+    window.dispatchEvent(new CustomEvent('gajae-native-browser-state', {
+      detail: { id: before[0], kind: 'loaded', url: 'https://example.org/start' },
+    }));
+  });
+  assert.equal(address().value, 'https://example.org/start');
+  returned.unmount();
 });

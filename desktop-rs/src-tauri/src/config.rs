@@ -67,16 +67,6 @@ pub fn browser_url(input: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// The native browser can be requested from the remote Gajae UI via a
-/// deliberately narrow, no-privileges navigation URI. This is not a shell IPC.
-pub fn native_browser_navigation(url: &Url) -> Option<Url> {
-    if url.scheme() != "gajae-desktop" || url.host_str() != Some("browser") {
-        return None;
-    }
-    let address = url.query_pairs().find(|(name, _)| name == "url")?.1;
-    browser_url(address.as_ref()).ok()
-}
-
 pub fn add_directory(settings: &mut Settings, selected: &Path) -> Result<String, String> {
     let canonical =
         fs::canonicalize(selected).map_err(|e| format!("Folder not accessible: {e}"))?;
@@ -169,21 +159,6 @@ mod tests {
         assert!(browser_url("https://google.com/search?q=x").is_ok());
         assert!(browser_url("javascript:alert(1)").is_err());
         assert!(browser_url("file:///etc/passwd").is_err());
-    }
-    #[test]
-    fn native_browser_navigation_is_safely_scoped() {
-        let good = Url::parse("gajae-desktop://browser?url=https%3A%2F%2Famazon.com%2F").unwrap();
-        assert_eq!(
-            native_browser_navigation(&good).unwrap().as_str(),
-            "https://amazon.com/"
-        );
-        for value in [
-            "gajae-desktop://browser?url=file%3A%2F%2F%2Fetc%2Fpasswd",
-            "gajae-desktop://other?url=https%3A%2F%2Famazon.com",
-            "https://amazon.com/",
-        ] {
-            assert!(native_browser_navigation(&Url::parse(value).unwrap()).is_none());
-        }
     }
     #[test]
     fn directories_are_explicit_deduplicated_grants() {

@@ -28,8 +28,8 @@ const lastRefresh = new WeakMap<QueryClient, number>();
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
-export async function fetchProviderQuota(refresh = false, hover = false): Promise<ProviderQuotaSnapshot> {
-  const response = await api.providerQuota({ refresh, hover });
+export async function fetchProviderQuota(refresh = false, hover = false, scope?: { inventory?: boolean; provider?: string }): Promise<ProviderQuotaSnapshot> {
+  const response = await api.providerQuota({ refresh, hover, ...scope });
   if (!response.ok) throw new Error(`provider quota request failed: ${response.status}`);
   const payload = (await response.json().catch(() => null)) as unknown;
   const snapshot = parseProviderQuotaSnapshot(asRecord(payload)?.data ?? payload);
@@ -44,6 +44,35 @@ export async function fetchProviderQuota(refresh = false, hover = false): Promis
  * and the cached reports, and no window-focus event accompanies an in-app
  * dialog closing, so the surface that completes a sign-in says so explicitly.
  */
+// Separate inventory from upstream usage. Publish each result as it settles.
+const generations = new WeakMap<QueryClient, number>();
+export async function fetchProgressiveQuota(client: QueryClient, refresh = false): Promise<ProviderQuotaSnapshot> {
+  const generation = (generations.get(client) ?? 0) + 1;
+  generations.set(client, generation);
+  const inventory = await fetchProviderQuota(false, false, { inventory: true });
+  const previous = client.getQueryData<ProviderQuotaSnapshot>(PROVIDER_QUOTA_QUERY_KEY);
+  let snapshot = { ...inventory, providers: inventory.providers.map(entry => entry.status === 'loading' ? previous?.providers.find(old => old.provider === entry.provider) ?? entry : entry) };
+  const publish = () => {
+    if (generations.get(client) === generation) client.setQueryData(PROVIDER_QUOTA_QUERY_KEY, snapshot);
+  };
+  publish();
+  await Promise.allSettled(inventory.providers.map(async entry => {
+    try {
+      const result = await fetchProviderQuota(refresh, false, { provider: entry.provider });
+      if (generations.get(client) !== generation) return;
+      const updated = result.providers.find(p => p.provider === entry.provider);
+      if (!updated) throw new Error('Provider missing from quota response');
+      snapshot = { ...snapshot, providers: snapshot.providers.map(p => p.provider === updated.provider ? updated : p) };
+    } catch {
+      if (generations.get(client) !== generation) return;
+      snapshot = { ...snapshot, providers: snapshot.providers.map(p => p.provider === entry.provider
+        ? { ...p, status: 'error', reason: 'fetch_failed', stale: true } : p) };
+    }
+    publish();
+  }));
+  return generations.get(client) === generation ? snapshot : client.getQueryData<ProviderQuotaSnapshot>(PROVIDER_QUOTA_QUERY_KEY) ?? snapshot;
+}
+
 const manualRefreshes = new WeakMap<QueryClient, Promise<ProviderQuotaSnapshot>>();
 
 export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuotaSnapshot> {
@@ -53,8 +82,9 @@ export function refreshProviderQuota(client: QueryClient): Promise<ProviderQuota
   // satisfy an explicit refresh. Keep the previous snapshot visible until the
   // forced request completes; the server coalesces any overlapping probes.
   lastRefresh.set(client, Date.now());
+  generations.set(client, (generations.get(client) ?? 0) + 1);
   const request = client.cancelQueries({ queryKey: PROVIDER_QUOTA_QUERY_KEY, exact: true })
-    .then(() => client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(true), staleTime: 0 }))
+    .then(() => client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProgressiveQuota(client, true), staleTime: 0 }))
     .finally(() => {
       if (manualRefreshes.get(client) === request) manualRefreshes.delete(client);
     });
@@ -79,7 +109,7 @@ function refreshProviderQuotaAmbient(client: QueryClient): void {
   lastRefresh.set(client, Date.now());
   // A hover or browser refocus MUST NOT trigger checkCredentials(), which
   // bypasses the SDK cache and can hammer an upstream OAuth usage endpoint.
-  void client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProviderQuota(), staleTime: 0, retry: false }).catch(() => undefined);
+  void client.fetchQuery({ queryKey: PROVIDER_QUOTA_QUERY_KEY, queryFn: () => fetchProgressiveQuota(client), staleTime: 0, retry: false }).catch(() => undefined);
 }
 
 export function refreshProviderQuotaOnHover(client: QueryClient): void {
@@ -99,7 +129,7 @@ export function useProviderQuota() {
 
   const query = useQuery({
     queryKey: PROVIDER_QUOTA_QUERY_KEY,
-    queryFn: () => fetchProviderQuota(),
+    queryFn: () => fetchProgressiveQuota(client),
     staleTime: PROVIDER_QUOTA_STALE_MS,
     gcTime: 10 * 60_000,
     // We own focus policy below; TanStack's separate focus refresh would

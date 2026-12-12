@@ -50,6 +50,33 @@ async function initialized(fake = fakeRuntime()) {
   return { fake, frames, host };
 }
 
+test('OAuth worker responses preserve safe callback errors without leaking submitted credentials', async () => {
+  const fake = fakeRuntime();
+  const rejected = new Error('private callback URL and token canary');
+  Object.assign(rejected, { code: 'oauth_state_mismatch' });
+  fake.runtime.oauth = {
+    providers: () => ({ providers: [] }),
+    status: () => ({ providers: [] }),
+    start: () => ({ attemptId: 'oauth-1', providerId: 'openai-codex', phase: 'starting' }),
+    submit: () => { throw rejected; },
+    cancel: () => ({ attemptId: 'oauth-1', providerId: 'openai-codex', phase: 'cancelled' }),
+    subscribe: () => () => {},
+    close: () => {},
+  };
+  const { host, frames } = await initialized(fake);
+  try {
+    await host.handle(request('oauth.submit', 'submit-1', { attemptId: 'oauth-1', value: 'secret-callback-code' }));
+    const frame = frames.find((entry) => (entry as { id?: string }).id === 'submit-1') as
+      { payload: { ok: boolean; error: { code: string; message: string } } } | undefined;
+    assert.equal(frame?.payload.ok, false);
+    assert.deepEqual(frame?.payload.error, { code: 'oauth_state_mismatch', message: 'OAuth request failed.' });
+    assert.equal(JSON.stringify(frames).includes('secret-callback-code'), false);
+    assert.equal(JSON.stringify(frames).includes(rejected.message), false);
+  } finally {
+    await host.close();
+  }
+});
+
 test('worker observation is noninitializing, self-excluding and requires reversible runtime admission', async () => {
   const fake = fakeRuntime();
   let loads = 0;
@@ -344,15 +371,16 @@ test('an Aside backend without an Aside CLI is answered with its own code and th
 });
 
 test('entrypoint fails closed on malformed input and emits protocol-only stdout', async () => {
-  const previousExitCode = process.exitCode;
-  try {
+  const fatalExitCodes: number[] = [];
+  {
     const input = new PassThrough(); const output = new PassThrough(); const errors = new PassThrough(); let stdout = ''; let stderr = '';
     output.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); }); errors.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-    runGjcWorkerEntrypoint(input, output, errors, { runtime: async () => fakeRuntime().runtime });
+    runGjcWorkerEntrypoint(input, output, errors, { runtime: async () => fakeRuntime().runtime, onFatalExit: code => fatalExitCodes.push(code) });
     input.end('{not json}\n'); await new Promise((resolve) => setImmediate(resolve));
     assert.equal(stdout, ''); assert.equal(stderr.includes('GJC worker protocol failure: malformed_frame.'), true);
     assert.doesNotThrow(() => stdout.split('\n').filter(Boolean).forEach((line) => parseGjcWorkerFrame(line)));
-  } finally { process.exitCode = previousExitCode; }
+    assert.deepEqual(fatalExitCodes, [1]);
+  }
 });
 
 test('protocol stdout claim keeps non-protocol writes out of the frame stream', async () => {

@@ -218,14 +218,14 @@ async function walkDirectory(directoryPath, category) {
       continue;
     }
 
-    if (entry.isSymbolicLink()) {
-      addError(`${relativePath}: symbolic links are not scanned`);
+    // Local Bun installations may be a symlink to the npm cache. They are
+    // ignored build artifacts, never project-authored source; skip before
+    // blanket symlink rejection so the checks work with either Bun layout.
+    if (relativePath === 'dist-native/bun' || relativePath === 'dist-native/bun.exe') {
       continue;
     }
-
-    // Third-party runtime binaries staged into dist-native (e.g. the bundled
-    // Bun runtime) are not project-authored content and exceed scan limits.
-    if (relativePath === 'dist-native/bun' || relativePath === 'dist-native/bun.exe') {
+    if (entry.isSymbolicLink()) {
+      addError(`${relativePath}: symbolic links are not scanned`);
       continue;
     }
 
@@ -241,8 +241,11 @@ async function walkDirectory(directoryPath, category) {
       // server payload are not project-authored content.
       if (
         relativePath === 'src-tauri/target' ||
+        relativePath === 'desktop-rs/src-tauri/target' ||
         relativePath === 'src-tauri/binaries' ||
-        relativePath === 'src-tauri/resources/server-payload'
+        relativePath === 'desktop-rs/src-tauri/binaries' ||
+        relativePath === 'src-tauri/resources/server-payload' ||
+        relativePath === 'desktop-rs/src-tauri/resources/server-payload'
       ) {
         continue;
       }

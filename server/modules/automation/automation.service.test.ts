@@ -320,6 +320,10 @@ test('OIDC-enrolled desktop computer tools require the initiating session owner 
   service.rememberComputerSessionOwner('session-a', { issuer: 'https://identity.example', sub: 'owner', expiresAt: Date.now() + 60_000 });
   await service.callComputer('session-a', 'desktop_list_apps', {});
   assert.equal(dispatched.length, 1);
+  service.rememberComputerSessionOwner('session-a', { issuer: 'https://identity.example', sub: 'owner', expiresAt: Date.now() + 60_000, deviceId: 'different-device' });
+  await assert.rejects(service.callComputer('session-a', 'desktop_list_apps', {}), /Pocket ID account/u, 'a native cookie cannot control a different installation owned by the same person');
+  service.rememberComputerSessionOwner('session-a', { issuer: 'https://identity.example', sub: 'owner', expiresAt: Date.now() + 60_000, deviceId: enrolled.device.id });
+  await service.callComputer('session-a', 'desktop_list_apps', {});
   await assert.rejects(service.callComputer('session-b', 'desktop_list_apps', {}), /Pocket ID account/u);
   service.rememberComputerSessionOwner('session-a', null);
   await assert.rejects(service.callComputer('session-a', 'desktop_list_apps', {}), /Pocket ID account/u);

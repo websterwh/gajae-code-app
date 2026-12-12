@@ -87,7 +87,7 @@ export type GjcWorkerRuntime = {
   resolveGjcToolApproval(requestId: string, decision: unknown): boolean;
   modelCatalog?(): Promise<JsonObject>;
   /** Normalized, credential-free provider quota for ambient status surfaces. */
-  providerQuota?(refresh?: boolean, model?: string): Promise<JsonObject>;
+  providerQuota?(refresh?: boolean, model?: string, scope?: { inventory?: boolean; provider?: string }): Promise<JsonObject>;
   oauth?: GjcWorkerOAuthRuntime;
 };
 export type GjcWorkerHostOptions = {
@@ -132,6 +132,8 @@ const oauthErrors = new Set([
   'oauth_attempt_not_active',
   'oauth_input_not_requested',
   'oauth_submit_too_large',
+  'oauth_callback_invalid',
+  'oauth_state_mismatch',
 ]);
 function oauthFailure(error: unknown): ReturnType<typeof failure> {
   const code = error !== null
@@ -463,14 +465,15 @@ export class GjcWorkerHost {
     }
   }
   async #providerQuota(request: GjcWorkerRequestFrame): Promise<void> {
-    const data = payload(request, ['refresh', 'model']);
+    const data = payload(request, ['refresh', 'model', 'inventory', 'provider']);
     if (!data || (data.refresh !== undefined && typeof data.refresh !== 'boolean') || (data.model !== undefined && (typeof data.model !== 'string' || !/^[a-zA-Z0-9_.-]+\/.{1,256}$/u.test(data.model)))) {
       return this.#response(request, failure('invalid_payload', 'Request payload is invalid.'));
     }
+    if ((data.inventory !== undefined && typeof data.inventory !== 'boolean') || (data.provider !== undefined && (typeof data.provider !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/u.test(data.provider))) || (data.inventory === true && (data.provider !== undefined || data.model !== undefined || data.refresh === true)) || (data.provider !== undefined && data.model !== undefined)) return this.#response(request, failure('invalid_payload', 'Request payload is invalid.'));
     const runtime = this.#runtime;
     if (!runtime?.providerQuota) return this.#response(request, failure('provider_quota_unavailable', 'Provider quota is not available in this worker.'));
     try {
-      this.#response(request, success(await runtime.providerQuota(data.refresh === true, typeof data.model === 'string' ? data.model : undefined)));
+      this.#response(request, success(await runtime.providerQuota(data.refresh === true, typeof data.model === 'string' ? data.model : undefined, data.inventory === true ? { inventory: true } : typeof data.provider === 'string' ? { provider: data.provider } : undefined)));
     } catch (error) {
       this.#poisonOnCleanupFailure(error);
       this.#diagnose('provider quota failed', error);
@@ -922,7 +925,7 @@ export function runGjcWorkerEntrypoint(
   input: Readable,
   output: Writable,
   diagnostics: Writable,
-  options: { runtime: () => Promise<GjcWorkerRuntime> },
+  options: { runtime: () => Promise<GjcWorkerRuntime>; onFatalExit?: (code: number) => void },
 ): void {
   const emitFrame = claimProtocolStdout(output, diagnostics);
   const decoder = new GjcWorkerNdjsonDecoder();
@@ -935,7 +938,8 @@ export function runGjcWorkerEntrypoint(
   const failClosed = (error?: unknown): void => {
     if (failed) return;
     failed = true;
-    process.exitCode = 1;
+    if (options.onFatalExit) options.onFatalExit(1);
+    else process.exitCode = 1;
     const code = error instanceof GjcWorkerProtocolError ? error.code : 'dispatch_failed';
     diagnostics.write(`GJC worker protocol failure: ${code}.\n`);
     input.pause();

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 
 import { GJC_BROWSER_BACKENDS } from '@/gjc-engine.js';
-import { oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
+import { oidcEnforcing, readOidcConfig, readSession, revokeDesktopSessions } from '@/modules/oidc/index.js';
 import { asyncHandler, routeParam } from '@/shared/utils.js';
 
 import { isBuiltinBrowserBinding } from '../../../shared/builtinBrowserProtocol.js';
@@ -42,7 +42,8 @@ function mayControlDevice(request: Request, response: Response, service: Automat
   if (!id || !service.remoteDevices.needsOidcOwner(id)) return true;
   const config = readOidcConfig();
   const session = oidcEnforcing(config) ? readSession(request.headers.cookie) : null;
-  if (session?.idToken && session.sub && service.remoteDevices.isOidcOwner(id, { issuer: config.issuer, sub: session.sub })) return true;
+  if ((session?.idToken || session?.desktopDeviceId === id) && session?.sub
+    && service.remoteDevices.isOidcOwner(id, { issuer: config.issuer, sub: session.sub })) return true;
   response.status(403).json({ error: 'Remote control of this desktop requires its enrolling Pocket ID account.' });
   return false;
 }
@@ -305,8 +306,10 @@ export function createAutomationRouter(service: AutomationService = automationSe
     try {
       const deviceId = routeParam(request.params.deviceId);
       if (!mayControlDevice(request, response, service, deviceId)) return;
+      const nativeEnrollment = service.remoteDevices.needsOidcOwner(deviceId);
       service.remoteComputerHub.disconnect(deviceId, 'revoked');
       service.remoteDevices.revoke(deviceId);
+      if (nativeEnrollment) revokeDesktopSessions(deviceId);
       service.remoteComputerHub.notifyDevicesChanged();
       response.status(204).end();
     } catch (error) { response.status(404).json({ error: error instanceof Error ? error.message : 'Remote computer device was not found.' }); }

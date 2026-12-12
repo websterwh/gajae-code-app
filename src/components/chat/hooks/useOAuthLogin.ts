@@ -198,14 +198,22 @@ const safeFailure = (code: string): OAuthLoginFailure => {
       return { code, message: 'A sign-in value is not requested yet. Follow the current sign-in step.' };
     case 'oauth_submit_too_large':
       return { code, message: 'That sign-in value is too long. Check the value and try again.' };
+    case 'oauth_callback_invalid':
+      return { code, message: 'The callback URL has no authorization code. Paste the complete callback URL or its code and try again.' };
+    case 'oauth_callback_port_unavailable':
+      return { code, message: 'The local OAuth callback port is in use. Free port 1455, or choose the ChatGPT Codex headless/device sign-in option.' };
+    case 'oauth_token_exchange_failed':
+      return { code, message: 'The provider could not exchange this authorization code. Start a new sign-in and use the new callback URL; if it persists, check connectivity to the provider.' };
     case 'invalid_payload':
       return { code, message: 'The sign-in request could not be sent. Try again.' };
     case 'oauth_disconnected':
       return { code, message: 'Connection lost. Reconnect before continuing sign-in.' };
+    case 'oauth_timed_out':
+      return { code, message: 'Sign-in timed out while waiting for the provider. Start again and use the new authorization link or callback code.' };
     case 'oauth_model_refresh_failed':
       return { code, message: 'Sign-in was saved, but available models could not be refreshed.' };
     case 'oauth_state_mismatch':
-      return { code, message: 'The link you opened belongs to an earlier sign-in attempt. Each attempt issues a new link: start again and open the link shown now.' };
+      return { code, message: 'The link you opened belongs to an earlier sign-in attempt. Each attempt issues a new link: open the link shown now and paste its callback, or start again.' };
     case 'oauth_browser_open_failed':
       return { code, message: 'The browser link could not be opened automatically. Use “Open sign-in link” or copy the link below.' };
     default:
@@ -221,6 +229,14 @@ const isOAuthFrame = (names: Array<string | null>): boolean => names.some((name)
 
 const isTerminalAttempt = (attempt: OAuthAttempt | null): boolean =>
   Boolean(attempt && terminalPhases.has(attempt.phase));
+
+/** A delayed submit/status response must never restore an obsolete input form
+ * after the worker has announced that this attempt already finished. */
+export function shouldApplyOAuthAttempt(current: OAuthAttempt | null, next: OAuthAttempt): boolean {
+  if (!current) return true;
+  if (current.attemptId !== next.attemptId) return false;
+  return !isTerminalAttempt(current) || isTerminalAttempt(next);
+}
 
 /**
  * Validates the only authorization URL protocol the app may open or expose.
@@ -257,6 +273,7 @@ export function useOAuthLogin() {
   const pendingProviderIdRef = useRef<string | null>(null);
   const openedAuthorizationRef = useRef<string | null>(null);
   const activeAttemptRef = useRef<OAuthAttempt | null>(null);
+  const lastQuotaRefreshAttemptRef = useRef<string | null>(null);
   const sendMessageRef = useRef(sendMessage);
   const hasConnectedRef = useRef(false);
   const isOpenRef = useRef(false);
@@ -304,6 +321,7 @@ export function useOAuthLogin() {
 
     setFailure(null);
     setAttempt(null);
+    activeAttemptRef.current = null;
     setIsStarting(true);
     openedAuthorizationRef.current = null;
     sendMessage({ type: 'oauth.start', providerId: provider.id });
@@ -324,6 +342,7 @@ export function useOAuthLogin() {
     openedAuthorizationRef.current = null;
     setFailure(null);
     setAttempt(null);
+    activeAttemptRef.current = null;
     setIsStarting(false);
     setIsOpen(true);
     isOpenRef.current = true;
@@ -337,6 +356,7 @@ export function useOAuthLogin() {
     setLoggedOut(false);
     pendingProviderIdRef.current = null;
     setAttempt(null);
+    activeAttemptRef.current = null;
     setFailure(null);
     setIsStarting(false);
     setIsOpen(true);
@@ -361,6 +381,7 @@ export function useOAuthLogin() {
       // and the server times abandoned attempts out.
       return;
     }
+    if (!shouldApplyOAuthAttempt(activeAttemptRef.current, nextAttempt)) return;
 
     activeAttemptRef.current = nextAttempt;
     setAttempt(nextAttempt);
@@ -370,7 +391,8 @@ export function useOAuthLogin() {
     } else if (nextAttempt.phase !== 'cancelled') {
       setFailure(null);
     }
-    if (nextAttempt.phase === 'completed') {
+    if (nextAttempt.phase === 'completed' && lastQuotaRefreshAttemptRef.current !== nextAttempt.attemptId) {
+      lastQuotaRefreshAttemptRef.current = nextAttempt.attemptId;
       // A sign-in changes both the connected provider set and the credential
       // whose quota is cached. Closing this dialog raises no window focus
       // event, so the ambient quota row is told here instead of waiting for

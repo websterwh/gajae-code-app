@@ -8,6 +8,7 @@ import test from 'node:test';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { closeConnection, initializeDatabase, projectPermissionsDb, sessionsDb } from '@/modules/database/index.js';
+import { createSession, mergeOidcConfig, revokeAllSessions, SESSION_COOKIE, writeOidcConfig } from '@/modules/oidc/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
@@ -40,9 +41,15 @@ function parseOutboundFrame(raw: string): OutboundFrame {
 class FakeWebSocket extends EventEmitter {
   readyState = 1;
   sent: OutboundFrame[] = [];
+  closes: Array<{ code: number; reason: string }> = [];
 
   send(value: string): void {
     this.sent.push(parseOutboundFrame(value));
+  }
+  close(code = 1000, reason = ''): void {
+    this.closes.push({ code, reason });
+    this.readyState = 3;
+    this.emit('close');
   }
 }
 
@@ -283,6 +290,38 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
     await rm(tempDirectory, { recursive: true, force: true });
   }
 }
+
+test('an already-open OIDC chat socket cannot act after its desktop session is revoked', async () => {
+  await withIsolatedDatabase(async () => {
+    writeOidcConfig(mergeOidcConfig({
+      enabled: true, issuer: 'https://id.example.test', clientId: 'desktop',
+      clientSecret: 'test-secret', allowLocal: false,
+    }));
+    const login = createSession({ sub: 'desktop-owner', email: 'owner@example.test', desktopDeviceId: 'fixture-desktop' });
+    const socket = new FakeWebSocket();
+    const request = {
+      user: { id: 'owner' },
+      headers: { cookie: `${SESSION_COOKIE}=${login.token}` },
+      socket: { remoteAddress: '203.0.113.15' },
+      url: '/ws',
+    };
+    handleChatConnection(socket as unknown as WebSocket, request as never, {
+      spawnFns: {} as never,
+      abortFns: {} as never,
+      resolveToolApproval() {},
+      getPendingApprovalsForSession: () => [],
+    });
+    socket.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: 'owned-session' }] }));
+    await flushMessages();
+    assert.equal(socket.closes.length, 0, 'signed-in socket is admitted');
+    revokeAllSessions();
+    const before = socket.sent.length;
+    socket.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: 'owned-session' }] }));
+    await flushMessages();
+    assert.deepEqual(socket.closes, [{ code: 1008, reason: 'sign-in-required' }]);
+    assert.equal(socket.sent.length, before, 'revoked session receives no subscription or command response');
+  });
+});
 
 test('chat.send carries the project\'s stored permission policy and ignores what the browser sends', async () => {
   await withIsolatedDatabase(async () => {
@@ -1057,6 +1096,42 @@ test('OAuth websocket requests and events use the global supervisor without expo
   socket.emit('close');
   assert.equal(emitOAuth, undefined);
 });
+
+test('OAuth start replays early provider phases that arrive before ownership is recorded', async () => {
+  const socket = new FakeWebSocket();
+  let emitOAuth: ((event: { method: 'oauth.phase'; payload: Record<string, unknown> }) => void) | undefined;
+  handleChatConnection(socket as unknown as WebSocket, { user: { id: 'early-oauth-owner' } } as never, {
+    spawnFns: {} as never,
+    abortFns: {} as never,
+    resolveToolApproval() {},
+    getPendingApprovalsForSession: () => [],
+    oauthSupervisor: {
+      oauthProviders: async () => ({ ok: true, result: { providers: [] } }),
+      oauthStatus: async () => ({ ok: true, result: {} }),
+      oauthStart: async () => {
+        emitOAuth?.({ method: 'oauth.phase', payload: { attemptId: 'early-attempt', providerId: 'openai', phase: 'awaiting_browser' } });
+        emitOAuth?.({ method: 'oauth.phase', payload: { attemptId: 'unrelated-attempt', providerId: 'openai', phase: 'awaiting_input' } });
+        emitOAuth?.({ method: 'oauth.phase', payload: { attemptId: 'early-attempt', providerId: 'openai', phase: 'awaiting_input', valueKind: 'manual_code' } });
+        return { ok: true, result: { attemptId: 'early-attempt', providerId: 'openai', phase: 'starting' } };
+      },
+      oauthSubmit: async () => ({ ok: true }),
+      oauthCancel: async () => ({ ok: true }),
+      subscribeOAuth(listener) {
+        emitOAuth = listener as typeof emitOAuth;
+        return () => { emitOAuth = undefined; };
+      },
+    },
+  });
+  socket.emit('message', JSON.stringify({ type: 'oauth.start', providerId: 'openai' }));
+  await flushMessages();
+  assert.deepEqual(socket.sent.map((frame) => frame.kind), ['oauth.start', 'oauth.phase']);
+  assert.deepEqual(socket.sent[1]?.payload, {
+    attemptId: 'early-attempt', providerId: 'openai', phase: 'awaiting_input', valueKind: 'manual_code',
+  });
+  assert.equal(JSON.stringify(socket.sent).includes('unrelated-attempt'), false);
+  socket.emit('close');
+});
+
 test('OAuth attempt control and phase events are isolated to the authenticated owner', async () => {
   const owner = new FakeWebSocket();
   const otherUser = new FakeWebSocket();

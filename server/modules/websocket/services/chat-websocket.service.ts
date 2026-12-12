@@ -2,9 +2,10 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
+import { hasExplicitCredential } from '@/middleware/auth.js';
 import { sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
 import { automationService } from '@/modules/automation/index.js';
-import { oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
+import { admitsWithoutSession, oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
 import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules/projects/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
@@ -422,7 +423,14 @@ function responseAttemptId(response: unknown): string | null {
   return typeof result?.attemptId === 'string' ? result.attemptId : null;
 }
 
-async function oauthRequest(ws: WebSocket, userId: string | number | null, type: string, data: AnyRecord, oauth: OAuthSupervisor): Promise<void> {
+async function oauthRequest(
+  ws: WebSocket,
+  userId: string | number | null,
+  type: string,
+  data: AnyRecord,
+  oauth: OAuthSupervisor,
+  onStartOwned?: (attemptId: string) => void,
+): Promise<void> {
   const userKey = oauthKey(userId);
   const wantedAttemptId = typeof data.attemptId === 'string' ? data.attemptId : '';
   const requiresOwnership = type === 'oauth.submit' || type === 'oauth.cancel';
@@ -440,9 +448,13 @@ async function oauthRequest(ws: WebSocket, userId: string | number | null, type:
     'oauth.logout': () => oauth.oauthLogout?.(typeof data.providerId === 'string' ? data.providerId : '') ?? Promise.resolve({ ok: false, error: { code: 'oauth_unavailable', message: 'Provider sign-out is unavailable.' } }),
   };
   let response = await requestOperations[type]!();
+  let startedAttemptId: string | null = null;
   if (type === 'oauth.start') {
     const attemptId = responseAttemptId(response);
-    if (attemptId) activeOAuthOwner = { attemptId, userKey };
+    if (attemptId) {
+      activeOAuthOwner = { attemptId, userKey };
+      startedAttemptId = attemptId;
+    }
   } else if (type === 'oauth.status') {
     const payload = asRecord(response);
     const result = asRecord(payload?.result);
@@ -452,6 +464,7 @@ async function oauthRequest(ws: WebSocket, userId: string | number | null, type:
     }
   }
   sendFrame(ws, { kind: type, payload: response });
+  if (startedAttemptId) onStartOwned?.(startedAttemptId);
 }
 
 /**
@@ -493,13 +506,32 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
     if (typeof sessionId !== 'string') return;
     const config = readOidcConfig();
     const session = oidcEnforcing(config) ? readSession(request.headers.cookie) : null;
-    automationService.rememberComputerSessionOwner(sessionId, session?.idToken && session.sub
-      ? { issuer: config.issuer, sub: session.sub, expiresAt: session.exp } : null);
+    const nativeDeviceId = session?.desktopDeviceId;
+    const trustedNative = nativeDeviceId && session?.sub
+      && automationService.remoteDevices.isOidcOwner(nativeDeviceId, { issuer: config.issuer, sub: session.sub });
+    automationService.rememberComputerSessionOwner(sessionId, session?.sub && (session.idToken || trustedNative)
+      ? { issuer: config.issuer, sub: session.sub, expiresAt: session.exp, ...(nativeDeviceId && !session.idToken ? { deviceId: nativeDeviceId } : {}) }
+      : null);
   };
   const userKey = oauthKey(userId);
+  // The worker can emit awaiting_browser/awaiting_input while oauth.start is
+  // still in flight. Before its response identifies the owner those events
+  // fail the ownership filter; keep the newest one for the initiating socket.
+  let startingOAuth = false;
+  const earlyOAuthPhases = new Map<string, OAuthEvent>();
   const unsubscribe = dependencies.oauthSupervisor?.subscribeOAuth((event) => {
     const eventAttemptId = typeof event.payload.attemptId === 'string' ? event.payload.attemptId : '';
-    if (event.method === 'oauth.phase' && (activeOAuthOwner?.attemptId !== eventAttemptId || activeOAuthOwner?.userKey !== userKey)) return;
+    if (event.method === 'oauth.phase' && (activeOAuthOwner?.attemptId !== eventAttemptId || activeOAuthOwner?.userKey !== userKey)) {
+      if (startingOAuth && eventAttemptId) {
+        // A separate user's login may also emit events while this start is
+        // pending; buffer by ID and replay only the returned attempt.
+        if (earlyOAuthPhases.size >= 4 && !earlyOAuthPhases.has(eventAttemptId)) {
+          earlyOAuthPhases.delete(earlyOAuthPhases.keys().next().value!);
+        }
+        earlyOAuthPhases.set(eventAttemptId, event);
+      }
+      return;
+    }
     sendFrame(ws, { kind: event.method, payload: event.payload });
   }) ?? (() => {});
   const chatHandlers: Record<string, (data: AnyRecord) => Promise<void> | void> = {
@@ -534,6 +566,17 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
   ws.on('message', async (raw) => {
     let release: (() => void) | undefined;
     try {
+      // A websocket upgrade authenticates once. An installation can be
+      // revoked and an OIDC session can expire while its socket remains open,
+      // so repeat the gate before any projection, subscription, or action.
+      // Explicit deployment API keys and intentionally open LAN access retain
+      // their preexisting semantics; only cookie-granted sockets expire.
+      if (request.headers && !admitsWithoutSession(request)
+        && !hasExplicitCredential(request)
+        && !readSession(request.headers.cookie)) {
+        ws.close(1008, 'sign-in-required');
+        return;
+      }
       const data = parseIncomingJsonObject(raw);
       if (!data) throw new Error('Invalid websocket payload');
       const type = typeof data.type === 'string' ? data.type : '';
@@ -555,7 +598,21 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
       if (type.startsWith('oauth.')) {
         if (!oauthTypes.has(type)) protocolFailure(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${type}".`);
         else if (!dependencies.oauthSupervisor) protocolFailure(ws, 'OAUTH_UNAVAILABLE', 'App sign-in is unavailable.');
-        else await oauthRequest(ws, userId, type, data, dependencies.oauthSupervisor);
+        else if (type === 'oauth.start') {
+          startingOAuth = true;
+          earlyOAuthPhases.clear();
+          try {
+            await oauthRequest(ws, userId, type, data, dependencies.oauthSupervisor, (attemptId) => {
+              const earlyOAuthPhase = earlyOAuthPhases.get(attemptId);
+              if (earlyOAuthPhase) {
+                sendFrame(ws, { kind: earlyOAuthPhase.method, payload: earlyOAuthPhase.payload });
+              }
+            });
+          } finally {
+            startingOAuth = false;
+            earlyOAuthPhases.clear();
+          }
+        } else await oauthRequest(ws, userId, type, data, dependencies.oauthSupervisor);
         return;
       }
 

@@ -217,8 +217,8 @@ export class AutomationService {
   readonly remoteComputerHub = new RemoteComputerHub(this.remoteDevices);
   /** Scoped to a run's authenticated initiator; no implicit trusted-LAN
    * principal can claim a desktop enrolled by a Pocket ID account. */
-  private readonly sessionDeviceOwners = new Map<string, { issuer: string; sub: string; expiresAt: number }>();
-  rememberComputerSessionOwner(sessionId: string, owner: { issuer: string; sub: string; expiresAt: number } | null): void {
+  private readonly sessionDeviceOwners = new Map<string, { issuer: string; sub: string; expiresAt: number; deviceId?: string }>();
+  rememberComputerSessionOwner(sessionId: string, owner: { issuer: string; sub: string; expiresAt: number; deviceId?: string } | null): void {
     if (!safeBridgeId(sessionId)) return;
     if (!owner || !owner.issuer || !owner.sub || owner.expiresAt <= Date.now()) {
       this.sessionDeviceOwners.delete(sessionId);
@@ -235,7 +235,8 @@ export class AutomationService {
     // enrolled devices need additional account isolation.
     if (!deviceId || !this.remoteDevices.needsOidcOwner(deviceId)) return;
     const owner = this.sessionDeviceOwners.get(sessionId);
-    if (!owner || owner.expiresAt <= Date.now() || !this.remoteDevices.isOidcOwner(deviceId, owner)) {
+    if (!owner || owner.expiresAt <= Date.now() || (owner.deviceId && owner.deviceId !== deviceId)
+      || !this.remoteDevices.isOidcOwner(deviceId, owner)) {
       throw new Error('This desktop requires the enrolling Pocket ID account. Start the run from that signed-in account to control it.');
     }
   }

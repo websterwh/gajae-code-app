@@ -66,6 +66,14 @@ impl FolderGrants {
             let canonical = path
                 .canonicalize()
                 .map_err(|cause| format!("cannot resolve folder {}: {cause}", path.display()))?;
+            // Desktop persists canonical paths. Refuse an alias on reopening rather
+            // than silently granting a different directory after a symlink change.
+            if canonical != *path {
+                return Err(format!(
+                    "folder grant is no longer canonical; select it again: {}",
+                    path.display()
+                ));
+            }
             if canonical.parent().is_none() || workspace.starts_with(&canonical) {
                 return Err(format!(
                     "cannot grant a filesystem root or workspace ancestor: {}",
@@ -606,7 +614,7 @@ mod tests {
             let directory = std::env::temp_dir()
                 .join(format!("companion-folders-{:x}", rand::random::<u128>()));
             std::fs::create_dir(&directory).unwrap();
-            Self(directory)
+            Self(directory.canonicalize().unwrap())
         }
     }
 
@@ -674,6 +682,52 @@ mod tests {
             .unwrap();
         assert_eq!(entries["entries"][0]["name"], "nested");
         assert!(FolderGrants::new(&[std::env::current_dir().unwrap()]).is_err());
+    }
+
+    #[tokio::test]
+    async fn multiple_grants_survive_reopen_without_ambient_access() {
+        let fixture = Fixture::new();
+        let first = fixture.0.join("first");
+        let second = fixture.0.join("second");
+        let outside = fixture.0.join("outside");
+        for dir in [&first, &second, &outside] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        std::fs::write(outside.join("secret"), "needle").unwrap();
+        let paths = [first.clone(), second.clone()];
+        let grants = FolderGrants::new(&paths).unwrap();
+        for dir in &paths {
+            call("local_write_file", &json!({"path":dir.join("note.txt"), "content":"needle"}), false, &grants).await.unwrap();
+        }
+        drop(grants);
+        let reopened = FolderGrants::new(&paths).unwrap();
+        for dir in &paths {
+            let result = call("local_read_file", &json!({"path":dir.join("note.txt")}), false, &reopened).await.unwrap();
+            assert_eq!(result["content"], "needle");
+            let listing = call("local_list_files", &json!({"path":dir}), false, &reopened).await.unwrap();
+            assert_eq!(listing["entries"][0]["name"], "note.txt");
+            let found = call("local_search", &json!({"path":dir, "pattern":"needle"}), false, &reopened).await.unwrap();
+            assert_eq!(found["matches"].as_array().unwrap().len(), 1);
+        }
+        for path in [PathBuf::from("note.txt"), outside.join("secret"), first.join("../outside/secret")] {
+            assert!(call("local_read_file", &json!({"path":path}), false, &reopened).await.is_err());
+        }
+        assert!(call("local_exec", &json!({"command":"echo denied"}), false, &reopened).await.is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_replaced_grant_is_not_followed_on_restart() {
+        let fixture = Fixture::new();
+        let selected = fixture.0.join("selected");
+        let outside = fixture.0.join("outside");
+        std::fs::create_dir(&selected).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let grants = FolderGrants::new(&[selected.clone()]).unwrap();
+        drop(grants);
+        std::fs::remove_dir(&selected).unwrap();
+        std::os::unix::fs::symlink(&outside, &selected).unwrap();
+        assert!(FolderGrants::new(&[selected]).is_err());
     }
 
     #[cfg(unix)]

@@ -11,6 +11,8 @@ import { GjcBunOAuthController, type GjcOAuthActivitySnapshot, type GjcOAuthEven
 type Callbacks = {
   onAuth(info: { url: string; instructions?: string }): void;
   onPrompt(prompt: { message: string; placeholder?: string; allowEmpty?: boolean }): Promise<string>;
+  onManualCodeInput(): Promise<string>;
+  onProgress(message: string): void;
   signal?: AbortSignal;
 };
 
@@ -33,7 +35,12 @@ function total(snapshot: GjcOAuthActivitySnapshot): number {
   return snapshot.starting + snapshot.running + snapshot.settling;
 }
 
-function fixture(login: (callbacks: Callbacks) => Promise<void>, refresh = async () => {}, timeoutMs?: number) {
+function fixture(
+  login: (callbacks: Callbacks) => Promise<void>,
+  refresh = async () => {},
+  timeoutMs?: number,
+  processingTimeoutMs?: number,
+) {
   let credentialReads = 0;
   let loginCalls = 0;
   let refreshCalls = 0;
@@ -47,7 +54,7 @@ function fixture(login: (callbacks: Callbacks) => Promise<void>, refresh = async
   };
   const controller = new GjcBunOAuthController(storage as unknown as AuthStorage, {
     refresh: async () => { refreshCalls += 1; await refresh(); },
-  } as unknown as ModelRegistry, { timeoutMs });
+  } as unknown as ModelRegistry, { timeoutMs, processingTimeoutMs });
   controller.subscribe((event) => events.push(event));
   return { controller, events, reads: () => credentialReads, logins: () => loginCalls, refreshes: () => refreshCalls };
 }
@@ -155,26 +162,20 @@ test('OAuth timeout keeps ownership until an abort-ignoring login actually rejec
 });
 
 for (const outcome of ['resolve', 'reject'] as const) {
-  test(`OAuth close retains an in-flight refresh until its actual ${outcome}`, async () => {
+  test(`OAuth success completes before a slow model refresh can ${outcome}`, async () => {
     const refreshDone = deferred();
     const f = fixture(async () => {}, () => refreshDone.promise);
     try {
       f.controller.start('openai-codex');
       await until(() => f.refreshes() === 1);
-      assert.equal(f.controller.status().attempt?.phase, 'refreshing');
-      const before = f.controller.snapshotActivity();
-      f.controller.close();
-      const closing = f.controller.snapshotActivity();
-      assert.ok(closing.revision > before.revision);
-      assert.equal(closing.settling, 1);
-      assert.equal(f.controller.status().attempt?.phase, 'cancelled');
+      assert.equal(f.controller.status().attempt?.phase, 'completed');
+      assert.equal(total(f.controller.snapshotActivity()), 0, 'model discovery must not own the login lifetime');
       const eventCount = f.events.length;
       if (outcome === 'resolve') refreshDone.resolve();
       else refreshDone.reject(new Error('refresh-credential-canary'));
       await until(() => total(f.controller.snapshotActivity()) === 0);
-      assert.ok(f.controller.snapshotActivity().revision > closing.revision);
-      assert.equal(f.events.length, eventCount, 'close must not resurrect UI listeners');
-      assert.equal(f.controller.status().attempt?.phase, 'cancelled');
+      assert.equal(f.events.length, eventCount, 'slow provider results do not change the completed attempt');
+      assert.equal(f.controller.status().attempt?.phase, 'completed');
     } finally {
       f.controller.close(); refreshDone.resolve();
       await until(() => total(f.controller.snapshotActivity()) === 0);
@@ -203,7 +204,7 @@ test('OAuth prompt metadata and an explicitly empty answer reach the provider', 
     assert.equal(waiting?.promptPlaceholder, 'company.ghe.com');
     assert.equal(waiting?.allowEmpty, true);
 
-    assert.equal(f.controller.submit(attempt.attemptId, '').phase, 'awaiting_input');
+    assert.equal(f.controller.submit(attempt.attemptId, '').phase, 'persisting');
     await entered.promise;
     assert.equal(submitted, '');
   } finally {
@@ -212,6 +213,140 @@ test('OAuth prompt metadata and an explicitly empty answer reach the provider', 
     await until(() => total(f.controller.snapshotActivity()) === 0);
   }
 });
+
+test('OpenAI manual callback paste validates the code and state without consuming the current prompt', async () => {
+  const saved = deferred();
+  let submitted: string | undefined;
+  const f = fixture(async (callbacks) => {
+    callbacks.onAuth({
+      url: 'https://auth.example.test/authorize?state=current-attempt',
+      instructions: 'Complete sign-in in the browser.',
+    });
+    callbacks.onProgress('Waiting for browser authentication...');
+    submitted = await callbacks.onManualCodeInput();
+    callbacks.onProgress('Exchanging authorization code for tokens...');
+    await saved.promise;
+  });
+  try {
+    const attempt = f.controller.start('openai-codex');
+    await until(() => f.controller.status().attempt?.phase === 'awaiting_input');
+    assert.equal(f.controller.status().attempt?.valueKind, 'manual_code');
+    assert.equal(f.controller.snapshotActivity().approvals, 1);
+
+    assert.throws(
+      () => f.controller.submit(attempt.attemptId, 'http://localhost:1455/auth/callback?state=current-attempt'),
+      (err: unknown) => (err as { code?: string }).code === 'oauth_callback_invalid',
+    );
+    assert.throws(
+      () => f.controller.submit(attempt.attemptId, 'http://localhost:1455/auth/callback?code=wrong&state=previous-attempt'),
+      (err: unknown) => (err as { code?: string }).code === 'oauth_state_mismatch',
+    );
+    assert.equal(f.controller.status().attempt?.phase, 'awaiting_input');
+    assert.equal(f.controller.snapshotActivity().approvals, 1, 'invalid callback preserves the input form');
+
+    const correct = 'http://localhost:1455/auth/callback?code=correct-code&state=current-attempt';
+    assert.equal(f.controller.submit(attempt.attemptId, correct).phase, 'persisting');
+    await until(() => submitted !== undefined);
+    assert.equal(submitted, correct, 'the SDK receives the unmodified accepted callback');
+    assert.equal(f.controller.snapshotActivity().approvals, 0);
+    saved.resolve();
+    await until(() => f.controller.status().attempt?.phase === 'completed');
+    assert.equal(f.controller.status().attempt?.instruction, undefined, 'success cannot display old browser instructions');
+    assert.ok(f.events.some((event) => event.method === 'provider.auth.updated'));
+    assert.ok(f.events.some((event) => event.method === 'oauth.providers.updated'));
+  } finally {
+    f.controller.close(); saved.resolve();
+    await until(() => total(f.controller.snapshotActivity()) === 0);
+  }
+});
+
+test('automatic callback completion hides the losing manual prompt and bounds token exchange', async () => {
+  const exchangeDone = deferred();
+  const f = fixture(async (callbacks) => {
+    callbacks.onAuth({ url: 'https://auth.example.test/authorize?state=active' });
+    callbacks.onProgress('Waiting for browser authentication...');
+    const manualInput = callbacks.onManualCodeInput();
+    void manualInput.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    callbacks.onProgress('Exchanging authorization code for tokens...');
+    await exchangeDone.promise;
+  }, undefined, 1_000, 15);
+  try {
+    const attempt = f.controller.start('openai-codex');
+    await until(() => f.controller.status().attempt?.phase === 'persisting');
+    assert.equal(f.controller.snapshotActivity().approvals, 0);
+    assert.throws(
+      () => f.controller.submit(attempt.attemptId, 'late-manual-code'),
+      (err: unknown) => (err as { code?: string }).code === 'oauth_input_not_requested',
+    );
+    await until(() => f.controller.status().attempt?.phase === 'timed_out');
+    exchangeDone.resolve();
+    await until(() => total(f.controller.snapshotActivity()) === 0);
+  } finally {
+    f.controller.close(); exchangeDone.resolve();
+    await until(() => total(f.controller.snapshotActivity()) === 0);
+  }
+});
+
+test('a stalled callback exchange times out promptly and a late write cannot resurrect sign-in', async () => {
+  const saved = deferred();
+  const f = fixture(async (callbacks) => {
+    await callbacks.onManualCodeInput();
+    await saved.promise;
+  }, undefined, 1_000, 15);
+  try {
+    const attempt = f.controller.start('openai-codex');
+    await until(() => f.controller.status().attempt?.phase === 'awaiting_input');
+    assert.equal(f.controller.submit(attempt.attemptId, 'raw-code').phase, 'persisting');
+    await until(() => f.controller.status().attempt?.phase === 'timed_out');
+    assert.equal(f.controller.snapshotActivity().settling, 1);
+    assert.equal(f.refreshes(), 0, 'provider discovery should not run for timed-out sign-in');
+    saved.resolve();
+    await until(() => total(f.controller.snapshotActivity()) === 0);
+    assert.equal(f.controller.status().attempt?.phase, 'timed_out');
+  } finally {
+    f.controller.close(); saved.resolve();
+    await until(() => total(f.controller.snapshotActivity()) === 0);
+  }
+});
+
+test('credential persistence failures are reported without starting model discovery', async () => {
+  const f = fixture(async (callbacks) => {
+    await callbacks.onManualCodeInput();
+    throw new Error('private credential-store-error');
+  });
+  try {
+    const attempt = f.controller.start('openai-codex');
+    await until(() => f.controller.status().attempt?.phase === 'awaiting_input');
+    f.controller.submit(attempt.attemptId, 'raw-code');
+    await until(() => f.controller.status().attempt?.phase === 'failed');
+    assert.equal(f.controller.status().attempt?.errorCode, 'oauth_login_failed');
+    assert.equal(JSON.stringify(f.events).includes('private credential-store-error'), false);
+    assert.equal(f.refreshes(), 0);
+  } finally {
+    f.controller.close();
+    await until(() => total(f.controller.snapshotActivity()) === 0);
+  }
+});
+
+for (const [upstreamMessage, safeCode] of [
+  ['OAuth callback port 1455 unavailable; cannot fall back to a random port', 'oauth_callback_port_unavailable'],
+  ['Token exchange failed: 403 private-error-code', 'oauth_token_exchange_failed'],
+  ['OAuth state mismatch: private-state', 'oauth_state_mismatch'],
+] as const) {
+  test(`OAuth exposes safe failure code ${safeCode} without leaking provider details`, async () => {
+    const f = fixture(async () => { throw new Error(upstreamMessage); });
+    try {
+      f.controller.start('openai-codex');
+      await until(() => f.controller.status().attempt?.phase === 'failed');
+      assert.equal(f.controller.status().attempt?.errorCode, safeCode);
+      assert.equal(JSON.stringify(f.events).includes(upstreamMessage), false);
+    } finally {
+      f.controller.close();
+      await until(() => total(f.controller.snapshotActivity()) === 0);
+    }
+  });
+}
 
 test('OAuth submission invalidates activity even when its visible phase does not change', async () => {
   const finish = deferred();
@@ -224,7 +359,7 @@ test('OAuth submission invalidates activity even when its visible phase does not
     const attempt = f.controller.start('openai-codex');
     await until(() => f.controller.snapshotActivity().approvals === 1);
     const waiting = f.controller.snapshotActivity();
-    assert.equal(f.controller.submit(attempt.attemptId, 'submitted-password-canary').phase, 'awaiting_input');
+    assert.equal(f.controller.submit(attempt.attemptId, 'submitted-password-canary').phase, 'persisting');
     const accepted = f.controller.snapshotActivity();
     assert.equal(accepted.approvals, 0);
     assert.equal(accepted.running, 1);
@@ -318,7 +453,7 @@ test('provider logout removes only the selected provider and refreshes its model
   assert.equal(result.loggedOut, 'openai-codex');
   assert.equal(result.providers.find((provider) => provider.id === 'openai-codex')?.authenticated, false);
   assert.equal(result.providers.find((provider) => provider.id === 'github-copilot')?.authenticated, true);
-  assert.equal(refreshes, 1);
+  await until(() => refreshes === 1);
   assert.ok(events.some((event) => event.method === 'provider.auth.updated'));
   await assert.rejects(controller.logout('not-a-provider'));
 });

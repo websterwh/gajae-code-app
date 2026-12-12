@@ -1,59 +1,56 @@
-# Gajae Desktop · Rust/Tauri remote-first client (early development)
+# Gajae Desktop (Rust/Tauri)
 
-This is a **new**, separate Tauri 2 native client that connects to the current Docker-hosted Gajae web UI. Its design is informed by the archived original `archive/standalone-builds` Tauri application without reviving the archived embedded Node server or outdated authentication model.
+Gajae Desktop is a native macOS, Windows, and Linux client for an existing, remotely hosted Gajae server. The Rust/Tauri shell connects to the ordinary Gajae web application; it **does not** package the Docker/Node server or replace Gajae's existing cloud-independent deployment.
 
-## Implemented in this slice
+## Browser, identity, and remote computer control
 
-- Rust/Tauri shell around the **existing** remote Gajae web interface, using WebView2 on Windows, WebKitGTK on Linux, and WKWebView on macOS.
-- Dedicated, persistent webview data profile (the OS webview retains session cookies across app restarts; server expiry still applies).
-- Native macOS menu bar / Linux/Windows system tray with Open, Settings, Browser, Quit.
-- An independent, **top-level** native browser view for sites including Amazon. This is a real browser view, *not* an iframe, pixel stream, or browser proxy. Integration as in-app tabs is a subsequent step.
-- Native OS notifications subscribe to the existing signed-in `/desktop-notifications` WebSocket channel with a stable per-install endpoint; no separate polling service or web-page IPC. Includes a test action.
-- Explicit local folder selection with persistent canonical folder grants, forwarded only to a strictly path-scoped companion mode. Arbitrary shell commands are not implied by folder selection.
-- A native remote-control toggle that authorizes the device through the current Gajae OIDC session, without a pairing token or second Trust click; launches the existing Rust companion as a bundled sidecar. It automatically offers the checksum-verified agent-desktop driver installer on first enable; if driver installation fails, the UI reports that desktop automation is unavailable while folder tools remain usable. The server enrollment endpoint and companion folder enforcement must be deployed at matching versions before enabling it.
-- The remote Gajae window and native browser windows are excluded from Tauri capability grants; only the local settings window can invoke native code.
+- **Integrated native browser:** A native child webview is placed inside Gajae's existing browser panel. Each browser tab owns a separately labeled, live child webview; switching tabs hides the previous child without discarding its native navigation history. Address entry, navigation, loading, tab close, and panel resize use a narrowly scoped bridge. The browser does not require screenshots, JPEG streaming, a top-level native-browser window, or an iframe for third-party websites such as Amazon. The ordinary *web-only* app cannot bypass third-party frame restrictions and retains its existing iframe/browser fallback.
+- **Trust isolation:** Only the configured trusted workspace origin receives an ephemeral native-browser bridge token. The native settings window alone is granted Tauri IPC capabilities. Third-party child webviews and Pocket ID redirect pages have no settings, shell, filesystem, or device-control Tauri permissions. Avoid adding remote `workspace`/browser webviews to `capabilities/default.json`.
+- **Pocket ID desktop sign-in:** An installation starts a one-use, short-lived approval request. Sign-in and WebAuthn/passkey approval occur in the **OS default browser** using the server's existing Pocket ID configuration. The user does not copy a pairing code. On approval, server-bound per-installation bearer proofs are exchanged; renewal rotates both the access and renewal proofs. The server maintains independently revocable, expiring desktop credentials without extending ordinary web cookie lifetimes. The remote React app never receives the native renewal bearer.
+- **OS credential vault:** The installation's renewal secret belongs in macOS Keychain, Windows user-scoped DPAPI, or the Linux Secret Service (`secret-tool`, from `libsecret-tools`). Inability to unlock the vault fails closed. The sidecar receives a separate, access-only credential file; the native app removes the file at shutdown/disable and recreates it from a valid vault credential when a companion starts. Never place renewal proofs in plain JSON settings, sidecar `--state`, shell argv, or browser JavaScript.
+- **Workspace restore:** An authorized native installation can obtain a 30-second, one-use bootstrap ticket that sets a scoped HttpOnly desktop-linked session cookie. Ordinary web sessions remain unchanged. On an application restart, the native Rust host attempts bootstrap off the UI thread and then opens Gajae. Revoking a native installation invalidates its renewal proof, active sidecar authorization, and desktop-linked sessions on the server.
+- **Owner-scoped remote control:** A desktop is automatically enrolled under the Pocket ID identity that approved it. HTTP, chat websocket, internal computer automation, and the remote-hub credential checks enforce the device owner. The per-device toggle is local to the native settings window. An unpaired/new legacy companion flow remains distinct and must never bypass a revoked native installation's owner binding.
+- **Scoped local folders:** A local OS folder picker persists multiple canonical grants across desktop launches. The bundled Rust companion receives repeated `--folder=<canonical path>` arguments and exposes `local_read_file`, `local_write_file`, `local_list_files`, and `local_search` only within its `cap-std` directory capabilities. No folder grant implicitly adds `--shell` or permits `local_exec`. Persisted symlink-retargeted grant paths are refused on restart.
+- **OS features:** Native notifications and menu bar/tray actions are included. The tray and Settings browser action open the *integrated* Gajae browser panel, not a separate native browser window. Closing the workspace hides it; Quit terminates the sidecar.
 
-## Developer build
+Implementation and automated tests do not alone prove real Pocket ID login, passkey behavior, browser-tab history preservation in an actual GUI, OS notifications, or physical cross-device control. Each must receive interactive smoke testing on real target installations before a production readiness claim. The GitHub installers are currently unsigned previews.
 
-From the repository root on macOS:
+## Local checks and builds
+
+From the repository root:
 
 ```sh
-cargo test --manifest-path desktop-rs/src-tauri/Cargo.toml
-cargo build --release --locked --manifest-path companion-rs/Cargo.toml
+npm run typecheck
+cargo test --locked --manifest-path companion-rs/Cargo.toml local::tests
+cargo fmt --manifest-path desktop-rs/src-tauri/Cargo.toml -- --check
+cargo test --locked --manifest-path desktop-rs/src-tauri/Cargo.toml
+cargo build --locked --release --manifest-path companion-rs/Cargo.toml
 triple="$(rustc -vV | sed -n 's/^host: //p')"
 mkdir -p desktop-rs/src-tauri/binaries
 cp companion-rs/target/release/agent-desktop-companion "desktop-rs/src-tauri/binaries/agent-desktop-companion-${triple}"
-cargo build --manifest-path desktop-rs/src-tauri/Cargo.toml
-# Build a .app/.dmg after installing the Tauri CLI:
 npm ci --prefix desktop-rs
-cd desktop-rs && npm run build:macos
+(cd desktop-rs && npm run build:macos)
 ```
 
-Build from `desktop-rs` so Tauri picks up the checked-in `src-tauri` configuration. The [Rust desktop clients workflow](../.github/workflows/rust-desktop-clients.yml) builds unsigned macOS DMGs for Apple Silicon and Intel, Linux x64 DEB, and Windows x64 NSIS installers for QA. Pull requests affecting the client and manual workflow runs provide temporary GitHub Actions artifacts; they never publish a GitHub Release. Windows needs MSVC and WebView2; Linux needs GTK3/WebKitGTK 4.1 and the tray/appindicator development packages. Cross-platform runtime validation requires native CI runners on each OS; macOS compilation does not establish Windows/Linux compatibility.
+Use the corresponding `build:windows` or `build:linux` target on those operating systems. The [desktop workflow](../.github/workflows/rust-desktop-clients.yml) packages the Rust sidecar, tests desktop Rust code, and produces four unsigned installer variants: macOS Apple Silicon and Intel DMGs, Windows x64 NSIS, and Linux x64 DEB. Its pull-request and manual runs produce expiring QA artifacts without publishing releases.
 
-## Publishing unsigned desktop previews
+Linux requires GTK3, WebKitGTK 4.1, system tray libraries, and an available *unlocked* Secret Service collection. If `secret-tool` is missing, install `libsecret-tools`; the app will refuse native persistent authorization rather than write a plaintext fallback. Windows needs WebView2 and macOS uses WKWebView. Desktop OS permissions (such as screen recording/accessibility) may be required for actual computer control.
 
-After the desktop workflow and client changes are merged into `main`, create and push a tag whose **base version matches** `desktop-rs/src-tauri/tauri.conf.json`, `desktop-rs/src-tauri/Cargo.toml`, and `desktop-rs/package.json`. The accepted tag pattern is `vX.Y.Z-desktop.N`, where `N` is a positive preview iteration. For the current `0.1.0` version, create `v0.1.0-desktop.1` on a commit already included in `main`:
+## Publishing successor previews safely
 
-```sh
-git switch main
-git pull --ff-only
-git tag v0.1.0-desktop.1
-git push origin v0.1.0-desktop.1
-```
+The already-published **`v0.1.0-desktop.1` prerelease and its original four installers must remain untouched**. The next candidate with the current `0.1.0` package, Cargo, and Tauri versions is `v0.1.0-desktop.2`, after merge and validation. The workflow validates a tag of form `vX.Y.Z-desktop.N` against all three versions and requires the tagged commit be on `main`.
 
-The tag triggers four native builds. Each compiles the Rust companion in release mode and includes it as the Tauri sidecar. Only after **all four** installers pass does the workflow publish a GitHub **prerelease** with two macOS DMGs, one Windows NSIS `.exe`, one Linux `.deb`, and `SHA256SUMS`. Installer asset names contain the tag and exact Rust target triple, so the architecture is explicit. The preview remains excluded from GitHub's **Latest** release designation. A failed build leaves no published release; a failed upload may leave a draft that a rerun of the same workflow can resume. Re-running an already published tag verifies that its assets match the generated checksums.
+1. Finish source integration, targeted and broad tests, and macOS/Windows/Linux QA builds on a pull request. Fix any actual failures before merge.
+2. Merge the reviewed implementation into `main`, without changing SSH configuration or existing tag/assets.
+3. Push a **new** tag pointing to that main commit (for example `v0.1.0-desktop.2`) only after the merge and validation.
+4. Confirm that all four native build jobs finish and the prerelease contains four installers plus `SHA256SUMS` before representing it as published.
+5. Verify Docker image publication from the `main` workflow separately from updating the user's running container. Publishing to GHCR alone does not deploy the updated image to a server.
 
-To check the run and release after pushing a tag, open the repository's **Actions → Rust desktop clients** workflow, then the repository's **Releases** page. Release downloads are permanent assets, unlike the short-lived QA artifacts. No Apple signing/notarization or Windows signing secrets are required: these are **unsigned test builds**, so macOS Gatekeeper and Windows SmartScreen may warn. These previews have not yet completed full interactive QA across the operating systems and should not be presented as production-ready remote-control clients.
+The release process deliberately does not sign or notarize these installer previews. Keep macOS Gatekeeper and Windows SmartScreen warnings in mind. Do not relabel preview installers as signed production builds.
 
-## Signing in through Pocket ID
+## Runtime smoke checklist
 
-Point the app at the **same HTTPS Gajae hostname** already registered with Pocket ID (e.g. `https://gjc.gleggers.com`). The embedded Gajae app follows its existing OIDC sign-in redirect and callback, so **no second Pocket ID OIDC client or new redirect URI is needed** for this phase. Cookies survive window close/restart, but they remain subject to Gajae server session expiry: the current server's idle expiration is 12 hours and the absolute maximum defaults to 7 days. `GAJAE_SESSION_MAX_HOURS` controls the maximum, not the idle timeout. Longer *desktop-only* sessions require an authenticated, revocable desktop session/token design; raising the general web timeout is not part of this change.
-
-**Pocket ID passkey caveat:** OIDC redirects and callback URLs are unchanged, but the macOS WKWebView WebAuthn/passkey experience has **not** been tested against Pocket ID. Apple documents additional entitlement / associated-domain considerations for passkey use inside WKWebView; if the embedded sign-in fails, a system-browser OIDC handoff is the preferred solution, not disabling Pocket ID passkeys. Do not call authentication QA complete until this has been tested on each platform.
-
-## Security design for future desktop remote control
-
-The desktop settings toggle uses the signed-in Gajae session as the authorization to register the machine. No manual pairing token or second Trust click. Backend registration must verify the active user session; only canonical user-picked folders are shared, and the companion enforces a selected-root boundary. Remote shell commands remain separately authorized, not implied by sharing a folder. Disabling the toggle stops the outbound companion immediately and tries to revoke that device on Gajae. If the server is offline or sign-in has expired, the computer stops accepting calls locally, but the credential remains registered until reconnection/revocation; the UI reports this condition.
-
-**Preview threat boundary:** Device registration is bound to the OIDC account, but existing remote-computer selection and agent tool dispatch are not yet per-request account scoped. If the Gajae server permits unauthenticated LAN access, a LAN user with app access may be able to direct the selected remote computer. Leave remote control off unless every client admitted to the server is trusted. Owner-scoped remote command admission must be implemented and tested before a production remote-control release.
+- Load `https://amazon.com` inside the existing browser panel. Open two other tabs, navigate within both, switch repeatedly, confirm native back/forward history and tab-close cleanup; test third-party/origin isolation.
+- Complete Pocket ID sign-in with a real passkey through the system browser. Restart Gajae Desktop, verify the same owned installation and web session restore, rotate credentials, and revoke it from an independent session; confirm immediate denial of subsequent remote calls.
+- Enable remote control, add two real directories, restart the desktop app, reconnect, and exercise all four local file tools from an authenticated browser on **another device**. Check traversal, symlink escape, and unauthorized device/owner attempts; verify `local_exec` remains unavailable.
+- Check native notification delivery, menu bar/tray actions, folder picker, shutdown, network reconnect, startup without a credential, and offline/locked vault behavior on each OS.

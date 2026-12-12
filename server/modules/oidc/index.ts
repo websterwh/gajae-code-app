@@ -34,6 +34,7 @@ export {
   hasSessionCookie,
   readSession,
   revokeAllSessions,
+  revokeDesktopSessions,
   seal,
   serializeCookie,
 } from './oidc.sessions.js';

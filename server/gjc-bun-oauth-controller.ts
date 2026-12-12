@@ -6,6 +6,7 @@ import { AuthStorage } from '@gajae-code/coding-agent/session/auth-storage';
 
 const GJC_OAUTH_SUBMIT_MAX_LENGTH = 16 * 1024;
 const GJC_OAUTH_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
+const GJC_OAUTH_PROCESSING_TIMEOUT_MS = 90 * 1000;
 const GJC_OAUTH_AUTHORIZATION_URL_MAX_LENGTH = 4_096;
 type OAuthAuthInfo = { url: string; instructions?: string };
 type OAuthPrompt = { message: string; placeholder?: string; allowEmpty?: boolean };
@@ -52,6 +53,7 @@ export type GjcOAuthEvent =
 
 export type GjcBunOAuthControllerOptions = {
   timeoutMs?: number;
+  processingTimeoutMs?: number;
 };
 
 /** Actual task ownership, not the last phase shown by the login dialog. */
@@ -101,10 +103,37 @@ function isPasswordPrompt(prompt: { message: string; placeholder?: string }): bo
   return passwordPrompt.test(prompt.message) || (prompt.placeholder !== undefined && passwordPrompt.test(prompt.placeholder));
 }
 
+/** Validate a pasted callback before handing it to the SDK, which otherwise
+ * silently requests another input for an invalid code or mismatched state. */
+function validateManualCode(value: string, authorizationUrl?: string): void {
+  const trimmed = value.trim();
+  if (!trimmed) error('oauth_callback_invalid');
+
+  let params: URLSearchParams | undefined;
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed)) {
+    let url: URL;
+    try { url = new URL(trimmed); }
+    catch { error('oauth_callback_invalid'); }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') error('oauth_callback_invalid');
+    params = url.searchParams;
+  } else if (trimmed.startsWith('?') || /^code=/i.test(trimmed)) {
+    params = new URLSearchParams(trimmed.replace(/^\?/, ''));
+  }
+  if (!params) return; // The SDK accepts a raw authorization code.
+  if (!params.get('code')) error('oauth_callback_invalid');
+  if (authorizationUrl && params.has('state')) {
+    let expectedState: string | null = null;
+    try { expectedState = new URL(authorizationUrl).searchParams.get('state'); }
+    catch { /* A provider may use an opaque authorization URL. */ }
+    if (expectedState && params.get('state') !== expectedState) error('oauth_state_mismatch');
+  }
+}
+
 /** Owns one canonical AuthStorage login attempt and emits only safe UI state. */
 export class GjcBunOAuthController {
   readonly #listeners = new Set<(event: GjcOAuthEvent) => void>();
   readonly #timeoutMs: number;
+  readonly #processingTimeoutMs: number;
   readonly #generation = randomUUID();
   #revision = 0;
   // A cancelled attempt may still be persisting credentials or refreshing
@@ -124,6 +153,10 @@ export class GjcBunOAuthController {
     this.#timeoutMs = Number.isSafeInteger(timeoutMs) && timeoutMs > 0
       ? Math.min(timeoutMs, GJC_OAUTH_ATTEMPT_TIMEOUT_MS)
       : GJC_OAUTH_ATTEMPT_TIMEOUT_MS;
+    const processingTimeoutMs = options.processingTimeoutMs ?? GJC_OAUTH_PROCESSING_TIMEOUT_MS;
+    this.#processingTimeoutMs = Number.isSafeInteger(processingTimeoutMs) && processingTimeoutMs > 0
+      ? Math.min(processingTimeoutMs, GJC_OAUTH_PROCESSING_TIMEOUT_MS)
+      : GJC_OAUTH_PROCESSING_TIMEOUT_MS;
   }
 
   providers(): { providers: GjcOAuthProviderDescriptor[] } {
@@ -195,7 +228,9 @@ export class GjcBunOAuthController {
       const updated = providers.find((candidate) => candidate.id === providerId);
       if (updated) this.#emit({ method: 'provider.auth.updated', payload: updated });
       this.#emit({ method: 'oauth.providers.updated', payload: { providers } });
-      await this.modelRegistry.refresh();
+      void Promise.resolve().then(() => this.modelRegistry.refresh()).catch(() => {
+        // Model discovery cannot hold a successful credential removal open.
+      });
       return { providers, loggedOut: providerId };
     } finally {
       this.#loggingOut = false;
@@ -208,10 +243,14 @@ export class GjcBunOAuthController {
     const attempt = this.#matchingAttempt(attemptId);
     if (!this.#isActive(attempt)) error('oauth_attempt_not_active');
     const input = attempt.input;
-    if (!input) error('oauth_input_not_requested');
+    if (!input || attempt.phase !== 'awaiting_input') error('oauth_input_not_requested');
+    if (attempt.valueKind === 'manual_code') validateManualCode(value, attempt.authorizationUrl);
 
     attempt.input = undefined;
     this.#revision += 1;
+    // The input was accepted. Show processing immediately instead of leaving
+    // the browser form visible until a provider chooses to report progress.
+    this.#markProcessing(attempt, attempt.valueKind === 'manual_code' || attempt.valueKind === 'password');
     try {
       input.resolve(value);
     } finally {
@@ -354,6 +393,19 @@ export class GjcBunOAuthController {
     this.#terminate(attempt, 'timed_out');
   }
 
+  #markProcessing(attempt: AttemptState, boundProcessing = false): void {
+    if (!this.#isActive(attempt)) return;
+    // Callback listeners can wait ten minutes for a person to sign in. Once a
+    // code has arrived, an unresponsive exchange or credential write should
+    // produce a useful timeout within ninety seconds.
+    if (boundProcessing && (attempt.expiresAt ?? Infinity) > Date.now() + this.#processingTimeoutMs) {
+      attempt.expiresAt = Math.min(attempt.expiresAt ?? Infinity, Date.now() + this.#processingTimeoutMs);
+      clearTimeout(attempt.timeout);
+      attempt.timeout = setTimeout(() => this.#timeout(attempt), Math.max(1, attempt.expiresAt - Date.now()));
+    }
+    if (attempt.phase !== 'persisting') this.#transition(attempt, 'persisting');
+  }
+
   async #run(attempt: AttemptState): Promise<void> {
     try {
       // A same-stack cancellation must not start a new login in a microtask.
@@ -398,8 +450,20 @@ export class GjcBunOAuthController {
           });
         },
         onManualCodeInput: async () => this.#requestInput(attempt, 'manual_code'),
-        onProgress: () => {
-          if (this.#isActive(attempt) && attempt.phase !== 'awaiting_input') this.#transition(attempt, 'persisting');
+        onProgress: (message: string) => {
+          // Startup, device authorization and "waiting for browser" messages
+          // may precede minutes of user interaction. Only bound the exchange
+          // and credential validation after the provider actually starts them.
+          if (!/\b(?:exchanging|validating|verifying|saving)\b/i.test(message)) return;
+          // The local callback may win the race against a pending manual-input
+          // prompt. Hide the now-obsolete prompt and make a late submit invalid.
+          if (attempt.input) {
+            const abandoned = attempt.input;
+            attempt.input = undefined;
+            this.#revision += 1;
+            abandoned.reject(new GjcOAuthControllerError('oauth_input_not_requested'));
+          }
+          this.#markProcessing(attempt, true);
         },
         signal: attempt.abortController.signal,
       });
@@ -408,42 +472,38 @@ export class GjcBunOAuthController {
       clearTimeout(attempt.timeout);
       this.#active = undefined;
       this.#revision += 1;
-      // The runtime's callback listener rejects a callback whose `state` is
-      // not this attempt's: the browser finished a link from an earlier
-      // attempt (a retry issues a new one). Named so the dialog can say
-      // "use the newest link" instead of a generic "try again"; the raw
-      // message never crosses the protocol.
+      // Map known provider failures to safe, actionable codes; raw upstream
+      // errors, including authorization values, never cross the protocol.
       const message = error instanceof Error ? error.message : String(error);
-      const errorCode = /state mismatch/i.test(message) ? 'oauth_state_mismatch' : 'oauth_login_failed';
+      const errorCode = /state mismatch/i.test(message)
+        ? 'oauth_state_mismatch'
+        : /OAuth callback port .* unavailable/i.test(message)
+          ? 'oauth_callback_port_unavailable'
+          : /token exchange failed|token response missing required fields|failed to extract accountid/i.test(message)
+            ? 'oauth_token_exchange_failed'
+            : 'oauth_login_failed';
       this.#transition(attempt, 'failed', { errorCode });
       return;
     }
 
     if (!this.#isActive(attempt)) return;
-    this.#transition(attempt, 'refreshing');
-    if (!this.#isActive(attempt)) return;
-
-    let refreshFailed = false;
-    try {
-      await this.modelRegistry.refresh();
-    } catch {
-      refreshFailed = true;
-    }
-    if (!this.#isActive(attempt)) return;
-
-    const providers = this.#providerDescriptors();
-    const provider = providers.find((candidate) => candidate.id === attempt.providerId);
-    if (provider) this.#emit({ method: 'provider.auth.updated', payload: provider });
-    if (!this.#isActive(attempt)) return;
-    this.#emit({ method: 'oauth.providers.updated', payload: { providers } });
-    if (!this.#isActive(attempt)) return;
+    // AuthStorage.login only resolves after the credentials have been written.
+    // Model discovery can be slow or permanently pending; it must never hold
+    // the sign-in dialog open or turn a saved login into a failed login.
     clearTimeout(attempt.timeout);
     this.#active = undefined;
     this.#revision += 1;
-    this.#transition(
-      attempt,
-      refreshFailed ? 'failed' : 'completed',
-      refreshFailed ? { errorCode: 'oauth_model_refresh_failed' } : {},
-    );
+    attempt.input = undefined;
+    delete attempt.instruction;
+    this.#transition(attempt, 'completed');
+    try {
+      const providers = this.#providerDescriptors();
+      const provider = providers.find((candidate) => candidate.id === attempt.providerId);
+      if (provider) this.#emit({ method: 'provider.auth.updated', payload: provider });
+      this.#emit({ method: 'oauth.providers.updated', payload: { providers } });
+    } catch { /* A follow-up provider inventory failure cannot undo a saved login. */ }
+    void Promise.resolve().then(() => this.modelRegistry.refresh()).catch(() => {
+      // An explicit user refresh or the next catalog request can retry.
+    });
   }
 }

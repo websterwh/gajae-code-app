@@ -17,7 +17,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 
-import { fetchProviderQuota } from '../../../hooks/useProviderQuota';
+import { fetchProviderQuota, fetchProgressiveQuota, PROVIDER_QUOTA_QUERY_KEY } from '../../../hooks/useProviderQuota';
 import type { ProviderQuotaEntry, ProviderQuotaSnapshot } from '../../../../shared/providerQuota';
 import english from '../../../i18n/locales/en/sidebar.json';
 
@@ -65,7 +65,10 @@ function stubQuota(providers: ProviderQuotaEntry[]) {
   requestedUrls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     requestedUrls.push(String(input));
-    return new Response(JSON.stringify({ success: true, data: snapshot }), {
+    const url = new URL(String(input), 'https://test.invalid');
+    const provider = url.searchParams.get('provider');
+    const data = { ...snapshot, providers: provider ? providers.filter(p => p.provider === provider) : providers };
+    return new Response(JSON.stringify({ success: true, data }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -140,7 +143,7 @@ test('when no provider reports quota, the row is not rendered', async () => {
   const view = renderRow();
 
   // The first-fetch placeholder goes away and nothing takes its place.
-  await waitFor(() => assert.equal(requestedUrls.length, 1));
+  await waitFor(() => assert.equal(requestedUrls.length, 2));
   await waitFor(() => assert.equal(view.container.innerHTML, ''));
 });
 
@@ -241,7 +244,7 @@ test('the footer reload refreshes workspaces and requests fresh quota despite a 
   fireEvent.click(screen.getByRole('button', { name: 'Reload workspaces and conversations · Provider quota' }));
   await waitFor(() => assert.equal(remainingOf('anthropic'), 90));
   assert.equal(reloads, 1);
-  assert.deepEqual(requestedUrls.filter((url) => url.startsWith('/api/providers/quota')), ['/api/providers/quota?refresh=true']);
+  assert.deepEqual(requestedUrls.filter((url) => url.startsWith('/api/providers/quota')), ['/api/providers/quota?inventory=true', '/api/providers/quota?refresh=true&provider=anthropic']);
 });
 
 test('the footer still renders standalone, without the server-state provider', () => {
@@ -266,7 +269,7 @@ test('the quota request uses the query spelling the backend accepts', async () =
   stubQuota([entry()]);
   renderRow();
   await waitFor(() => assert.ok(arc('anthropic')));
-  assert.deepEqual(requestedUrls, ['/api/providers/quota'], 'the mounted read is unqualified');
+  assert.deepEqual(requestedUrls, ['/api/providers/quota?inventory=true', '/api/providers/quota?provider=anthropic'], 'inventory precedes scoped usage');
 
   // The backend rejects anything but the literal `true`/`false` spelling, so a
   // refresh sent as `refresh=1` would 400 and leave the rings stale after a
@@ -320,11 +323,11 @@ test('short app switches do not recheck credentials, and five-minute-old quota r
     offset += 5 * 60_000;
     fireEvent(window, new Event('focus'));
     await waitFor(() => assert.equal(remainingOf('anthropic'), 84));
-    assert.deepEqual(requestedUrls, ['/api/providers/quota'], 'refocus is passive, never ?refresh=true');
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?inventory=true', '/api/providers/quota?provider=anthropic'], 'refocus is passive, never ?refresh=true');
     fireEvent(window, new Event('blur'));
     offset += 5_000;
     fireEvent(window, new Event('focus'));
-    assert.deepEqual(requestedUrls, ['/api/providers/quota']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?inventory=true', '/api/providers/quota?provider=anthropic']);
   } finally { Date.now = realNow; }
 });
 
@@ -356,7 +359,7 @@ test('hidden tabs respect five-minute cache age, and unmount removes focus liste
     visibility = 'visible';
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => assert.equal(remainingOf('anthropic'), 19));
-    assert.deepEqual(requestedUrls, ['/api/providers/quota']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?inventory=true', '/api/providers/quota?provider=anthropic']);
     view.unmount();
     requestedUrls.length = 0;
     fireEvent(window, new Event('blur'));
@@ -395,22 +398,46 @@ test('hover respects the five-minute cache across all provider rings', async () 
     fireEvent.mouseLeave(claudeRing);
     fireEvent.mouseEnter(claudeRing);
     await waitFor(() => assert.equal(remainingOf('anthropic'), 82), { timeout: 2000 });
-    assert.deepEqual(requestedUrls, ['/api/providers/quota']);
+    assert.deepEqual(requestedUrls, ['/api/providers/quota?inventory=true', '/api/providers/quota?provider=anthropic', '/api/providers/quota?provider=openai-codex']);
     fireEvent.mouseLeave(claudeRing);
     fireEvent.mouseEnter(codexRing);
     await new Promise(resolve => setTimeout(resolve, 450));
-    assert.equal(requestedUrls.length, 1);
+    assert.equal(requestedUrls.length, 3);
     fireEvent.mouseLeave(codexRing);
     offset += 60_000;
     fireEvent.mouseEnter(codexRing);
     await new Promise(resolve => setTimeout(resolve, 450));
-    assert.equal(requestedUrls.length, 1, 'one-minute hover cannot trigger a second probe');
+    assert.equal(requestedUrls.length, 3, 'one-minute hover cannot trigger a second probe');
     fireEvent.mouseLeave(codexRing);
     offset += 5 * 60_000;
     fireEvent.mouseEnter(codexRing);
-    await waitFor(() => assert.equal(requestedUrls.length, 2), { timeout: 2000 });
-    assert.deepEqual(requestedUrls, ['/api/providers/quota', '/api/providers/quota']);
+    await waitFor(() => assert.equal(requestedUrls.length, 6), { timeout: 2000 });
+    assert.deepEqual(requestedUrls, Array.from({ length: 2 }, () => ['/api/providers/quota?inventory=true', '/api/providers/quota?provider=anthropic', '/api/providers/quota?provider=openai-codex']).flat());
   } finally {
     Date.now = realNow;
   }
+});
+
+
+test('progressive quota publishes healthy providers while another is pending, then retains stale data on failure', async () => {
+  const client = new QueryClient();
+  const healthy = entry({ provider: 'anthropic' });
+  const slow = entry({ provider: 'openai-codex', providerName: 'Codex' });
+  client.setQueryData(PROVIDER_QUOTA_QUERY_KEY, { providers: [slow], fetchedAt: iso(0) });
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const response = (providers: ProviderQuotaEntry[]) => new Response(JSON.stringify({ data: { providers, fetchedAt: iso(0) } }));
+  globalThis.fetch = (async input => {
+    const url = new URL(String(input), 'https://test.invalid');
+    if (url.searchParams.has('inventory')) return response([healthy, slow].map(p => ({ ...p, windows: [], status: 'loading' })));
+    return url.searchParams.get('provider') === 'anthropic' ? response([healthy]) : pending;
+  }) as typeof fetch;
+  const result = fetchProgressiveQuota(client);
+  await waitFor(() => assert.equal(client.getQueryData<ProviderQuotaSnapshot>(PROVIDER_QUOTA_QUERY_KEY)?.providers[0]?.status, 'ok'));
+  release(new Response('', { status: 503 }));
+  const final = await result;
+  assert.equal(final.providers[1]?.status, 'error');
+  assert.equal(final.providers[1]?.stale, true);
+  assert.deepEqual(final.providers[1]?.windows, slow.windows);
+  client.clear();
 });
