@@ -28,7 +28,13 @@ import { RemoteComputerDeviceRegistry } from './remote-computer-devices.js';
  */
 const REMOTE_CALL_TIMEOUT_MS = 180_000;
 
-type Pending = { resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: NodeJS.Timeout };
+type Pending = {
+  resolve: (value: unknown) => void;
+  reject: (reason: Error) => void;
+  timer: NodeJS.Timeout;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+};
 type Connection = { socket: WebSocket; pending: Map<string, Pending>; seen: Set<string> };
 
 /** Multiplexes authenticated companion connections; no desktop capability lives on the server. */
@@ -46,6 +52,25 @@ export class RemoteComputerHub {
   readonly events = new EventEmitter();
   constructor(readonly devices: RemoteComputerDeviceRegistry) {}
   private notifyChanged(): void { this.events.emit('changed'); }
+
+  private releasePending(connection: Connection, requestId: string): Pending | undefined {
+    const pending = connection.pending.get(requestId);
+    if (!pending) return;
+    connection.pending.delete(requestId);
+    connection.seen.delete(requestId);
+    clearTimeout(pending.timer);
+    if (pending.signal && pending.onAbort) pending.signal.removeEventListener('abort', pending.onAbort);
+    return pending;
+  }
+
+  /** A replacement socket owns the device immediately. Never leave calls to
+   * its predecessor pending for the entire 180-second request timeout. */
+  private retireConnection(deviceId: string, connection: Connection, error: string): void {
+    for (const requestId of connection.pending.keys()) {
+      this.releasePending(connection, requestId)?.reject(new Error(error));
+    }
+    if (this.connections.get(deviceId) === connection) this.connections.delete(deviceId);
+  }
 
   handle(socket: WebSocket): void {
     let deviceId: string | undefined;
@@ -117,7 +142,10 @@ export class RemoteComputerHub {
             socket.send(JSON.stringify({ type: 'paired', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION, deviceId: identity.id, credential }));
           }
           const old = this.connections.get(identity.id);
-          if (old) old.socket.close(4001, 'reconnected');
+          if (old) {
+            this.retireConnection(identity.id, old, 'Remote computer reconnected.');
+            try { old.socket.close(4001, 'reconnected'); } catch { /* already closed */ }
+          }
           deviceId = identity.id;
           clearTimeout(helloDeadline);
           this.connections.set(deviceId, { socket, pending: new Map(), seen: new Set() });
@@ -139,24 +167,29 @@ export class RemoteComputerHub {
         if (message.deviceId !== deviceId || !message.requestId) { reject('device mismatch'); return; }
         const pending = connection.pending.get(message.requestId);
         if (!pending) return; // Late result after cancellation/timeout is harmless.
-        connection.pending.delete(message.requestId); clearTimeout(pending.timer);
+        this.releasePending(connection, message.requestId);
         if (message.error) pending.reject(new Error(message.error));
         else pending.resolve(message.result);
       } else if (message.type === 'ping') {
         socket.send(JSON.stringify({ type: 'pong', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION }));
       }
     });
-    socket.once('close', () => {
+    const transportClosed = () => {
       clearTimeout(helloDeadline);
       if (!deviceId || this.connections.get(deviceId)?.socket !== socket) return;
       const connection = this.connections.get(deviceId)!;
-      this.connections.delete(deviceId);
-      for (const pending of connection.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error('Remote computer disconnected.')); }
+      this.retireConnection(deviceId, connection, 'Remote computer disconnected.');
       this.notifyChanged();
-    });
+    };
+    // ws emits error before close for some TLS/proxy failures. A socket with
+    // no error listener can crash the Node server instead of merely retiring
+    // this connection and its in-flight requests.
+    socket.on('error', transportClosed);
+    socket.once('close', transportClosed);
   }
 
   async call(deviceId: string, appSessionId: string, tool: ComputerTool, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    if (signal?.aborted) throw new Error('Remote computer request cancelled.');
     this.devices.dispatchable(deviceId);
     const connection = this.connections.get(deviceId);
     if (!connection || connection.socket.readyState !== connection.socket.OPEN) throw new Error('Remote computer is offline.');
@@ -180,9 +213,7 @@ export class RemoteComputerHub {
     };
     return new Promise<unknown>((resolve, reject) => {
       const finish = (error: Error) => {
-        const pending = connection.pending.get(requestId);
-        if (!pending) return;
-        connection.pending.delete(requestId); clearTimeout(pending.timer);
+        if (!this.releasePending(connection, requestId)) return;
         try { connection.socket.send(JSON.stringify({ type: 'cancel', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION, requestId, deviceId })); } catch { /* disconnected */ }
         reject(error);
       };
@@ -190,17 +221,26 @@ export class RemoteComputerHub {
       // A call in flight must not be the reason the process cannot shut down;
       // the deadline still fires while the server is running.
       timer.unref();
-      connection.pending.set(requestId, { resolve, reject, timer });
-      signal?.addEventListener('abort', () => finish(new Error('Remote computer request cancelled.')), { once: true });
-      connection.socket.send(JSON.stringify(request));
+      const onAbort = () => finish(new Error('Remote computer request cancelled.'));
+      connection.pending.set(requestId, { resolve, reject, timer, signal, onAbort });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) { onAbort(); return; }
+      try {
+        connection.socket.send(JSON.stringify(request));
+      } catch {
+        finish(new Error('Remote computer disconnected before dispatch.'));
+      }
     });
   }
 
   disconnect(deviceId: string, reason: 'revoked' | 'disabled' = 'revoked'): void {
     const connection = this.connections.get(deviceId);
     if (!connection) return;
-    connection.socket.send(JSON.stringify({ type: 'disconnect', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION, reason }));
-    connection.socket.close(4003, reason);
+    // A revoked device must not retain an in-flight response that completes
+    // after the owner has withdrawn access, even if close delivery is delayed.
+    this.retireConnection(deviceId, connection, `Remote computer ${reason}.`);
+    try { connection.socket.send(JSON.stringify({ type: 'disconnect', protocolVersion: REMOTE_CUA_PROTOCOL_VERSION, reason })); } catch { /* already disconnected */ }
+    try { connection.socket.close(4003, reason); } catch { /* already disconnected */ }
     this.notifyChanged();
   }
   /** Lets routes outside this class (PATCH/DELETE/pairings) report a device-list mutation without duplicating this emitter. */

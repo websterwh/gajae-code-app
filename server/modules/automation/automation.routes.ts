@@ -290,6 +290,11 @@ export function createAutomationRouter(service: AutomationService = automationSe
       if (name !== undefined && typeof name !== 'string') throw new Error('name must be a string.');
       if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('enabled must be true or false.');
       service.remoteDevices.update(deviceId, { ...(name !== undefined ? { name } : {}), ...(enabled !== undefined ? { enabled } : {}) });
+      // Disabling a device must also abort work already in flight, not just
+      // prevent future dispatches. Keeping the authenticated socket alive
+      // until its next reconnect would leave desktop actions running after
+      // the owner explicitly withdrew permission.
+      if (enabled === false) service.remoteComputerHub.disconnect(deviceId, 'disabled');
       // An already-connected pending companion has no other way to learn
       // it was just Trusted - it is not polling anything, and its next
       // hello only happens on reconnect, so push it live instead. This
