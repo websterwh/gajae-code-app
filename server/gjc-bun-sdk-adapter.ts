@@ -1251,13 +1251,30 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     });
   }
 
-  /** The step `/tree` performs: a new session file rooted at `entryId`. */
+  /** Resume before the selected prompt, which the composer restores as a draft. */
   async branchGjcSession(providerSessionId: string, entryId: string, sessionRoot: string): Promise<GjcBranchedSession> {
     this.#assertHealthy();
     return this.#withOperation(async () => {
-      const transcriptPath = (await resumeManager(providerSessionId, sessionRoot)).createBranchedSession(entryId);
-      if (!transcriptPath) throw new Error(FAILURE);
-      return this.#branchedSession(transcriptPath, sessionRoot);
+      const manager = await resumeManager(providerSessionId, sessionRoot);
+      try {
+        const prompt = manager.getEntry(entryId);
+        if (prompt?.type !== 'message' || prompt.message.role !== 'user') throw new Error(FAILURE);
+        // The SDK includes its leaf. Copying the prompt would put it in the
+        // model context twice after the user edits and sends the draft.
+        if (prompt.parentId) {
+          const transcriptPath = manager.createBranchedSession(prompt.parentId);
+          if (!transcriptPath) throw new Error(FAILURE);
+          return { sessionId: manager.getSessionId(), transcriptPath };
+        }
+        const parentSession = manager.getSessionFile();
+        if (!parentSession) throw new Error(FAILURE);
+        const transcriptPath = await manager.newSession({ parentSession });
+        if (!transcriptPath) throw new Error(FAILURE);
+        await manager.ensureOnDisk();
+        return { sessionId: manager.getSessionId(), transcriptPath };
+      } finally {
+        await manager.closeStrict();
+      }
     });
   }
 

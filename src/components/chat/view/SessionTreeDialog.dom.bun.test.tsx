@@ -122,3 +122,17 @@ test('prompt numbering stays ascending when timestamps tie or are out of order',
   render(createElement(SessionTreeDialog, { open: true, prompts: shuffled, onSelect: () => {}, onClose: () => {} }));
   assert.deepEqual(screen.getAllByRole('option').map(option => option.firstElementChild?.textContent), ['1', '2', '3']);
 });
+
+test('an existing transcript can branch from a persisted prompt without jumping or sending', () => {
+  const indexed = sessionTreePrompts([
+    { id: 'saved-entry:0:text', type: 'user', content: 'original prompt', timestamp: 0 },
+    { id: 'optimistic', type: 'user', content: 'pending', timestamp: 0 },
+  ] as never[], message => String(message.id));
+  const chosen: string[] = [];
+  render(createElement(SessionTreeDialog, {
+    open: true, prompts: indexed, onClose: () => chosen.push('close'),
+    onSelect: () => chosen.push('jump'), onBranch: prompt => chosen.push(String(prompt.entryId)),
+  }));
+  fireEvent.click(screen.getByRole('button', { name: /Branch from here|branchMessage.branch/iu }));
+  assert.deepEqual(chosen, ['saved-entry', 'close']);
+});

@@ -11,6 +11,8 @@ import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
 import { showErrorToast } from '../../../stores/useToastStore';
 import { flashTreeMessageBubble, revealMessageAnchor } from '../utils/revealMessageAnchor';
+import { usePaletteOps } from '../../../stores/usePaletteOpsStore';
+import { draftInputKey } from '../utils/chatStorage';
 import { authenticatedFetch } from '../../../utils/api';
 import type { NormalizedMessage } from '../../../stores/useSessionStore';
 import { normalizedToChatMessages } from '../hooks/useChatMessages';
@@ -298,6 +300,35 @@ function ChatInterface({
   // Fetch only user prompts into dialog-local state. Never replace the active
   // chat cache with thousands of unrelated tool and assistant rows on open.
   const treeSessionId = selectedSession?.id ?? session.currentSessionId;
+  const treePalette = usePaletteOps();
+  const branching = useRef(false);
+  const branchFromPrompt = async (prompt: SessionTreePrompt) => {
+    if (!treeSessionId || !prompt.entryId || branching.current || !onNavigateToSession) return;
+    branching.current = true;
+    const ticket = jumpRequest.current;
+    try {
+      const response = await authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(treeSessionId)}/branch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entryId: prompt.entryId }),
+      });
+      if (!response.ok) throw new Error('Branch unavailable');
+      const { data } = await response.json() as { data?: { sessionId?: string } };
+      const created = data?.sessionId;
+      if (!created || created === treeSessionId) throw new Error('Missing branch');
+      try {
+        localStorage.setItem(draftInputKey('', created), prompt.content);
+      } catch {
+        showErrorToast('Branch created, but the prompt could not be saved as a draft.');
+      }
+      await treePalette.refreshProjects();
+      if (ticket === jumpRequest.current) onNavigateToSession(created);
+    } catch {
+      showErrorToast('Could not open this branch. Your original conversation is unchanged.');
+    } finally {
+      branching.current = false;
+    }
+  };
   const treeOpen = sessionTreeQuery !== null;
   const [treeAttempt, setTreeAttempt] = useState(0);
   const [treeIndex, setTreeIndex] = useState<{ id: string; prompts: SessionTreePrompt[]; failed: boolean } | null>(null);
@@ -745,6 +776,7 @@ function ChatInterface({
         onRetry={() => setTreeAttempt(value => value + 1)}
         onClose={() => setSessionTreeQuery(null)}
         onSelect={(prompt) => jumpToPrompt(prompt.anchor)}
+        onBranch={!historicalSession && treeSessionId && onNavigateToSession ? branchFromPrompt : undefined}
       />
       <CommandResultModal
         payload={composer.commandModalPayload}

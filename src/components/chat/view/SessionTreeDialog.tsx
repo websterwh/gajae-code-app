@@ -5,18 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent } from '../../../shared/view/ui';
 import type { ChatMessage } from '../types/types';
 
-/**
- * The app's `/tree`: the conversation's prompts, oldest first, filterable.
- *
- * The terminal command's full tree (every branch, with the ability to fork
- * from any node) is not what the app needed; the part that made it useful was
- * finding one prompt in a long conversation without scrolling. This lists the
- * user's own prompts so a filter narrows to the turn they remember, and
- * choosing one scrolls that message into view.
- */
+/** Jump within the transcript or resume from a persisted SDK entry. */
 export type SessionTreePrompt = {
   /** The message's `data-message-anchor`, which is what the transcript renders. */
   anchor: string;
+  entryId?: string;
   content: string;
   timestamp: string | number | Date;
   /** 1-based position among the conversation's prompts. */
@@ -40,10 +33,11 @@ type SessionTreeDialogProps = {
   incomplete?: boolean;
   onRetry?: () => void;
   onClose: () => void;
+  onBranch?: (prompt: SessionTreePrompt) => void;
   onSelect: (prompt: SessionTreePrompt) => void;
 };
 
-export default function SessionTreeDialog({ open, initialQuery = '', prompts, loading = false, incomplete = false, onRetry, onClose, onSelect }: SessionTreeDialogProps) {
+export default function SessionTreeDialog({ open, initialQuery = '', prompts, loading = false, incomplete = false, onRetry, onClose, onSelect, onBranch }: SessionTreeDialogProps) {
   const { t } = useTranslation('chat');
   const [query, setQuery] = useState(initialQuery);
   const deferredQuery = useDeferredValue(query);
@@ -151,15 +145,15 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">{t('tree.noMatches')}</p>
           )}
           {visible.slice(0, limit).map((prompt, index) => (
+            <div key={`${prompt.anchor}:${prompt.position}`} className="flex items-center gap-1">
             <button
-              key={`${prompt.anchor}:${prompt.position}`}
               type="button"
               role="option"
               aria-selected={index === activeIndex}
               data-prompt-index={index}
               onMouseEnter={() => setActiveIndex(index)}
               onClick={() => choose(prompt)}
-              className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+              className={`flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
                 index === activeIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-accent/60'
               }`}
             >
@@ -169,6 +163,14 @@ export default function SessionTreeDialog({ open, initialQuery = '', prompts, lo
                 <span className="mt-0.5 block text-[10px] text-muted-foreground">{timeLabel(prompt.timestamp)}</span>
               </span>
             </button>
+            {onBranch && prompt.entryId && (
+              <button type="button" className="shrink-0 rounded-md px-2 py-1.5 text-xs text-primary hover:bg-accent"
+                title={t('tree.branchHint', { defaultValue: 'Open a new branch before this prompt and keep the original conversation.' })}
+                onClick={() => { onBranch(prompt); onClose(); }}>
+                {t('branchMessage.branch', { defaultValue: 'Branch from here' })}
+              </button>
+            )}
+            </div>
           ))}
           {visible.length > limit && <button type="button" onClick={() => setLimit(value => value + 100)} className="w-full rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-accent">{t('tree.showMore', { defaultValue: 'Show more prompts' })}</button>}
         </div>
@@ -194,7 +196,10 @@ export function sessionTreePrompts(
     if (!content.trim()) continue;
     const anchor = anchorOf(message);
     if (!anchor) continue;
-    prompts.push({ anchor, content, timestamp: message.timestamp, position: prompts.length + 1 });
+    // Persisted GJC text parts carry the SDK entry ID followed by the
+    // part index and kind. Live/optimistic IDs cannot be branched from.
+    const entryId = /^(.+):\d+:text$/u.exec(String(message.id ?? ''))?.[1];
+    prompts.push({ anchor, ...(entryId ? { entryId } : {}), content, timestamp: message.timestamp, position: prompts.length + 1 });
   }
   return prompts;
 }
