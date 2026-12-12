@@ -34,8 +34,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libsecret-tools gnome-keyring dbus-x11 xvfb xauth python3-dbus python3-gi xdotool openbox
-      - run: node scripts/release/prime-ripgrep-cache.mjs
-      - run: npm ci
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild better-sqlite3
       - run: cargo build --locked --manifest-path desktop-rs/src-tauri/Cargo.toml --example session_probe
       - run: cargo build --locked --manifest-path companion-rs/Cargo.toml
       - name: Windows DPAPI session
