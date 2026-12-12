@@ -170,6 +170,21 @@ fn open_workspace_at(
         }
     })
     .on_navigation(move |navigation| {
+        // Keep passkeys in the system browser. Never pass a navigation-supplied
+        // URL to the OS or begin enrollment from a webview event.
+        if navigation.origin().ascii_serialization() == browser_origin
+            && navigation.path() == "/api/auth/oidc/start"
+        {
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                show_settings(&app);
+                if let Some(settings) = app.get_webview("settings") {
+                    let _ =
+                        settings.eval("window.dispatchEvent(new Event('gajae-sign-in-required'))");
+                }
+            });
+            return false;
+        }
         if navigation.scheme() != "gajae-desktop" {
             // OIDC callbacks, login and external identity-provider pages must
             // never remain covered by a live third-party browser child.
@@ -546,6 +561,36 @@ async fn connect_server(
 }
 
 #[tauri::command]
+async fn sign_in_workspace(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
+    let _authorization = state
+        .authorization
+        .try_lock()
+        .map_err(|_| "A sign-in is already pending.")?;
+    let origin = config::server_url(&url)?;
+    if state
+        .settings
+        .lock()
+        .map_err(|e| e.to_string())?
+        .server_url
+        .as_deref()
+        != Some(&origin)
+    {
+        return Err("The configured server changed. Try signing in again.".into());
+    }
+    let ticket = remote::sign_in_with_opener(&origin, |authorize| {
+        app.shell()
+            .open(authorize.to_string(), None)
+            .map_err(|_| "Could not open your system browser.".to_owned())
+    })
+    .await?;
+    open_workspace_at(&app, &origin, Some(ticket))
+}
+
+#[tauri::command]
 async fn pick_shared_directory(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -700,6 +745,7 @@ fn main() {
             let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 get_settings,
                 connect_server,
+                sign_in_workspace,
                 toggle_remote_control,
                 pick_shared_directory,
                 remove_shared_directory,
