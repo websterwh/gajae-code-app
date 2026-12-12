@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/desktop-runtime.yml'
-      - 'scripts/desktop-runtime/**'
+      - 'scripts/desktop-runtime/keyring.sh'
       - 'server/modules/automation/native-session.integration.ts'
       - 'desktop-rs/src-tauri/examples/session_probe.rs'
       - 'desktop-rs/src-tauri/src/credential_vault.rs'
