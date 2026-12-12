@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - 'desktop-rs/**'
+      - 'scripts/desktop-runtime/*tray*'
       - 'src/utils/remoteDesktopBrowser*'
       - 'src/components/main-content/view/MainContent.tsx'
       - 'companion-rs/**'
@@ -129,7 +130,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl wget file unzip \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            libxdo-dev libssl-dev librsvg2-dev patchelf xdg-utils
+            libxdo-dev libssl-dev librsvg2-dev patchelf xdg-utils dbus-x11 xvfb xauth python3-dbus python3-gi xdotool openbox
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -203,6 +204,24 @@ jobs:
           tag="${RELEASE_TAG:-qa-${GITHUB_SHA:0:12}}"
           mkdir -p release/desktop
           cp "${installers[0]}" "release/desktop/gajae-desktop-${tag}-${TARGET}.${EXT}"
+
+      - name: Exercise packaged Windows Settings and tray
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: |
+          $installer = (Get-ChildItem release/desktop/*.exe).FullName
+          Get-AuthenticodeSignature $installer | Select-Object Status
+          7z x $installer -ounpacked
+          if ($LASTEXITCODE) { throw 'NSIS extraction failed' }
+          ./scripts/desktop-runtime/windows-tray.ps1
+
+      - name: Exercise packaged Linux Settings and AppIndicator
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: |
+          dpkg-deb -x release/desktop/*.deb unpacked
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1
+          dbus-run-session -- xvfb-run -a bash -ec 'openbox & sleep 1; timeout 100 /usr/bin/python3 scripts/desktop-runtime/linux-tray.py unpacked/usr/bin/gajae-remote-desktop'
 
       - name: Upload unsigned installer artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2

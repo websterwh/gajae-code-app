@@ -385,10 +385,14 @@ fn apply(message: Message, tabs: &mut Tabs) -> Result<(), String> {
     // The sender can leave the trusted Gajae origin before the queued command
     // executes. Keep the same origin guard as Controller::handle at execution.
     if !matches!(action, Action::Reset | Action::HideAll)
-        && !app
-            .get_webview("workspace")
-            .and_then(|webview| webview.url().ok())
-            .is_some_and(|url| trusted_workspace_origin(&url, &origin))
+        && (app
+            .state::<crate::AppState>()
+            .showing_settings
+            .load(std::sync::atomic::Ordering::SeqCst)
+            || !app
+                .get_webview("workspace")
+                .and_then(|webview| webview.url().ok())
+                .is_some_and(|url| trusted_workspace_origin(&url, &origin)))
     {
         return Ok(());
     }

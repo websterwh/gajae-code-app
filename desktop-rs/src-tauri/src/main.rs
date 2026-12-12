@@ -13,7 +13,9 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager, State, WebviewUrl, WebviewWindowBuilder,
+    webview::WebviewBuilder,
+    window::WindowBuilder,
+    LogicalPosition, Manager, State, WebviewUrl,
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
@@ -28,6 +30,7 @@ struct AppState {
     companion_gate: Mutex<()>,
     // Serialize vault mutations without blocking the UI or local stop.
     authorization: tokio::sync::Mutex<()>,
+    showing_settings: std::sync::atomic::AtomicBool,
     revocations: std::sync::atomic::AtomicU64,
     pending_browser_opens: Mutex<Vec<String>>,
 }
@@ -114,12 +117,20 @@ fn open_workspace_at(
         }
         None => url.clone(),
     };
-    if let Some(existing) = app.get_window("workspace") {
-        // Showing a hidden window must not reload the conversation or
-        // interrupt a pending Pocket ID sign-in redirect.
-        existing.show().map_err(|e| e.to_string())?;
-        existing.set_focus().map_err(|e| e.to_string())?;
-        return Ok(());
+    let window = app
+        .get_window("workspace")
+        .ok_or("Desktop window unavailable")?;
+    if let Some(existing) = app.get_webview("workspace") {
+        if destination != url {
+            existing
+                .navigate(
+                    destination
+                        .parse()
+                        .map_err(|e: url::ParseError| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        return present_workspace(app);
     }
     // A remote webpage is deliberately not listed in any Tauri capabilities.
     // Navigation outside this origin is allowed for OIDC redirects; it does
@@ -140,8 +151,7 @@ fn open_workspace_at(
     let load_handle = app.clone();
     let load_origin = expected_origin.clone();
     let browser_origin = expected_origin.clone();
-    WebviewWindowBuilder::new(
-        app,
+    let builder = WebviewBuilder::new(
         "workspace",
         WebviewUrl::External(
             destination
@@ -183,11 +193,35 @@ fn open_workspace_at(
         // from an external authentication provider.
         false
     })
-    .title("Gajae Desktop")
-    .inner_size(1250.0, 820.0)
-    .min_inner_size(540.0, 390.0)
-    .build()
-    .map_err(|e| e.to_string())?;
+    .auto_resize();
+    window
+        .add_child(
+            builder,
+            LogicalPosition::new(0., 0.),
+            window.inner_size().map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+    present_workspace(app)
+}
+
+// Keep the bundled settings and unprivileged workspace in separate webviews
+// inside one native window. Never navigate the privileged view to a server.
+fn present_workspace(app: &tauri::AppHandle) -> Result<(), String> {
+    let view = app
+        .get_webview("workspace")
+        .ok_or("Workspace unavailable")?;
+    let window = view.window();
+    if let Some(settings) = app.get_webview("settings") {
+        settings.hide().map_err(|e| e.to_string())?;
+    }
+    app.state::<AppState>()
+        .showing_settings
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    view.show().map_err(|e| e.to_string())?;
+    let _ = window.set_title("Gajae Desktop");
+    window.show().map_err(|e| e.to_string())?;
+    let _ = window.set_focus();
+    let _ = view.set_focus();
     Ok(())
 }
 
@@ -430,15 +464,9 @@ async fn toggle_remote_control(
         return Err("Desktop enrollment cancelled".into());
     }
     let restored_workspace = remote::workspace_bootstrap_url(&origin, &secret_path).await?;
-    // An explicit user action can replace the old web session with the new,
-    // short-lived one-use ticket after a system-browser passkey login.
-    if let Some(ticket) = restored_workspace {
-        if let Some(workspace) = app.get_webview("workspace") {
-            workspace
-                .navigate(ticket)
-                .map_err(|e| format!("Could not restore Gajae workspace login: {e}"))?;
-        }
-    }
+    // A system-browser approval lands directly in this same native window.
+    // Validate one-shot ticket origin and format even on the first connection.
+    open_workspace_at(&app, &origin, restored_workspace)?;
     let driver_warning = ensure_desktop_driver(&app).await.err();
     // The gate only covers synchronous local state mutation and sidecar
     // creation. No std::sync guard may cross a network/driver await.
@@ -474,10 +502,11 @@ fn get_settings(state: State<'_, AppState>) -> Result<config::Settings, String> 
 }
 
 #[tauri::command]
-fn connect_server(
+async fn connect_server(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     url: String,
+    configure_only: Option<bool>,
 ) -> Result<(), String> {
     let _authorization = state
         .authorization
@@ -493,11 +522,11 @@ fn connect_server(
         return Err("Disable remote control before switching Gajae servers.".into());
     }
     if changed {
-        if let Some(existing) = app.get_window("workspace") {
+        if let Some(existing) = app.get_webview("workspace") {
             // A new configured server needs a new origin-scoped browser token
             // and initialization script, rather than carrying the old server's
             // injection into an unrelated origin.
-            existing.destroy().map_err(|e| e.to_string())?;
+            existing.close().map_err(|e| e.to_string())?;
         }
         app.state::<browser::Controller>().reset(&app);
         app.state::<AppState>()
@@ -506,13 +535,13 @@ fn connect_server(
             .map_err(|e| e.to_string())?
             .clear();
     }
-    open_workspace(&app, &origin)?;
+    if !configure_only.unwrap_or(false) {
+        open_workspace(&app, &origin)?;
+    }
     let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
     settings.server_url = Some(origin);
     config::save(&state.path, &settings)?;
-    if let Some(window) = app.get_webview_window("settings") {
-        let _ = window.hide();
-    }
+
     Ok(())
 }
 
@@ -561,7 +590,7 @@ fn remove_shared_directory(
 }
 
 #[tauri::command]
-fn open_native_browser(
+async fn open_native_browser(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     url: String,
@@ -601,7 +630,18 @@ fn test_notification(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn show_settings(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("settings") {
+    if let Some(settings) = app.get_webview("settings") {
+        app.state::<AppState>()
+            .showing_settings
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.state::<browser::Controller>().hide_all(app);
+        if let Some(view) = app.get_webview("workspace") {
+            let _ = view.hide();
+        }
+        let window = settings.window();
+        let _ = window.set_title("Gajae Desktop · Settings");
+        let _ = settings.show();
+        let _ = settings.set_focus();
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -631,8 +671,15 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "settings" => show_settings(app),
             "browser" => {
-                let state = app.state::<AppState>();
-                let _ = open_native_browser(app.clone(), state, "https://example.com".into());
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = open_native_browser(
+                        handle.clone(),
+                        handle.state::<AppState>(),
+                        "https://example.com".into(),
+                    )
+                    .await;
+                });
             }
             "quit" => app.exit(0),
             _ => {}
@@ -681,6 +728,7 @@ fn main() {
                 companion: Mutex::new(None),
                 companion_gate: Mutex::new(()),
                 authorization: Default::default(),
+                showing_settings: true.into(),
                 revocations: Default::default(),
                 pending_browser_opens: Mutex::new(Vec::new()),
             });
@@ -690,6 +738,15 @@ fn main() {
             if let Err(error) = erase_companion_access_state(&app.state::<AppState>()) {
                 eprintln!("Could not clear stale companion credential: {error}");
             }
+            let window = WindowBuilder::new(app, "workspace")
+                .title("Gajae Desktop · Settings")
+                .inner_size(1250., 820.)
+                .min_inner_size(540., 390.)
+                .visible(origin.is_none())
+                .build()?;
+            let settings =
+                WebviewBuilder::new("settings", WebviewUrl::App("index.html".into())).auto_resize();
+            window.add_child(settings, LogicalPosition::new(0., 0.), window.inner_size()?)?;
             create_tray(app)?;
             notifications::start(app.handle().clone());
             if let Some(server) = origin {
@@ -740,8 +797,7 @@ fn main() {
                         let bootstrap = bootstrap.filter(|_| latest.remote_control_enabled);
                         if let Err(error) = open_workspace_at(&for_window, &server, bootstrap) {
                             eprintln!("Desktop connection error: {error}");
-                        } else if let Some(window) = for_window.get_webview_window("settings") {
-                            let _ = window.hide();
+                            show_settings(&for_window);
                         }
                     });
                 });
