@@ -4685,3 +4685,30 @@ test('move opens the exact managed transcript and preserves its conversation id'
     assert.match(await readFile(moved.transcriptPath, 'utf8'), /Preserve this prompt across move/);
   } finally { await f.close(); }
 });
+
+test('tree resumes an existing saved session before the selected prompt, including the first', async () => {
+  const f = await fixture();
+  try {
+    const cwd = await realpath(f.root);
+    const manager = SessionManager.create(cwd, SessionManager.managedDestination(cwd, join(cwd, 'agent')));
+    const first = manager.appendMessage({ role: 'user', content: 'earlier question', timestamp: Date.now() });
+    const answer = manager.appendMessage(identityAnswer('earlier answer'));
+    const next = manager.appendMessage({ role: 'user', content: 'draft this again', timestamp: Date.now() });
+    manager.appendMessage(identityAnswer('future answer'));
+    await manager.flush();
+    const source = manager.getSessionFile()!;
+    const id = manager.getSessionId();
+    const root = manager.getSessionDir();
+    assert.equal((await manager.closeStrict()).kind, 'closed');
+    const original = await readFile(source, 'utf8');
+    const branch = await f.adapter.branchGjcSession(id, next, root);
+    assert.notEqual(branch.sessionId, id);
+    const text = await readFile(branch.transcriptPath, 'utf8');
+    assert.match(text, /earlier answer/u);
+    assert.doesNotMatch(text, /draft this again|future answer/u);
+    const start = await f.adapter.branchGjcSession(id, first, root);
+    assert.equal(parseSessionEntries(await readFile(start.transcriptPath, 'utf8')).filter(e => e.type === 'message').length, 0);
+    await assert.rejects(f.adapter.branchGjcSession(id, answer, root));
+    assert.equal(await readFile(source, 'utf8'), original);
+  } finally { await f.close(); }
+});

@@ -154,6 +154,9 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
       const returnTo = `/api/auth/oidc/desktop/authorize?id=${encodeURIComponent(current.id)}`;
       return response.redirect(302, `/api/auth/oidc/start?returnTo=${encodeURIComponent(returnTo)}`);
     }
+    // Firefox submits Origin: null for form POSTs under no-referrer. Send
+    // only the origin, never the URL containing the pending request ID.
+    response.set('Referrer-Policy', 'strict-origin');
     response.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'");
     return response.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Gajae Desktop</title><style>body{font:16px system-ui,sans-serif;max-width:30rem;padding:2rem;margin:6vh auto;line-height:1.6}button{background:#2563eb;color:white;padding:.85rem 1.4rem;border:0;border-radius:8px;cursor:pointer}small{color:#555}</style></head><body><h1>Authorize this Gajae Desktop?</h1><p>Allow <strong>${escapeHtml(current.name)}</strong> (${escapeHtml(current.os)}) to sign in as <strong>${escapeHtml(owner.email)}</strong> and access this account's remote computer features.</p><p><small>Only approve a computer you just connected yourself. You can revoke it in Gajae Settings.</small></p><form method="post" action="/api/auth/oidc/desktop/authorize"><input type="hidden" name="id" value="${current.id}"><input type="hidden" name="csrf" value="${current.csrf}"><button type="submit">Authorize this computer</button></form></body></html>`);
   });

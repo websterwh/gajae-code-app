@@ -40,8 +40,13 @@ document.querySelector('#add-folder').addEventListener('click', async () => {
 document.querySelector('#remote').addEventListener('change', async event => {
   const enabled = event.target.checked;
   event.target.disabled = true;
+  const connect = document.querySelector('#server-form button');
+  connect.disabled = true;
   message(enabled ? 'Opening Pocket ID in your system browser to authorize this computer…' : 'Stopping remote access…');
   try {
+    if (enabled) {
+      await invoke('connect_server', { url: document.querySelector('#server').value, configureOnly: true });
+    }
     const outcome = await invoke('toggle_remote_control', { enabled });
     const settings = outcome.settings;
     render(settings);
@@ -51,6 +56,7 @@ document.querySelector('#remote').addEventListener('change', async event => {
     catch { event.target.checked = !enabled; }
     message(String(error), true);
   } finally {
+    connect.disabled = false;
     event.target.disabled = false;
   }
 });

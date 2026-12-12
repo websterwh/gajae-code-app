@@ -493,3 +493,29 @@ test('one server is written to every selected scope and only leaves the ones unt
     /at least one scope/u,
   );
 });
+
+test('switch transports atomically without carrying incompatible credentials', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mcp-switch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'mcp.json');
+  await writeFile(path, JSON.stringify({ mcpServers: { demo: {
+    type: 'stdio', timeout: 30_000, command: 'npx', args: ['demo'], cwd: root, env: { KEY: 'private' }, enabled: false,
+  } } }));
+  const service = new McpService({ agentDir: root, runCli: fakeCli(root, []) });
+  const read = async () => JSON.parse(await readFile(path, 'utf8')).mcpServers.demo;
+  const before = await read();
+  await assert.rejects(service.update('global', 'demo', { transport: 'http' }));
+  assert.deepEqual(await read(), before);
+  await service.update('global', 'demo', { transport: 'http', url: 'https://example.test/mcp', headers: { Authorization: 'private' } });
+  const http = await read();
+  assert.equal(http.type, 'http');
+  for (const key of ['command', 'args', 'cwd', 'env']) assert.equal(key in http, false);
+  await service.update('global', 'demo', { transport: 'sse' });
+  assert.equal((await read()).type, 'sse');
+  await service.update('global', 'demo', { transport: 'stdio', command: 'node' });
+  const local = await read();
+  assert.equal(local.enabled, false);
+  assert.equal(local.command, 'node');
+  assert.equal(local.url, undefined);
+  assert.equal(local.headers, undefined);
+});

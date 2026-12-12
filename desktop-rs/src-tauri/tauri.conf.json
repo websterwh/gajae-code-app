@@ -8,17 +8,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "label": "settings",
-        "title": "Gajae Desktop · Settings",
-        "width": 550,
-        "height": 630,
-        "minWidth": 480,
-        "minHeight": 510,
-        "center": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'",
       "freezePrototype": true
