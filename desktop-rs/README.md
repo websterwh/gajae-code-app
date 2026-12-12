@@ -38,15 +38,21 @@ Linux requires GTK3, WebKitGTK 4.1, system tray libraries, and an available *unl
 
 ## Publishing successor previews safely
 
-The already-published **`v0.1.0-desktop.1` prerelease and its original four installers must remain untouched**. The next candidate with the current `0.1.0` package, Cargo, and Tauri versions is `v0.1.0-desktop.2`, after merge and validation. The workflow validates a tag of form `vX.Y.Z-desktop.N` against all three versions and requires the tagged commit be on `main`.
+Keep all published desktop tags and installers intact. Increment the desktop suffix for each successor. The workflow validates a tag of form `vX.Y.Z-desktop.N` against all three versions and requires the tagged commit be on `main`.
 
 1. Finish source integration, targeted and broad tests, and macOS/Windows/Linux QA builds on a pull request. Fix any actual failures before merge.
 2. Merge the reviewed implementation into `main`, without changing SSH configuration or existing tag/assets.
-3. Push a **new** tag pointing to that main commit (for example `v0.1.0-desktop.2`) only after the merge and validation.
+3. Push a **new** tag pointing to that main commit (for example `v0.1.0-desktop.4`) only after the merge and validation.
 4. Confirm that all four native build jobs finish and the prerelease contains four installers plus `SHA256SUMS` before representing it as published.
 5. Verify Docker image publication from the `main` workflow separately from updating the user's running container. Publishing to GHCR alone does not deploy the updated image to a server.
 
 The release process deliberately does not sign or notarize these installer previews. Keep macOS Gatekeeper and Windows SmartScreen warnings in mind. Do not relabel preview installers as signed production builds.
+
+## Native integration probes
+
+From the repository root, build the debug desktop binary with the companion staged. On a macOS test account with no saved desktop settings, quit Gajae Desktop and run `node desktop-rs/tests/native-browser.mjs`. The probe refuses to overwrite existing settings. Add `--notifications` to check the authenticated notification WebSocket and logout while a child stays open. It renders InteractiveBrowser in the real Tauri workspace against loopback pages and checks independent popup tabs, address submission, history, resize, close, IPC denial and token isolation.
+
+Run `cargo run --locked --manifest-path desktop-rs/src-tauri/Cargo.toml --example vault_probe` to exercise the production credential backend with a disposable random account. The probe writes, rotates, reads and deletes the record. It does not enroll a device.
 
 ## Runtime smoke checklist
 

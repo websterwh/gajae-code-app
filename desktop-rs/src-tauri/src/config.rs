@@ -76,7 +76,10 @@ pub fn add_directory(settings: &mut Settings, selected: &Path) -> Result<String,
     if canonical.parent().is_none() {
         return Err("Sharing the entire filesystem root is not allowed.".to_owned());
     }
-    let path = canonical.to_string_lossy().to_string();
+    let path = canonical
+        .to_str()
+        .ok_or("Selected folder cannot be represented exactly")?
+        .to_owned();
     if !settings.shared_directories.contains(&path) {
         settings.shared_directories.push(path.clone());
     }
@@ -168,7 +171,15 @@ mod tests {
         let canonical = add_directory(&mut settings, &root).unwrap();
         assert_eq!(add_directory(&mut settings, &root).unwrap(), canonical);
         assert_eq!(settings.shared_directories.len(), 1);
+        let second = root.join("second");
+        fs::create_dir(&second).unwrap();
+        add_directory(&mut settings, &second).unwrap();
+        let path = root.join("settings.json");
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path), settings);
         assert!(remove_directory(&mut settings, &canonical));
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path).shared_directories, settings.shared_directories);
         assert!(!remove_directory(&mut settings, &canonical));
         fs::remove_dir_all(&root).unwrap();
     }

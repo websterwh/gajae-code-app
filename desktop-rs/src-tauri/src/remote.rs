@@ -720,16 +720,38 @@ pub(crate) async fn authenticated_cookie(
     origin: &str,
 ) -> Result<String, String> {
     let workspace = app
-        .get_webview_window("workspace")
+        .get_webview("workspace")
         .ok_or("Open your Gajae workspace and sign in first.")?;
     let url = Url::parse(origin).map_err(|e| e.to_string())?;
-    let cookies = tauri::async_runtime::spawn_blocking(move || workspace.cookies_for_url(url))
-        .await
-        .map_err(|e| format!("Cannot read desktop sign-in session: {e}"))?
-        .map_err(|e| format!("Cannot read desktop sign-in session: {e}"))?;
+    let cookies = tauri::async_runtime::spawn_blocking(move || {
+        // Wry 0.58 on WKWebView compares cookie.domain() to URL.domain(),
+        // which is None for IP literals. Restrict the workaround to exact IP
+        // matches within the trusted workspace store. Never forward Secure
+        // cookies to a plain HTTP development endpoint.
+        #[cfg(target_os = "macos")]
+        if let Some(host) = url.host_str().filter(|_| url.domain().is_none()) {
+            return workspace.cookies().map(|cookies| {
+                cookies
+                    .into_iter()
+                    .filter(|cookie| {
+                        cookie.domain() == Some(host)
+                            && (url.scheme() == "https" || !cookie.secure().unwrap_or(false))
+                    })
+                    .collect()
+            });
+        }
+        workspace.cookies_for_url(url)
+    })
+    .await
+    .map_err(|e| format!("Cannot read desktop sign-in session: {e}"))?
+    .map_err(|e| format!("Cannot read desktop sign-in session: {e}"))?;
     let token = cookies
         .iter()
-        .find(|cookie| cookie.name() == "gajae_oidc_session")
+        .find(|cookie| {
+            cookie.name() == "gajae_oidc_session"
+                && cookie.http_only() == Some(true)
+                && cookie.path() == Some("/")
+        })
         .map(|cookie| cookie.value().to_string())
         .ok_or("Sign in to Gajae with Pocket ID before enabling remote control.")?;
     // Gajae session credentials are 32-byte random tokens encoded as base64url.

@@ -96,10 +96,38 @@ async fn connect_once(app: &AppHandle, origin: &str, identity: &str) -> Result<(
         .send(Message::Text(hello.to_string().into()))
         .await
         .map_err(|e| e.to_string())?;
-    while let Some(frame) = socket.next().await {
+    // An idle socket may outlive a logout, cookie rotation or server change.
+    // Check before delivery as well as while idle, including after reconnect.
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(30), socket.next()).await;
+        let current = app
+            .state::<AppState>()
+            .settings
+            .lock()
+            .ok()
+            .and_then(|s| s.server_url.clone());
+        if current.as_deref() != Some(origin) {
+            break;
+        }
+        let frame = match next {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            Err(_) => {
+                if remote::authenticated_cookie(app, origin).await.as_deref() != Ok(cookie.as_str())
+                {
+                    break;
+                }
+                continue;
+            }
+        };
         match frame {
             Ok(Message::Text(contents)) => {
                 if let Some((title, body)) = browser_notification(contents.as_ref()) {
+                    if remote::authenticated_cookie(app, origin).await.as_deref()
+                        != Ok(cookie.as_str())
+                    {
+                        break;
+                    }
                     // Notification permission is controlled by the OS and the
                     // user's notification preferences on the Gajae server.
                     let _ = app
