@@ -50,7 +50,7 @@ The release process deliberately does not sign or notarize these installer previ
 
 ## Native integration probes
 
-From the repository root, build the debug desktop binary with the companion staged. On a macOS test account with no saved desktop settings, quit Gajae Desktop and run `node desktop-rs/tests/native-browser.mjs`. The probe refuses to overwrite existing settings. It renders InteractiveBrowser in the real Tauri workspace against loopback pages and checks independent popup tabs, address submission, history, resize, close, IPC denial and token isolation.
+From the repository root, build the debug desktop binary with the companion staged. On a macOS test account with no saved desktop settings, quit Gajae Desktop and run `node desktop-rs/tests/native-browser.mjs`. The probe refuses to overwrite existing settings. Add `--notifications` to check the authenticated notification WebSocket and logout while a child stays open. It renders InteractiveBrowser in the real Tauri workspace against loopback pages and checks independent popup tabs, address submission, history, resize, close, IPC denial and token isolation.
 
 Run `cargo run --locked --manifest-path desktop-rs/src-tauri/Cargo.toml --example vault_probe` to exercise the production credential backend with a disposable random account. The probe writes, rotates, reads and deletes the record. It does not enroll a device.
 

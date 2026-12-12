@@ -1,6 +1,8 @@
 // Opt-in macOS smoke test. Run from the repo root with the desktop app closed.
 // No identity provider, remote-control grants or external websites required.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { WebSocketServer } from 'ws';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -44,6 +46,7 @@ createRoot(document.querySelector('main')).render(
   document.querySelectorAll('[aria-label="Close tab"]')[1].click();
   await wait();
   report('remaining ' + document.querySelectorAll('[role=tab]').length);
+  if (document.querySelector('main').hasAttribute('data-notifications')) setTimeout(() => fetch('/logout'), 48000);
 })();
 `;
 const bundle = await build({
@@ -51,6 +54,8 @@ const bundle = await build({
   bundle: true, jsx: 'automatic', write: false,
 });
 const events = [];
+const notifications = process.argv.includes('--notifications');
+const cookie = 'gajae_oidc_session=' + randomBytes(32).toString('base64url');
 const server = createServer((req, res) => {
   if (req.url.startsWith('/log/')) events.push(decodeURIComponent(req.url.slice(5)));
   if (req.url === '/app.js') {
@@ -58,8 +63,14 @@ const server = createServer((req, res) => {
     return res.end(bundle.outputFiles[0].contents);
   }
   res.setHeader('Content-Type', 'text/html');
+  if (notifications && req.url === '/logout') {
+    res.setHeader('Set-Cookie', 'gajae_oidc_session=; Path=/; HttpOnly; Max-Age=0');
+    events.push('logout');
+    return res.end();
+  }
   if (req.url === '/') {
-    return res.end('<style>section>div:last-child{height:340px}form{display:inline}</style><main></main><script src="/app.js"></script>');
+    if (notifications) res.setHeader('Set-Cookie', cookie + '; Path=/; HttpOnly');
+    return res.end('<style>section>div:last-child{height:340px}form{display:inline}</style><main ' + (notifications ? 'data-notifications' : '') + '></main><script src="/app.js"></script>');
   }
   if (req.url !== '/one' && req.url !== '/two') return res.end();
   res.end(`<script>
@@ -74,6 +85,19 @@ const server = createServer((req, res) => {
     }
   </script>`);
 });
+if (notifications) {
+  // Keep a browser child alive through notification registration and logout.
+  const channel = new WebSocketServer({ server, path: '/desktop-notifications' });
+  channel.on('connection', (socket, request) => {
+    socket.on('message', bytes => {
+      const frame = JSON.parse(bytes.toString());
+      if (request.headers.cookie === cookie && frame.type === 'register' && frame.platform === 'macos') {
+        events.push('registered');
+      }
+    });
+    socket.on('close', () => events.push('disconnected'));
+  });
+}
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const settings = join(homedir(), 'Library/Application Support/app.gajae.remote-desktop/settings.json');
@@ -87,6 +111,11 @@ try {
   child = spawn('desktop-rs/src-tauri/target/debug/gajae-remote-desktop', [], { stdio: 'inherit' });
   await once(child, 'spawn');
   for (let i = 0; i < 100 && child.exitCode === null && !events.includes('remaining 1'); i++) await delay(250);
+  if (notifications) {
+    for (let i = 0; i < 90 && child.exitCode === null && !events.includes('disconnected'); i++) await delay(1000);
+    assert.deepEqual(events.filter(s => ['registered', 'logout', 'disconnected'].includes(s)),
+      ['registered', 'logout', 'disconnected']);
+  }
   console.log(events);
   for (const event of ['tabs 2', 'loaded /popup', 'token false', 'IPC denied', 'width 410', 'remaining 1']) {
     assert.ok(events.includes(event), event);
