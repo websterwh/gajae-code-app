@@ -13,6 +13,39 @@ export const GJC_USAGE_LIMIT_CODE = 'usage_limit';
 export const GJC_USAGE_LIMIT_MESSAGE = "The provider's usage limit was reached. Wait for it to reset or switch models.";
 export const GJC_AUTH_FAILED_CODE = 'auth_failed';
 export const GJC_AUTH_FAILED_MESSAGE = 'The provider rejected the saved sign-in. Sign in again.';
+
+/** Provider names a person can sign in to, not protocol ids. */
+const PROVIDER_SIGN_IN_LABELS: Readonly<Record<string, string>> = {
+  anthropic: 'Claude',
+  'openai-codex': 'ChatGPT',
+  cursor: 'Cursor',
+  'kimi-code': 'Kimi Code',
+  zai: 'Z.AI',
+  xai: 'xAI',
+  'grok-build': 'Grok Build',
+  'github-copilot': 'GitHub Copilot',
+  google: 'Google',
+  'google-antigravity': 'Google',
+  nvidia: 'NVIDIA',
+  'alibaba-token-plan': 'Alibaba Coding Plan',
+  'glm-zcode': 'GLM Coding Plan',
+};
+
+/** The sign-in name for a provider id; unknown ids are still readable. */
+export function providerSignInLabel(provider: unknown): string {
+  const key = typeof provider === 'string' ? provider.trim() : '';
+  if (!key) return 'provider';
+  return PROVIDER_SIGN_IN_LABELS[key] ?? key
+    .split('-')
+    .filter(Boolean)
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(' ');
+}
+
+/** A saved credential is gone, expired, or rejected by the provider. */
+export function signInExpiredMessage(provider: unknown): string {
+  return `The saved ${providerSignInLabel(provider)} sign-in expired or was rejected. Sign in again.`;
+}
 export const GJC_SESSION_BUSY_CODE = 'session_busy';
 export const GJC_SESSION_BUSY_MESSAGE = 'This session is already running in another job. Wait for it to finish, then send the message again.';
 export const GJC_TRANSCRIPT_OWNER_CODE = 'transcript_owner';

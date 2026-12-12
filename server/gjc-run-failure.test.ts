@@ -5,6 +5,8 @@ import {
   classifyGjcRunFailure,
   gjcRunFailure,
   isGjcRunFailureKind,
+  providerSignInLabel,
+  signInExpiredMessage,
   GJC_AUTH_FAILED_CODE,
   GJC_RETRY_UNAVAILABLE_CODE,
   GJC_RUN_FAILED_CODE,
@@ -22,6 +24,15 @@ test('a usage-limit failure is classified as its own cause', () => {
 test('an authentication failure is classified separately', () => {
   assert.equal(classifyGjcRunFailure('401 Unauthorized: invalid api key'), 'auth');
   assert.equal(classifyGjcRunFailure('Please sign in again'), 'auth');
+});
+
+test('a credential failure names the provider sign-in people can recognize', () => {
+  assert.equal(providerSignInLabel('anthropic'), 'Claude');
+  assert.equal(providerSignInLabel('openai-codex'), 'ChatGPT');
+  assert.equal(providerSignInLabel('unknown-provider'), 'Unknown Provider');
+  assert.equal(providerSignInLabel(undefined), 'provider');
+  assert.match(signInExpiredMessage('anthropic'), /Claude sign-in expired/);
+  assert.match(signInExpiredMessage('anthropic'), /Sign in again/);
 });
 
 test('a transcript owned by another user is its own cause, not a worker failure', () => {

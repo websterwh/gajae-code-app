@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { normalizeGjcGoal } from '../shared/gjc-goal.js';
 
 import { storeToolResultImages } from './shared/image-attachments.js';
-import { classifyGjcRunFailure, gjcRunFailure, type GjcRunFailureKind } from './gjc-run-failure.js';
+import { classifyGjcRunFailure, gjcRunFailure, signInExpiredMessage, type GjcRunFailureKind } from './gjc-run-failure.js';
 import type { GjcSessionSnapshot } from './gjc-session-state.js';
 import type { GjcWorkerWriter } from './gjc-worker.js';
 
@@ -189,7 +189,13 @@ function forwardRetryStart(event: RecordValue, writer: GjcWorkerWriter): void {
   const reason = notice(event.errorMessage);
   const seconds = Math.round(num(event.delayMs) / 1000);
   const delay = seconds > 0 ? ` in ${seconds}s` : '';
-  status(writer, `Retrying (${label})${delay}${reason ? ` — ${reason}` : ''}`);
+  // The fixed string names no cause, so repeating it in the row would be noise.
+  const detail = reason && reason !== 'Agent run failed.' ? ` — ${reason}` : '';
+  const text = `Retrying (${label})${delay}${detail}`;
+  status(writer, text);
+  // The status label lives in the composer footer and is easy to miss. Keep a
+  // row in the transcript so an automatic retry is visible after it happens.
+  systemNotice(writer, 'warning', text);
 }
 
 /**
@@ -239,11 +245,20 @@ export function forwardSdkEvent(
       const errorMessage = notice(message.errorMessage);
       if (message.stopReason === 'error') {
         state.finalError = true;
-        state.failureKind = classifyGjcRunFailure(errorMessage);
+        // A missing or rejected credential is an authentication failure even
+        // when the SDK sanitized the cause to the generic "Agent run failed."
+        // message. Name the provider's sign-in so the user knows what to fix.
+        const diagnostic = object(message.providerDiagnostic) ? message.providerDiagnostic : undefined;
+        const credentialFailure = message.errorCode === 'provider_unavailable'
+          || diagnostic?.category === 'auth';
+        state.failureKind = credentialFailure ? 'auth' : classifyGjcRunFailure(errorMessage);
         // The provider's own reason is what tells the user whether to retry,
         // re-authenticate, or shorten the prompt. Only fall back to the fixed
         // string when the SDK supplied nothing.
-        writer.send({ kind: 'error', content: errorMessage || 'GJC run failed.' });
+        const content = credentialFailure
+          ? signInExpiredMessage(message.provider)
+          : (errorMessage || 'GJC run failed.');
+        writer.send({ kind: 'error', content });
         return;
       }
       // A recovered retry/overflow can emit a successful assistant turn after

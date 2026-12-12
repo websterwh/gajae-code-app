@@ -170,6 +170,32 @@ test('a failed turn with no reason still falls back to the safe fixed string', (
   assert.equal(first(messages, 'error')!.content, 'GJC run failed.');
 });
 
+test('a missing credential names the provider sign-in instead of the generic failure', () => {
+  const { messages, state } = forward([
+    { type: 'message_end', message: {
+      role: 'assistant', stopReason: 'error', errorMessage: 'Agent run failed.',
+      errorCode: 'provider_unavailable', provider: 'anthropic', content: [],
+    } },
+  ]);
+
+  const content = String(first(messages, 'error')!.content);
+  assert.match(content, /Claude sign-in/);
+  assert.match(content, /Sign in again/);
+  assert.equal(state.failureKind, 'auth', 'the terminal frame carries the auth cause');
+});
+
+test('a structured auth diagnostic names the provider without the credential code', () => {
+  const { messages, state } = forward([
+    { type: 'message_end', message: {
+      role: 'assistant', stopReason: 'error', errorMessage: 'Agent run failed.',
+      provider: 'openai-codex', providerDiagnostic: { category: 'auth' }, content: [],
+    } },
+  ]);
+
+  assert.match(String(first(messages, 'error')!.content), /ChatGPT sign-in/);
+  assert.equal(state.failureKind, 'auth');
+});
+
 test('an SDK-side abort is recorded so a truncated turn cannot read as complete', () => {
   const { messages } = forward([
     { type: 'message_end', message: { role: 'assistant', stopReason: 'aborted', errorMessage: 'stream idle timeout', content: [{ text: 'partial' }] } },
@@ -293,6 +319,10 @@ test('auto-retry surfaces the attempt, the delay, and the reason', () => {
   assert.match(text, /2\/5/);
   assert.match(text, /4s/);
   assert.match(text, /overloaded/);
+  const notice = first(messages, 'system_notice');
+  assert.ok(notice, 'the retry leaves a row in the transcript, not only a footer label');
+  assert.equal(notice.level, 'warning');
+  assert.match(String(notice.content), /Retrying \(2\/5\) in 4s/);
 });
 
 test('a usage-limit failure is classified on the terminal frame', () => {
