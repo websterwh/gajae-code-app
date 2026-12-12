@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, toNamespacedPath } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -128,7 +128,7 @@ test('OS vault restart, native renewal, scoped dispatch and owner revocation', {
   const { state, folders } = await prepare();
   const current = JSON.parse(await readFile(state, 'utf8')) as { credential: string };
   assert.ok(registry.verifyLiveCredential(id, current.credential), 'recovery must return a live access bearer');
-  assert.deepEqual(folders, await Promise.all(['first', 'second'].map(name => realpath(join(root, name)))));
+  assert.deepEqual(folders, await Promise.all(['first', 'second'].map(name => realpath(join(root, name)).then(toNamespacedPath))));
   const agent = spawn('companion-rs/target/debug/agent-desktop-companion', [
     '--server=ws://127.0.0.1:' + address.port + '/remote', '--state=' + state, '--no-auto-update',
     '--executable=' + join(root, 'no-desktop-driver'), ...folders.map(folder => '--folder=' + folder),
@@ -155,8 +155,9 @@ test('OS vault restart, native renewal, scoped dispatch and owner revocation', {
   assert.match(JSON.stringify(await service.callComputer(session, 'local_list_files', { path: folders[0] }, undefined, id)), /file.txt/u);
   assert.match(JSON.stringify(await service.callComputer(session, 'local_search', { path: folders[1], pattern: 'scoped' }, undefined, id)), /file.txt/u);
   await assert.rejects(read(folders[0] + '/../settings.json'));
-  await symlink(join(root, 'settings.json'), join(folders[0]!, 'outside'));
-  await assert.rejects(read(join(folders[0]!, 'outside')));
+  // Junctions do not require Windows developer mode or symlink privileges.
+  await symlink(root, join(folders[0]!, 'outside'), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(read(join(folders[0]!, 'outside', 'settings.json')));
   await assert.rejects(service.callComputer(session, 'local_exec', { command: 'echo denied' }, undefined, id), /not available/u);
   const abort = new AbortController();
   const pending = service.callComputer(session, 'local_read_file', { path }, abort.signal, id);
