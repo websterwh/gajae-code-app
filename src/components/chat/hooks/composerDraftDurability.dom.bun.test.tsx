@@ -51,7 +51,11 @@ const saved = async (view: ReturnType<typeof composer>) => { await act(async () 
 const submit = () => ({ preventDefault() {} }) as never;
 const image = (body = 'fixture') => new File([body], 'fixture.png', { type: 'image/png', lastModified: 12345 });
 const snapshot = (input = 'old', conversation = 'session-a'): StoredComposerDraft => ({ projectId: project.projectId, conversation, input, images: [image()], queue: [], revision: 1 });
-globalThis.fetch = (async () => new Response('[]', { headers: { 'content-type': 'application/json' } })) as typeof fetch;
+// These tests cover the local queue, which is the path a server that does not
+// own the queued message leaves in place.
+globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/api/chat-schedules')
+  ? new Response('{}', { status: 404 })
+  : new Response('[]', { headers: { 'content-type': 'application/json' } })) as typeof fetch;
 afterEach(() => { cleanup(); resetComposerFreezeForTests(); localStorage.clear(); });
 
 test('actual composer form events save and hydrate a File attachment after remount', async () => {

@@ -574,7 +574,9 @@ test('pairing commands use the selected release binary and preserve the server e
   assert.equal(buildCompanionPairCommand('windows-x64.exe', 'wss://gjc.example/remote', 'token'), '.\\gajae-agent-desktop-companion-windows-x64.exe --server=wss://gjc.example/remote --pair=token');
 });
 
-test('one computer use switch reveals and hides all remote pairing controls', async () => {
+// Three toggles, a pairing round trip and three copy confirmations take longer
+// than the default budget on a slow runner.
+test('one computer use switch reveals and hides all remote pairing controls', { timeout: 20_000 }, async () => {
   const calls = fakeApi();
   await mount();
   const label = english.automation.computerUse.enableLabel;

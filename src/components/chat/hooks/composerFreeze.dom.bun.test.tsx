@@ -74,7 +74,9 @@ const i18n = createInstance();
 await i18n.init({ lng: 'en', resources: { en: { chat: english } } });
 const originalFetch = globalThis.fetch;
 const originalIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
-beforeEach(() => { resetComposerFreezeForTests(); epoch = 0; localStorage.clear(); globalThis.fetch = async () => new Response('[]'); });
+// A 404 for the schedule endpoint keeps queued test messages in the local queue,
+// which is the path these freeze tests exercise.
+beforeEach(() => { resetComposerFreezeForTests(); epoch = 0; localStorage.clear(); globalThis.fetch = async (input) => String(input).includes('/api/chat-schedules') ? new Response('{}', { status: 404 }) : new Response('[]'); });
 afterEach(() => {
   cleanup();
   document.querySelectorAll('[data-composer-attachment-picker]').forEach((input) => input.dispatchEvent(new Event('cancel')));
