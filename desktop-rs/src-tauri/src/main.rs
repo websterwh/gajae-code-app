@@ -26,6 +26,9 @@ struct AppState {
     // Serializes local shutdown, folder-grant changes and renewed-token
     // sidecar restarts, preventing a timer from re-enabling a disabled agent.
     companion_gate: Mutex<()>,
+    // Serialize vault mutations without blocking the UI or local stop.
+    authorization: tokio::sync::Mutex<()>,
+    revocations: std::sync::atomic::AtomicU64,
     pending_browser_opens: Mutex<Vec<String>>,
 }
 
@@ -33,19 +36,17 @@ struct AppState {
 // ready. Queue the target in the trusted document and dispatch an event for
 // already-mounted listeners. The React panel drains the queue at mount.
 fn flush_pending_browser_opens(app: &tauri::AppHandle, origin: &str) -> Result<(), String> {
-    let Some(workspace) = app.get_webview_window("workspace") else {
+    let Some(workspace) = app.get_webview("workspace") else {
         return Ok(());
     };
     let allowed = url::Url::parse(&config::server_url(origin)?)
         .map_err(|e| e.to_string())?
         .origin()
         .ascii_serialization();
-    if !workspace.url().ok().is_some_and(|url| {
-        url.origin().ascii_serialization() == allowed
-            && url.path() != "/login"
-            && !url.path().starts_with("/api/auth/")
-            && !url.path().starts_with("/auth/")
-    }) {
+    if !workspace
+        .url()
+        .is_ok_and(|url| browser::trusted_workspace_origin(&url, &allowed))
+    {
         return Ok(());
     }
     let state = app.state::<AppState>();
@@ -113,7 +114,7 @@ fn open_workspace_at(
         }
         None => url.clone(),
     };
-    if let Some(existing) = app.get_webview_window("workspace") {
+    if let Some(existing) = app.get_window("workspace") {
         // Showing a hidden window must not reload the conversation or
         // interrupt a pending Pocket ID sign-in redirect.
         existing.show().map_err(|e| e.to_string())?;
@@ -134,7 +135,7 @@ fn open_workspace_at(
     // identity-provider page cannot send browser requests to the desktop.
     let browser_token = uuid::Uuid::new_v4().to_string();
     let browser_token_js = serde_json::to_string(&browser_token).map_err(|e| e.to_string())?;
-    let script = format!("if (window === window.top && location.origin === {expected_origin_js} && location.pathname !== '/login' && !location.pathname.startsWith('/api/auth/') && !location.pathname.startsWith('/auth/')) {{ Object.defineProperty(window, '__GAJAE_REMOTE_NATIVE__', {{ value: true, configurable: false }}); Object.defineProperty(window, '__GAJAE_NATIVE_BROWSER_TOKEN__', {{ value: {browser_token_js}, configurable: false }}); }}");
+    let script = format!("if (window === window.top && location.origin === {expected_origin_js} && (['/', '/stats', '/acp', '/index.html'].includes(location.pathname) || location.pathname.startsWith('/session/'))) {{ Object.defineProperty(window, '__GAJAE_REMOTE_NATIVE__', {{ value: true, configurable: false }}); Object.defineProperty(window, '__GAJAE_NATIVE_BROWSER_TOKEN__', {{ value: {browser_token_js}, configurable: false }}); }}");
     let handle = app.clone();
     let load_handle = app.clone();
     let load_origin = expected_origin.clone();
@@ -164,11 +165,7 @@ fn open_workspace_at(
             // never remain covered by a live third-party browser child.
             // Hiding retains the separate native tab histories for a safe
             // return to the authenticated Gajae workspace.
-            if navigation.origin().ascii_serialization() != browser_origin
-                || navigation.path() == "/login"
-                || navigation.path().starts_with("/api/auth/")
-                || navigation.path().starts_with("/auth/")
-            {
+            if !browser::trusted_workspace_origin(navigation, &browser_origin) {
                 handle.state::<browser::Controller>().hide_all(&handle);
             }
             return true;
@@ -267,8 +264,23 @@ fn start_companion(app: &tauri::AppHandle, state: &AppState) -> Result<(), Strin
         .spawn()
         .map_err(|e| format!("Could not start Rust companion: {e}"))?;
     // Drain child output without exposing secrets in the main UI/logs.
-    tauri::async_runtime::spawn(async move { while receiver.recv().await.is_some() {} });
+    let pid = child.pid();
     *state.companion.lock().map_err(|e| e.to_string())? = Some(child);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while receiver.recv().await.is_some() {}
+        // An exited child must not look alive to the renewal timer. A delayed
+        // exit from the previous process cannot clear its replacement.
+        let state = handle.state::<AppState>();
+        if let Ok(_gate) = state.companion_gate.lock() {
+            if let Ok(mut active) = state.companion.lock() {
+                if active.as_ref().is_some_and(|child| child.pid() == pid) {
+                    active.take();
+                    let _ = erase_companion_access_state(&state);
+                }
+            }
+        };
+    });
     Ok(())
 }
 
@@ -282,6 +294,7 @@ fn restart_companion(app: &tauri::AppHandle, state: &AppState) -> Result<(), Str
 /// Fail closed on revoked/expired credentials; retry when connectivity returns.
 async fn maintain_companion(app: &tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    let _authorization = state.authorization.lock().await;
     let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
     if !settings.remote_control_enabled {
         return Ok(());
@@ -370,13 +383,16 @@ async fn toggle_remote_control(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<RemoteControlResult, String> {
+    use std::sync::atomic::Ordering;
+    let generation = state.revocations.load(Ordering::SeqCst);
     if !enabled {
         // Stop local execution first. Remote peers cannot run commands while
         // the outbound companion is disconnected, even if the server is down.
         // The gate also prevents a concurrent token refresh from relaunching
         // the sidecar after remote control was explicitly switched off.
         let gate = state.companion_gate.lock().map_err(|e| e.to_string())?;
-        stop_companion(&state)?;
+        state.revocations.fetch_add(1, Ordering::SeqCst);
+        let stopped = stop_companion(&state);
         let (updated, server) = {
             let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
             settings.remote_control_enabled = false;
@@ -384,16 +400,22 @@ async fn toggle_remote_control(
             (settings.clone(), settings.server_url.clone())
         };
         drop(gate);
+        let _authorization = state.authorization.lock().await;
         if let Some(origin) = server {
             let secret_path =
                 remote::credential_path(state.path.parent().ok_or("Invalid config path")?, &origin);
             remote::revoke(&app, &origin, &secret_path).await?;
         }
+        stopped?;
         return Ok(RemoteControlResult {
             settings: updated,
             driver_warning: None,
         });
     }
+    let _authorization = state
+        .authorization
+        .try_lock()
+        .map_err(|_| "Desktop authorization is busy. Try again shortly.")?;
     let origin = state
         .settings
         .lock()
@@ -404,11 +426,14 @@ async fn toggle_remote_control(
     let secret_path =
         remote::credential_path(state.path.parent().ok_or("Invalid config path")?, &origin);
     remote::enroll(&app, &origin, &secret_path).await?;
+    if state.revocations.load(Ordering::SeqCst) != generation {
+        return Err("Desktop enrollment cancelled".into());
+    }
     let restored_workspace = remote::workspace_bootstrap_url(&origin, &secret_path).await?;
     // An explicit user action can replace the old web session with the new,
     // short-lived one-use ticket after a system-browser passkey login.
     if let Some(ticket) = restored_workspace {
-        if let Some(workspace) = app.get_webview_window("workspace") {
+        if let Some(workspace) = app.get_webview("workspace") {
             workspace
                 .navigate(ticket)
                 .map_err(|e| format!("Could not restore Gajae workspace login: {e}"))?;
@@ -421,6 +446,11 @@ async fn toggle_remote_control(
         let _gate = state.companion_gate.lock().map_err(|e| e.to_string())?;
         {
             let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
+            if state.revocations.load(Ordering::SeqCst) != generation
+                || settings.server_url.as_deref() != Some(&origin)
+            {
+                return Err("Desktop enrollment cancelled".into());
+            }
             settings.remote_control_enabled = true;
             config::save(&state.path, &settings)?;
         }
@@ -449,6 +479,10 @@ fn connect_server(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<(), String> {
+    let _authorization = state
+        .authorization
+        .try_lock()
+        .map_err(|_| "Wait for desktop authorization to finish before changing servers.")?;
     let origin = config::server_url(&url)?;
     let (previous, enabled) = {
         let settings = state.settings.lock().map_err(|e| e.to_string())?;
@@ -459,7 +493,7 @@ fn connect_server(
         return Err("Disable remote control before switching Gajae servers.".into());
     }
     if changed {
-        if let Some(existing) = app.get_webview_window("workspace") {
+        if let Some(existing) = app.get_window("workspace") {
             // A new configured server needs a new origin-scoped browser token
             // and initialization script, rather than carrying the old server's
             // injection into an unrelated origin.
@@ -483,7 +517,7 @@ fn connect_server(
 }
 
 #[tauri::command]
-fn pick_shared_directory(
+async fn pick_shared_directory(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<config::Settings>, String> {
@@ -615,15 +649,27 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![
-            get_settings,
-            connect_server,
-            toggle_remote_control,
-            pick_shared_directory,
-            remove_shared_directory,
-            open_native_browser,
-            test_notification
-        ])
+        .invoke_handler({
+            let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                get_settings,
+                connect_server,
+                toggle_remote_control,
+                pick_shared_directory,
+                remove_shared_directory,
+                open_native_browser,
+                test_notification
+            ];
+            move |invoke| {
+                // Custom app commands must never be callable by workspace or child views.
+                if invoke.message.webview_ref().label() != "settings" {
+                    invoke
+                        .resolver
+                        .reject("Only bundled settings may invoke desktop commands");
+                    return true;
+                }
+                commands(invoke)
+            }
+        })
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("settings.json");
             let saved = config::load(&path);
@@ -634,6 +680,8 @@ fn main() {
                 settings: Mutex::new(saved),
                 companion: Mutex::new(None),
                 companion_gate: Mutex::new(()),
+                authorization: Default::default(),
+                revocations: Default::default(),
                 pending_browser_opens: Mutex::new(Vec::new()),
             });
             app.manage(browser::Controller::new());

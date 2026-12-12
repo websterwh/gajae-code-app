@@ -31,7 +31,7 @@ fn third_party_profile(origin: &str) -> ([u8; 16], String) {
     (profile, directory)
 }
 
-fn trusted_workspace_origin(current: &Url, expected: &str) -> bool {
+pub(crate) fn trusted_workspace_origin(current: &Url, expected: &str) -> bool {
     matches!(current.scheme(), "http" | "https")
         && current.origin().ascii_serialization() == expected
         // Only AppContent SPA routes own the browser panel. Same-origin
@@ -49,7 +49,8 @@ fn permitted_child_navigation(url: &Url, workspace: &Url) -> bool {
     // downgrades and alternate-port login surfaces in the third-party profile.
     matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some()
-        && url.host_str() != workspace.host_str()
+        && url.host_str().map(|host| host.trim_end_matches('.'))
+            != workspace.host_str().map(|host| host.trim_end_matches('.'))
         && url.username().is_empty()
         && url.password().is_none()
 }
@@ -269,7 +270,8 @@ impl Controller {
     pub fn handle(&self, app: &AppHandle, url: &Url, origin: &str, token: &str) {
         // OIDC runs in this same top-level webview. A copied token must never
         // be sufficient while the workspace is on an identity-provider origin.
-        let Some(workspace) = app.get_webview_window("workspace") else {
+        // A window with children is no longer a Tauri WebviewWindow.
+        let Some(workspace) = app.get_webview("workspace") else {
             return;
         };
         if !workspace
@@ -322,7 +324,7 @@ fn notify(
     url: Option<&str>,
     title: Option<&str>,
 ) {
-    let Some(workspace) = app.get_webview_window("workspace") else {
+    let Some(workspace) = app.get_webview("workspace") else {
         return;
     };
     // Page titles and redirects are untrusted website content. Bound their
@@ -384,7 +386,7 @@ fn apply(message: Message, tabs: &mut Tabs) -> Result<(), String> {
     // executes. Keep the same origin guard as Controller::handle at execution.
     if !matches!(action, Action::Reset | Action::HideAll)
         && !app
-            .get_webview_window("workspace")
+            .get_webview("workspace")
             .and_then(|webview| webview.url().ok())
             .is_some_and(|url| trusted_workspace_origin(&url, &origin))
     {
@@ -543,6 +545,12 @@ fn apply(message: Message, tabs: &mut Tabs) -> Result<(), String> {
                     )
                     .map_err(|error| error.to_string())?;
             }
+            // Focus explicit navigations, never passive geometry updates.
+            if !is_ensure {
+                if let Some(view) = app.get_webview(&label) {
+                    let _ = view.set_focus();
+                }
+            }
             tabs.open(&id, label);
         }
         Action::Close => {
@@ -659,6 +667,7 @@ mod tests {
             "https://gajae.example.test/api/auth/oidc/desktop/bootstrap?ticket=secret",
             "http://gajae.example.test:8443/",
             "https://gajae.example.test:9000/",
+            "https://gajae.example.test.:8443/",
             "file:///private/secret",
             "javascript:alert(1)",
             "gajae-desktop://panel?token=fake",

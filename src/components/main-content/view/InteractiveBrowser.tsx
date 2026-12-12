@@ -112,6 +112,9 @@ export default function InteractiveBrowser({ sessionId, initialUrl, launchId = 0
   const viewport = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const openedNative = useRef(new Set(restored.current?.openedIds ?? []));
+  // Only restored views may already have a live document and history.
+  // A submitted URL must navigate even when the native child already exists.
+  const restoringNative = useRef(new Set(restored.current?.openedIds ?? []));
   const requestedNativeUrl = useRef(new Map<string, string>());
   const sentNativeBounds = useRef(new Map<string, string>());
   const visibleNative = useRef<string | null>(null);
@@ -176,7 +179,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, launchId = 0
     }
     const key = JSON.stringify(bounds);
     if (!openedNative.current.has(selected.id) || requestedNativeUrl.current.get(selected.id) !== address) {
-      sendNativeBrowserRequest(selected.id, openedNative.current.has(selected.id) ? 'ensure' : 'open', { url: address, bounds });
+      sendNativeBrowserRequest(selected.id, restoringNative.current.delete(selected.id) ? 'ensure' : 'open', { url: address, bounds });
       openedNative.current.add(selected.id);
       requestedNativeUrl.current.set(selected.id, address);
       sentNativeBounds.current.set(selected.id, key);
@@ -260,7 +263,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, launchId = 0
 
   const visit = (value: string) => {
     const target = destination(value);
-    if (native) requestedNativeUrl.current.delete(active.id);
+    if (native) {
+      restoringNative.current.delete(active.id);
+      requestedNativeUrl.current.delete(active.id);
+    }
     setTabs(current => current.map(tab => tab.id !== active.id ? tab : {
       ...tab, entries: [...tab.entries.slice(0, tab.index + 1), target],
       index: tab.index + 1, revision: tab.revision + 1,
@@ -275,7 +281,10 @@ export default function InteractiveBrowser({ sessionId, initialUrl, launchId = 0
       setTabs(current => current.map(tab => tab.id === active.id ? { ...tab, loading: true } : tab));
       return;
     }
-    if (native) requestedNativeUrl.current.delete(active.id);
+    if (native) {
+      restoringNative.current.delete(active.id);
+      requestedNativeUrl.current.delete(active.id);
+    }
     setTabs(current => current.map(tab => tab.id === active.id ? {
       ...tab, index, revision: tab.revision + 1, loading: active.entries[index] !== 'about:blank', title: null,
     } : tab));
@@ -311,6 +320,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, launchId = 0
   const closeTab = (id: string) => {
     if (openedNative.current.delete(id)) sendNativeBrowserRequest(id, 'close');
     if (visibleNative.current === id) visibleNative.current = null;
+    restoringNative.current.delete(id);
     requestedNativeUrl.current.delete(id);
     sentNativeBounds.current.delete(id);
     if (tabs.length === 1) { onClose(); return; }
@@ -350,7 +360,7 @@ export default function InteractiveBrowser({ sessionId, initialUrl, launchId = 0
         <button type="submit" aria-label="Go" title="Go" className="shrink-0 rounded text-muted-foreground hover:text-foreground"><ArrowRight className="size-3.5" /></button>
       </form>
       <button type="button" aria-label="New tab page" title="New tab page" className={iconButton} disabled={tabs.length >= 24} onClick={() => newTab()}><Home className="size-3.5" /></button>
-      {blank ? <span className="size-8 shrink-0" /> : <a aria-label="Open website in new tab" title="Open in new tab (for sites that block embedding)" className={iconButton} href={url} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" /></a>}
+      {blank ? <span className="size-8 shrink-0" /> : <a aria-label="Open website in new tab" title="Open in new tab (for sites that block embedding)" className={iconButton} href={url} onClick={native ? event => { event.preventDefault(); newTab(url); } : undefined} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" /></a>}
     </div>
     <div ref={viewport} className="relative min-h-0 flex-1 overflow-hidden bg-background">
       {active.loading && <div role="progressbar" aria-label="Loading page" className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-primary/60" />}

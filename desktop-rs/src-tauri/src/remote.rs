@@ -720,7 +720,7 @@ pub(crate) async fn authenticated_cookie(
     origin: &str,
 ) -> Result<String, String> {
     let workspace = app
-        .get_webview_window("workspace")
+        .get_webview("workspace")
         .ok_or("Open your Gajae workspace and sign in first.")?;
     let url = Url::parse(origin).map_err(|e| e.to_string())?;
     let cookies = tauri::async_runtime::spawn_blocking(move || workspace.cookies_for_url(url))
