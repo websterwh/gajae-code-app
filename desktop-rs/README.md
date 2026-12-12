@@ -60,3 +60,15 @@ Run `cargo run --locked --manifest-path desktop-rs/src-tauri/Cargo.toml --exampl
 - Complete Pocket ID sign-in with a real passkey through the system browser. Restart Gajae Desktop, verify the same owned installation and web session restore, rotate credentials, and revoke it from an independent session; confirm immediate denial of subsequent remote calls.
 - Enable remote control, add two real directories, restart the desktop app, reconnect, and exercise all four local file tools from an authenticated browser on **another device**. Check traversal, symlink escape, and unauthorized device/owner attempts; verify `local_exec` remains unavailable.
 - Check native notification delivery, menu bar/tray actions, folder picker, shutdown, network reconnect, startup without a credential, and offline/locked vault behavior on each OS.
+
+### Native session and remote folder integration
+
+Use an unlocked test account and Node 22. Run these from the repository root with dependencies installed.
+
+```sh
+cargo build --locked --manifest-path companion-rs/Cargo.toml
+cargo build --locked --manifest-path desktop-rs/src-tauri/Cargo.toml --example session_probe
+TSX_TSCONFIG_PATH=server/tsconfig.json node --import tsx --test server/modules/automation/native-session.integration.ts
+```
+
+The fixture uses a temporary database, two temporary folders, an isolated OS vault key, loopback HTTP and WebSockets, and a real companion process. It substitutes a local owner session and form submission for interactive Pocket ID consent. Separate Rust processes exercise enrollment, session restore, interrupted renewal after access expiry and denial after independent revocation. No desktop automation driver or shell is enabled. The test deletes its vault item and temporary files during teardown. Physical passkey, OS picker and cross-machine checks remain separate.

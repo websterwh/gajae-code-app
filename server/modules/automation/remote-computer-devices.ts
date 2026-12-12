@@ -304,9 +304,20 @@ export class RemoteComputerDeviceRegistry {
     this.save(state);
     return { device: publicDevice(device), credential };
   }
+  /** Bind a socket to the authenticated generation without retaining its raw proof. */
+  connectionGrant(id: string) {
+    const device = read(this.storage).devices.find(candidate => candidate.id === id);
+    const now = this.now();
+    if (!device || device.revoked || !accessLive(device, now)) return null;
+    return {
+      hash: device.credentialHash,
+      enabled: device.enabled,
+      remaining: device.accessExpiresAt === undefined ? undefined : device.accessExpiresAt - now,
+    };
+  }
   dispatchable(id: string): RemoteComputerDevice {
     const device = read(this.storage).devices.find(candidate => candidate.id === id);
-    if (!device || !device.enabled || !accessLive(device, this.now())) throw new Error('Remote computer device is unavailable.');
+    if (!device || device.revoked || !device.enabled || !accessLive(device, this.now())) throw new Error('Remote computer device is unavailable.');
     return device;
   }
   update(id: string, patch: { name?: string; enabled?: boolean; readiness?: RemoteCuaReadiness }): void {
