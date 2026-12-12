@@ -81,6 +81,10 @@ function fakeApi(seed: Array<Record<string, unknown>> = [], statusSeed: { inFlig
         data: installed.find((server) => server.name === name),
       }));
     }
+    if (method === 'DELETE' && path.startsWith('/api/mcp/servers/')) {
+      installed = [];
+      return new Response(null, { status: 204 });
+    }
     if (path.startsWith('/api/mcp/servers?') && method === 'GET') {
       return new Response(JSON.stringify({ success: true, data: installed }));
     }
@@ -511,4 +515,32 @@ test('manual add is visible without marketplace results and submits only on conf
     name: 'custom', transport: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer test' }, scope: 'global',
   });
   assert.equal(screen.getByRole('button', { name: english.mcp.addTitle }).getAttribute('aria-expanded'), 'false');
+});
+
+test('configure infers HTTP from a replacement URL on a stdio row', async () => {
+  const calls = fakeApi([installedServer()]);
+  await mount();
+  fireEvent.click(await screen.findByRole('button', { name: english.mcp.configure }));
+  fireEvent.change(screen.getByLabelText(`${english.mcp.configBlock} context7`), {
+    target: { value: 'context7:\n  url: https://example.test/mcp' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.save }));
+  await waitFor(() => assert.deepEqual(calls.find(call => call.method === 'PATCH')?.body,
+    { transport: 'http', url: 'https://example.test/mcp' }));
+});
+
+test('removing and reinstalling the same name clears its failed handshake', async () => {
+  fakeApi([installedServer({ name: 'github', packageName: '@modelcontextprotocol/server-github' })]);
+  const request = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => String(input).includes('/verify')
+    ? new Response(JSON.stringify({ success: true, data: { ok: false, error: 'obsolete failure' } }))
+    : request(input, init)) as typeof fetch;
+  await mount();
+  fireEvent.click(await screen.findByRole('button', { name: english.mcp.verify }));
+  await screen.findByText(/obsolete failure/u);
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.remove }));
+  fireEvent.click(screen.getByRole('button', { name: english.mcp.confirmRemove }));
+  fireEvent.click(await screen.findByRole('button', { name: english.mcp.install }));
+  await screen.findByRole('button', { name: english.mcp.verify });
+  assert.equal(screen.queryByText(/obsolete failure/u), null);
 });

@@ -299,7 +299,7 @@ export default function McpSettingsTab() {
         body: JSON.stringify({ enabled: !server.enabled }),
       });
       setServers((current) => current.map((entry) => rowKey(entry) === key ? { ...entry, ...saved } : entry));
-      setVerifyResults((current) => { const next = { ...current }; delete next[key]; return next; });
+      forgetCheck(server);
     } catch (toggleError) {
       setError(`${t('mcp.toggleFailed')} ${messageOf(toggleError)}`);
     } finally {
@@ -308,8 +308,20 @@ export default function McpSettingsTab() {
     }
   };
 
+  // Ignore late responses for deleted or replaced registrations, even
+  // when a new server immediately reuses the same scope and name.
+  const checks = useRef(new Map<string, symbol>());
+  const forgetCheck = (server: McpServer) => {
+    const key = rowKey(server);
+    checks.current.delete(key);
+    setVerifying(current => current === key ? null : current);
+    setVerifyResults(current => { const next = { ...current }; delete next[key]; return next; });
+  };
+
   const verify = async (server: McpServer) => {
     const key = rowKey(server);
+    const check = Symbol();
+    checks.current.set(key, check);
     setVerifying(key);
     setError('');
     try {
@@ -318,11 +330,14 @@ export default function McpSettingsTab() {
         headers: { 'content-type': 'application/json' },
         body: '{}',
       });
-      setVerifyResults((current) => ({ ...current, [key]: result }));
+      if (checks.current.get(key) === check) setVerifyResults((current) => ({ ...current, [key]: result }));
     } catch (verifyError) {
-      setVerifyResults((current) => ({ ...current, [key]: { ok: false, error: messageOf(verifyError) } }));
+      if (checks.current.get(key) === check) setVerifyResults((current) => ({ ...current, [key]: { ok: false, error: messageOf(verifyError) } }));
     } finally {
-      setVerifying(null);
+      if (checks.current.get(key) === check) {
+        checks.current.delete(key);
+        setVerifying(current => current === key ? null : current);
+      }
     }
   };
 
@@ -371,6 +386,8 @@ export default function McpSettingsTab() {
     setError('');
     try {
       await requestVoid(serverPath(server), { method: 'DELETE' });
+      forgetCheck(server);
+      setEditing(null);
       setConfirmRemove(null);
       await reload();
     } catch (removeError) {
@@ -384,7 +401,7 @@ export default function McpSettingsTab() {
   // the form starts filled instead of asking for the same values again.
   const beginEdit = (server: McpServer) => {
     const known = catalogFor(server);
-    setEditing(server.name);
+    setEditing(rowKey(server));
     // The form renders in the installed list, which may be off screen when the
     // action came from a catalog card further down the page.
     window.setTimeout(() => {
@@ -408,39 +425,28 @@ export default function McpSettingsTab() {
     });
   };
 
-  // What parses out of the block is exactly what gets written, so a stdio
-  // entry without a command or a remote one without a URL is the only thing
-  // that can leave Save unavailable.
   const editBlock = parseMcpBlock(editDraft.block);
-  const editReady = (server: McpServer): boolean => (
-    editBlock.ok && (server.transport === 'stdio' ? Boolean(editBlock.value.command) : Boolean(editBlock.value.url))
-  );
 
   const saveEdit = async (server: McpServer) => {
     if (!editBlock.ok) return;
     setBusy(`edit:${server.name}`);
     setError('');
     try {
-      const patch: Record<string, unknown> = {};
-      if (server.transport === 'stdio') {
+      const patch: Record<string, unknown> = { transport: editBlock.value.transport };
+      if (editBlock.value.transport === 'stdio') {
         patch.command = editBlock.value.command ?? '';
         patch.args = editBlock.value.args ?? [];
       } else {
         patch.url = editBlock.value.url ?? '';
       }
-      if (editBlock.value.env) patch.env = editBlock.value.env;
-      if (editBlock.value.headers) patch.headers = editBlock.value.headers;
+      if (editBlock.value.transport === 'stdio' && editBlock.value.env) patch.env = editBlock.value.env;
+      if (editBlock.value.transport !== 'stdio' && editBlock.value.headers) patch.headers = editBlock.value.headers;
       await request(serverPath(server), {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      // The handshake result belonged to the config that was just replaced.
-      setVerifyResults((current) => {
-        const next = { ...current };
-        delete next[rowKey(server)];
-        return next;
-      });
+      forgetCheck(server);
       setEditing(null);
       await reload();
     } catch (editError) {
@@ -895,7 +901,7 @@ export default function McpSettingsTab() {
                       : `${t('mcp.verifyFailed')}: ${result.error ?? ''}`}
                   </p>
                 )}
-                {editing === server.name && (
+                {editing === key && (
                   <div id={`mcp-edit-${server.name}`} className="mt-3 grid gap-2 rounded-lg border border-border p-3">
                     <label className="text-xs text-muted-foreground">
                       {t('mcp.configBlock')}
@@ -913,12 +919,9 @@ export default function McpSettingsTab() {
                     {!editBlock.ok && (
                       <p role="alert" className="text-xs text-destructive">{t('mcp.blockInvalid')}</p>
                     )}
-                    {editBlock.ok && !editReady(server) && (
-                      <p className="text-xs text-destructive">{t('mcp.blockNeedsCommand')}</p>
-                    )}
                     <div className="flex justify-end gap-2">
                       <button type="button" className={buttonClass} onClick={() => setEditing(null)}>{t('mcp.cancel')}</button>
-                      <button type="button" className={primaryButtonClass} disabled={busy === `edit:${server.name}` || !editReady(server)}
+                      <button type="button" className={primaryButtonClass} disabled={busy === `edit:${server.name}` || !editBlock.ok}
                         onClick={() => void saveEdit(server)}>{t('mcp.save')}</button>
                     </div>
                   </div>

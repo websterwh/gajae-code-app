@@ -657,9 +657,27 @@ export class McpService {
     if (Array.isArray(patch.args)) entry.args = patch.args.filter((arg): arg is string => typeof arg === 'string');
     if (typeof patch.cwd === 'string') entry.cwd = patch.cwd;
     if (typeof patch.url === 'string') entry.url = patch.url.trim();
-    if (typeof patch.transport === 'string') entry.type = patch.transport;
-    if (patch.env !== undefined) entry.env = mergeSecrets(entry.env, patch.env);
-    if (patch.headers !== undefined) entry.headers = mergeSecrets(entry.headers, patch.headers);
+    if ('transport' in patch) {
+      const target = patch.transport;
+      if (target !== 'stdio' && target !== 'http' && target !== 'sse') throw new Error('Invalid MCP transport.');
+      entry.type = target;
+      // Never carry launch parameters or credentials across transport families.
+      if (target === 'stdio') {
+        delete entry.url;
+        delete entry.headers;
+        delete entry.auth;
+        delete entry.oauth;
+      } else {
+        delete entry.command;
+        delete entry.args;
+        delete entry.cwd;
+        delete entry.env;
+        delete entry.noInheritEnv;
+        delete entry.pin;
+      }
+    }
+    if (transportOf(entry) === 'stdio' && patch.env !== undefined) entry.env = mergeSecrets(entry.env, patch.env);
+    if (transportOf(entry) !== 'stdio' && patch.headers !== undefined) entry.headers = mergeSecrets(entry.headers, patch.headers);
 
     const transport = transportOf(entry);
     const validated = validateServerInput({
