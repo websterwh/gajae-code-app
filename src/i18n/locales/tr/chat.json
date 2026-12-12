@@ -140,6 +140,8 @@
       "delete": "Sıraya alınmış öğeyi kaldır",
       "moveUp": "Sırada yukarı git",
       "moveDown": "Sırada aşağı git",
+      "showMore": "Daha fazla göster",
+      "showLess": "Daha az göster",
       "images_one": "{{count}} resim eklendi",
       "images_other": "{{count}} resim eklendi",
       "steerNow": "Aktif dönüşü yönlendirin"

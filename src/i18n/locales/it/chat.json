@@ -140,6 +140,8 @@
       "delete": "Rimuovi l'elemento in coda",
       "moveUp": "Salire in coda",
       "moveDown": "Scendi in coda",
+      "showMore": "Mostra di più",
+      "showLess": "Mostra meno",
       "images_one": "Aggiunta immagine {{count}}",
       "images_other": "Aggiunte immagini {{count}}",
       "steerNow": "Orienta il turno attivo"

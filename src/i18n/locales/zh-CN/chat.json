@@ -140,6 +140,8 @@
       "delete": "移除队列项",
       "moveUp": "在队列中上移",
       "moveDown": "在队列中下移",
+      "showMore": "查看更多",
+      "showLess": "收起",
       "images_one": "添加{{count}}张图片",
       "images_other": "{{count}}张图片已添加",
       "steerNow": "操控当前转弯"

@@ -140,6 +140,8 @@
       "delete": "Supprimer l'élément en file d'attente",
       "moveUp": "Remonter dans la file d'attente",
       "moveDown": "Descendre dans la file d'attente",
+      "showMore": "Afficher plus",
+      "showLess": "Afficher moins",
       "images_one": "Image {{count}} ajoutée",
       "images_other": "Images {{count}} ajoutées",
       "steerNow": "Piloter le virage actif"

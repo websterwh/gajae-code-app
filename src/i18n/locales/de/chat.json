@@ -141,6 +141,8 @@
       "delete": "Warteschlangenelement entfernen",
       "moveUp": "In der Warteschlange nach oben rücken",
       "moveDown": "Gehen Sie in der Warteschlange nach unten",
+      "showMore": "Mehr anzeigen",
+      "showLess": "Weniger anzeigen",
       "images_one": "{{count}}-Bild hinzugefügt",
       "images_other": "{{count}}-Bilder hinzugefügt",
       "steerNow": "Steuern Sie den aktuellen Durchlauf"

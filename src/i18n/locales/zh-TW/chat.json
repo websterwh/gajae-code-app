@@ -140,6 +140,8 @@
       "delete": "移除佇列中的項目",
       "moveUp": "在佇列中上移",
       "moveDown": "在佇列中下移",
+      "showMore": "顯示更多",
+      "showLess": "收合",
       "images_one": "{{count}} 張圖片已加入",
       "images_other": "{{count}} 張圖片已加入",
       "steerNow": "操控當前輪次"
