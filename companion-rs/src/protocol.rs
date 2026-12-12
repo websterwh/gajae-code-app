@@ -117,3 +117,63 @@ pub enum Outgoing {
         error: Option<String>,
     },
 }
+
+impl Incoming {
+    /// Reject an incompatible server wire protocol before interpreting any
+    /// control or tool request, including cancellation and approval events.
+    pub fn protocol_version(&self) -> u32 {
+        match self {
+            Self::Paired {
+                protocol_version, ..
+            }
+            | Self::Pong {
+                protocol_version, ..
+            }
+            | Self::Disconnect {
+                protocol_version, ..
+            }
+            | Self::Approved { protocol_version }
+            | Self::ComputerRequest {
+                protocol_version, ..
+            }
+            | Self::Cancel {
+                protocol_version, ..
+            } => *protocol_version,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Incoming, PROTOCOL_VERSION};
+
+    #[test]
+    fn tool_requests_have_an_explicit_version_not_an_implicit_default() {
+        let valid = serde_json::json!({
+            "type": "computer.request", "protocolVersion": PROTOCOL_VERSION,
+            "requestId": "request", "deviceId": "device", "appSessionId": "session",
+            "tool": "desktop_status", "arguments": {}, "deadline": 1,
+        });
+        assert_eq!(
+            serde_json::from_value::<Incoming>(valid.clone())
+                .unwrap()
+                .protocol_version(),
+            PROTOCOL_VERSION
+        );
+        let mut newer = valid;
+        newer["protocolVersion"] = serde_json::json!(99);
+        assert_eq!(
+            serde_json::from_value::<Incoming>(newer)
+                .unwrap()
+                .protocol_version(),
+            99
+        );
+        assert!(
+            serde_json::from_value::<Incoming>(serde_json::json!({
+                "type": "cancel", "requestId": "request", "deviceId": "device",
+            }))
+            .is_err(),
+            "no implicit version is permitted"
+        );
+    }
+}

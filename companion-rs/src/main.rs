@@ -18,7 +18,7 @@ mod update;
 use driver::Driver;
 use futures_util::{SinkExt, StreamExt};
 use protocol::{Incoming, Outgoing, Readiness, PROTOCOL_VERSION};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
@@ -27,6 +27,47 @@ use tokio_tungstenite::tungstenite::{
     http::{header::USER_AGENT, HeaderValue},
     Message,
 };
+
+// Keep the inbound WebSocket pump responsive while expensive desktop calls run.
+// Driver calls still serialize over their own MCP connection; independent
+// folder requests, ping/close/cancel and result delivery never wait behind it.
+const MAX_IN_FLIGHT_CALLS: usize = 8;
+const MAX_RECENT_REQUEST_IDS: usize = 8192;
+const MAX_REMOTE_CALL_MS: u64 = 180_000;
+
+#[derive(Default)]
+struct RecentRequestIds {
+    seen: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl RecentRequestIds {
+    fn insert(&mut self, id: &str) -> bool {
+        if !self.seen.insert(id.to_owned()) {
+            return false;
+        }
+        self.order.push_back(id.to_owned());
+        if self.order.len() > MAX_RECENT_REQUEST_IDS {
+            if let Some(old) = self.order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        true
+    }
+}
+
+// Aborting all remote work when the socket exits is essential: a revoked
+// connection may not leave a detached tool invocation running on the desktop.
+#[derive(Default)]
+struct ActiveCalls(HashMap<String, tokio::task::JoinHandle<()>>);
+
+impl Drop for ActiveCalls {
+    fn drop(&mut self) {
+        for (_, task) in self.0.drain() {
+            task.abort();
+        }
+    }
+}
 
 struct Args {
     server: String,
@@ -344,6 +385,20 @@ async fn connect_once(
     state: &Arc<Mutex<Option<state::DeviceState>>>,
     folders: &local::FolderGrants,
 ) -> Result<(), String> {
+    // The server may revoke/replace this connection while MCP is still
+    // executing a command. Every exit path, including protocol/transport
+    // failures, must kill that child before we reconnect or leave.
+    let result = connect_once_inner(args, driver, state, folders).await;
+    driver.close().await;
+    result
+}
+
+async fn connect_once_inner(
+    args: &Args,
+    driver: &Arc<Driver>,
+    state: &Arc<Mutex<Option<state::DeviceState>>>,
+    folders: &local::FolderGrants,
+) -> Result<(), String> {
     let url = normalize_server_url(&args.server)?;
     let folder_only = !args.local_shell && !folders.is_empty();
     // Identify the native client explicitly. Some reverse proxies reject
@@ -410,12 +465,35 @@ async fn connect_once(
     };
     send(&mut write, &hello).await?;
 
-    let completed: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let mut recent_requests = RecentRequestIds::default();
+    let mut active_calls = ActiveCalls::default();
+    let (result_tx, mut result_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Outgoing)>();
     let mut printed_pending_notice = false;
     let mut permissions_checked = false;
     let mut approved = false;
 
-    while let Some(message) = read.next().await {
+    loop {
+        // No long-running driver or filesystem operation executes inside this
+        // receive loop. WebSocket control frames and revocation are handled
+        // while tool requests are working, including on a busy MCP driver.
+        let message = tokio::select! {
+            received = read.next() => {
+                match received {
+                    Some(message) => message,
+                    None => break,
+                }
+            }
+            completed = result_rx.recv() => {
+                if let Some((request_id, response)) = completed {
+                    // Ignore a result that was cancelled after its worker
+                    // finished but before the queue was drained.
+                    if active_calls.0.remove(&request_id).is_some() {
+                        send(&mut write, &response).await?;
+                    }
+                }
+                continue;
+            }
+        };
         let message = message.map_err(|cause| cause.to_string())?;
         if let Message::Close(frame) = &message {
             let code = frame.as_ref().map(|f| u16::from(f.code)).unwrap_or(0);
@@ -440,6 +518,11 @@ async fn connect_once(
         let Ok(incoming) = serde_json::from_str::<Incoming>(&text) else {
             continue;
         };
+        if incoming.protocol_version() != PROTOCOL_VERSION {
+            return Err(
+                "rejected:server sent an incompatible remote-control protocol version".into(),
+            );
+        }
         match incoming {
             Incoming::Paired {
                 device_id,
@@ -513,10 +596,24 @@ async fn connect_once(
                     send_readiness(&mut write, args, driver, folder_only).await?;
                 }
             }
-            Incoming::Cancel { .. } => {
-                // Best-effort: this companion does not track in-flight
-                // cancellation tokens yet; the request will simply complete
-                // or fail on its own.
+            Incoming::Cancel {
+                request_id,
+                device_id,
+                ..
+            } => {
+                // A cancellation never grants a new capability. Drop its
+                // queued result and abort any still-running worker; this also
+                // releases its driver queue position when it has not started.
+                if state
+                    .lock()
+                    .await
+                    .as_ref()
+                    .is_some_and(|value| value.device_id == device_id)
+                {
+                    if let Some(task) = active_calls.0.remove(&request_id) {
+                        task.abort();
+                    }
+                }
             }
             Incoming::ComputerRequest {
                 request_id,
@@ -526,11 +623,7 @@ async fn connect_once(
                 deadline,
                 ..
             } => {
-                let already = {
-                    let mut set = completed.lock().await;
-                    let is_new = set.insert(request_id.clone());
-                    !is_new
-                };
+                let already = !recent_requests.insert(&request_id);
                 let active_device_id = state.lock().await.as_ref().map(|s| s.device_id.clone());
                 let now_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -538,9 +631,11 @@ async fn connect_once(
                     .as_millis() as i64;
                 let refusal = if active_device_id.as_deref() != Some(device_id.as_str()) {
                     Some("device ID mismatch".to_string())
-                } else if folder_only && !approved {
-                    Some("folder access requires an approved connection".to_string())
-                } else if already {
+                } else if !approved {
+                    // A peer must not drive even read-only desktop tools
+                    // before the server has acknowledged owner approval.
+                    Some("computer use requires an approved connection".to_string())
+                } else if already || active_calls.0.contains_key(&request_id) {
                     Some("duplicate request ID".to_string())
                 } else if now_ms >= deadline {
                     Some("expired deadline".to_string())
@@ -548,41 +643,64 @@ async fn connect_once(
                     || local::allowed(&tool, args.local_shell, folder_only))
                 {
                     Some("cua_policy_denied: command not in companion allowlist".to_string())
+                } else if active_calls.0.len() >= MAX_IN_FLIGHT_CALLS {
+                    Some("too many concurrent remote requests".to_string())
                 } else {
                     None
                 };
-                let result = match &refusal {
-                    Some(reason) => {
-                        eprintln!("[warn] Refused {tool}: {reason}");
-                        Err(reason.clone())
-                    }
-                    None => {
-                        println!("[info] Running {tool} ...");
-                        let outcome = if local::is_local_tool(&tool) {
-                            local::call(&tool, &arguments, args.local_shell, folders).await
-                        } else {
-                            driver.call(&tool, arguments).await
-                        };
-                        match outcome {
-                            Ok(value) => {
-                                println!("[info] {tool} completed.");
-                                Ok(value)
+                if let Some(reason) = refusal {
+                    eprintln!("[warn] Refused {tool}: {reason}");
+                    send(
+                        &mut write,
+                        &Outgoing::ComputerResult {
+                            protocol_version: PROTOCOL_VERSION,
+                            request_id,
+                            device_id,
+                            result: None,
+                            error: Some(reason),
+                        },
+                    )
+                    .await?;
+                    continue;
+                }
+                let driver = Arc::clone(driver);
+                let grants = folders.clone();
+                let shell = args.local_shell;
+                let results = result_tx.clone();
+                let request_key = request_id.clone();
+                let active_id = request_id.clone();
+                // The deadline is checked again around actual execution: a
+                // request queued behind a busy MCP child may expire before
+                // its tool starts. Bound even a maliciously large deadline.
+                let timeout_ms = (deadline - now_ms).max(1) as u64;
+                let handle = tokio::spawn(async move {
+                    println!("[info] Running {tool} ...");
+                    let outcome = tokio::time::timeout(
+                        std::time::Duration::from_millis(timeout_ms.min(MAX_REMOTE_CALL_MS)),
+                        async {
+                            if local::is_local_tool(&tool) {
+                                local::call(&tool, &arguments, shell, &grants).await
+                            } else {
+                                driver.call(&tool, arguments).await
                             }
-                            Err(cause) => {
-                                eprintln!("[error] {tool} failed: {cause}");
-                                Err(cause)
-                            }
-                        }
+                        },
+                    )
+                    .await
+                    .unwrap_or_else(|_| Err("remote computer request deadline exceeded".into()));
+                    match &outcome {
+                        Ok(_) => println!("[info] {tool} completed."),
+                        Err(cause) => eprintln!("[error] {tool} failed: {cause}"),
                     }
-                };
-                let outgoing = Outgoing::ComputerResult {
-                    protocol_version: PROTOCOL_VERSION,
-                    request_id,
-                    device_id,
-                    result: result.as_ref().ok().cloned(),
-                    error: result.err(),
-                };
-                send(&mut write, &outgoing).await?;
+                    let response = Outgoing::ComputerResult {
+                        protocol_version: PROTOCOL_VERSION,
+                        request_id,
+                        device_id,
+                        result: outcome.as_ref().ok().cloned(),
+                        error: outcome.err(),
+                    };
+                    let _ = results.send((request_key, response));
+                });
+                active_calls.0.insert(active_id, handle);
             }
         }
     }
@@ -805,6 +923,275 @@ mod endpoint_tests {
                 .unwrap()
                 .as_str(),
             "wss://gjc.example.com:8443/custom"
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod connection_tests {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{json, Value};
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::{
+        net::TcpListener,
+        time::{sleep, timeout, Duration},
+    };
+    use tokio_tungstenite::{accept_async, WebSocketStream};
+
+    async fn next_json(socket: &mut WebSocketStream<tokio::net::TcpStream>) -> Value {
+        loop {
+            let frame = timeout(Duration::from_secs(5), socket.next())
+                .await
+                .expect("companion did not respond")
+                .expect("socket closed unexpectedly")
+                .expect("invalid websocket frame");
+            if let Message::Text(body) = frame {
+                return serde_json::from_str(&body).expect("valid JSON frame");
+            }
+        }
+    }
+
+    async fn send_json(socket: &mut WebSocketStream<tokio::net::TcpStream>, message: Value) {
+        socket
+            .send(Message::Text(message.to_string()))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_slow_desktop_call_cannot_block_scoped_file_io_or_cancellation() {
+        // Real local WebSocket + native companion + MCP stdio stub. This does
+        // not exercise physical desktop permissions or a remote Pocket ID.
+        let scratch = std::env::temp_dir().join(format!(
+            "gajae-remote-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let root = scratch.canonicalize().unwrap();
+        std::fs::write(root.join("note.txt"), b"folder-only-sentinel").unwrap();
+        let started = root.join("slow-started");
+        let stub = root.join("mock-mcp.py");
+        let marker_json = serde_json::to_string(&started.to_string_lossy().to_string()).unwrap();
+        let code = format!(
+            r#"#!/usr/bin/env python3
+import json,sys,time
+for line in sys.stdin:
+  try: request=json.loads(line)
+  except Exception: continue
+  ident=request.get('id')
+  if ident is None: continue
+  method=request.get('method','')
+  tool=request.get('params',{{}}).get('name','')
+  if tool=='desktop_status':
+    with open({marker_json},'w') as marker: marker.write('started')
+    time.sleep(8)
+  result={{'structuredContent':{{'data':{{'accessibility':{{'state':'granted'}}}}}}}} if tool=='desktop_permissions' else {{'structuredContent':{{'data':[]}}}}
+  print(json.dumps({{'jsonrpc':'2.0','id':ident,'result':result}}),flush=True)
+"#
+        );
+        std::fs::write(&stub, code).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let args = Args {
+            server: format!("ws://{addr}/remote"),
+            pairing_token: None,
+            device_name: "local-test".into(),
+            state_path: root.join("state.json"),
+            executable: stub.to_string_lossy().to_string(),
+            help: false,
+            grant_permissions: false,
+            install_agent_desktop: false,
+            local_shell: false,
+            folders: vec![root.clone()],
+            update: false,
+            version: false,
+            no_auto_update: true,
+        };
+        let grants = local::FolderGrants::new(&args.folders).unwrap();
+        let driver = Arc::new(Driver::new(args.executable.clone()));
+        let device_state = Arc::new(Mutex::new(Some(state::DeviceState {
+            device_id: "enrolled-1".into(),
+            credential: "owner-only".into(),
+        })));
+        let for_client = Arc::clone(&driver);
+        let client =
+            tokio::spawn(
+                async move { connect_once(&args, &for_client, &device_state, &grants).await },
+            );
+        let (stream, _) = timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut peer = accept_async(stream).await.unwrap();
+        let hello = next_json(&mut peer).await;
+        assert_eq!(hello["type"], "hello");
+        let initial_deadline = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            + 30_000;
+        send_json(
+            &mut peer,
+            json!({"type":"computer.request", "protocolVersion":1,
+            "deviceId":"enrolled-1", "requestId":"unapproved", "appSessionId":"owner",
+            "tool":"desktop_status", "arguments":{}, "deadline":initial_deadline}),
+        )
+        .await;
+        let denied = next_json(&mut peer).await;
+        assert_eq!(denied["requestId"], "unapproved");
+        assert!(denied["error"].as_str().unwrap().contains("approved"));
+        assert!(
+            !started.exists(),
+            "approval gating prevented the driver from starting"
+        );
+        send_json(&mut peer, json!({"type":"pong", "protocolVersion":1})).await;
+        let readiness = next_json(&mut peer).await;
+        assert_eq!(readiness["type"], "readiness");
+        assert!(readiness["readiness"]["safeTools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool == "local_read_file"));
+        assert!(!readiness["readiness"]["safeTools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool == "local_exec"));
+        let deadline = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            + 30_000;
+        send_json(
+            &mut peer,
+            json!({"type":"computer.request", "protocolVersion":1,
+            "deviceId":"enrolled-1", "requestId":"slow", "appSessionId":"owner",
+            "tool":"desktop_status", "arguments":{}, "deadline":deadline}),
+        )
+        .await;
+        timeout(Duration::from_secs(3), async {
+            while !started.exists() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("mock MCP driver never started its slow request");
+        send_json(&mut peer, json!({"type":"computer.request", "protocolVersion":1,
+            "deviceId":"enrolled-1", "requestId":"file", "appSessionId":"owner",
+            "tool":"local_read_file", "arguments":{"path":root.join("note.txt")}, "deadline":deadline})).await;
+        let file = timeout(Duration::from_secs(2), next_json(&mut peer))
+            .await
+            .expect("folder operation was blocked behind slow MCP request");
+        assert_eq!(file["requestId"], "file");
+        assert!(file["result"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("folder-only-sentinel"));
+        // Exercise each capability over the actual companion socket while
+        // the slow MCP call is still pending; not merely unit-test helpers.
+        for (id, tool, arguments) in [
+            (
+                "write",
+                "local_write_file",
+                json!({"path":root.join("written.txt"), "content":"socket-roundtrip"}),
+            ),
+            ("list", "local_list_files", json!({"path":root})),
+            (
+                "search",
+                "local_search",
+                json!({"path":root, "pattern":"socket-roundtrip"}),
+            ),
+            (
+                "shell",
+                "local_exec",
+                json!({"command":"echo should-never-run"}),
+            ),
+            (
+                "outside",
+                "local_read_file",
+                json!({"path":root.join("../outside.txt")}),
+            ),
+        ] {
+            send_json(
+                &mut peer,
+                json!({"type":"computer.request", "protocolVersion":1,
+                "deviceId":"enrolled-1", "requestId":id, "appSessionId":"owner",
+                "tool":tool, "arguments":arguments, "deadline":deadline}),
+            )
+            .await;
+            let response = timeout(Duration::from_secs(2), next_json(&mut peer))
+                .await
+                .expect("folder/shell policy response was blocked by MCP");
+            assert_eq!(response["requestId"], id);
+            match id {
+                "write" => assert_eq!(response["result"]["bytes_written"], 16),
+                "list" => assert!(response["result"]["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["name"] == "written.txt")),
+                "search" => assert!(!response["result"]["matches"].as_array().unwrap().is_empty()),
+                "shell" => assert!(response["error"].as_str().unwrap().contains("allowlist")),
+                "outside" => assert!(response["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("parent traversal")),
+                _ => unreachable!(),
+            }
+        }
+
+        send_json(
+            &mut peer,
+            json!({"type":"cancel", "protocolVersion":1,
+            "deviceId":"enrolled-1", "requestId":"slow"}),
+        )
+        .await;
+        send_json(
+            &mut peer,
+            json!({"type":"computer.request", "protocolVersion":1,
+            "deviceId":"enrolled-1", "requestId":"slow", "appSessionId":"owner",
+            "tool":"desktop_status", "arguments":{}, "deadline":deadline}),
+        )
+        .await;
+        let duplicate = timeout(Duration::from_secs(2), next_json(&mut peer))
+            .await
+            .expect("cancel or duplicate handling was blocked");
+        assert_eq!(duplicate["requestId"], "slow");
+        assert_eq!(duplicate["error"], "duplicate request ID");
+        send_json(
+            &mut peer,
+            json!({"type":"disconnect", "protocolVersion":1, "reason":"revoked"}),
+        )
+        .await;
+        timeout(Duration::from_secs(2), client)
+            .await
+            .expect("revocation did not stop companion")
+            .unwrap()
+            .unwrap();
+        driver.close().await;
+        drop(peer);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn deduplication_is_bounded_for_long_lived_device_connections() {
+        let mut ids = RecentRequestIds::default();
+        assert!(ids.insert("first"));
+        assert!(!ids.insert("first"));
+        for id in 0..MAX_RECENT_REQUEST_IDS {
+            assert!(ids.insert(&format!("request-{id}")));
+        }
+        assert_eq!(ids.seen.len(), MAX_RECENT_REQUEST_IDS);
+        assert!(ids.insert("first"), "old completed request IDs are evicted");
+        assert!(
+            !ids.insert("first"),
+            "new recent IDs still reject duplicates"
         );
     }
 }

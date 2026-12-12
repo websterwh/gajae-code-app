@@ -291,6 +291,25 @@ test('automation routes exercise a fake computer backend and persistent grant re
   }
 });
 
+test('disabling remote computer access immediately disconnects active work', async () => {
+  const calls: RecordedCall[] = [];
+  const server = await serve(createAutomationRouter(fakeService(calls)));
+  try {
+    const response = await server.request('/remote-computers/device-123', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, [
+      { method: 'remoteDevices.update' },
+      { method: 'remoteComputerHub.disconnect', payload: 'device-123' },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
 test('removing a remote device disconnects its live hub connection before revoking it', async () => {
   const calls: RecordedCall[] = [];
   const server = await serve(createAutomationRouter(fakeService(calls)));

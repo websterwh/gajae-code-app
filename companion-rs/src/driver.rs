@@ -42,6 +42,10 @@ impl Driver {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
+            // Cancellation and revocation must not leave a detached MCP
+            // subprocess operating against a desktop after the companion
+            // has exited unexpectedly.
+            .kill_on_drop(true)
             .spawn()?;
         let stdin = child.stdin.take().expect("stdin piped");
         let stdout = BufReader::new(child.stdout.take().expect("stdout piped"));
