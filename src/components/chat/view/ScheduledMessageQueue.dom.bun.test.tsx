@@ -19,6 +19,17 @@ const timeTask = {
   intervalMs: null, state: 'scheduled',
 };
 
+test('a follow-up queued from the composer waits for the current turn to end', async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    items: [{ ...quotaTask, id: 'idle-task', mode: 'idle', prompt: 'Queued follow-up', dueAt: Date.now() }],
+    next: null,
+  }), { status: 200 })) as typeof fetch;
+  render(<ScheduledMessageQueue sessionId="session-a" />);
+  await waitFor(() => assert.ok(screen.getByText('Queued follow-up')));
+  assert.ok(screen.getByText(/After the current turn ends/u));
+  assert.equal(screen.getAllByText('Queued').length, 1);
+});
+
 test('server-persisted quota and timed sends appear as queued cards in the matching session', async () => {
   const calls: string[] = [];
   globalThis.fetch = (async (input) => {
@@ -64,6 +75,45 @@ test('refresh after a new schedule and switching sessions reflects native storag
   view.rerender(<ScheduledMessageQueue sessionId="session-b" refreshKey={1} />);
   await waitFor(() => assert.equal(screen.queryByText('Follow up after quota'), null));
   assert.equal(screen.queryByText('Send tomorrow'), null);
+});
+
+test('editing a scheduled message saves the new prompt through the native schedule API', async () => {
+  const requests: { path: string; method: string | undefined; body: unknown }[] = [];
+  globalThis.fetch = (async (input, init) => {
+    requests.push({ path: String(input), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (init?.method === 'PATCH') return new Response(JSON.stringify({ success: true }), { status: 200 });
+    if (String(input).endsWith('/api/chat-schedules/time-task')) return new Response(JSON.stringify(timeTask), { status: 200 });
+    return new Response(JSON.stringify({ items: [timeTask], next: null }), { status: 200 });
+  }) as typeof fetch;
+  render(<ScheduledMessageQueue sessionId="session-a" />);
+  await waitFor(() => assert.ok(screen.getByText('Send tomorrow')));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled message' }));
+  const field = await waitFor(() => screen.getByRole('textbox', { name: 'Edit scheduled message' }));
+  fireEvent.change(field, { target: { value: 'Send tomorrow, but earlier' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => assert.ok(screen.getByText('Send tomorrow, but earlier')));
+  assert.ok(requests.some(request => request.path.endsWith('/api/chat-schedules/time-task')
+    && request.method === 'PATCH'
+    && JSON.stringify(request.body) === JSON.stringify({ prompt: 'Send tomorrow, but earlier' })));
+});
+
+test('long prompts stay clamped until the user asks for the rest', async () => {
+  const longPrompt = 'Start the release check '.repeat(12).trim();
+  globalThis.fetch = (async (input) => {
+    if (String(input).endsWith('/api/chat-schedules/time-task')) {
+      return new Response(JSON.stringify({ ...timeTask, prompt: longPrompt }), { status: 200 });
+    }
+    // The list only carries the first 240 characters of a prompt.
+    return new Response(JSON.stringify({ items: [{ ...timeTask, prompt: longPrompt.slice(0, 240) }], next: null }), { status: 200 });
+  }) as typeof fetch;
+  const view = render(<ScheduledMessageQueue sessionId="session-a" />);
+  await waitFor(() => assert.ok(screen.getByRole('button', { name: 'See more' })));
+  const paragraph = view.container.querySelector('p');
+  assert.ok(paragraph?.className.includes('line-clamp-2'));
+  fireEvent.click(screen.getByRole('button', { name: 'See more' }));
+  assert.ok(screen.getByRole('button', { name: 'See less' }));
+  assert.doesNotMatch(view.container.querySelector('p')?.className ?? '', /line-clamp-2/u);
+  await waitFor(() => assert.equal(view.container.querySelector('p')?.textContent, longPrompt));
 });
 
 test('completed schedules disappear and paused schedules offer resume controls', async () => {

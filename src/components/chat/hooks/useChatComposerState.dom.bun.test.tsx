@@ -53,10 +53,14 @@ const composer = (overrides: Partial<ComposerArgs> = {}) =>
 // The composer fetches slash commands and mentionable files on mount. There is
 // no server here, and a real socket error is noise that has nothing to do with
 // what these tests assert.
-globalThis.fetch = (async () => new Response('[]', {
-  status: 200,
-  headers: { 'content-type': 'application/json' },
-})) as typeof fetch;
+globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/api/chat-schedules')
+  // These tests cover the local queue, which is the path a server that does
+  // not own the message leaves in place.
+  ? new Response('{}', { status: 404 })
+  : new Response('[]', {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })) as typeof fetch;
 
 afterEach(() => {
   cleanup();
@@ -182,6 +186,44 @@ test('pasting a Unix directory path sends as a normal message and queues normall
   await act(async () => { await view.result.current.handleSubmit(submit()); });
   assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), [path]);
   assert.equal(sent.length, 1, 'the busy path must queue rather than dispatch a runtime command');
+});
+
+test('a follow-up queued during a run is owned by the server so this tab can close', async () => {
+  const requests: Array<{ url: string; method: string | undefined; body: string }> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), method: init?.method, body: String(init?.body ?? '') });
+    if (String(input).includes('/api/chat-schedules')) return new Response(JSON.stringify({ id: 'queued-task' }), { status: 201 });
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const view = composer({
+      selectedSession: session('a'),
+      isLoading: true,
+      gjcModel: 'anthropic/claude-sonnet-5',
+      reasoningEffort: 'high',
+    });
+    typeText(view, 'send this after the turn');
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+
+    const queued = requests.find((request) => request.url.includes('/api/chat-schedules'));
+    assert.equal(queued?.method, 'POST');
+    assert.deepEqual(JSON.parse(queued?.body ?? '{}'), {
+      sessionId: 'a', model: 'anthropic/claude-sonnet-5', effort: 'high',
+      prompt: 'send this after the turn', mode: 'idle', authorized: true,
+    });
+    assert.deepEqual(view.result.current.queuedDrafts, [], 'the device keeps no second copy that could send it again');
+    assert.equal(view.result.current.input, '');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a follow-up the server refuses stays in the local queue', async () => {
+  const view = composer({ selectedSession: session('a'), isLoading: true });
+  typeText(view, 'keep this on the device');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  assert.deepEqual(view.result.current.queuedDrafts.map((draft) => draft.content), ['keep this on the device']);
 });
 
 test('a /btw question opens immediately during a running turn without touching the queue', async () => {
@@ -556,6 +598,36 @@ test('Enter continues numbered drafts instead of sending and a blank item exits 
   enter();
   assert.equal(view.result.current.input, '1. First\n2. Second\n');
   assert.deepEqual(sent, []);
+});
+
+test('Enter on a touch device starts a new line instead of sending', () => {
+  const originalMatchMedia = window.matchMedia;
+  const originalWidth = window.innerWidth;
+  window.innerWidth = 1024;
+  window.matchMedia = ((query: string) => ({
+    matches: query === '(pointer: coarse)', media: query, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+  try {
+    const sent: unknown[] = [];
+    const view = composer({ selectedSession: session('touch'), sendMessage: (message) => { sent.push(message); } });
+    typeText(view, 'first line');
+    const textarea = document.createElement('textarea');
+    textarea.value = 'first line';
+    let prevented = false;
+    act(() => view.result.current.handleKeyDown({
+      key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+      currentTarget: textarea, nativeEvent: { isComposing: false },
+      preventDefault: () => { prevented = true; },
+    } as never));
+    assert.equal(prevented, false, 'the browser keeps its newline default');
+    assert.deepEqual(sent, []);
+    assert.equal(view.result.current.input, 'first line');
+  } finally {
+    window.matchMedia = originalMatchMedia;
+    window.innerWidth = originalWidth;
+  }
 });
 
 test('unsent tabs keep independent composer text and attachments before a session exists', () => {

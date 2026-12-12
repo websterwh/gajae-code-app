@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon, XIcon } from 'lucide-react';
 
@@ -32,6 +33,9 @@ export default function QueuedMessageCard({
 }: QueuedMessageCardProps) {
   const { t } = useTranslation('chat');
   const isNext = position === 1;
+  const [expanded, setExpanded] = useState(false);
+  // A clamped card hides its rest, so long text needs a way to show it all.
+  const isLong = content.length > 160 || content.includes('\n');
 
   return (
     <div className="mx-auto mb-1.5 max-w-chat settings-content-enter rounded-xl border border-dashed border-primary/25 bg-primary/4 px-3 py-2">
@@ -56,7 +60,17 @@ export default function QueuedMessageCard({
               · {requiresReview ? t('input.queue.reviewBeforeSending', { defaultValue: 'Edit and review before sending' }) : pendingSteer && waitingForCompaction ? t('input.queue.waitingForCompaction', { defaultValue: 'Waiting for auto-compaction to finish' }) : pendingSteer ? t('input.queue.awaitingSteer') : isNext ? t('input.queue.willSend') : t('input.queue.willFollow')}
             </span>
           </div>
-          <p className="mt-0.5 line-clamp-2 text-sm wrap-break-word text-foreground/90">{content}</p>
+          <p className={`mt-0.5 text-sm wrap-break-word text-foreground/90 ${expanded ? 'whitespace-pre-wrap' : 'line-clamp-2'}`}>{content}</p>
+          {isLong && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(value => !value)}
+              className="mt-0.5 text-[11px] font-medium text-primary/80 hover:text-primary hover:underline"
+            >
+              {expanded ? t('input.queue.showLess', { defaultValue: 'See less' }) : t('input.queue.showMore', { defaultValue: 'See more' })}
+            </button>
+          )}
           {imageCount > 0 && (
             <p className="mt-0.5 text-xs text-muted-foreground">
               {t('input.queue.images', { count: imageCount })}

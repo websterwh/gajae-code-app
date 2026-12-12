@@ -81,6 +81,8 @@ interface ChatComposerProps {
   /** Page freeze is reversible; typing revokes its receipt instead of losing input. */
   composerFrozen?: boolean;
   scheduleSessionId?: string;
+  /** Starts a session for a schedule when the chat has no history yet. */
+  onScheduleSessionNeeded?: (prompt: string) => Promise<string | null>;
   onScheduleSent?: (prompt: string) => void;
   chatMode?: boolean;
   voiceOwnerKey?: string;
@@ -184,6 +186,7 @@ interface ChatComposerProps {
 
 export default function ChatComposer({
   scheduleSessionId,
+  onScheduleSessionNeeded,
   onScheduleSent,
   composerFrozen = false,
   chatMode = false,
@@ -354,6 +357,7 @@ export default function ChatComposer({
   const displayedModel = sessionPinnedModel?.trim() || reportedModel;
 
   const disposition = classifyCommandInput(input);
+  const schedulePrompt = [input, ...pastedTextBlocks.map((block) => block.text)].filter(Boolean).join('\n\n');
   const canSubmitSideQuestion = isLoading && disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat';
   const canSubmitCommand = isLoading && disposition.kind !== 'allow' && !canSubmitSideQuestion;
   const canQueueDraft = capabilities.queue !== false && isLoading && hasDraftText && disposition.kind === 'allow';
@@ -677,7 +681,15 @@ export default function ChatComposer({
 
           <div data-slot="prompt-input-actions" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {capabilities.context !== false && <ContextUsageRing sessionState={sessionState} onClick={onShowTokenUsage} />}
-            {scheduleSessionId && <ScheduleSendControl sessionId={scheduleSessionId} model={sessionPinnedModel || modelPreset} effort={reasoningEffort} prompt={[input, ...pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n')} disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'} onScheduled={(scheduledPrompt) => { setScheduleRevision(value => value + 1); onScheduleSent?.(scheduledPrompt); }} />}
+            {(scheduleSessionId || onScheduleSessionNeeded) && <ScheduleSendControl
+              sessionId={scheduleSessionId}
+              resolveSessionId={onScheduleSessionNeeded ? () => onScheduleSessionNeeded(schedulePrompt) : undefined}
+              model={sessionPinnedModel || modelPreset || ''}
+              effort={reasoningEffort}
+              prompt={schedulePrompt}
+              disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'}
+              onScheduled={(scheduledPrompt) => { setScheduleRevision(value => value + 1); onScheduleSent?.(scheduledPrompt); }}
+            />}
             {canSteer && (
               <PromptInputButton
                 onClick={onSteer}

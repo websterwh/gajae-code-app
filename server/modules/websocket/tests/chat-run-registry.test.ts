@@ -6,7 +6,7 @@ import { afterEach, describe, test } from 'node:test';
 
 import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { connectedClients, sessionSubscribers, subscribeSession } from '@/modules/websocket/services/websocket-state.service.js';
 
 class SocketCapture {
   readyState = 1;
@@ -28,6 +28,7 @@ async function openDatabase(body: () => void | Promise<void>): Promise<void> {
   await initializeDatabase();
   cleanup = async () => {
     connectedClients.clear();
+    sessionSubscribers.clear();
     chatRunRegistry.clearAll();
     closeConnection();
     if (previous === undefined) delete process.env.DATABASE_PATH;
@@ -79,6 +80,17 @@ describe('chat run event protocol', () => {
       const settled = chatRunRegistry.snapshotActivity();
       assert.equal(settled.settling, 0);
       assert.equal(settled.generation, chatRunRegistry.getGeneration());
+    });
+  });
+
+  test('a turn the server starts reaches the tabs already watching the session', async () => {
+    await openDatabase(() => {
+      // A scheduled or queued send has no browser socket of its own.
+      const watcher = new SocketCapture();
+      subscribeSession('server-run', watcher as never);
+      const { run } = createRun('server-run');
+      run.writer.send({ kind: 'text', provider: 'gjc', sessionId: 'native', content: 'from the queue' });
+      assert.deepEqual(framesOf(watcher, 'text').map((frame) => frame.content), ['from the queue']);
     });
   });
 

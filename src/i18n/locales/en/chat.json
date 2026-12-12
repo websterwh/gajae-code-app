@@ -141,6 +141,8 @@
       "delete": "Remove queued item",
       "moveUp": "Move up in queue",
       "moveDown": "Move down in queue",
+      "showMore": "See more",
+      "showLess": "See less",
       "images_one": "{{count}} image added",
       "images_other": "{{count}} images added",
       "steerNow": "Steer the active turn"

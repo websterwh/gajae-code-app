@@ -170,6 +170,32 @@ pub(super) fn dispatch(
             tx.commit().map_err(storage)?;
             Ok(json!(true))
         }
+        "schedule.get" => {
+            let id = text(v, "id", 128)?;
+            let owner = text(v, "owner", 128)?;
+            validate_id(id)?;
+            let sql = format!("SELECT {FULL} FROM chat_schedules WHERE id=?1 AND owner=?2");
+            let row = connection
+                .query_row(&sql, params![id, owner], record)
+                .optional()
+                .map_err(storage)?;
+            Ok(row.unwrap_or(Value::Null))
+        }
+        "schedule.update" => {
+            let id = text(v, "id", 128)?;
+            let owner = text(v, "owner", 128)?;
+            let prompt = text(v, "prompt", 16_000)?;
+            validate_id(id)?;
+            Ok(json!(
+                connection
+                    .execute(
+                        "UPDATE chat_schedules SET prompt=?3 WHERE id=?1 AND owner=?2 AND state IN ('scheduled','paused','failed','uncertain')",
+                        params![id, owner, prompt]
+                    )
+                    .map_err(storage)?
+                    == 1
+            ))
+        }
         "schedule.control" => {
             let id = text(v, "id", 128)?;
             let owner = text(v, "owner", 128)?;
@@ -240,6 +266,52 @@ mod tests {
                 Some(&json!({"id":"task-a","owner":"2","action":"resume","now":1001}))
             )
             .unwrap(),
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn update_changes_the_prompt_only_for_the_owner_before_it_runs() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let request = json!({"id":"task-u","owner":"1","sessionId":"session-a","model":"api/model","effort":"default","prompt":"before","mode":"idle","dueAt":1000});
+        dispatch(&mut db, "schedule.create", Some(&request)).unwrap();
+        let edit = json!({"id":"task-u","owner":"2","prompt":"stolen"});
+        assert_eq!(
+            dispatch(&mut db, "schedule.update", Some(&edit)).unwrap(),
+            json!(false)
+        );
+        let edit = json!({"id":"task-u","owner":"1","prompt":"after"});
+        assert_eq!(
+            dispatch(&mut db, "schedule.update", Some(&edit)).unwrap(),
+            json!(true)
+        );
+        let items = dispatch(&mut db, "schedule.list", Some(&json!({"owner":"1"}))).unwrap();
+        assert_eq!(items["items"][0]["prompt"], "after");
+        let full = dispatch(
+            &mut db,
+            "schedule.get",
+            Some(&json!({"id":"task-u","owner":"1"})),
+        )
+        .unwrap();
+        assert_eq!(full["prompt"], "after");
+        assert_eq!(full["id"], "task-u");
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.get",
+                Some(&json!({"id":"task-u","owner":"2"}))
+            )
+            .unwrap(),
+            Value::Null
+        );
+        let claim = json!({"id":"task-u","attempt":0,"now":1000});
+        assert_eq!(
+            dispatch(&mut db, "schedule.claim", Some(&claim)).unwrap(),
+            json!(true)
+        );
+        assert_eq!(
+            dispatch(&mut db, "schedule.update", Some(&edit)).unwrap(),
             json!(false)
         );
     }

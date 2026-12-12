@@ -5,6 +5,7 @@ import type { DropEvent } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
 import { useSessionTabs } from '../../main-content/SessionTabsContext';
+import { isTouchOrMobileDevice } from '../../../hooks/useDeviceSettings';
 import { useAppShellStore } from '../../../stores/useAppShellStore';
 import { useQuickChatStore } from '../../../stores/useQuickChatStore';
 import { usePaletteOps } from '../../../stores/usePaletteOpsStore';
@@ -19,6 +20,7 @@ import { classifyCommandInput, isAutoSendable, parseCommandName } from '../comma
 import { findAppUiCommand, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
 import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
+import { queueFollowUpOnServer } from '../utils/queuedMessageSync';
 import type { ComposerDraftRepository, ComposerRoute, DurableQueuedDraft } from '../utils/composerDraftStorage';
 import { decideQueueFlush } from '../utils/queueFlush';
 import { orderedListContinuation } from '../utils/orderedListContinuation';
@@ -426,9 +428,16 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
         return;
       }
       queueOwner.current = composerOwner;
-      setQueuedDrafts((q) => [...q, { id: newQueuedDraftId(), content: text, images: files, options: sendOptions }]);
+      const queuedDraft: QueuedDraft = { id: newQueuedDraftId(), content: text, images: files, options: sendOptions };
+      const queuedRoute = { projectId: projectId ?? '', conversation: draftConversation };
       clearComposer();
       eraseDraft();
+      // A plain follow-up goes to the durable server queue, which sends it when
+      // this session's turn ends even if this tab or device is gone by then.
+      // Attachments, quick chats and a chat with no explicit model stay local.
+      if (files.length === 0 && await queueFollowUpOnServer({ sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text })) return;
+      if (latestOwner.current === composerOwner) setQueuedDrafts((q) => [...q, queuedDraft]);
+      else updateQueue(queuedRoute, (q) => [...q, queuedDraft]);
       return;
     }
     if (disposition.kind === 'command' && /^\/handoff\b/.test(text.trim())) {
@@ -495,7 +504,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       }
       finishOperation();
     }
-  }, [addMessage, allocate, applyAppCommand, attachedImages, clearComposer, composerOwner, conversation, draftConversation, draftPersistence.phase, draftReady, eraseDraft, isLoading, login, onLogout, onSessionEstablished, onSessionProcessing, optionsFor, projectId, resetCommandMenuState, restoreQueue, retryDraftPersistence, scrollToBottom, selectedProject, selectedSession, sendMessage, setIsUserScrolledUp, setQueuedDrafts, t, upload, ws]);
+  }, [addMessage, allocate, applyAppCommand, attachedImages, clearComposer, composerOwner, conversation, draftConversation, draftPersistence.phase, draftReady, eraseDraft, gjcModel, isLoading, login, onLogout, onSessionEstablished, onSessionProcessing, optionsFor, projectId, reasoningEffort, resetCommandMenuState, restoreQueue, retryDraftPersistence, scrollToBottom, selectedProject, selectedSession, sendMessage, setIsUserScrolledUp, setQueuedDrafts, t, updateQueue, upload, ws]);
   useEffect(() => { submitRef.current = handleSubmit; }, [handleSubmit]);
   // The stopped turn has ended: the /retry typed while it was still stopping
   // runs now, exactly as it would have if it had been typed a second later.
@@ -679,6 +688,10 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>, beforeSubmit?: () => boolean) => {
     if (isComposerSealed()) { event.preventDefault(); return; }
     if (handleMoveSuggestionsKeyDown(event) || handleCommandMenuKeyDown(event) || handleFileMentionsKeyDown(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    // A phone keyboard's Enter is the newline key. Sending only through the
+    // visible Send button keeps a long, multi-line message from leaving by
+    // accident; Ctrl/Cmd+Enter still sends for an external keyboard.
+    if (isTouchOrMobileDevice() && !event.ctrlKey && !event.metaKey) return;
     // Enter and Shift+Enter continue a numbered list; Ctrl/Cmd+Enter still sends.
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       const target = event.currentTarget;
@@ -766,6 +779,25 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       if (sent.length) setPendingPermissionRequests((requests) => requests.filter((request) => !sent.includes(request.requestId)));
     } finally { finishOperation(); }
   }, [sendMessage, setPendingPermissionRequests]);
+  // A scheduled message runs in a stored session, and a chat with no history
+  // has none yet. The schedule control asks for one here, through the same
+  // allocation a first send uses, so the message can be the first turn.
+  const ensureSessionForSchedule = useCallback(async (prompt: string): Promise<string | null> => {
+    if (isComposerSealed() || isComposerFrozen() || !draftReady || !selectedProject) return null;
+    if (conversation) return conversation;
+    // A chat-mode workspace has no persistent coding session to schedule into.
+    if (isChatProject(selectedProject)) return null;
+    const owner = submissionOwner.current;
+    const isCurrent = () => submissionOwner.current === owner && latestOwner.current === composerOwner;
+    try {
+      const allocation = await allocate(sessionLabel(selectedSession, prompt), prompt, isCurrent);
+      if (!allocation || !isCurrent()) return null;
+      if (allocation.context) onSessionEstablished?.(allocation.id, allocation.context);
+      return allocation.id;
+    } catch {
+      return null;
+    }
+  }, [allocate, composerOwner, conversation, draftReady, onSessionEstablished, selectedProject, selectedSession]);
   const handleInputFocusChange = useCallback((focused: boolean) => { setFocused(focused); onInputFocusChange?.(focused); }, [onInputFocusChange]);
-  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
+  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, ensureSessionForSchedule, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
 }

@@ -15,6 +15,7 @@ import { useEscapeToAbort } from '../chat/hooks/useEscapeToAbort';
 import ChatMessagesPane from '../chat/view/ChatMessagesPane';
 import ModelAndReasoningPicker from '../chat/view/ModelAndReasoningPicker';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
+import { isTouchOrMobileDevice } from '../../hooks/useDeviceSettings';
 import { useDurableComposerDraft } from '../chat/hooks/useDurableComposerDraft';
 import { PROJECTS_QUERY_KEY } from '../../hooks/useProjectsQuery';
 
@@ -183,7 +184,7 @@ export default function AcpConversation({ session, project, density }: { session
         inputHighlightRef={highlight} textareaRef={textarea} input={prompt} renderInputWithMentions={text => text}
         onInputChange={event => { promptRef.current = event.target.value; setPrompt(event.target.value); setVoiceRange(undefined); if (voice.active) voice.anchor(event.target.value, event.target.selectionStart, event.target.selectionEnd, true); }}
         onTextareaClick={event => { if (voice.active) voice.anchor(promptRef.current, event.currentTarget.selectionStart, event.currentTarget.selectionEnd, true); }}
-        onTextareaKeyDown={(event, beforeSubmit) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey || !preferences.sendByCtrlEnter)) { event.preventDefault(); if (!beforeSubmit?.()) { followTail.current = true; void send(); } } }}
+        onTextareaKeyDown={(event, beforeSubmit) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey || (!isTouchOrMobileDevice() && !preferences.sendByCtrlEnter))) { event.preventDefault(); if (!beforeSubmit?.()) { followTail.current = true; void send(); } } }}
         onTextareaPaste={() => {}} onTextareaInput={() => {}} onTextareaScrollSync={target => { if (highlight.current) highlight.current.scrollTop = target.scrollTop; }}
         placeholder="Message your agent…" isTextareaExpanded={false} sendByCtrlEnter={preferences.sendByCtrlEnter}
         onVoiceStart={() => { voice.committed = ''; voice.transcript = ''; voice.anchor(promptRef.current, textarea.current?.selectionStart, textarea.current?.selectionEnd); setVoiceRange(undefined); }}

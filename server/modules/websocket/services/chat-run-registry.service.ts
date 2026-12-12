@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
-import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import { connectedClients, sessionSubscribers, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import { generateMessageId } from '@/shared/utils.js';
 import type { LLMProvider, NormalizedMessage, RealtimeClientConnection } from '@/shared/types.js';
 
@@ -244,6 +244,13 @@ export const chatRunRegistry = {
 
     const run = createRun(input);
     runsByAppSession.set(input.appSessionId, run);
+    // A browser-run turn already owns the socket that started it. A turn the
+    // server starts itself - a scheduled or queued send - does not, so every
+    // tab already watching this session is attached now and sees the turn as it
+    // happens instead of only after a reload.
+    for (const connection of sessionSubscribers.get(input.appSessionId) ?? []) {
+      if (connection !== input.connection) run.writer.attachConnection(connection);
+    }
     activityRevision += 1n;
     return run;
   },

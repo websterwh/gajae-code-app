@@ -602,6 +602,7 @@ function ChatInterface({
       onShowTokenUsage={composer.showCostModal}
       onSubmit={composer.handleSubmit}
       scheduleSessionId={selectedSession?.id ?? session.currentSessionId ?? undefined}
+      onScheduleSessionNeeded={composer.ensureSessionForSchedule}
       onScheduleSent={(scheduledPrompt) => {
         const draft = [composer.input, ...composer.pastedTextBlocks.map(block => block.text)].filter(Boolean).join('\n\n');
         // Keep any new edits made during the async schedule request.

@@ -57,6 +57,14 @@ test('the ends of the queue disable the move that would do nothing', () => {
   assert.doesNotMatch(buttonFor('input.queue.moveDown'), /disabled=""/);
 });
 
+test('long content offers a see more control and short content does not', () => {
+  assert.doesNotMatch(render(), /See more/);
+  const long = render({ content: 'Check the migration '.repeat(20).trim() });
+  assert.match(long, /See more/);
+  assert.match(long, /aria-expanded="false"/);
+  assert.match(long, /line-clamp-2/);
+});
+
 test('attached images are reported through a counted translation', () => {
   const html = render({ imageCount: 2 });
 

@@ -52,6 +52,28 @@ test('quota reset scheduling confirms an exact-model server task and retires the
   }]);
 });
 
+test('a chat with no history starts a session and schedules its first message into it', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const scheduled: string[] = [];
+  globalThis.fetch = (async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+    return new Response(JSON.stringify({ id: 'task-new' }), { status: 201 });
+  }) as typeof fetch;
+  render(<ScheduleSendControl
+    model="google-antigravity/gemini-3-flash"
+    effort="default"
+    prompt="first message in a new chat"
+    resolveSessionId={async () => 'new-session'}
+    onScheduled={(prompt) => scheduled.push(prompt)}
+  />);
+  fireEvent.click(screen.getByRole('button', { name: 'Schedule send' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Authorize unattended send' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Queue message' }));
+  await waitFor(() => assert.deepEqual(scheduled, ['first message in a new chat']));
+  assert.equal(bodies[0]?.sessionId, 'new-session');
+  assert.equal(bodies[0]?.prompt, 'first message in a new chat');
+});
+
 test('time scheduling offers a compact recurrence picker, not a native select', () => {
   mount();
   fireEvent.click(screen.getByRole('button', { name: 'Schedule send' }));

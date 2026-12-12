@@ -14,7 +14,10 @@ const REPEATS = [
 ] as const;
 
 type Props = {
-  sessionId: string;
+  /** Omitted in a chat with no history yet; `resolveSessionId` creates one. */
+  sessionId?: string;
+  /** Allocates the session this schedule will run in. */
+  resolveSessionId?: () => Promise<string | null>;
   model: string;
   effort: string;
   prompt: string;
@@ -24,7 +27,7 @@ type Props = {
 };
 
 /** Small, composer-anchored menu; the scheduler itself owns dispatch, never the chat queue. */
-export default function ScheduleSendControl({ sessionId, model, effort, prompt, disabled, onScheduled }: Props) {
+export default function ScheduleSendControl({ sessionId, resolveSessionId, model, effort, prompt, disabled, onScheduled }: Props) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<ScheduleMode>('quota');
   const [when, setWhen] = useState('');
@@ -56,10 +59,12 @@ export default function ScheduleSendControl({ sessionId, model, effort, prompt, 
     setBusy(true);
     setError('');
     try {
+      const targetSessionId = sessionId ?? await resolveSessionId?.();
+      if (!targetSessionId) throw new Error('Could not start a session for this scheduled message.');
       const response = await authenticatedFetch('/api/chat-schedules', {
         method: 'POST',
         body: JSON.stringify({
-          sessionId, model, effort, prompt: scheduledPrompt, mode, authorized: true,
+          sessionId: targetSessionId, model, effort, prompt: scheduledPrompt, mode, authorized: true,
           ...(mode === 'time' ? { dueAt, ...(repeat !== '0' ? { intervalMs: Number(repeat) } : {}) } : {}),
         }),
       });

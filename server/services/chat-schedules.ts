@@ -88,6 +88,30 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     return res.status(201).json(await requestProductionSchedule('create', { id: randomUUID(), owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }));
   }));
 
+  router.get('/:id', asyncHandler(async (req, res) => {
+    const owner = ownerOf(req);
+    if (!owner) return res.status(401).json({ error: 'Authentication required.' });
+    const { id } = req.params;
+    if (typeof id !== 'string') return res.status(400).json({ error: 'Invalid schedule id.' });
+    // The list carries only a prompt preview; the editor and the expanded view
+    // need the whole message.
+    const task = await requestProductionSchedule('get', { id, owner });
+    return task ? res.json(task) : res.status(404).json({ error: 'Schedule not found.' });
+  }));
+
+  router.patch('/:id', asyncHandler(async (req, res) => {
+    const owner = ownerOf(req);
+    if (!owner) return res.status(401).json({ error: 'Authentication required.' });
+    const { id } = req.params;
+    const prompt = (req.body ?? {}).prompt;
+    if (typeof id !== 'string' || typeof prompt !== 'string' || !prompt.trim()
+      || Buffer.byteLength(prompt) > 16_000 || prompt.trimStart().startsWith('/')) {
+      return res.status(400).json({ error: 'Enter a plain message without a leading slash.' });
+    }
+    const changed = await requestProductionSchedule('update', { id, owner, prompt });
+    return res.status(changed ? 200 : 409).json(changed ? { success: true, prompt } : { error: 'Schedule not found or no longer editable.' });
+  }));
+
   router.post('/:id/:action', asyncHandler(async (req, res) => {
     const owner = ownerOf(req);
     if (!owner) return res.status(401).json({ error: 'Authentication required.' });
@@ -104,7 +128,9 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
       const task = await requestProductionSchedule('due', { now: Date.now() }) as Schedule | null;
       if (!task?.id || stopping) return;
       const defer = (ms: number) => requestProductionSchedule('defer', { id: task.id, attempt: task.attempt, checkAt: Date.now() + ms });
-      if (chatRunRegistry.isProcessing(task.sessionId) || running.has(task.sessionId)) { await defer(15_000); return; }
+      // A queued follow-up waits only for the turn it follows, so recheck on the
+      // next tick instead of leaving it up to 15 s late after that turn ends.
+      if (chatRunRegistry.isProcessing(task.sessionId) || running.has(task.sessionId)) { await defer(5_000); return; }
       if (availableSession(task.sessionId) && userDb.getUserById(Number(task.owner)) && task.mode === 'quota' && !(await quotaAvailable(task))) { await defer(60_000); return; }
       if (stopping) return;
       const claimed = await requestProductionSchedule('claim', { id: task.id, attempt: task.attempt, now: Date.now() });

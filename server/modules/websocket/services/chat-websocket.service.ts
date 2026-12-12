@@ -8,7 +8,7 @@ import { automationService } from '@/modules/automation/index.js';
 import { admitsWithoutSession, oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
 import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules/projects/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import { connectedClients, detachSessionSubscriptions, subscribeSession, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { GjcJobProjectionService } from '@/modules/websocket/services/gjc-job-projection.service.js';
 import { isChatWorkspace } from '@/shared/chat-workspace.js';
 import { getGlobalImageAssetsDir, normalizeImageDescriptors } from '@/shared/image-attachments.js';
@@ -352,6 +352,8 @@ function subscribeChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSock
     const request = asRecord(subscription);
     const sessionId = typeof request?.sessionId === 'string' ? request.sessionId.trim() : '';
     if (!request || !sessionId) continue;
+    // Remember the watch so a turn the server starts on its own can reach this tab.
+    subscribeSession(sessionId, ws);
 
     const rawSequence = request.lastSeq;
     const lastSeq = typeof rawSequence === 'number' && Number.isSafeInteger(rawSequence) && rawSequence >= 0 ? rawSequence : 0;
@@ -635,6 +637,7 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
     console.log('[INFO] Chat client disconnected');
     unsubscribe();
     connectedClients.delete(ws);
+    detachSessionSubscriptions(ws);
     chatRunRegistry.detachConnection(ws);
   });
 }
