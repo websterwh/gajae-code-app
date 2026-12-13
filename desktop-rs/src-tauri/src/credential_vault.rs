@@ -498,6 +498,42 @@ mod atomic_write_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn refuses_a_junction_destination_without_touching_its_target() {
+        use std::{os::windows::fs::MetadataExt, process::Command};
+
+        let root = temp_root();
+        let target = root.join("target");
+        let path = root.join("credential");
+        std::fs::create_dir_all(&target).unwrap();
+        let output = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                path.to_str().unwrap(),
+                target.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "mklink /J failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        assert!(write_atomic(&path, b"credential").is_err());
+        assert_ne!(
+            std::fs::symlink_metadata(&path).unwrap().file_attributes() & 0x400,
+            0
+        );
+        assert!(target.is_dir());
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn replacing_a_symlink_never_writes_to_its_target() {
