@@ -23,6 +23,23 @@ pub fn default_state_path() -> PathBuf {
 }
 
 pub async fn load(path: &PathBuf) -> Option<DeviceState> {
+    let metadata = tokio::fs::symlink_metadata(path).await.ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 4096 {
+        return None;
+    }
+    // Tighten state files created by older companion versions before reading
+    // their bearer. The directory is dedicated to this credential and should
+    // not be enumerable by other local users on Unix.
+    #[cfg(unix)]
+    {
+        let parent = path.parent()?;
+        tokio::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+            .await
+            .ok()?;
+        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .await
+            .ok()?;
+    }
     let contents = tokio::fs::read_to_string(path).await.ok()?;
     serde_json::from_str(&contents).ok()
 }
@@ -134,6 +151,62 @@ mod tests {
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn loading_legacy_state_tightens_its_permissions_before_returning_the_bearer() {
+        let root = temp_root();
+        let directory = root.join("gajae-agent-desktop-companion");
+        let path = directory.join("device.json");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&DeviceState {
+                device_id: "1515bd46-f59e-4d3e-94d4-31f270958055".into(),
+                credential: "legacy-access-credential".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let loaded = load(&path).await.unwrap();
+        assert_eq!(loaded.credential, "legacy-access-credential");
+        assert_eq!(
+            std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn loading_state_refuses_symlinks() {
+        let root = temp_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("outside.json");
+        let path = root.join("device.json");
+        std::fs::write(
+            &target,
+            serde_json::to_vec(&DeviceState {
+                device_id: "1515bd46-f59e-4d3e-94d4-31f270958055".into(),
+                credential: "do-not-follow".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        symlink(&target, &path).unwrap();
+
+        assert!(load(&path).await.is_none());
+        assert!(std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         std::fs::remove_dir_all(root).unwrap();
     }
 
