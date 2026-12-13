@@ -102,6 +102,13 @@ impl GitError {
     }
 }
 
+fn git_failed_at(error: GitError, stage: &'static str) -> GitError {
+    match error {
+        GitError::GitFailed => GitError::GitFailedAt(stage),
+        other => other,
+    }
+}
+
 #[derive(Clone)]
 struct Worktree {
     path: PathBuf,
@@ -233,10 +240,13 @@ fn fields(params: &Value, confirmed: bool) -> Result<(String, String, PathBuf), 
 fn create(workdir: &Path, params: &Value) -> Result<Value, GitError> {
     let (job_id, branch, path) = fields(params, false)?;
     let path = managed_path(workdir, &job_id, &path)?;
-    let entries = worktrees(workdir)?;
+    let entries =
+        worktrees(workdir).map_err(|error| git_failed_at(error, "worktree.create.list"))?;
     if let Some(existing) = entries.iter().find(|item| item.path == path) {
         if existing.branch.as_deref() == Some(&format!("refs/heads/{branch}")) {
-            if !is_registered_with_common_git_dir(&common_git_dir(workdir)?, &path) {
+            let common_git_dir = common_git_dir(workdir)
+                .map_err(|error| git_failed_at(error, "worktree.create.lookup"))?;
+            if !is_registered_with_common_git_dir(&common_git_dir, &path) {
                 return Err(GitError::NotManagedWorktree);
             }
             return Ok(worktree_result(false, &job_id, &branch, existing));
@@ -265,10 +275,8 @@ fn create(workdir: &Path, params: &Value) -> Result<Value, GitError> {
     }
     let root = managed_root(workdir)?;
     std::fs::create_dir_all(&root).map_err(|_| GitError::InvalidPath)?;
-    let base = git_text(workdir, ["rev-parse", "HEAD^{commit}"]).map_err(|error| match error {
-        GitError::GitFailed => GitError::GitFailedAt("worktree.create.base_lookup"),
-        other => other,
-    })?;
+    let base = git_text(workdir, ["rev-parse", "HEAD^{commit}"])
+        .map_err(|error| git_failed_at(error, "worktree.create.base_lookup"))?;
     let status = git_status(
         workdir,
         [
@@ -285,10 +293,7 @@ fn create(workdir: &Path, params: &Value) -> Result<Value, GitError> {
         return Err(GitError::GitFailedAt("worktree.create.add"));
     }
     let item = worktrees(workdir)
-        .map_err(|error| match error {
-            GitError::GitFailed => GitError::GitFailedAt("worktree.create.list"),
-            other => other,
-        })?
+        .map_err(|error| git_failed_at(error, "worktree.create.list"))?
         .into_iter()
         .find(|item| item.path == path)
         .ok_or(GitError::GitFailedAt("worktree.create.lookup"))?;
@@ -1244,6 +1249,47 @@ mod tests {
         let frame = serde_json::to_vec(&request).unwrap();
         assert_eq!(frame.len(), length);
         frame
+    }
+
+    #[test]
+    fn create_reports_stage_for_initial_worktree_list_failure() {
+        let repo = TestRepo::new();
+        let params = json!({
+            "jobId": "job-1",
+            "branch": "job/job-1",
+            "path": repo.path.join(".gjc-worktrees/job-1"),
+        });
+        std::fs::remove_dir_all(repo.path.join(".git")).unwrap();
+
+        let error = create(&repo.path, &params).unwrap_err();
+        assert_eq!(error.code(), "git_failed");
+        assert_eq!(error.stage(), Some("worktree.create.list"));
+    }
+
+    #[test]
+    fn worktree_create_stage_mapping_tags_initial_list_failure_and_preserves_other_errors() {
+        let list_error = git_failed_at(GitError::GitFailed, "worktree.create.list");
+        assert_eq!(list_error.code(), "git_failed");
+        assert_eq!(list_error.stage(), Some("worktree.create.list"));
+
+        let lookup_error = git_failed_at(GitError::GitFailed, "worktree.create.lookup");
+        assert_eq!(lookup_error.code(), "git_failed");
+        assert_eq!(lookup_error.stage(), Some("worktree.create.lookup"));
+
+        for error in [
+            GitError::InvalidPath,
+            GitError::NotRepository,
+            GitError::OutputTooLarge,
+            GitError::NotManagedWorktree,
+        ] {
+            let mapped = git_failed_at(error, "worktree.create.list");
+            assert_eq!(mapped.code(), error.code());
+            assert_eq!(mapped.stage(), None);
+        }
+
+        let unknown_stage = git_failed_at(GitError::GitFailed, "arbitrary.detail");
+        assert_eq!(unknown_stage.code(), "git_failed");
+        assert_eq!(unknown_stage.stage(), None);
     }
 
     #[test]
