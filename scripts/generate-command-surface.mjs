@@ -98,7 +98,13 @@ async function readBundledSkills() {
   if (skills.length === 0) {
     throw new Error('No bundled skills found; refusing to generate an empty list.');
   }
-  return skills.sort((left, right) => left.name.localeCompare(right.name));
+  // Do not use localeCompare here: the default locale/ICU data differs across
+  // GitHub's Windows, macOS and Linux runners, making the generated file drift
+  // even when the installed runtime is identical. Code-unit ordering is
+  // deterministic on every supported Node platform.
+  return skills.sort((left, right) => (
+    left.name < right.name ? -1 : left.name > right.name ? 1 : 0
+  ));
 }
 
 async function readRuntimeSurface() {
