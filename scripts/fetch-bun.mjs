@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -8,8 +8,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUN_VERSION = '1.4.0';
 const RELEASE_BASE_URL = `https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}`;
+const RELEASE_SIGNER = 'F3DCC08A8572C0749B3E18888EAB4D40A7B22B59';
+const RELEASE_KEY = path.join(__dirname, 'desktop-runtime', 'keys', 'oven-sh-bun-release-key.asc');
 /**
  * `binarySha256` is the extracted executable, not just the archive.
  *
@@ -26,6 +29,18 @@ const PLATFORMS = {
     binary: 'bun-linux-x64/bun',
     binarySha256: '33d56b070be6a9e3da0ab013038b43d1645d0534ca811ecdba4472599117eb4b',
   },
+  'darwin-x64': {
+    archive: 'bun-darwin-x64.zip',
+    archiveSha256: '1d0211b8f1dc991182344687ad15e72ee86f154845a5f7fa477994cd341dd9b0',
+    binary: 'bun-darwin-x64/bun',
+    binarySha256: 'ca8a18d0116d7b6b19f53bb0d8c48e487c0757cab4dc3f4f8cc5e43a44cd75d8',
+  },
+  'win32-x64': {
+    archive: 'bun-windows-x64.zip',
+    archiveSha256: 'e6f093d39da486b20262ca8cdd5ed6a9e8bc9c2f275b78e6d3a0c5b28cc95901',
+    binary: 'bun-windows-x64/bun.exe',
+    binarySha256: '627d2e4775c24bdedee2cd7ccc18dcadae061e5345274ab6e3c4c797927bfb8f',
+  },
   'darwin-arm64': {
     archive: 'bun-darwin-aarch64.zip',
     archiveSha256: 'c669e97f6164e1c96e0701748db98dfa77492908cbd8394c7557134a735de381',
@@ -40,9 +55,8 @@ const PLATFORMS = {
   },
 };
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const destination = path.join(rootDir, 'dist-native', 'bun');
+const destination = path.join(rootDir, 'dist-native', process.platform === 'win32' ? 'bun.exe' : 'bun');
 const platformKey = `${process.platform}-${process.arch}`;
 const platform = PLATFORMS[platformKey];
 
@@ -92,7 +106,77 @@ async function download(url, destinationPath) {
   }
 }
 
+async function verifyPublisherChecksumManifest(signaturePath, temporaryDir, archiveName) {
+  const home = path.join(temporaryDir, 'gnupg-home');
+  const verifiedManifest = path.join(temporaryDir, 'SHASUMS256.verified.txt');
+  await fs.mkdir(home, { recursive: true, mode: 0o700 });
+  const runGpg = (args) => {
+    const result = spawnSync('gpg', ['--homedir', home, '--batch', '--status-fd', '1', ...args], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (result.error) {
+      throw new Error(`Publisher signature verification requires gpg (${result.error.message}).`);
+    }
+    if (result.status !== 0) {
+      throw new Error(`Bun publisher signature verification failed: ${(result.stderr || result.stdout || '').trim()}`);
+    }
+    return result;
+  };
+
+  runGpg(['--import', RELEASE_KEY]);
+  // The signer fingerprint is pinned independently of the downloaded key.
+  // `--decrypt --output` verifies a clear-signed manifest and extracts its body.
+  const verification = runGpg([
+    '--assert-signer', RELEASE_SIGNER,
+    '--decrypt', '--output', verifiedManifest, signaturePath,
+  ]);
+  const validSignature = verification.stdout.split(/\r?\n/)
+    .find((line) => line.startsWith('[GNUPG:] VALIDSIG '));
+  const signerFields = validSignature?.split(/\s+/).slice(2) || [];
+  if (!signerFields.includes(RELEASE_SIGNER)) {
+    throw new Error(`Bun checksum manifest was not signed by the pinned Oven/Bun release key ${RELEASE_SIGNER}.`);
+  }
+  const manifest = await fs.readFile(verifiedManifest, 'utf8');
+  const digests = new Map();
+  for (const entry of manifest.split(/\r?\n/)) {
+    const match = entry.match(/^([a-f0-9]{64})\s+[* ]?(.+)$/i);
+    if (!match) continue;
+    const name = match[2];
+    const digest = match[1].toLowerCase();
+    if (digests.has(name) && digests.get(name) !== digest) {
+      throw new Error(`Signed Bun checksum manifest contains conflicting entries for ${name}.`);
+    }
+    digests.set(name, digest);
+  }
+  // Every platform pin is checked against the same authenticated manifest on
+  // every runner, not merely the archive selected by that runner. This makes
+  // a stale or mistyped cross-platform pin fail before any package is built.
+  for (const [target, candidate] of Object.entries(PLATFORMS)) {
+    const digest = digests.get(candidate.archive);
+    if (!digest) throw new Error(`Signed Bun checksum manifest does not contain ${candidate.archive} (${target}).`);
+    if (digest !== candidate.archiveSha256) {
+      throw new Error(`Pinned Bun archive SHA-256 does not match the publisher-signed manifest for ${candidate.archive} (${target}).`);
+    }
+  }
+  const selected = digests.get(archiveName);
+  if (!selected) throw new Error(`Signed Bun checksum manifest does not contain ${archiveName}.`);
+  return selected;
+}
+
 async function extractBinary(archivePath, archiveBinaryPath, destinationPath) {
+  if (process.platform === 'win32') {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'gajae-bun-extract-'));
+    try {
+      await new Promise((resolve, reject) => {
+        const child = spawn('tar.exe', ['-xf', archivePath, '-C', directory], { stdio: 'inherit' });
+        child.once('error', reject);
+        child.once('close', code => code === 0 ? resolve() : reject(new Error(`tar extraction failed: ${code}`)));
+      });
+      await fs.copyFile(path.join(directory, archiveBinaryPath), destinationPath);
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+    return;
+  }
   const output = createWriteStream(destinationPath, { mode: 0o700 });
   const child = spawn('unzip', ['-p', archivePath, archiveBinaryPath], {
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -108,41 +192,47 @@ async function extractBinary(archivePath, archiveBinaryPath, destinationPath) {
 }
 
 if (!platform) {
-  throw new Error(`Bun ${BUN_VERSION} is only bundled for linux-x64, darwin-arm64 and linux-arm64; received ${platformKey}.`);
+  throw new Error(`Bun ${BUN_VERSION} is not bundled for ${platformKey}; supported: ${Object.keys(PLATFORMS).join(', ')}.`);
 }
 
 const installedDigest = await fs.access(destination).then(() => sha256(destination), () => null);
-if (installedDigest === platform.binarySha256) {
-  console.log(`Bun ${BUN_VERSION} is already available at dist-native/bun.`);
-  process.exit(0);
-}
-if (installedDigest !== null) {
-  console.log(`Replacing dist-native/bun: its SHA-256 is ${installedDigest}, not the pinned ${platform.binarySha256}.`);
-}
-
 await fs.mkdir(path.dirname(destination), { recursive: true });
 const temporaryDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gajae-bun-'));
 const archivePath = path.join(temporaryDir, platform.archive);
-const temporaryBinary = path.join(path.dirname(destination), `.bun-${process.pid}.tmp`);
+const signaturePath = path.join(temporaryDir, 'SHASUMS256.txt.asc');
+const temporaryBinary = path.join(path.dirname(destination), `.bun-${process.pid}${process.platform === 'win32' ? '.exe' : '.tmp'}`);
 
 try {
   console.log(`Downloading Bun ${BUN_VERSION} for ${platformKey}...`);
-  await download(`${RELEASE_BASE_URL}/${platform.archive}`, archivePath);
-  const digest = await sha256(archivePath);
-  if (digest !== platform.archiveSha256) {
-    throw new Error('Downloaded Bun archive failed SHA-256 verification.');
+  await download(`${RELEASE_BASE_URL}/SHASUMS256.txt.asc`, signaturePath);
+  const publisherDigest = await verifyPublisherChecksumManifest(signaturePath, temporaryDir, platform.archive);
+  if (publisherDigest !== platform.archiveSha256) {
+    throw new Error(`Pinned Bun archive SHA-256 does not match the publisher-signed manifest for ${platform.archive}.`);
   }
+  if (installedDigest === platform.binarySha256) {
+    console.log(`Publisher signature and archive pin verified; Bun ${BUN_VERSION} is already available at dist-native/${path.basename(destination)}.`);
+  } else {
+    if (installedDigest !== null) {
+      console.log(`Replacing dist-native/${path.basename(destination)}: its SHA-256 is ${installedDigest}, not the pinned ${platform.binarySha256}.`);
+    }
+    await download(`${RELEASE_BASE_URL}/${platform.archive}`, archivePath);
+    const digest = await sha256(archivePath);
+    if (digest !== publisherDigest || digest !== platform.archiveSha256) {
+      throw new Error('Downloaded Bun archive failed publisher-signed SHA-256 verification.');
+    }
 
-  await extractBinary(archivePath, platform.binary, temporaryBinary);
-  await fs.chmod(temporaryBinary, 0o755);
-  if (await sha256(temporaryBinary) !== platform.binarySha256) {
-    throw new Error('Extracted Bun binary does not match its pinned SHA-256.');
+    await extractBinary(archivePath, platform.binary, temporaryBinary);
+    if (process.platform !== 'win32') await fs.chmod(temporaryBinary, 0o755);
+    if (await sha256(temporaryBinary) !== platform.binarySha256) {
+      throw new Error('Extracted Bun binary does not match its secondary SHA-256 pin.');
+    }
+    if (await versionOf(temporaryBinary) !== BUN_VERSION) {
+      throw new Error('Extracted Bun binary did not report the requested version.');
+    }
+    await fs.rm(destination, { force: true });
+    await fs.rename(temporaryBinary, destination);
+    console.log(`Installed Bun ${BUN_VERSION} at dist-native/${path.basename(destination)}.`);
   }
-  if (await versionOf(temporaryBinary) !== BUN_VERSION) {
-    throw new Error('Extracted Bun binary did not report the requested version.');
-  }
-  await fs.rename(temporaryBinary, destination);
-  console.log(`Installed Bun ${BUN_VERSION} at dist-native/bun.`);
 } finally {
   await fs.rm(temporaryBinary, { force: true });
   await fs.rm(temporaryDir, { recursive: true, force: true });

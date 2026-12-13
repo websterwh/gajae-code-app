@@ -29,6 +29,50 @@ function weight(file) {
   return PROFILE[file.replaceAll('\\', '/')] ?? 700;
 }
 
+// The SDK contract suite is unusually resource-intensive under Bun's
+// node:test compatibility layer. Running all of its cases in one Bun process
+// steadily leaks socket descriptors even with --max-concurrency=1. Keep the
+// source file intact, but execute bounded groups of its named top-level tests
+// in fresh Bun processes. Nested subtests remain attached to their parent.
+function decodeTestName(raw) {
+  return raw
+    .replace(/\\u\{([\da-f]{1,6})\}/giu, (_match, value) => String.fromCodePoint(Number.parseInt(value, 16)))
+    .replace(/\\u([\da-f]{4})/giu, (_match, value) => String.fromCharCode(Number.parseInt(value, 16)))
+    .replace(/\\x([\da-f]{2})/giu, (_match, value) => String.fromCharCode(Number.parseInt(value, 16)))
+    .replace(/\\([\\'"`])/gu, '$1')
+    .replace(/\\n/gu, '\n')
+    .replace(/\\r/gu, '\r')
+    .replace(/\\t/gu, '\t');
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+export function splitBunTestCases(source, maxTestsPerShard = 25) {
+  if (!Number.isSafeInteger(maxTestsPerShard) || maxTestsPerShard < 1) {
+    throw new Error('Bun test shard size must be a positive integer.');
+  }
+  const declarations = [];
+  for (const expression of [/^test\(\s*'((?:\\.|[^'\\])*)'/gmu, /^test\(\s*"((?:\\.|[^"\\])*)"/gmu]) {
+    for (const match of source.matchAll(expression)) {
+      declarations.push({ index: match.index, name: decodeTestName(match[1]) });
+    }
+  }
+  declarations.sort((left, right) => left.index - right.index);
+  const names = declarations.map(({ name }) => name);
+  if (names.length === 0) throw new Error('No named top-level Bun tests were found for sharding.');
+  if (new Set(names).size !== names.length) {
+    throw new Error('Bun test sharding requires unique top-level test names.');
+  }
+  const patterns = [];
+  for (let offset = 0; offset < names.length; offset += maxTestsPerShard) {
+    const group = names.slice(offset, offset + maxTestsPerShard);
+    patterns.push(`^(?:${group.map(escapeRegExp).join('|')})$`);
+  }
+  return patterns;
+}
+
 // Deterministic largest-first allocation. Each discovered file appears in
 // exactly one shard; execution remains serial and process-isolated per file.
 export function splitBunTests(files) {

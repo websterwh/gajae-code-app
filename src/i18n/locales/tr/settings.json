@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "Cihazlar",
     "memory": "Memory",
     "appearance": "Görünüm",
     "git": "Git",

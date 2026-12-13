@@ -95,6 +95,64 @@
           "sha256": "da5a288050b2a24cb1cc4070970f2248b196606cb2fdf6123e447ae124f1864a"
         }
       ]
+    },
+    "darwin-x64": {
+      "files": [
+        {
+          "package": "@gajae-code/natives-darwin-x64",
+          "path": "native/pi_natives.darwin-x64-baseline.node",
+          "sha256": "11912fb4b9282df0dc73808a56019026ec4fe7f6a96075f5265dcbeecbb40e28"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/diagnostic-loader.js",
+          "sha256": "02e4638c173ebac00aa594db6e6f5cd29b70be329840557e9b774acff4a7c696"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/embedded-addon.js",
+          "sha256": "0ee3be1ce9f174e0c3905bfda78f665d6c177b0e953303b35ff5c5b7735552db"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/index.js",
+          "sha256": "32eaf9854b6695fba938b7f883e3085d97d1f65637a5cd9bffd9a0d9a1166837"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/loader-state.js",
+          "sha256": "da5a288050b2a24cb1cc4070970f2248b196606cb2fdf6123e447ae124f1864a"
+        }
+      ]
+    },
+    "win32-x64": {
+      "files": [
+        {
+          "package": "@gajae-code/natives-win32-x64",
+          "path": "native/pi_natives.win32-x64-baseline.node",
+          "sha256": "5822132445cbdb135c51a6bed657b160a98c32f8c8bc11714760f6e9012a18c5"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/diagnostic-loader.js",
+          "sha256": "02e4638c173ebac00aa594db6e6f5cd29b70be329840557e9b774acff4a7c696"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/embedded-addon.js",
+          "sha256": "0ee3be1ce9f174e0c3905bfda78f665d6c177b0e953303b35ff5c5b7735552db"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/index.js",
+          "sha256": "32eaf9854b6695fba938b7f883e3085d97d1f65637a5cd9bffd9a0d9a1166837"
+        },
+        {
+          "package": "@gajae-code/natives",
+          "path": "native/loader-state.js",
+          "sha256": "da5a288050b2a24cb1cc4070970f2248b196606cb2fdf6123e447ae124f1864a"
+        }
+      ]
     }
   },
   "sdkLifecycle": {

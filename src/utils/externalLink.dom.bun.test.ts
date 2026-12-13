@@ -119,3 +119,37 @@ test('a target=_blank anchor is routed through the sidecar in the desktop shell 
     fetch.restore();
   }
 });
+
+
+test('native workspace sends the external link to the local desktop, not the remote server', async () => {
+  const scope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  const originalAssign = window.location.assign;
+  const navigations: string[] = [];
+  const fetch = installFetch();
+  scope.__GAJAE_REMOTE_NATIVE__ = true;
+  scope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'fixture-token';
+  Object.defineProperty(window.location, 'assign', {
+    configurable: true,
+    value: (url: string | URL) => { navigations.push(String(url)); },
+  });
+  try {
+    assert.equal(await openExternalUrl('https://example.com/docs'), true);
+    assert.equal(navigations.length, 1);
+    const request = new URL(navigations[0]);
+    assert.equal(request.protocol, 'gajae-desktop:');
+    assert.equal(request.hostname, 'panel');
+    assert.deepEqual(Object.fromEntries(request.searchParams), {
+      token: 'fixture-token', id: 'workspace', action: 'open-external', url: 'https://example.com/docs',
+    });
+    assert.equal(fetch.calls.length, 0);
+    delete scope.__GAJAE_NATIVE_BROWSER_TOKEN__;
+    assert.equal(await openExternalUrl('https://example.com/docs'), false);
+    assert.equal(fetch.calls.length, 0);
+    assert.equal(navigations.length, 1, 'a missing native token never navigates');
+  } finally {
+    delete scope.__GAJAE_REMOTE_NATIVE__;
+    delete scope.__GAJAE_NATIVE_BROWSER_TOKEN__;
+    Object.defineProperty(window.location, 'assign', { configurable: true, value: originalAssign });
+    fetch.restore();
+  }
+});

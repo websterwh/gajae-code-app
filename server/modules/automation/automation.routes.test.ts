@@ -141,6 +141,35 @@ async function serve(router: Router) {
   };
 }
 
+test('standalone mode rejects remote companion enrollment and administration at the API boundary', async (t) => {
+  const previous = process.env.GJC_DESKTOP;
+  process.env.GJC_DESKTOP = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.GJC_DESKTOP;
+    else process.env.GJC_DESKTOP = previous;
+  });
+  const calls: RecordedCall[] = [];
+  const server = await serve(createAutomationRouter(fakeService(calls)));
+  t.after(() => server.close());
+
+  const requests: Array<[string, RequestInit]> = [
+    ['/remote-computers', { method: 'GET' }],
+    ['/remote-computers/pairings', { method: 'POST' }],
+    ['/remote-computers/enroll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }],
+    ['/remote-computers/selected', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' }],
+    ['/remote-computers/device-1', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"enabled":true}' }],
+    ['/remote-computers/device-1', { method: 'DELETE' }],
+    ['/remote-computers/events', { method: 'GET' }],
+  ];
+  for (const [route, options] of requests) {
+    const response = await server.request(route, options);
+    assert.equal(response.status, 403, `${options.method} ${route} must be remote-only`);
+    const body = await response.json() as { error?: { code?: string } };
+    assert.equal(body.error?.code, 'REMOTE_MODE_REQUIRED');
+  }
+  assert.deepEqual(calls, [], 'blocked requests must not issue pairings, select devices, or mutate registrations');
+});
+
 test('native enrollment requires an active OIDC session and preserves server revocation', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'gajae-desktop-enrollment-'));
   const previousDb = process.env.DATABASE_PATH;

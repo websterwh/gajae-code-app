@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -20,10 +21,26 @@ test('installed patched SDK passes the real retained-lifetime contract with isol
   for (const key of ['TMUX', 'TMUX_PANE', 'KITTY_WINDOW_ID', 'TERM_SESSION_ID', 'WT_SESSION']) delete env[key];
   // The candidate dependencies are read-only; every test creates its own data
   // directory and offline provider. Nothing is copied into a shipped payload.
-  const result = spawnSync(bun, ['test', 'patches/gjc-sdk-lifecycle/lifecycle.bun.test.ts'], {
-    cwd: root, env, encoding: 'utf8', timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
-  });
-  assert.equal(result.status, 0, result.error?.message ?? `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stderr, /\n [1-9][0-9]* pass\n/u);
-  assert.match(result.stderr, /\n 0 fail\n/u);
+  // Bun's test discovery opens a directory descriptor for every directory
+  // beneath cwd, even when one test file is named explicitly. Running from
+  // the repository root (which includes node_modules and generated build
+  // trees) can exceed macOS kern.maxfilesperproc before imports complete.
+  // Use an empty temporary cwd while keeping the test file absolute so module
+  // resolution remains anchored to the repository source file.
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'gjc-sdk-lifecycle-run-'));
+  try {
+    const result = spawnSync(bun, ['test', path.join(root, 'patches/gjc-sdk-lifecycle/lifecycle.bun.test.ts')], {
+      cwd, env, encoding: 'utf8', timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
+    });
+    assert.equal(result.status, 0, result.error?.message ?? `${result.stdout}\n${result.stderr}`);
+    // Bun emits its structured node:test compatibility events on stdout when
+    // launched without a TTY. Count actual passing events rather than relying
+    // on the human-readable terminal summary being present in stderr.
+    const events = [...result.stdout.matchAll(/\u0000bun:test:run\u0000(\{[^\u0000]+\})/gu)]
+      .map(([, json]) => JSON.parse(json));
+    assert.ok(events.some((event) => event.type === 'test:pass'), 'Bun emitted no passing test events.');
+    assert.equal(events.filter((event) => event.type === 'test:fail').length, 0, 'Bun emitted failed test events.');
+  } finally {
+    await fs.rm(cwd, { recursive: true, force: true });
+  }
 });

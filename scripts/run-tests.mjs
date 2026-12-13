@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { splitBunTests } from './bun-test-shards.mjs';
+import { splitBunTestCases, splitBunTests } from './bun-test-shards.mjs';
 
 // Permission assertions in the build and release tests spell out 0644/0755
 // modes, and their fixtures create files with those modes. A restrictive umask
@@ -15,8 +15,8 @@ process.umask(0o022);
 
 const args = process.argv.slice(2);
 const group = args.length === 0 ? 'all' : args[0]?.split('=')[1];
-if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client', 'server-node', 'server-bun', 'client-node', 'client-bun', 'server-bun-1', 'server-bun-2', 'client-bun-1', 'client-bun-2'].includes(group)) {
-  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client|server-node|server-bun|client-node|client-bun|server-bun-1|server-bun-2|client-bun-1|client-bun-2]');
+if (args.length > 1 || (args.length === 1 && !args[0].startsWith('--group=')) || !['all', 'server', 'client', 'server-node', 'server-bun', 'client-node', 'client-bun', 'server-bun-1', 'server-bun-2', 'client-bun-1', 'client-bun-2', 'desktop-ui'].includes(group)) {
+  throw new Error('Usage: node scripts/run-tests.mjs [--group=server|client|server-node|server-bun|client-node|client-bun|server-bun-1|server-bun-2|client-bun-1|client-bun-2|desktop-ui]');
 }
 
 // Only server suites execute the native jobs authority. Client lanes keep their
@@ -116,12 +116,76 @@ function isolatedTestEnvironment() {
   // which is the evidence #158/#162 are judged on. A throwaway home keeps
   // them out; git keeps the operator's global config so commit fixtures work.
   const home = mkdtempSync(path.join(os.tmpdir(), 'gjc-test-home-'));
+  const temp = path.join(home, 'tmp');
+  mkdirSync(temp, { recursive: true });
   env.GIT_CONFIG_GLOBAL = process.env.GIT_CONFIG_GLOBAL ?? path.join(os.homedir(), '.gitconfig');
   env.HOME = home;
+  env.TMPDIR = temp;
+  env.TMP = temp;
+  env.TEMP = temp;
   for (const name of ['GJC_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR', 'GJC_CONFIG_DIR', 'PI_CONFIG_DIR', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME']) {
     delete env[name];
   }
-  return { env, dispose: () => rmSync(home, { recursive: true, force: true }) };
+  return { env, home, dispose: () => rmSync(home, { recursive: true, force: true }) };
+}
+
+function isolatedProcessIds(home) {
+  if (process.platform === 'win32') {
+    const escaped = home.replace(/'/gu, "''");
+    const result = spawnSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${escaped}') } | ForEach-Object { $_.ProcessId }`,
+    ], { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+    if (result.error || result.status !== 0) {
+      throw new Error(`Could not inspect isolated test processes: ${result.stderr || result.error || result.status}`);
+    }
+    return result.stdout.split(/\r?\n/u).map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
+  }
+
+  const result = spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' });
+  if (result.error || result.status !== 0) {
+    throw new Error(`Could not inspect isolated test processes: ${result.stderr || result.error || result.status}`);
+  }
+  return result.stdout.split('\n').flatMap((line) => {
+    const match = line.trim().match(/^(\d+)\s+(.+)$/u);
+    if (!match || !match[2].includes(home)) return [];
+    const pid = Number(match[1]);
+    return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid ? [pid] : [];
+  });
+}
+
+function processIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error?.code === 'ESRCH') return false;
+    if (error?.code === 'EPERM') return true;
+    throw error;
+  }
+}
+
+function cleanupIsolatedProcesses(home) {
+  const pids = isolatedProcessIds(home);
+  if (pids.length === 0) return;
+  if (process.platform === 'win32') {
+    for (const pid of pids) {
+      const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      if (result.error) throw result.error;
+    }
+  } else {
+    for (const pid of pids) {
+      try { process.kill(pid, 'SIGTERM'); } catch (error) { if (error?.code !== 'ESRCH') throw error; }
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    for (const pid of pids) {
+      if (!processIsAlive(pid)) continue;
+      try { process.kill(pid, 'SIGKILL'); } catch (error) { if (error?.code !== 'ESRCH') throw error; }
+    }
+  }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  const survivors = isolatedProcessIds(home);
+  if (survivors.length) throw new Error(`Isolated Bun tests left owned processes running: ${survivors.join(', ')}`);
 }
 
 function runBunTests(label, files) {
@@ -139,19 +203,53 @@ function runBunTests(label, files) {
   // Keep each contract file isolated so leaked globals, timers, or worker state
   // cannot make the aggregate Bun phase order-dependent.
   for (const file of files) {
-    const isolated = isolatedTestEnvironment();
-    const result = spawnSync(bun.path, ['test', file], {
-      cwd: process.cwd(),
-      env: isolated.env,
-      stdio: ['ignore', 'inherit', 'inherit'],
-    });
-    isolated.dispose();
-    if (result.error) throw result.error;
-    if (result.status !== 0) process.exit(result.status ?? 1);
+    const contractPatterns = file.replaceAll('\\', '/').endsWith('server/gjc-sdk-contract.bun.test.ts')
+      ? splitBunTestCases(readFileSync(file, 'utf8'))
+      : [null];
+    for (const pattern of contractPatterns) {
+      const isolated = isolatedTestEnvironment();
+      const bunPath = path.resolve(bun.path);
+      // A Bun contract can spawn nested CLI workers with `bun`; make the exact
+      // pinned executable discoverable to those children as well as this runner.
+      const bunDirectory = path.dirname(bunPath);
+      isolated.env.PATH = [bunDirectory, isolated.env.PATH].filter(Boolean).join(path.delimiter);
+      // The SDK contract file owns temporary SQLite stores, session trees and
+      // child processes. Bun's default 20-way test concurrency races those
+      // fixtures and can exhaust the macOS per-process descriptor ceiling.
+      // Its node:test compatibility layer also retains descriptors across a
+      // long file, so execute bounded name shards in fresh processes.
+      const useIsolatedClientCwd = label === 'client-bun';
+      const cwd = useIsolatedClientCwd ? path.join(isolated.home, 'cwd') : process.cwd();
+      if (useIsolatedClientCwd) mkdirSync(cwd, { recursive: true });
+      // Bun recursively opens directory descriptors under its current working
+      // directory during test discovery, even when an individual file is
+      // explicitly named. This repository has over 29,000 directories and
+      // approaches macOS kern.maxfilesperproc before some React tests finish
+      // resolving their dependencies. Client Bun tests do not depend on cwd;
+      // run them from the isolated home and explicitly load the repository's
+      // DOM preload so the normal component-test environment is preserved.
+      const bunArgs = useIsolatedClientCwd
+        ? [`--preload=${path.resolve('scripts/bun-dom-preload.ts')}`, 'test', '--max-concurrency=1']
+        : ['test', '--max-concurrency=1'];
+      if (pattern) bunArgs.push(`--test-name-pattern=${pattern}`);
+      bunArgs.push(path.resolve(file));
+      const result = spawnSync(bunPath, bunArgs, {
+        cwd,
+        env: isolated.env,
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+      try {
+        cleanupIsolatedProcesses(isolated.home);
+      } finally {
+        isolated.dispose();
+      }
+      if (result.error) throw result.error;
+      if (result.status !== 0) process.exit(result.status ?? 1);
+    }
   }
 }
 
-const [serverTestsAll, clientTests, scriptTests, deployTests] = await Promise.all([
+const [serverTestsAll, clientTests, scriptTests, deployTests, desktopUiTests] = await Promise.all([
   collectTests('server'),
   collectTests('src'),
   // Build and release tooling: plain Node, no tsconfig. This is where the
@@ -159,6 +257,9 @@ const [serverTestsAll, clientTests, scriptTests, deployTests] = await Promise.al
   collectTests('scripts'),
   // Host-side tooling that runs on the Docker host, outside the app bundle.
   collectTests('deploy'),
+  // Native Tauri settings webview: keep its enrollment/standalone gating under
+  // the same Node test lane as the rest of the desktop distribution contracts.
+  collectTests('desktop-rs/ui'),
 ]);
 const serverBunTests = serverTestsAll.filter((file) => BUN_TEST_FILE_PATTERN.test(file));
 const serverTests = serverTestsAll.filter((file) => !BUN_TEST_FILE_PATTERN.test(file));
@@ -184,4 +285,7 @@ if (['all', 'client', 'client-bun'].includes(group)) {
 if (['all', 'client', 'client-node'].includes(group)) {
   runTests('scripts', scriptTests);
   runTests('deploy', deployTests);
+}
+if (['all', 'desktop-ui'].includes(group)) {
+  runTests('desktop-ui', desktopUiTests);
 }

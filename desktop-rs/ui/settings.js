@@ -9,6 +9,11 @@ function button(text, handler) {
   return node;
 }
 function render(settings) {
+  const local = settings.localMode === true;
+  document.querySelector('#shared-folder-section').hidden = local;
+  document.querySelector('#remote-control-section').hidden = local;
+  document.querySelector('#mode-status').textContent = local ? 'Current mode: standalone local' : 'Current mode: remote server';
+  document.querySelector('#start-local').textContent = local ? 'Open local Gajae' : 'Start local Gajae';
   document.querySelector('#server').value = settings.serverUrl ?? '';
   document.querySelector('#remote').checked = settings.remoteControlEnabled === true;
   const folders = document.querySelector('#folders');
@@ -26,7 +31,7 @@ function render(settings) {
 const login = document.querySelector('#sign-in');
 const loginStatus = document.querySelector('#login-status');
 window.addEventListener('gajae-sign-in-required', () => {
-  loginStatus.textContent = 'Choose Sign in with Pocket ID to continue in your system browser.';
+  loginStatus.textContent = 'Choose Sign in with Pocket ID to continue in the Gajae sign-in window.';
   login.focus();
 });
 login.addEventListener('click', async () => {
@@ -35,10 +40,11 @@ login.addEventListener('click', async () => {
   const url = field.value;
   const controls = [login, field, document.querySelector('#server-form button'), document.querySelector('#remote')];
   controls.forEach(control => { control.disabled = true; });
-  loginStatus.textContent = 'Complete sign-in in your system browser, then return here.';
+  loginStatus.textContent = 'Complete sign-in in the Gajae sign-in window, then return here.';
   try {
     await invoke('connect_server', { url, configureOnly: true });
     await invoke('sign_in_workspace', { url });
+    render(await invoke('get_settings'));
     loginStatus.textContent = '';
   } catch (error) {
     loginStatus.textContent = String(error);
@@ -48,7 +54,7 @@ login.addEventListener('click', async () => {
 });
 document.querySelector('#server-form').addEventListener('submit', async event => {
   event.preventDefault();
-  try { await invoke('connect_server', { url: document.querySelector('#server').value }); message('Connected to Gajae.'); }
+  try { await invoke('connect_server', { url: document.querySelector('#server').value }); render(await invoke('get_settings')); message('Connected to Gajae.'); }
   catch (error) { message(String(error), true); }
 });
 document.querySelector('#browser-form').addEventListener('submit', async event => {
@@ -66,7 +72,7 @@ document.querySelector('#remote').addEventListener('change', async event => {
   const connect = document.querySelector('#server-form button');
   connect.disabled = true;
   login.disabled = true;
-  message(enabled ? 'Opening Pocket ID in your system browser to authorize this computer…' : 'Stopping remote access…');
+  message(enabled ? 'Opening Pocket ID in the Gajae sign-in window to authorize this computer…' : 'Stopping remote access…');
   try {
     if (enabled) {
       await invoke('connect_server', { url: document.querySelector('#server').value, configureOnly: true });
@@ -90,3 +96,13 @@ document.querySelector('#test-notification').addEventListener('click', async () 
   catch (error) { message(String(error), true); }
 });
 invoke('get_settings').then(render).catch(error => message(String(error), true));
+
+document.querySelector('#start-local').addEventListener('click', async event => {
+  const control = event.currentTarget; control.disabled = true;
+  message('Starting local Gajae…');
+  try { await invoke('start_local'); render(await invoke('get_settings')); message('Local Gajae is running.'); }
+  catch (error) { message(String(error), true); }
+  finally { control.disabled = false; }
+});
+
+window.addEventListener('gajae-settings-shown', () => invoke('get_settings').then(render).catch(error => message(String(error), true)));

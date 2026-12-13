@@ -1,6 +1,8 @@
 //! Separate invocations exercise actual OS vault persistence across processes.
 //! Only the loopback integration fixture supplies a browser approval.
 #![allow(dead_code)]
+#[path = "../src/auth_window.rs"]
+mod auth_window;
 #[path = "../src/config.rs"]
 mod config;
 #[path = "../src/remote.rs"]

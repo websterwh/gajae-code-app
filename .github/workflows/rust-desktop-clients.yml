@@ -9,7 +9,18 @@ on:
   pull_request:
     paths:
       - 'desktop-rs/**'
-      - 'scripts/desktop-runtime/*tray*'
+      - 'scripts/desktop-runtime/**'
+      - 'scripts/fetch-bun.mjs'
+      - 'scripts/fill-runtime-manifest.mjs'
+      - 'scripts/run-tests.mjs'
+      - 'scripts/bun-test-shards.mjs'
+      - 'scripts/bun-test-shards.test.mjs'
+      - 'scripts/sdk-lifecycle-contract.test.mjs'
+      - 'server/**'
+      - 'src/**'
+      - 'shared/**'
+      - 'native/**'
+      - 'package*.json'
       - 'src/utils/remoteDesktopBrowser*'
       - 'src/components/main-content/view/MainContent.tsx'
       - 'companion-rs/**'
@@ -109,6 +120,12 @@ jobs:
             ext: deb
             target: x86_64-unknown-linux-gnu
             artifact: linux-x64
+          - name: Linux ARM64
+            os: ubuntu-22.04-arm
+            bundle: deb
+            ext: deb
+            target: aarch64-unknown-linux-gnu
+            artifact: linux-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The repository's root rust-toolchain.toml deliberately pins 1.85.1
@@ -135,9 +152,11 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '24.15.0'
+          node-version: '22.22.2'
           cache: npm
-          cache-dependency-path: desktop-rs/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            desktop-rs/package-lock.json
 
       - name: Setup Rust
         shell: bash
@@ -145,6 +164,49 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
           rustc --version
+
+      - name: Install GnuPG for publisher-signed Bun checksums
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y gnupg
+
+      - name: Install GnuPG for publisher-signed Bun checksums
+        if: runner.os == 'macOS'
+        run: brew install gnupg
+
+      - name: Install GnuPG for publisher-signed Bun checksums
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install gnupg -y --no-progress
+          $gpg = Get-Command gpg.exe -ErrorAction SilentlyContinue
+          if ($gpg) {
+            $gpgDirectory = Split-Path -Parent $gpg.Source
+          } else {
+            $candidates = @(
+              (Join-Path ${env:ProgramFiles(x86)} 'GnuPG\bin'),
+              (Join-Path $env:ProgramFiles 'GnuPG\bin')
+            )
+            $gpgDirectory = $candidates | Where-Object { Test-Path (Join-Path $_ 'gpg.exe') } | Select-Object -First 1
+          }
+          if (!$gpgDirectory) { throw 'GnuPG was installed but gpg.exe was not found.' }
+          Add-Content -Path $env:GITHUB_PATH -Value $gpgDirectory
+          $env:PATH = "$gpgDirectory;$env:PATH"
+          & (Join-Path $gpgDirectory 'gpg.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'GnuPG cannot execute on this runner.' }
+
+      - name: Build standalone server and frontend
+        run: |
+          npm ci
+          node scripts/fetch-bun.mjs
+          npm run build
+          npm run typecheck
+          node scripts/run-tests.mjs --group=server-node
+          node scripts/run-tests.mjs --group=server-bun
+          node scripts/run-tests.mjs --group=client-node
+          node scripts/run-tests.mjs --group=client-bun
+          node scripts/run-tests.mjs --group=desktop-ui
+          npm prune --omit=dev --ignore-scripts
+          node scripts/desktop-runtime/stage-payload.mjs
 
       - name: Compile Rust companion for this host
         shell: bash
@@ -178,7 +240,35 @@ jobs:
         env:
           BUNDLE: ${{ matrix.bundle }}
         shell: bash
-        run: npm run tauri -- build --config src-tauri/tauri.sidecar.conf.json --bundles "$BUNDLE" --no-sign --ci
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            npm run tauri -- build --config src-tauri/tauri.sidecar.conf.json --bundles app --no-sign --ci
+          else
+            npm run tauri -- build --config src-tauri/tauri.sidecar.conf.json --bundles "$BUNDLE" --no-sign --ci
+          fi
+
+      - name: Create macOS DMG without Finder AppleEvent dependency
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          app="desktop-rs/src-tauri/target/release/bundle/macos/Gajae Desktop.app"
+          node scripts/desktop-runtime/verify-payload.mjs "$app"
+          node scripts/desktop-runtime/test-packaged-runtime.mjs "$app"
+          version="$(node -p "require('./desktop-rs/src-tauri/tauri.conf.json').version")"
+          arch="$( [[ "$TARGET" == aarch64-* ]] && echo aarch64 || echo x86_64 )"
+          dmg="desktop-rs/src-tauri/target/release/bundle/dmg/Gajae Desktop_${version}_${arch}.dmg"
+          bash scripts/desktop-runtime/bundle_dmg.sh "$dmg" "$app" "Gajae Desktop"
+          attach_output="$(hdiutil attach -readonly -nobrowse -noverify "$dmg")"
+          device="$(printf '%s\n' "$attach_output" | awk '/^\/dev\/disk[0-9]+[[:space:]]/ { print $1; exit }')"
+          mounted="$(printf '%s\n' "$attach_output" | sed -En 's#^/dev/disk[0-9]+s[0-9]+[[:space:]]+[^[:space:]]+[[:space:]]+##p' | head -1)"
+          test -n "$device" && test -n "$mounted"
+          test -d "$mounted/Gajae Desktop.app/Contents/Resources/server-payload"
+          node scripts/desktop-runtime/verify-payload.mjs "$mounted/Gajae Desktop.app"
+          node scripts/desktop-runtime/test-packaged-runtime.mjs "$mounted/Gajae Desktop.app"
+          hdiutil detach "$device"
 
       - name: Stage one versioned installer
         shell: bash
@@ -223,6 +313,23 @@ jobs:
           export WEBKIT_DISABLE_DMABUF_RENDERER=1
           dbus-run-session -- xvfb-run -a bash -ec 'openbox & sleep 1; timeout 100 /usr/bin/python3 scripts/desktop-runtime/linux-tray.py unpacked/usr/bin/gajae-remote-desktop'
 
+      - name: Verify actual packaged payload and run standalone bootstrap smoke test
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -d unpacked ]]; then
+            echo '::error::Installer was not extracted for packaged-runtime validation.'
+            exit 1
+          fi
+          payload="$(find unpacked -type d -name server-payload -print -quit)"
+          if [[ -z "$payload" ]]; then
+            echo '::error::Packaged installer does not contain server-payload.'
+            exit 1
+          fi
+          node scripts/desktop-runtime/verify-payload.mjs "$payload"
+          node scripts/desktop-runtime/test-packaged-runtime.mjs "$payload"
+
       - name: Upload unsigned installer artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
         with:
@@ -240,7 +347,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download all four installers
+      - name: Download all five installers
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v4.3.0
         with:
           pattern: gajae-rust-desktop-*
@@ -258,10 +365,11 @@ jobs:
             "gajae-desktop-${RELEASE_TAG}-aarch64-apple-darwin.dmg" \
             "gajae-desktop-${RELEASE_TAG}-x86_64-apple-darwin.dmg" \
             "gajae-desktop-${RELEASE_TAG}-x86_64-pc-windows-msvc.exe" \
-            "gajae-desktop-${RELEASE_TAG}-x86_64-unknown-linux-gnu.deb"; do
+            "gajae-desktop-${RELEASE_TAG}-x86_64-unknown-linux-gnu.deb" \
+            "gajae-desktop-${RELEASE_TAG}-aarch64-unknown-linux-gnu.deb"; do
             test -s "$expected" || { echo "::error::Missing $expected"; exit 1; }
           done
-          if [[ "$(find . -maxdepth 1 -type f | wc -l | tr -d ' ')" -ne 4 ]]; then
+          if [[ "$(find . -maxdepth 1 -type f | wc -l | tr -d ' ')" -ne 5 ]]; then
             echo '::error::Unexpected installer files; refusing a partial or ambiguous release.'
             exit 1
           fi
@@ -310,7 +418,7 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease --latest=false \
               --title "Gajae Desktop $RELEASE_TAG (unsigned preview)" \
-              --notes "Unsigned preview installers for macOS (Apple Silicon and Intel), Windows (x64 NSIS), and Linux (x64 DEB). Each installer bundles the Rust desktop companion. For testing only; Apple notarization and Windows code signing are not included. Check SHA256SUMS before installing."
+              --notes "Unsigned preview installers for macOS (Apple Silicon and Intel), Windows (x64 NSIS), and Linux (x64 and ARM64 DEB). Each installer bundles the Rust desktop companion and standalone local runtime. For testing only; Apple notarization and Windows code signing are not included. Check SHA256SUMS before installing."
           fi
           gh release upload "$RELEASE_TAG" release/desktop/* --clobber
           gh release edit "$RELEASE_TAG" --draft=false --prerelease=true --latest=false

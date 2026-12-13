@@ -6,9 +6,9 @@ import snapshot from '../../shared/fixtures/desktop-update-status.json' with { t
 import { createGjcAppFactory } from '../app-factory.js';
 
 test('production HTTP composition requires the desktop cookie, exact Origin and native view binding', async (t) => {
-  const names = ['GJC_DESKTOP', 'GJC_DESKTOP_API_KEY', 'GJC_DESKTOP_BOOTSTRAP_NONCE'];
+  const names = ['GJC_DESKTOP', 'GJC_DESKTOP_API_KEY', 'GJC_DESKTOP_SUPERVISOR_KEY', 'GJC_DESKTOP_BOOTSTRAP_NONCE'];
   const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-  process.env.GJC_DESKTOP = '1'; process.env.GJC_DESKTOP_API_KEY = 'a'.repeat(64); process.env.GJC_DESKTOP_BOOTSTRAP_NONCE = 'b'.repeat(64);
+  process.env.GJC_DESKTOP = '1'; process.env.GJC_DESKTOP_API_KEY = 'a'.repeat(64); process.env.GJC_DESKTOP_SUPERVISOR_KEY = 'c'.repeat(64); process.env.GJC_DESKTOP_BOOTSTRAP_NONCE = 'b'.repeat(64);
   t.after(() => { for (const name of names) { if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name]; } });
   let requests = 0;
   const factory = createGjcAppFactory({

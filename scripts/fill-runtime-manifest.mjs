@@ -17,8 +17,14 @@ const manifestPath = path.join(rootDir, 'server', 'gjc-runtime-manifest.json');
 const resolverFrom = path.join(rootDir, 'server');
 const argv = process.argv.slice(2);
 const update = argv.includes('--update');
-// Runtime v2 supports Linux x64, Linux arm64 and macOS arm64; Windows remains intentionally frozen out.
-const SUPPORTED_PLATFORMS = new Set(['linux-x64', 'darwin-arm64', 'linux-arm64']);
+// Keep the runtime closure complete for every standalone desktop release target.
+const SUPPORTED_PLATFORMS = new Set([
+  'darwin-arm64',
+  'darwin-x64',
+  'win32-x64',
+  'linux-x64',
+  'linux-arm64',
+]);
 
 /**
  * Fill the closure for a platform this machine is not.

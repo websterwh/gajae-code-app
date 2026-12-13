@@ -4,6 +4,20 @@ export const DESKTOP_AUTH_COOKIE_NAME = 'gajae_desktop_api_key';
 export const DESKTOP_BOOTSTRAP_PATH = '/desktop/bootstrap';
 export const isDesktopMode = (env = process.env) => env.GJC_DESKTOP === '1';
 
+/** Reject remote-server administration surfaces in the isolated local runtime. */
+export function requireRemoteMode(_request, response, next) {
+  if (isDesktopMode()) {
+    return response.status(403).json({
+      success: false,
+      error: {
+        code: 'REMOTE_MODE_REQUIRED',
+        message: 'This operation is available only when connected to a remote Gajae server.',
+      },
+    });
+  }
+  return next();
+}
+
 
 export const secureEqual = (actual, expected) => {
   if (typeof actual !== 'string' || typeof expected !== 'string') {
@@ -21,16 +35,17 @@ const getServerPort = (server) => {
 
 /**
  * Desktop sidecars receive per-launch secrets only through their supervisor
- * environment. The adapter deliberately never exposes either secret in a
+ * environment. The adapter deliberately never exposes any secret in a
  * response body, URL, or diagnostic.
  */
 export function createDesktopAuth({ env = process.env, server }) {
   const enabled = isDesktopMode(env);
   const apiKey = env.GJC_DESKTOP_API_KEY;
+  const supervisorKey = env.GJC_DESKTOP_SUPERVISOR_KEY;
   let bootstrapNonce = env.GJC_DESKTOP_BOOTSTRAP_NONCE;
 
-  if (enabled && (!apiKey || !bootstrapNonce)) {
-    throw new Error('Desktop mode requires GJC_DESKTOP_API_KEY and GJC_DESKTOP_BOOTSTRAP_NONCE');
+  if (enabled && (!apiKey || !supervisorKey || !bootstrapNonce)) {
+    throw new Error('Desktop mode requires per-launch API, supervisor and bootstrap credentials');
   }
 
   const expectedOrigin = () => {
@@ -59,6 +74,12 @@ export function createDesktopAuth({ env = process.env, server }) {
     parseCookieHeader(request.headers.cookie)[DESKTOP_AUTH_COOKIE_NAME],
     apiKey
   );
+  const hasSupervisorKey = (request) => secureEqual(request.headers['x-gajae-supervisor-key'], supervisorKey);
+  const isLoopbackPeer = (request) => [
+    '127.0.0.1',
+    '::1',
+    '::ffff:127.0.0.1',
+  ].includes(request.socket?.remoteAddress);
 
   const reject = (response) => response.status(401).json({ error: 'Unauthorized' });
 
@@ -89,6 +110,12 @@ export function createDesktopAuth({ env = process.env, server }) {
         return next();
       }
       if (!isAllowedHttpOrigin(request) || !hasApiKey(request)) {
+        return reject(response);
+      }
+      return next();
+    },
+    authenticateSupervisor(request, response, next) {
+      if (!enabled || !isExactOrigin(request) || !isLoopbackPeer(request) || !hasSupervisorKey(request)) {
         return reject(response);
       }
       return next();

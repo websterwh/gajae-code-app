@@ -10,6 +10,7 @@ import { ThemeProvider } from '../../../contexts/ThemeContext';
 import { DESKTOP_RELEASES_URL } from '../../../constants/branding';
 import english from '../../../i18n/locales/en/settings.json';
 import { useEscapeToAbort } from '../../chat/hooks/useEscapeToAbort';
+import { markDesktopShell } from '../../../utils/externalLink';
 
 import Settings from './Settings';
 
@@ -139,4 +140,56 @@ test('desktop settings navigation can scroll independently of the settings conte
   assert.equal(downloads[1].previousElementSibling, mobileAbout, 'mobile download follows About in the navigation');
   await act(async () => { fireEvent.click(about); });
   assert.ok(about.classList.contains('bg-accent'));
+});
+
+
+test('remote native Settings exposes offline devices even without computer-use permission', async () => {
+  const scope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  const originalAssign = window.location.assign;
+  const navigations: string[] = [];
+  scope.__GAJAE_REMOTE_NATIVE__ = true;
+  scope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'fixture-token';
+  Object.defineProperty(window.location, 'assign', {
+    configurable: true,
+    value: (url: string | URL) => { navigations.push(String(url)); },
+  });
+  globalThis.fetch = (async (input) => new Response(JSON.stringify(
+    String(input).endsWith('/remote-computers') ? { devices: [{ id: 'existing', name: 'Agent Desktop', os: 'macOS', enabled: true, connected: false }] } :
+    String(input).endsWith('/automation/status') ? { computerUse: { enabled: false } } :
+    String(input).endsWith('/automation/grants') ? { always: { origins: [], applications: [] } } : { success: true },
+  ))) as typeof fetch;
+  try {
+    const view = mount();
+    view.open();
+    assert.equal(screen.queryByRole('link', { name: english.downloadDesktopApp }), null);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Desktop devices' })[0]);
+    assert.ok(await screen.findByText(/macOS · Offline/));
+    assert.ok(screen.getByRole('img', { name: 'Companion offline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage this computer' }));
+    assert.equal(navigations.length, 1);
+    const request = new URL(navigations[0]);
+    assert.equal(request.protocol, 'gajae-desktop:');
+    assert.equal(request.hostname, 'panel');
+    assert.deepEqual(Object.fromEntries(request.searchParams), {
+      token: 'fixture-token', id: 'workspace', action: 'open-settings',
+    });
+    assert.equal(screen.queryByRole('alert'), null, 'the native settings request was accepted');
+  } finally {
+    delete scope.__GAJAE_REMOTE_NATIVE__;
+    delete scope.__GAJAE_NATIVE_BROWSER_TOKEN__;
+    Object.defineProperty(window.location, 'assign', { configurable: true, value: originalAssign });
+  }
+});
+
+test('local desktop Settings hides downloads, packages and remote-device management', () => {
+  markDesktopShell(true);
+  try {
+    const view = mount();
+    view.open();
+    assert.equal(screen.queryByRole('link', { name: english.downloadDesktopApp }), null);
+    assert.equal(screen.queryByRole('button', { name: 'Desktop devices' }), null);
+    assert.equal(screen.queryByRole('button', { name: english.mainTabs.packages }), null);
+  } finally {
+    markDesktopShell(false);
+  }
 });

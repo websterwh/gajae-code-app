@@ -217,9 +217,10 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
         identity: { sub: current.approved.sub, email: current.approved.email, ...(current.approved.name ? { name: current.approved.name } : {}) },
       },
     );
-    // Never use an existing device as a fallback: a replay must not replace
-    // its credentials or owner. A transient service error requires a fresh
-    // consent request rather than reviving a consumed proof.
+    // The browser enrollment request is single-use. The registry permits an
+    // existing ID only when this same OIDC owner explicitly re-approved an
+    // enabled native device; it rotates proofs in place and never adopts a
+    // legacy, revoked, disabled, or differently owned registration.
     if (!result) return response.status(403).json(deny(403));
     if (!service.remoteDevices.selectedDeviceId()) service.remoteDevices.select(current.deviceId);
     if (!service.computerUseStatus().enabled) service.setComputerUseEnabled(true);

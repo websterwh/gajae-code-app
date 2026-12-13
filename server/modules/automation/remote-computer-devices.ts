@@ -160,7 +160,26 @@ export class RemoteComputerDeviceRegistry {
     identity: { sub: string; email: string; name?: string };
   }): { device: Omit<RemoteComputerDevice, 'credentialHash'>; renewalExpiresAt: number } | null {
     const state = read(this.storage);
-    if (state.revokedEnrollmentIds?.includes(input.id) || state.devices.some(device => device.id === input.id)) return null;
+    if (state.revokedEnrollmentIds?.includes(input.id)) return null;
+    const ownerKey = hash(JSON.stringify([owner.issuer, owner.sub]));
+    const existing = state.devices.find(device => device.id === input.id);
+    if (existing) {
+      // An explicitly approved Pocket ID re-enrollment may rotate an expired
+      // offline installation's native proofs, but it must preserve the same
+      // device identity and owner. Never adopt legacy, disabled, revoked or
+      // another user's registration merely because its ID was presented.
+      if (existing.enrollmentOwner !== ownerKey || !existing.enabled || existing.revoked) return null;
+      existing.name = input.name.trim().slice(0, 100) || existing.name;
+      existing.os = input.os.trim().slice(0, 100) || existing.os;
+      existing.credentialHash = input.credentialHash;
+      existing.renewalHash = input.renewalHash;
+      existing.oidcPolicyHash = input.policyHash;
+      existing.desktopIdentity = input.identity;
+      existing.accessExpiresAt = this.now() + NATIVE_ACCESS_LIFETIME_MS;
+      existing.renewalExpiresAt = this.now() + NATIVE_RENEWAL_LIFETIME_MS;
+      this.save(state);
+      return { device: publicDevice(existing), renewalExpiresAt: existing.renewalExpiresAt };
+    }
     const device: StoredDevice = {
       id: input.id,
       name: input.name.trim().slice(0, 100) || 'Remote computer',
@@ -170,7 +189,7 @@ export class RemoteComputerDeviceRegistry {
       renewalHash: input.renewalHash,
       oidcPolicyHash: input.policyHash,
       desktopIdentity: input.identity,
-      enrollmentOwner: hash(JSON.stringify([owner.issuer, owner.sub])),
+      enrollmentOwner: ownerKey,
       accessExpiresAt: this.now() + NATIVE_ACCESS_LIFETIME_MS,
       renewalExpiresAt: this.now() + NATIVE_RENEWAL_LIFETIME_MS,
       publicIdentity: randomBytes(32).toString('base64url'),

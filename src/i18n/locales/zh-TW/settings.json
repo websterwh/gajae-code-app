@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "裝置",
     "memory": "Memory",
     "appearance": "外觀",
     "git": "Git",

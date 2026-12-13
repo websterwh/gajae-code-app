@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { isDesktopShell } from '../../../utils/externalLink';
+import { isNativeWorkspace, isLocalNativeWorkspace, sendDesktopWorkspaceEvent } from '../../../utils/desktopWorkspaceBridge';
 import { useWebPush } from '../../../hooks/useWebPush';
 import { useSettingsController } from '../hooks/useSettingsController';
 import { Button, Dialog, DialogContent } from '../../../shared/view/ui';
@@ -47,10 +49,14 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
   const titleId = useId();
   const handleOpenChange = useCallback((open: boolean) => { if (!open) onClose(); }, [onClose]);
   const bridge = useMemo(findDesktopNotificationBridge, []);
+  const [nativeSettingsError, setNativeSettingsError] = useState(false);
   const [desktopState, setDesktopState] = useState<DesktopNotificationState | null>(null);
+  const nativeWorkspace = isNativeWorkspace();
+  const local = isLocalNativeWorkspace() || (isDesktopShell() && !nativeWorkspace);
+  const desktop = nativeWorkspace || local;
   const controller = useSettingsController({ isOpen, initialTab });
   const {
-    activeTab,
+    activeTab: requestedTab,
     setActiveTab,
     saveStatus,
     projectSortOrder,
@@ -60,6 +66,8 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
     notificationPreferences,
     setNotificationPreferences,
   } = controller;
+
+  const activeTab = (requestedTab === 'packages' && local || requestedTab === 'devices' && (!desktop || local)) ? 'appearance' : requestedTab;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -126,8 +134,8 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
           </div>
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-          <SettingsSidebar activeTab={activeTab} onChange={setActiveTab} />
-          <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+          <SettingsSidebar activeTab={activeTab} onChange={setActiveTab} desktop={desktop} local={local} />
+          <main className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
             <div key={activeTab} className="min-w-0 settings-content-enter space-y-6 p-4 pb-safe-area-inset-bottom md:space-y-8 md:p-6">
               {activeTab === 'appearance' && (
                 <AppearanceSettingsTab
@@ -154,7 +162,8 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
                 />
               )}
               {activeTab === 'voice' && <VoiceSettingsTab />}
-              {activeTab === 'automation' && <AutomationSettingsTab />}
+              {activeTab === 'automation' && <AutomationSettingsTab hideRemoteDevices={desktop} />}
+              {activeTab === 'devices' && <><div className="space-y-2"><h3 className="text-sm font-semibold">Desktop devices</h3><p className="text-sm text-muted-foreground">Signing in to your workspace does not grant remote control of this computer. Remote control is optional and requires separate permission.</p><Button onClick={() => { if (!sendDesktopWorkspaceEvent({ action: 'open-settings', section: 'devices' })) setNativeSettingsError(true); }}>Manage this computer</Button>{nativeSettingsError && <p role="alert" className="text-sm text-destructive">Could not open desktop settings.</p>}</div><AutomationSettingsTab devicesOnly /></>}
               {activeTab === 'memory' && <MemorySettingsTab />}
               {activeTab === 'mcp' && <McpSettingsTab />}
               {activeTab === 'skills' && <SkillsSettingsTab />}

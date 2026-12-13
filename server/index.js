@@ -155,7 +155,7 @@ import { hostControlRoutes } from './modules/host-control/index.js';
 import { statsRoutes } from './modules/stats/index.js';
 import { shellRunRoutes } from './modules/shell/index.js';
 import { validateApiKey, authenticateToken, authenticateWebSocket, hasExplicitCredential } from './middleware/auth.js';
-import { isDesktopMode } from './middleware/desktop-auth.js';
+import { isDesktopMode, requireRemoteMode } from './middleware/desktop-auth.js';
 import { c } from './utils/colors.js';
 import { evaluateExposure } from './utils/exposure-guard.js';
 
@@ -493,12 +493,12 @@ app.use('/api/browser', authenticateAutomation, authenticateToken, createBrowser
 app.use('/api/memory', authenticateToken, memoryRoutes);
 app.use('/api/mcp', authenticateToken, mcpRoutes);
 app.use('/api/skills', authenticateToken, skillsRoutes());
-app.use('/api/packages', authenticateToken, packagesRoutes);
+app.use('/api/packages', authenticateToken, requireRemoteMode, packagesRoutes);
 
 // Update checks and in-place package/CLI upgrades. The boot's own AUTO_UPDATE
 // provisioning stays in the entrypoint; this only offers the same work while
 // the app is already running, so a package update needs no container restart.
-app.use('/api/updates', authenticateToken, updatesRoutes);
+app.use('/api/updates', authenticateToken, requireRemoteMode, updatesRoutes);
 
 // Lifetime usage across the transcripts on this machine (stats page).
 app.use('/api/stats', authenticateToken, statsRoutes);
@@ -1759,6 +1759,9 @@ async function startServer() {
         }
         process.exit(shutdownExitCode);
     };
+    if (typeof app !== 'undefined' && app?.locals) {
+        app.locals.desktopShutdown = () => shutdownRuntimeServices();
+    }
     process.on('SIGTERM', () => void shutdownRuntimeServices());
     process.on('SIGINT', () => void shutdownRuntimeServices());
     const onServerError = (error) => {

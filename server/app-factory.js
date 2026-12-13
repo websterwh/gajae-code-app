@@ -100,6 +100,23 @@ export function createGjcAppFactory({
   });
   if (desktopAuth.enabled) {
     app.get(DESKTOP_BOOTSTRAP_PATH, desktopAuth.bootstrap);
+    // Only the native supervisor knows this separate per-launch credential;
+    // it is stripped from GJC workers and never injected into a webview.
+    // This endpoint requests an orderly shutdown before the native process
+    // tree is reaped, including on platforms without POSIX process signals.
+    app.post('/desktop/shutdown', desktopAuth.authenticateSupervisor, (_request, response) => {
+      response.status(202).json({ ok: true });
+      response.once('finish', () => {
+        setImmediate(() => {
+          const shutdown = app.locals.desktopShutdown;
+          if (typeof shutdown === 'function') {
+            void Promise.resolve(shutdown()).catch((error) => {
+              console.error('[Desktop] Supervisor shutdown failed:', error?.message || error);
+            });
+          }
+        });
+      });
+    });
     app.use((request, response, next) => {
       if (request.path === '/health') {
         return next();

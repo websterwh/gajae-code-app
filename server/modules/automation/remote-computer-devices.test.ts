@@ -123,3 +123,45 @@ test('system-browser enrolled credentials rotate independently and expire withou
     identity: { sub: owner.sub, email: 'owner@example.test' },
   }), null, 'a revoked installation cannot silently re-enroll with the same id');
 });
+
+test('a fresh Pocket ID approval renews an offline native registration in place without duplicating it', () => {
+  const values = storage();
+  const registry = new RemoteComputerDeviceRegistry(values, () => 1_900_000_000_000);
+  const owner = { issuer: 'https://pocket.example', sub: 'owner-stable' };
+  const id = randomUUID();
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const oldAccess = randomBytes(32).toString('base64url');
+  const oldRenewal = randomBytes(32).toString('base64url');
+  const original = registry.enrollNativeHashed(owner, {
+    id, name: 'William MacBook', os: 'darwin', credentialHash: hash(oldAccess),
+    renewalHash: hash(oldRenewal), policyHash: 'policy-1',
+    identity: { sub: owner.sub, email: 'owner@example.test' },
+  });
+  assert.ok(original);
+  const originalPublicIdentity = original.device.publicIdentity;
+  const nextAccess = randomBytes(32).toString('base64url');
+  const nextRenewal = randomBytes(32).toString('base64url');
+  const renewed = registry.enrollNativeHashed(owner, {
+    id, name: 'William MacBook', os: 'darwin', credentialHash: hash(nextAccess),
+    renewalHash: hash(nextRenewal), policyHash: 'policy-2',
+    identity: { sub: owner.sub, email: 'owner@example.test' },
+  });
+  assert.equal(renewed?.device.id, id);
+  assert.equal(renewed?.device.publicIdentity, originalPublicIdentity);
+  assert.equal(registry.list().length, 1, 're-enrollment must not create a second device');
+  assert.equal(registry.verifyLiveCredential(id, oldAccess), false, 'old offline access proof is retired');
+  assert.equal(registry.verifyNativeRenewal(id, oldRenewal), false, 'old renewal proof is retired');
+  assert.equal(registry.verifyLiveCredential(id, nextAccess), true);
+  assert.equal(registry.verifyNativeRenewal(id, nextRenewal, 'policy-2'), true);
+  assert.equal(registry.enrollNativeHashed({ ...owner, sub: 'different-owner' }, {
+    id, name: 'William MacBook', os: 'darwin', credentialHash: hash(oldAccess),
+    renewalHash: hash(oldRenewal), policyHash: 'policy-1',
+    identity: { sub: 'different-owner', email: 'other@example.test' },
+  }), null, 'another account cannot take over a known device ID');
+  registry.update(id, { enabled: false });
+  assert.equal(registry.enrollNativeHashed(owner, {
+    id, name: 'William MacBook', os: 'darwin', credentialHash: hash(oldAccess),
+    renewalHash: hash(oldRenewal), policyHash: 'policy-1',
+    identity: { sub: owner.sub, email: 'owner@example.test' },
+  }), null, 'an explicitly disabled registration is not silently re-enabled');
+});
