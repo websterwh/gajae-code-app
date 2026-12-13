@@ -13,8 +13,16 @@ const MAX_AGGREGATE_BYTES = 16 * 1024 * 1024;
 const FAILURE = 'GJC native client is unavailable.';
 /** Bounded native stderr kept per generation, for protocol/panic evidence. */
 const MAX_STDERR_BYTES = 2 * 1024;
+export type GjcGitDiagnosticStage =
+  | 'worktree.create.base_lookup'
+  | 'worktree.create.add'
+  | 'worktree.create.list'
+  | 'worktree.create.lookup';
+const GIT_DIAGNOSTIC_STAGES = new Set<GjcGitDiagnosticStage>([
+  'worktree.create.base_lookup', 'worktree.create.add', 'worktree.create.list', 'worktree.create.lookup',
+]);
 export class GjcNativeRequestError extends Error {
-  constructor(message: string, public readonly code?: string) {
+  constructor(message: string, public readonly code?: string, public readonly diagnosticStage?: GjcGitDiagnosticStage) {
     super(message);
     this.name = 'GjcNativeRequestError';
   }
@@ -279,9 +287,18 @@ export class GjcNativeClient {
       const code = typeof value.error === 'string'
         ? value.error
         : typeof native?.code === 'string' ? native.code : undefined;
+      const diagnosticStage = typeof native?.stage === 'string' && GIT_DIAGNOSTIC_STAGES.has(native.stage as GjcGitDiagnosticStage)
+        ? native.stage as GjcGitDiagnosticStage
+        : undefined;
+      if (code === 'git_failed' && diagnosticStage) {
+        // This is a closed, non-identifying stage vocabulary from the native
+        // core. Never log arbitrary error fields, paths or Git output.
+        console.error(`[GJC native] ${diagnosticStage} failed`);
+      }
       pending.reject(new GjcNativeRequestError(
         typeof value.error === 'string' ? value.error : code ?? FAILURE,
         code,
+        diagnosticStage,
       ));
     }
   }
