@@ -118,14 +118,14 @@ jobs:
             os: ubuntu-22.04
             bundle: deb
             ext: deb
-            target: x86_64-unknown-linux-gnu
-            artifact: linux-x64
+            target: x86_64-unknown-linux-musl
+            artifact: linux-x64-musl
           - name: Linux ARM64
             os: ubuntu-22.04-arm
             bundle: deb
             ext: deb
-            target: aarch64-unknown-linux-gnu
-            artifact: linux-arm64
+            target: aarch64-unknown-linux-musl
+            artifact: linux-arm64-musl
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The repository's root rust-toolchain.toml deliberately pins 1.85.1
@@ -147,7 +147,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl wget file unzip \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            libxdo-dev libssl-dev librsvg2-dev patchelf xdg-utils dbus-x11 xvfb xauth python3-dbus python3-gi xdotool openbox
+            libxdo-dev libssl-dev librsvg2-dev patchelf xdg-utils dbus-x11 xvfb xauth python3-dbus python3-gi xdotool openbox musl-tools
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -227,22 +227,45 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           node scripts/desktop-runtime/stage-payload.mjs
 
-      - name: Compile Rust companion for this host
+      - name: Compile Rust companion for the release target
         shell: bash
         env:
           EXPECTED_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          cargo build --locked --release --manifest-path companion-rs/Cargo.toml
-          target="$(rustc -vV | sed -n 's/^host: //p')"
-          if [[ "$target" != "$EXPECTED_TARGET" ]]; then
-            echo "::error::Expected $EXPECTED_TARGET, got Rust host $target"
-            exit 1
+          if [[ "$EXPECTED_TARGET" == *-unknown-linux-musl ]]; then
+            command -v musl-gcc >/dev/null || { echo '::error::musl-gcc is required for static Linux companion builds'; exit 1; }
+            rustup target add "$EXPECTED_TARGET"
+            export CC=musl-gcc
+            case "$EXPECTED_TARGET" in
+              x86_64-unknown-linux-musl) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              aarch64-unknown-linux-musl) export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              *) echo "::error::Unsupported musl target $EXPECTED_TARGET"; exit 1 ;;
+            esac
+            cargo build --locked --release --target "$EXPECTED_TARGET" --manifest-path companion-rs/Cargo.toml
+            target="$EXPECTED_TARGET"
+          else
+            cargo build --locked --release --manifest-path companion-rs/Cargo.toml
+            target="$(rustc -vV | sed -n 's/^host: //p')"
+            if [[ "$target" != "$EXPECTED_TARGET" ]]; then
+              echo "::error::Expected $EXPECTED_TARGET, got Rust host $target"
+              exit 1
+            fi
           fi
           suffix=""
           if [ "${{ runner.os }}" = Windows ]; then suffix=.exe; fi
           mkdir -p desktop-rs/src-tauri/binaries
-          cp "companion-rs/target/release/agent-desktop-companion${suffix}" \
+          companion="companion-rs/target/$target/release/agent-desktop-companion${suffix}"
+          if [[ "$target" == *-unknown-linux-musl ]]; then
+            file "$companion"
+            if readelf -l "$companion" | grep -q 'INTERP'; then
+              echo '::error::The Linux musl companion unexpectedly requires a dynamic ELF interpreter.'
+              exit 1
+            fi
+          else
+            companion="companion-rs/target/release/agent-desktop-companion${suffix}"
+          fi
+          cp "$companion" \
              "desktop-rs/src-tauri/binaries/agent-desktop-companion-${target}${suffix}"
 
       - name: Check Rust format and tests
@@ -414,8 +437,8 @@ jobs:
             "gajae-desktop-${RELEASE_TAG}-aarch64-apple-darwin.dmg" \
             "gajae-desktop-${RELEASE_TAG}-x86_64-apple-darwin.dmg" \
             "gajae-desktop-${RELEASE_TAG}-x86_64-pc-windows-msvc.exe" \
-            "gajae-desktop-${RELEASE_TAG}-x86_64-unknown-linux-gnu.deb" \
-            "gajae-desktop-${RELEASE_TAG}-aarch64-unknown-linux-gnu.deb"; do
+            "gajae-desktop-${RELEASE_TAG}-x86_64-unknown-linux-musl.deb" \
+            "gajae-desktop-${RELEASE_TAG}-aarch64-unknown-linux-musl.deb"; do
             test -s "$expected" || { echo "::error::Missing $expected"; exit 1; }
           done
           if [[ "$(find . -maxdepth 1 -type f | wc -l | tr -d ' ')" -ne 5 ]]; then
@@ -467,7 +490,7 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease --latest=false \
               --title "Gajae Desktop $RELEASE_TAG (unsigned preview)" \
-              --notes "Unsigned preview installers for macOS (Apple Silicon and Intel), Windows (x64 NSIS), and Linux (x64 and ARM64 DEB). Each installer bundles the Rust desktop companion and standalone local runtime. For testing only; Apple notarization and Windows code signing are not included. Check SHA256SUMS before installing."
+              --notes "Unsigned preview installers for macOS (Apple Silicon and Intel), Windows (x64 NSIS), and Linux (x64 and ARM64 DEB with statically linked musl companion binaries). Each installer bundles the Rust desktop companion and standalone local runtime. For testing only; Apple notarization and Windows code signing are not included. Check SHA256SUMS before installing."
           fi
           gh release upload "$RELEASE_TAG" release/desktop/* --clobber
           gh release edit "$RELEASE_TAG" --draft=false --prerelease=true --latest=false
