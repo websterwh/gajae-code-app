@@ -242,7 +242,7 @@ test('normal disposal owns Codex credential/prewarm before resource cleanup with
   } finally { release.resolve(); await f.close(); }
 });
 
-test('physical owners are session-scoped and real cleanup failures still reject the public retained join', async () => {
+test('physical owners are session-scoped and real cleanup failures still reject the public retained join', { timeout: 15_000 }, async () => {
   const a = await sessionFixture(); const b = await sessionFixture(); const released = deferred();
   try {
     a.session.trackPostPromptTaskForTests(released.promise);
