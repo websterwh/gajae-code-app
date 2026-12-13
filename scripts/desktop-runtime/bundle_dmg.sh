@@ -65,7 +65,11 @@ fi
 # Do not make a release depend on Finder's AppleEvent responsiveness. The
 # Applications shortcut and app bundle are the complete installation layout.
 echo "Skipping optional Finder window cosmetics; installer contents are complete."
-hdiutil detach "$DEVICE"
+sync
+if ! hdiutil detach "$DEVICE" >/dev/null 2>&1; then
+  echo "Staging volume is busy; retrying forced detach..." >&2
+  hdiutil detach -force "$DEVICE"
+fi
 DEVICE=""
 
 rm -f "$OUTPUT"
