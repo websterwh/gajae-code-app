@@ -16,19 +16,22 @@ test('native remote-control settings are prominent, functional and hidden in sta
   const previousDocument = globalThis.document;
   dom.document.write(html);
 
-  let settings = {
-    localMode: false,
-    serverUrl: 'https://gjc.gleggers.com',
-    remoteControlEnabled: false,
-    sharedDirectories: [],
-  };
+  let settings = { localMode: false, serverUrl: null, remoteControlEnabled: false, sharedDirectories: [] };
   const calls = [];
   dom.__TAURI__ = {
     core: {
       invoke: async (name, args = {}) => {
         calls.push({ name, args });
         if (name === 'get_settings') return structuredClone(settings);
-        if (name === 'connect_server') return { ...settings };
+        if (name === 'connect_server') {
+          settings = { ...settings, localMode: false, serverUrl: new URL(args.url).origin };
+          return structuredClone(settings);
+        }
+        if (name === 'sign_in_workspace') return undefined;
+        if (name === 'start_local') {
+          settings = { ...settings, localMode: true };
+          return undefined;
+        }
         if (name === 'toggle_remote_control') {
           settings = { ...settings, remoteControlEnabled: args.enabled === true };
           return { settings: structuredClone(settings) };
@@ -43,6 +46,37 @@ test('native remote-control settings are prominent, functional and hidden in sta
   try {
     await import(`${pathToFileURL(path.join(directory, 'settings.js')).href}?native-settings-test`);
     await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(dom.document.querySelector('#connection-heading').textContent, 'Set up Gajae Desktop');
+    assert.equal(dom.document.querySelector('#login-section').hidden, true);
+    const remoteChoice = dom.document.querySelector('input[name="connection"][value="remote"]');
+    remoteChoice.checked = true;
+    remoteChoice.dispatchEvent(new dom.Event('change', { bubbles: true }));
+    assert.equal(dom.document.querySelector('#remote-config').hidden, false);
+    assert.equal(dom.document.querySelector('#login-section').hidden, true, 'login stays hidden until a valid server is entered');
+    assert.equal(dom.document.querySelector('#mode-status').textContent, 'Pending connection: remote server (not saved)');
+    const server = dom.document.querySelector('#server');
+    server.value = 'https://gjc.gleggers.com';
+    server.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    assert.equal(dom.document.querySelector('#login-section').hidden, false);
+    const login = dom.document.querySelector('#sign-in');
+    assert.equal(login.disabled, false);
+    login.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(calls.filter((call) => ['connect_server', 'sign_in_workspace'].includes(call.name)).map((call) => call.name), ['connect_server', 'sign_in_workspace']);
+    assert.equal(settings.serverUrl, 'https://gjc.gleggers.com');
+    assert.equal(dom.document.querySelector('#mode-status').textContent, 'Configured: remote server');
+    server.value = '';
+    dom.dispatchEvent(new dom.Event('gajae-settings-shown'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(server.value, 'https://gjc.gleggers.com', 'saved remote configuration is restored when Settings reopens');
+    assert.equal(dom.document.querySelector('#login-section').hidden, false, 'saved remote configuration keeps native sign-in available');
+    server.value = 'https://other.example';
+    server.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    assert.equal(dom.document.querySelector('#mode-status').textContent, 'Pending connection: remote server (not saved)');
+    server.value = 'https://gjc.gleggers.com';
+    server.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    assert.equal(dom.document.querySelector('#mode-status').textContent, 'Configured: remote server');
 
     const remote = dom.document.querySelector('#remote-control-section');
     const folders = dom.document.querySelector('#shared-folder-section');
@@ -61,7 +95,16 @@ test('native remote-control settings are prominent, functional and hidden in sta
     assert.equal(toggle.checked, true);
     assert.equal(dom.document.querySelector('#status')?.textContent, 'This computer is enabled for remote control.');
 
-    settings = { ...settings, localMode: true };
+    const localChoice = dom.document.querySelector('input[name="connection"][value="local"]');
+    localChoice.checked = true;
+    localChoice.dispatchEvent(new dom.Event('change', { bubbles: true }));
+    assert.equal(dom.document.querySelector('#mode-status').textContent, 'Pending selection: standalone local (not saved)');
+    assert.equal(dom.document.querySelector('#local-config').hidden, false);
+    assert.equal(dom.document.querySelector('#remote-config').hidden, true);
+    assert.equal(dom.document.querySelector('#login-section').hidden, true);
+    dom.document.querySelector('#start-local').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(settings.localMode, true);
     dom.dispatchEvent(new dom.Event('gajae-settings-shown'));
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(remote.hidden, true, 'standalone mode hides remote enrollment');

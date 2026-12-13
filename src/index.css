@@ -242,6 +242,23 @@
 }
 
 /* Scrollbars remain explicit because Firefox and WebKit expose different styling APIs. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.48) transparent;
+  }
+
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background-color: hsl(var(--muted-foreground) / 0.48);
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover { background-color: hsl(var(--muted-foreground) / 0.72); }
+}
+
 @utility scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: hsl(var(--muted-foreground)) transparent;
@@ -256,7 +273,7 @@
 
   .dark & { scrollbar-color: rgba(156, 163, 175, 0.5) transparent; }
 
-  .dark &::-webkit-scrollbar-track { background: rgba(38, 38, 38, 0.3); }
+  .dark &::-webkit-scrollbar-track { background: transparent; }
 
   .dark &::-webkit-scrollbar-thumb { border-radius: 3px; background-color: rgba(156, 163, 175, 0.5); }
 
@@ -267,22 +284,22 @@
   /* Keep native controls legible when the browser follows the app's dark shell. */
   & .scrollbar-thin { scrollbar-color: rgba(156, 163, 175, 0.5) transparent; }
 
-  & .scrollbar-thin::-webkit-scrollbar-track { background: rgba(38, 38, 38, 0.3); }
+  & .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
 
   & .scrollbar-thin::-webkit-scrollbar-thumb { border-radius: 3px; background-color: rgba(156, 163, 175, 0.5); }
 
   & .scrollbar-thin::-webkit-scrollbar-thumb:hover { background-color: rgba(156, 163, 175, 0.7); }
 
-  &::-webkit-scrollbar { width: 8px; height: 8px; }
+  &::-webkit-scrollbar { width: 6px; height: 6px; }
 
-  &::-webkit-scrollbar-track { background: rgba(38, 38, 38, 0.5); }
+  &::-webkit-scrollbar-track { background: transparent; }
 
-  &::-webkit-scrollbar-thumb { border-radius: 4px; background-color: rgba(107, 114, 128, 0.5); }
+  &::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: 999px; background-color: rgba(156, 163, 175, 0.48); background-clip: padding-box; }
 
-  &::-webkit-scrollbar-thumb:hover { background-color: rgba(107, 114, 128, 0.7); }
+  &::-webkit-scrollbar-thumb:hover { background-color: rgba(156, 163, 175, 0.72); }
 
   scrollbar-width: thin;
-  scrollbar-color: rgba(115, 115, 115, 0.5) rgba(38, 38, 38, 0.5);
+  scrollbar-color: rgba(156, 163, 175, 0.48) transparent;
 
   /* Native controls take the app palette: the accent is the primary colour,
      not the browser's default blue, and text and placeholders use tokens. */

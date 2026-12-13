@@ -2,19 +2,51 @@
 const invoke = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
 const status = document.querySelector('#status');
 function message(text, error = false) { status.textContent = text; status.classList.toggle('error', error); }
+let signInRequested = false;
 function button(text, handler) {
   const node = document.createElement('button');
   node.type = 'button'; node.textContent = text;
   node.addEventListener('click', handler);
   return node;
 }
+function showChoice(mode) {
+  document.querySelector('#local-config').hidden = mode !== 'local';
+  document.querySelector('#remote-config').hidden = mode !== 'remote';
+  const server = document.querySelector('#server');
+  const canSignIn = mode === 'remote' && (signInRequested || (server.value.trim() && server.checkValidity()));
+  document.querySelector('#login-section').hidden = !canSignIn;
+  document.querySelector('#sign-in').disabled = !server.value.trim() || !server.checkValidity();
+  const modeStatus = document.querySelector('#mode-status');
+  const savedMode = modeStatus.dataset.savedMode || '';
+  const savedServerUrl = modeStatus.dataset.savedServerUrl || '';
+  const remoteAddressChanged = mode === 'remote' && server.value.trim() !== savedServerUrl;
+  if (!mode) modeStatus.textContent = 'Not configured yet';
+  else if (mode !== savedMode || remoteAddressChanged) modeStatus.textContent = mode === 'local'
+    ? 'Pending selection: standalone local (not saved)'
+    : 'Pending connection: remote server (not saved)';
+  else modeStatus.textContent = mode === 'local' ? 'Configured: standalone local' : 'Configured: remote server';
+}
+document.querySelectorAll('input[name="connection"]').forEach(input => input.addEventListener('change', () => {
+  signInRequested = false;
+  showChoice(input.value);
+}));
+document.querySelector('#server').addEventListener('input', () => {
+  const selected = document.querySelector('input[name="connection"][value="remote"]').checked;
+  if (selected) showChoice('remote');
+});
 function render(settings) {
   const local = settings.localMode === true;
-  document.querySelector('#shared-folder-section').hidden = local;
-  document.querySelector('#remote-control-section').hidden = local;
-  document.querySelector('#mode-status').textContent = local ? 'Current mode: standalone local' : 'Current mode: remote server';
-  document.querySelector('#start-local').textContent = local ? 'Open local Gajae' : 'Start local Gajae';
+  const configured = local || Boolean(settings.serverUrl);
+  const mode = signInRequested && !local ? 'remote' : configured ? (local ? 'local' : 'remote') : '';
+  document.querySelector('#connection-heading').textContent = configured ? 'Connection configuration' : 'Set up Gajae Desktop';
+  document.querySelectorAll('input[name="connection"]').forEach(input => { input.checked = input.value === mode; });
   document.querySelector('#server').value = settings.serverUrl ?? '';
+  document.querySelector('#mode-status').dataset.savedMode = configured ? mode : '';
+  document.querySelector('#mode-status').dataset.savedServerUrl = settings.serverUrl ?? '';
+  showChoice(mode);
+  document.querySelector('#shared-folder-section').hidden = !configured || local;
+  document.querySelector('#remote-control-section').hidden = !configured || local;
+  document.querySelector('#start-local').textContent = local ? 'Open local Gajae' : 'Start local Gajae';
   document.querySelector('#remote').checked = settings.remoteControlEnabled === true;
   const folders = document.querySelector('#folders');
   folders.replaceChildren();
@@ -31,6 +63,9 @@ function render(settings) {
 const login = document.querySelector('#sign-in');
 const loginStatus = document.querySelector('#login-status');
 window.addEventListener('gajae-sign-in-required', () => {
+  signInRequested = true;
+  document.querySelector('input[name="connection"][value="remote"]').checked = true;
+  showChoice('remote');
   loginStatus.textContent = 'Choose Sign in with Pocket ID to continue in your system browser.';
   login.focus();
 });
@@ -43,7 +78,9 @@ login.addEventListener('click', async () => {
   loginStatus.textContent = 'Complete sign-in in your system browser, then return here.';
   try {
     await invoke('connect_server', { url, configureOnly: true });
+    render(await invoke('get_settings'));
     await invoke('sign_in_workspace', { url });
+    signInRequested = false;
     render(await invoke('get_settings'));
     loginStatus.textContent = '';
   } catch (error) {
@@ -55,11 +92,6 @@ login.addEventListener('click', async () => {
 document.querySelector('#server-form').addEventListener('submit', async event => {
   event.preventDefault();
   try { await invoke('connect_server', { url: document.querySelector('#server').value }); render(await invoke('get_settings')); message('Connected to Gajae.'); }
-  catch (error) { message(String(error), true); }
-});
-document.querySelector('#browser-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  try { await invoke('open_native_browser', { url: document.querySelector('#browser').value }); message('Opened the browser panel inside Gajae.'); }
   catch (error) { message(String(error), true); }
 });
 document.querySelector('#add-folder').addEventListener('click', async () => {

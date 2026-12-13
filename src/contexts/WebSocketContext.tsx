@@ -10,6 +10,7 @@ import {
   type JobSnapshot,
 } from '../../shared/gjc-job-projection-protocol';
 import { useAuth } from '../components/auth/context/AuthContext';
+import { api } from '../utils/api';
 import { useResumeSignal } from '../hooks/useResumeSignal';
 
 export type ServerEvent = { kind?: string; type?: string; sessionId?: string; seq?: number; replayGeneration?: string | null; [key: string]: unknown };
@@ -44,14 +45,30 @@ export const useWebSocket = () => {
 export const isServerDrainingCloseEvent = (event: Pick<CloseEvent, 'code' | 'reason'>) => event.code === 1001 && event.reason === 'server-draining';
 
 export const ServerDrainingOverlay = ({ isServerDraining }: { isServerDraining: boolean }) => {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const reloadMenuRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isServerDraining) overlayRef.current?.focus();
+    else setMenu(null);
+  }, [isServerDraining]);
+  useEffect(() => {
+    if (menu) reloadMenuRef.current?.focus();
+    else if (isServerDraining) overlayRef.current?.focus();
+  }, [isServerDraining, menu]);
   if (!isServerDraining) return null;
   return (
     <div
+      ref={overlayRef}
       role="alertdialog"
+      tabIndex={-1}
       aria-modal="true"
       aria-labelledby="server-draining-title"
       aria-describedby="server-draining-description"
       aria-live="assertive"
+      onContextMenu={event => { event.preventDefault(); setMenu({ x: Math.max(0, Math.min(event.clientX, window.innerWidth - 160)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - 48)) }); }}
+      onClick={() => setMenu(null)}
+      onKeyDown={event => { if (event.key === "Escape") setMenu(null); }}
       style={{
         position: 'fixed',
         inset: 0,
@@ -74,9 +91,11 @@ export const ServerDrainingOverlay = ({ isServerDraining }: { isServerDraining: 
       >
         <h1 id="server-draining-title">Server is shutting down</h1>
         <p id="server-draining-description">
-          The server is cleaning up active work. Your job state is preserved and will be available when the server returns.
+          The server is cleaning up active work. Your job state is preserved and will be available when the server returns. Reconnecting automatically…
         </p>
+        <button type="button" onClick={() => window.location.reload()} className="mt-4 rounded-md border border-border px-3 py-2 text-sm">Reload now</button>
       </section>
+      {menu && <div role="menu" className="fixed rounded-md border border-border bg-background p-1 shadow-lg" style={{ left: menu.x, top: menu.y }}><button ref={reloadMenuRef} role="menuitem" type="button" className="w-36 rounded px-3 py-2 text-left text-sm hover:bg-muted" onClick={() => window.location.reload()}>Reload</button></div>}
     </div>
   );
 };
@@ -95,6 +114,11 @@ const useWebSocketConnection = (): WebSocketContextType => {
   const { user } = useAuth();
   const lastUser = useRef(user);
   const draining = useRef(false);
+  const retryAttempt = useRef(0);
+  // Keep probes serialized across socket generations. A boolean lets an old
+  // request's finally block clear the flag while a newer identity check is
+  // still running, which can start overlapping authenticated reconnects.
+  const checkingIdentity = useRef<object | null>(null);
   const [ws, setWs] = useState<WebSocket | null>(null);
   const [latestMessage, setLatestMessage] = useState<ServerEvent | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -166,6 +190,42 @@ const useWebSocketConnection = (): WebSocketContextType => {
 
   const connect = useCallback((socketGeneration: number, authenticated: boolean) => {
     if (isUnmounted.current || generation.current !== socketGeneration || !authenticated) return;
+    const scheduleRetry = () => {
+      cancelReconnect();
+      const delay = Math.min(30_000, 1000 * 2 ** Math.min(retryAttempt.current++, 5));
+      reconnectTimer.current = setTimeout(async () => {
+        reconnectTimer.current = null;
+        if (isUnmounted.current || generation.current !== socketGeneration) return;
+        if (checkingIdentity.current !== null) {
+          scheduleRetry();
+          return;
+        }
+        const probe = { generation: socketGeneration };
+        checkingIdentity.current = probe;
+        try {
+          const response = await api.auth.user({ cache: 'no-store' });
+          if (isUnmounted.current || generation.current !== socketGeneration) return;
+          if (response.status === 401 || response.status === 403) {
+            window.location.reload();
+            return;
+          }
+          if (!response.ok) { scheduleRetry(); return; }
+          const payload = await response.json();
+          if (isUnmounted.current || generation.current !== socketGeneration) return;
+          const expected = lastUser.current;
+          if (!payload.user || (payload.user.id ?? payload.user.username) !== (expected?.id ?? expected?.username)) {
+            window.location.reload();
+            return;
+          }
+          connect(socketGeneration, authenticated);
+        } catch {
+          if (!isUnmounted.current && generation.current === socketGeneration) scheduleRetry();
+        } finally {
+          // A stale probe must never clear a newer generation's lock.
+          if (checkingIdentity.current === probe) checkingIdentity.current = null;
+        }
+      }, delay);
+    };
     try {
       const socket = new WebSocket(websocketAddress());
       currentSocket.current = socket;
@@ -174,6 +234,10 @@ const useWebSocketConnection = (): WebSocketContextType => {
 
       socket.onopen = () => {
         if (!ownsSocket()) return;
+        retryAttempt.current = 0;
+        draining.current = false;
+        setIsServerDraining(false);
+        window.dispatchEvent(new Event('gaja-server-reconnected'));
         setIsConnected(true);
         if (previouslyOpened.current) publish({ kind: 'websocket_reconnected', timestamp: Date.now() });
         previouslyOpened.current = true;
@@ -198,18 +262,18 @@ const useWebSocketConnection = (): WebSocketContextType => {
         if (isServerDrainingCloseEvent(event)) {
           draining.current = true;
           setIsServerDraining(true);
-          return;
+          window.dispatchEvent(new Event('gaja-server-draining'));
         }
-        reconnectTimer.current = setTimeout(() => {
-          reconnectTimer.current = null;
-          if (!isUnmounted.current && generation.current === socketGeneration && !draining.current) connect(socketGeneration, authenticated);
-        }, 3000);
+        scheduleRetry();
       };
       socket.onerror = (event) => {
         if (ownsSocket()) console.error('WebSocket error:', event);
       };
     } catch (error) {
-      if (generation.current === socketGeneration && !isUnmounted.current) console.error('Error creating WebSocket connection:', error);
+      if (generation.current === socketGeneration && !isUnmounted.current) {
+        console.error('Error creating WebSocket connection:', error);
+        scheduleRetry();
+      }
     }
   }, [cancelReconnect, processJobFrame, publish, subscribeJobs]);
 
@@ -236,7 +300,8 @@ const useWebSocketConnection = (): WebSocketContextType => {
     setWs(null);
     setIsConnected(false);
     oldSocket?.close();
-    if (!draining.current) connect(socketGeneration, Boolean(user));
+    retryAttempt.current = 0;
+    connect(socketGeneration, Boolean(user));
 
     return () => {
       if (generation.current !== socketGeneration) return;
@@ -256,7 +321,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
   // during the sleep never delivered its terminal event, and the row sat on a
   // timer that had been counting wall-clock hours.
   useResumeSignal(() => {
-    if (isUnmounted.current || draining.current || !user) return;
+    if (isUnmounted.current || draining.current || !user || reconnectTimer.current !== null || checkingIdentity.current !== null) return;
     const socket = currentSocket.current;
     if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
     cancelReconnect();

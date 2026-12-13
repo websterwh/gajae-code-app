@@ -498,8 +498,8 @@ async function runProductionWorker(env: NodeJS.ProcessEnv = {}): Promise<Product
   const agentDirectory = env.GJC_WORKER_AGENT_DIR ?? join(home, 'agent');
   // GJC_WORKER_AGENT_DIR isolates AuthStorage, but the SDK's global registry
   // and preset cache use getAgentDir(). Inheriting the operator's profile made
-  // this handshake load their accepted model registry and exceed Bun's 5s
-  // test deadline. Provider keys also triggered unrelated online discovery.
+  // this handshake load their accepted model registry. Provider keys also
+  // triggered unrelated online discovery, so keep the worker environment isolated.
   const inherited = Object.fromEntries(
     ['PATH', 'SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM']
       .filter((name) => process.env[name] !== undefined)
@@ -528,10 +528,13 @@ async function runProductionWorker(env: NodeJS.ProcessEnv = {}): Promise<Product
       let stderr = '';
       let stdout = '';
       let initialized = false;
+      // Cold startup on slower hosted Intel macOS runners can exceed 10s even
+      // with isolated state. Bound it generously; the enclosing tests have a
+      // matching explicit timeout so the runner default cannot pre-empt it.
       const timeout = setTimeout(() => {
         child.kill();
         reject(new Error('Production Bun worker timed out.'));
-      }, 10_000);
+      }, 30_000);
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
@@ -3489,7 +3492,7 @@ test('the SDK runtime bootstrap initializes the theme before any session can ask
   // would leave every option-bearing ask crashing again with a passing suite.
   assert.match(bootstrap, /ensureSdkThemeInitialized\(\)/u);
 });
-test('production Bun worker verifies the manifest before accepting initialize and shuts down over stdio', { timeout: 30_000 }, async () => {
+test('production Bun worker verifies the manifest before accepting initialize and shuts down over stdio', { timeout: 60_000 }, async () => {
   const agentDirectory = await mkdtemp(join(tmpdir(), 'gjc-agent-'));
   try {
     const result = await runProductionWorker({
@@ -3505,7 +3508,7 @@ test('production Bun worker verifies the manifest before accepting initialize an
   }
 });
 
-test('production Bun worker rejects a tampered test-only manifest override', async () => {
+test('production Bun worker rejects a tampered test-only manifest override', { timeout: 60_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'gjc-manifest-'));
   const manifestPath = join(directory, 'gjc-runtime-manifest.json');
   try {

@@ -144,9 +144,6 @@ function MainContent({
   const automationSessionId = builtinBrowserOwnerId(selectedProject?.projectId, selectedSession?.id);
   const automationSessionIdRef = useRef(automationSessionId);
   automationSessionIdRef.current = automationSessionId;
-  const browserOwnerId = automationSessionId ?? 'desktop-workspace';
-  const browserOwnerIdRef = useRef(browserOwnerId);
-  browserOwnerIdRef.current = browserOwnerId;
   const [browserView, setBrowserView] = useState<BrowserViewState | null>(restoreDesktopBrowserPanel);
   const [browserFailure, setBrowserFailure] = useState<{ kind: BuiltinBrowserFailure; sessionId: string } | null>(null);
   const launchBrowserPanel = useCallback((owner: string, url?: string) => {
@@ -168,31 +165,6 @@ function MainContent({
       }
     } catch { /* A disabled storage quota should not prevent browsing. */ }
   }, [browserView]);
-
-  useEffect(() => {
-    if (!hasNativeEmbeddedBrowser()) return;
-    // Settings and the tray ask Rust to dispatch this trusted-workspace
-    // event. Rust also queues the request in the page before dispatch so a
-    // launch during startup is handled after React mounts.
-    type BrowserLaunch = { url?: unknown };
-    const desktopWindow = window as Window & { __GAJAE_DESKTOP_PENDING_BROWSER_OPENS__?: BrowserLaunch[] };
-    const launch = (detail?: BrowserLaunch) => {
-      if (detail && (typeof detail !== 'object' || (detail.url !== undefined && typeof detail.url !== 'string'))) return;
-      launchBrowserPanel(browserOwnerIdRef.current, typeof detail?.url === 'string' ? detail.url : undefined);
-    };
-    const drain = (): boolean => {
-      const queue = desktopWindow.__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__;
-      if (!Array.isArray(queue) || queue.length === 0) return false;
-      for (const detail of queue.splice(0)) launch(detail);
-      return true;
-    };
-    const onOpen = (event: Event) => {
-      if (!drain()) launch((event as CustomEvent<BrowserLaunch>).detail);
-    };
-    window.addEventListener('gajae-desktop-open-browser', onOpen);
-    drain();
-    return () => window.removeEventListener('gajae-desktop-open-browser', onOpen);
-  }, [launchBrowserPanel]);
 
   const revealFile = useCallback((path: string) => {
     void api.system.openFile(path).catch((error) => {

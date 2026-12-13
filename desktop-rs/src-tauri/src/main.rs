@@ -37,7 +37,6 @@ struct AppState {
     showing_settings: std::sync::atomic::AtomicBool,
     shutting_down: std::sync::atomic::AtomicBool,
     revocations: std::sync::atomic::AtomicU64,
-    pending_browser_opens: Mutex<Vec<String>>,
 }
 
 impl AppState {
@@ -50,59 +49,6 @@ impl AppState {
         }
         settings.server_url.map(|origin| (origin, false))
     }
-}
-
-// A Settings/tray browser launch can arrive before the remote React app is
-// ready. Queue the target in the trusted document and dispatch an event for
-// already-mounted listeners. The React panel drains the queue at mount.
-fn flush_pending_browser_opens(app: &tauri::AppHandle, origin: &str) -> Result<(), String> {
-    let Some(workspace) = app.get_webview("workspace") else {
-        return Ok(());
-    };
-    let allowed = url::Url::parse(&config::server_url(origin)?)
-        .map_err(|e| e.to_string())?
-        .origin()
-        .ascii_serialization();
-    if !workspace
-        .url()
-        .is_ok_and(|url| browser::trusted_workspace_origin(&url, &allowed))
-    {
-        return Ok(());
-    }
-    let state = app.state::<AppState>();
-    let requests = {
-        let mut pending = state
-            .pending_browser_opens
-            .lock()
-            .map_err(|e| e.to_string())?;
-        if pending.is_empty() {
-            return Ok(());
-        }
-        std::mem::take(&mut *pending)
-    };
-    let payloads = requests
-        .iter()
-        .map(|url| serde_json::json!({ "url": url }))
-        .collect::<Vec<_>>();
-    let origins_js = serde_json::to_string(&allowed).map_err(|e| e.to_string())?;
-    let payloads_js = serde_json::to_string(&payloads).map_err(|e| e.to_string())?;
-    let script = format!(
-        "if (window === window.top && location.origin === {origins_js}) {{ \
-         const q = window.__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__ || (window.__GAJAE_DESKTOP_PENDING_BROWSER_OPENS__ = []); \
-         q.push(...{payloads_js}); window.dispatchEvent(new CustomEvent('gajae-desktop-open-browser')); }}"
-    );
-    if let Err(error) = workspace.eval(&script) {
-        // Keep the URL if the trusted webview has not initialized yet.
-        state
-            .pending_browser_opens
-            .lock()
-            .map_err(|e| e.to_string())?
-            .splice(0..0, requests);
-        return Err(format!(
-            "Could not deliver browser request to Gajae: {error}"
-        ));
-    }
-    Ok(())
 }
 
 fn open_workspace_at(
@@ -179,8 +125,6 @@ fn open_workspace_at(
     let browser_token_js = serde_json::to_string(&browser_token).map_err(|e| e.to_string())?;
     let script = format!("if (window === window.top && location.origin === {expected_origin_js} && (['/', '/stats', '/acp', '/index.html'].includes(location.pathname) || location.pathname.startsWith('/session/'))) {{ Object.defineProperty(window, '__GAJAE_LOCAL_NATIVE__', {{ value: {local}, configurable: false }}); Object.defineProperty(window, '__GAJAE_REMOTE_NATIVE__', {{ value: true, configurable: false }}); Object.defineProperty(window, '__GAJAE_NATIVE_BROWSER_TOKEN__', {{ value: {browser_token_js}, configurable: false }}); }}");
     let handle = app.clone();
-    let load_handle = app.clone();
-    let load_origin = expected_origin.clone();
     let browser_origin = expected_origin.clone();
     let builder = WebviewBuilder::new(
         "workspace",
@@ -191,15 +135,6 @@ fn open_workspace_at(
         ),
     )
     .initialization_script(&script)
-    .on_page_load(move |_webview, payload| {
-        if payload.event() == tauri::webview::PageLoadEvent::Finished
-            && payload.url().origin().ascii_serialization() == load_origin
-        {
-            if let Err(error) = flush_pending_browser_opens(&load_handle, &load_origin) {
-                eprintln!("Could not complete queued native browser launch: {error}");
-            }
-        }
-    })
     .on_navigation(move |navigation| {
         // Keep passkeys in the user's system browser, never inside the
         // privileged workspace webview. Never pass a
@@ -765,11 +700,6 @@ async fn start_local_inner(
         view.close().map_err(|e| e.to_string())?;
     }
     app.state::<browser::Controller>().reset(&app);
-    state
-        .pending_browser_opens
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clear();
     *state.local.lock().map_err(|e| e.to_string())? = Some(runtime);
     {
         let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
@@ -808,11 +738,6 @@ async fn connect_server(
             existing.close().map_err(|e| e.to_string())?;
         }
         app.state::<browser::Controller>().reset(&app);
-        app.state::<AppState>()
-            .pending_browser_opens
-            .lock()
-            .map_err(|e| e.to_string())?
-            .clear();
     }
     if was_local {
         state.local.lock().map_err(|e| e.to_string())?.take();
@@ -909,30 +834,6 @@ fn remove_shared_directory(
 }
 
 #[tauri::command]
-async fn open_native_browser(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    url: String,
-) -> Result<(), String> {
-    let destination = config::browser_url(&url)?;
-    let (origin, _) = state.active_connection().ok_or("Connect to Gajae first")?;
-    // A native browser request never creates a top-level page, and it can be
-    // delivered after the workspace finishes OIDC/bootstrap navigation.
-    {
-        let mut queued = state
-            .pending_browser_opens
-            .lock()
-            .map_err(|e| e.to_string())?;
-        if queued.len() >= 16 {
-            return Err("Too many queued browser launches".into());
-        }
-        queued.push(destination.to_string());
-    }
-    open_workspace(&app, &origin)?;
-    flush_pending_browser_opens(&app, &origin)
-}
-
-#[tauri::command]
 fn test_notification(app: tauri::AppHandle) -> Result<(), String> {
     app.notification()
         .builder()
@@ -964,9 +865,8 @@ fn show_settings(app: &tauri::AppHandle) {
 fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Open Gajae", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
-    let browser = MenuItem::with_id(app, "browser", "Open native browser", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Gajae", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &settings, &browser, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(true)
@@ -998,17 +898,6 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "settings" => show_settings(app),
-            "browser" => {
-                let handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = open_native_browser(
-                        handle.clone(),
-                        handle.state::<AppState>(),
-                        "https://example.com".into(),
-                    )
-                    .await;
-                });
-            }
             "quit" => app.exit(0),
             _ => {}
         });
@@ -1055,7 +944,6 @@ fn main() {
                 toggle_remote_control,
                 pick_shared_directory,
                 remove_shared_directory,
-                open_native_browser,
                 test_notification
             ];
             move |invoke| {
@@ -1092,7 +980,6 @@ fn main() {
                 showing_settings: true.into(),
                 shutting_down: false.into(),
                 revocations: Default::default(),
-                pending_browser_opens: Mutex::new(Vec::new()),
             });
             app.manage(browser::Controller::new());
             // Discard an access-only file left behind by an unclean previous

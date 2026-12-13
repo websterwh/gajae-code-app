@@ -34,14 +34,14 @@ const installFetch = (responses: Array<() => Response>) => {
 // The retry delay is the only timer this component schedules; everything else
 // (the request abort timeout, React scheduling) passes through untouched.
 function retryTimers() {
-  const pending = new Map<number, () => void>();
+  const pending = new Map<number, { callback: () => void; delay: number }>();
   let id = 50_000;
   const originalSetTimeout = window.setTimeout;
   const originalClearTimeout = window.clearTimeout;
   window.setTimeout = ((...args: Parameters<typeof window.setTimeout>) => {
     const [callback, delay] = args;
-    if (delay !== 3000) return originalSetTimeout.apply(window, args as unknown as Parameters<typeof setTimeout>);
-    pending.set(++id, callback as () => void);
+    if (typeof delay !== 'number' || delay < 1000 || delay > 30_000) return originalSetTimeout.apply(window, args as unknown as Parameters<typeof setTimeout>);
+    pending.set(++id, { callback: callback as () => void, delay });
     return id;
   }) as typeof window.setTimeout;
   window.clearTimeout = (timer) => {
@@ -54,7 +54,7 @@ function retryTimers() {
       await act(async () => {
         const callbacks = [...pending.values()];
         pending.clear();
-        for (const callback of callbacks) callback();
+        for (const entry of callbacks) entry.callback();
       });
     },
   };
@@ -133,26 +133,27 @@ test('a 4xx is an auth state, not an outage: no retry', async () => {
   }
 });
 
-test('the retry gives up after its budget instead of polling forever', async () => {
-  const errors: unknown[] = [];
-  const originalError = console.error;
-  console.error = (error: unknown) => { errors.push(error); };
+test('a cold-start outage retries beyond the old attempt limit with capped exponential backoff', async () => {
   const clock = retryTimers();
-  const fetch = installFetch([() => reply(500)]);
+  const responses = Array.from({ length: 13 }, () => () => reply(503));
+  responses.push(() => reply(200, ownerPayload(true)));
+  const fetch = installFetch(responses);
   try {
-    renderAuth();
+    const { view } = renderAuth();
     await flush();
-    for (let attempt = 0; attempt < 12; attempt += 1) {
+    const delays: number[] = [];
+    for (let attempt = 0; attempt < 13; attempt += 1) {
       assert.equal(clock.pending.size, 1, `retry ${attempt + 1} was scheduled`);
+      delays.push([...clock.pending.values()][0].delay);
       await clock.fire();
       await flush();
     }
-    assert.equal(clock.pending.size, 0, 'the retries stop at the limit');
-    assert.equal(fetch.calls.length, 13, 'one bootstrap attempt plus the retry budget');
-    assert.equal(errors.length, 1);
-    assert.equal(isDesktopShell(), false);
+    assert.equal(clock.pending.size, 0, 'successful bootstrap stops retrying');
+    assert.deepEqual(delays, [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000, 30000, 30000, 30000, 30000]);
+    assert.equal(fetch.calls.length, 14, 'the client recovers after more than twelve unavailable responses');
+    assert.equal(view.result.current.user?.username, 'owner');
+    assert.equal(isDesktopShell(), true);
   } finally {
-    console.error = originalError;
     fetch.restore();
   }
 });
