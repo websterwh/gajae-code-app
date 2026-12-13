@@ -1090,25 +1090,8 @@ fn main() {
                 .min_inner_size(540., 390.)
                 .visible(origin.is_none())
                 .build()?;
-            let settings = WebviewBuilder::new("settings", WebviewUrl::App("index.html".into()))
-                .auto_resize()
-                .on_page_load(|webview, payload| {
-                    // Keep a useful diagnostic trail for the native settings
-                    // surface: unlike the remote workspace, it must always load
-                    // from the bundled application protocol.
-                    eprintln!(
-                        "Native settings webview {:?}: {}",
-                        payload.event(),
-                        payload.url()
-                    );
-                    if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                        if let Err(error) = webview
-                            .eval("document.documentElement.dataset.gajaeNativeSettings = 'ready'")
-                        {
-                            eprintln!("Native settings webview script injection failed: {error}");
-                        }
-                    }
-                });
+            let settings =
+                WebviewBuilder::new("settings", WebviewUrl::App("index.html".into())).auto_resize();
             window.add_child(settings, LogicalPosition::new(0., 0.), window.inner_size()?)?;
             create_tray(app)?;
             notifications::start(app.handle().clone());
