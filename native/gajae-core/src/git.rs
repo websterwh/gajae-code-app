@@ -1146,7 +1146,11 @@ fn git_environment() -> Vec<(String, String)> {
         } else {
             Vec::new()
         })
-        .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
+        .filter_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|value| (key.to_owned(), git_child_environment_value(key, &value)))
+        })
         .collect();
     environment.push(("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()));
     environment.push((
@@ -1154,6 +1158,19 @@ fn git_environment() -> Vec<(String, String)> {
         if cfg!(windows) { "NUL" } else { "/dev/null" }.to_owned(),
     ));
     environment
+}
+
+/// Normalize only individual filesystem-path environment values before they
+/// cross into Git for Windows. PATH is a search list, not a single path, and
+/// must remain byte-for-byte unchanged (PATHEXT is not allowlisted either).
+fn git_child_environment_value(key: &str, value: &str) -> String {
+    match key {
+        "HOME" | "USERPROFILE" | "APPDATA" | "LOCALAPPDATA" | "PROGRAMDATA" | "WINDIR"
+        | "SystemRoot" | "COMSPEC" | "TEMP" | "TMP" => git_child_path(Path::new(value))
+            .to_string_lossy()
+            .into_owned(),
+        _ => value.to_owned(),
+    }
 }
 
 fn read_limited<R: Read + Send + 'static>(
@@ -2098,6 +2115,38 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn git_child_environment_normalizes_paths_but_not_search_lists() {
+        let verbatim = r"\\?\C:\Users\runner\AppData";
+        let conventional = r"C:\Users\runner\AppData";
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "PROGRAMDATA",
+            "WINDIR",
+            "SystemRoot",
+            "COMSPEC",
+            "TEMP",
+            "TMP",
+        ] {
+            assert_eq!(
+                git_child_environment_value(key, verbatim),
+                conventional,
+                "{key} is a single filesystem path"
+            );
+        }
+        for key in ["PATH", "PATHEXT"] {
+            assert_eq!(
+                git_child_environment_value(key, verbatim),
+                verbatim,
+                "{key} must not be treated as a single filesystem path"
+            );
+        }
+    }
+
     #[test]
     fn a_filter_in_the_users_gitconfig_is_not_visible_to_this_core() {
         // `core.hooksPath=/dev/null` disables hooks, not checkout filters: a
@@ -2114,12 +2163,13 @@ mod tests {
         .unwrap();
 
         let read_filter = |environment: Vec<(String, String)>| {
+            let child_home = git_child_environment_value("HOME", &home.to_string_lossy());
             let mut command = std::process::Command::new("git");
             command
-                .current_dir(&repo.path)
+                .current_dir(git_child_path(&repo.path))
                 .env_clear()
                 .envs(environment)
-                .env("HOME", &home)
+                .env("HOME", child_home)
                 .args(["config", "--get", "filter.hostile.smudge"]);
             let output = command.output().unwrap();
             String::from_utf8_lossy(&output.stdout).trim().to_owned()
