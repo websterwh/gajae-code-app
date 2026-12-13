@@ -369,7 +369,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
             .map_err(|_| "Could not secure credential directory.")?;
     }
-    let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let nonce = uuid::Uuid::new_v4();
+    let temporary = path.with_extension(format!("{nonce}.tmp"));
     let mut options = fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -377,7 +378,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let result = (|| {
+    let result = (|| -> Result<(), String> {
         let mut file = options
             .open(&temporary)
             .map_err(|_| "Could not create protected credential file.")?;
@@ -385,6 +386,63 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .map_err(|_| "Could not write credential file.")?;
         file.sync_all()
             .map_err(|_| "Could not sync credential file.")?;
+        drop(file);
+        // Windows std::fs::rename does not replace an existing destination.
+        // ReplaceFileW performs the replacement atomically, avoiding a crash
+        // window where the old DPAPI envelope or access-only companion file
+        // would be missing. Never replace a directory or reparse point.
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use std::os::windows::fs::MetadataExt;
+            #[link(name = "Kernel32")]
+            unsafe extern "system" {
+                fn ReplaceFileW(
+                    replaced: *const u16,
+                    replacement: *const u16,
+                    backup: *const u16,
+                    flags: u32,
+                    exclude: *mut std::ffi::c_void,
+                    reserved: *mut std::ffi::c_void,
+                ) -> i32;
+            }
+            match fs::symlink_metadata(path) {
+                Ok(metadata) => {
+                    if metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+                        return Err(
+                            "Credential destination is a directory or reparse point.".into()
+                        );
+                    }
+                    let replaced: Vec<u16> = path
+                        .as_os_str()
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let replacement: Vec<u16> = temporary
+                        .as_os_str()
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let succeeded = unsafe {
+                        ReplaceFileW(
+                            replaced.as_ptr(),
+                            replacement.as_ptr(),
+                            std::ptr::null(),
+                            0,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if succeeded == 0 {
+                        return Err("Could not atomically replace credential file.".into());
+                    }
+                    return Ok(());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("Could not inspect the previous credential file.".into()),
+            }
+        }
+
         fs::rename(&temporary, path).map_err(|_| "Could not replace credential file.")?;
         Ok(())
     })();
@@ -392,4 +450,75 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+#[cfg(test)]
+mod atomic_write_tests {
+    use super::write_atomic;
+    use std::path::PathBuf;
+
+    fn temp_root() -> PathBuf {
+        std::env::temp_dir().join(format!("gajae-credential-atomic-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn replaces_an_existing_credential_file() {
+        let root = temp_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("device.companion.json");
+
+        write_atomic(&path, b"first credential").unwrap();
+        write_atomic(&path, b"rotated credential").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"rotated credential");
+        let leftovers = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry.file_name().to_string_lossy().ends_with(".previous")
+                    || entry.file_name().to_string_lossy().ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0, "temporary or recovery file leaked");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_directory_destination_without_moving_it() {
+        let root = temp_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("credential");
+        std::fs::create_dir(&path).unwrap();
+
+        assert!(write_atomic(&path, b"credential").is_err());
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_symlink_never_writes_to_its_target() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("outside.json");
+        let path = root.join("credential.json");
+        std::fs::write(&target, b"do not overwrite").unwrap();
+        symlink(&target, &path).unwrap();
+
+        write_atomic(&path, b"new credential").unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"do not overwrite");
+        assert!(!std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&path).unwrap(), b"new credential");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
