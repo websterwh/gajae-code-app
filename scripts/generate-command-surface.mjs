@@ -208,7 +208,11 @@ const generated = render({
   ...(await readRuntimeSurface()),
   skills: await readBundledSkills(),
 });
-const existing = await fs.readFile(outputPath, 'utf8').catch(() => null);
+// Git checkouts on Windows may materialize tracked text as CRLF. Compare the
+// semantic generated source, not the checkout's line-ending convention.
+const existing = await fs.readFile(outputPath, 'utf8')
+  .then((contents) => contents.replace(/\r\n/g, '\n'))
+  .catch(() => null);
 
 if (!update) {
   if (existing !== generated) {
