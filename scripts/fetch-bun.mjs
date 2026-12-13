@@ -126,15 +126,18 @@ async function verifyPublisherChecksumManifest(signaturePath, temporaryDir, arch
 
   runGpg(['--import', RELEASE_KEY]);
   // The signer fingerprint is pinned independently of the downloaded key.
+  // Use the portable machine-readable VALIDSIG status rather than
+  // `--assert-signer`, which is unavailable in GnuPG 2.2 on Ubuntu runners.
   // `--decrypt --output` verifies a clear-signed manifest and extracts its body.
   const verification = runGpg([
-    '--assert-signer', RELEASE_SIGNER,
     '--decrypt', '--output', verifiedManifest, signaturePath,
   ]);
   const validSignature = verification.stdout.split(/\r?\n/)
     .find((line) => line.startsWith('[GNUPG:] VALIDSIG '));
   const signerFields = validSignature?.split(/\s+/).slice(2) || [];
-  if (!signerFields.includes(RELEASE_SIGNER)) {
+  const signingFingerprint = signerFields[0]?.toUpperCase();
+  const primaryFingerprint = signerFields.at(-1)?.toUpperCase();
+  if (signingFingerprint !== RELEASE_SIGNER && primaryFingerprint !== RELEASE_SIGNER) {
     throw new Error(`Bun checksum manifest was not signed by the pinned Oven/Bun release key ${RELEASE_SIGNER}.`);
   }
   const manifest = await fs.readFile(verifiedManifest, 'utf8');
