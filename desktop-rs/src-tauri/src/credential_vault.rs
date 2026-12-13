@@ -457,8 +457,12 @@ mod atomic_write_tests {
     use super::write_atomic;
     use std::path::PathBuf;
 
+    fn temp_root_in(parent: &std::path::Path) -> PathBuf {
+        parent.join(format!("gajae-credential-atomic-{}", uuid::Uuid::new_v4()))
+    }
+
     fn temp_root() -> PathBuf {
-        std::env::temp_dir().join(format!("gajae-credential-atomic-{}", uuid::Uuid::new_v4()))
+        temp_root_in(&std::env::temp_dir())
     }
 
     #[test]
@@ -503,20 +507,28 @@ mod atomic_write_tests {
     fn refuses_a_junction_destination_without_touching_its_target() {
         use std::{os::windows::fs::MetadataExt, process::Command};
 
-        let root = temp_root();
+        // Keep both junction endpoints on the runner's local workspace
+        // volume; Windows refuses mklink /J when TEMP is a different volume.
+        let root = temp_root_in(&std::env::current_dir().unwrap());
         let target = root.join("target");
         let path = root.join("credential");
         std::fs::create_dir_all(&target).unwrap();
-        let output = Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                path.to_str().unwrap(),
-                target.to_str().unwrap(),
-            ])
-            .output()
-            .unwrap();
+        let cmd_path = |path: &std::path::Path| {
+            let path = path.to_string_lossy();
+            if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{unc}")
+            } else if let Some(drive) = path.strip_prefix(r"\\?\") {
+                drive.to_owned()
+            } else {
+                path.into_owned()
+            }
+        };
+        let command = format!(
+            "mklink /J \"{}\" \"{}\"",
+            cmd_path(&path),
+            cmd_path(&target)
+        );
+        let output = Command::new("cmd").arg("/C").arg(command).output().unwrap();
         assert!(
             output.status.success(),
             "mklink /J failed: {}",
