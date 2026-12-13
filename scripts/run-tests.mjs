@@ -146,13 +146,16 @@ function isolatedProcessIds(home) {
     return result.stdout.split(/\r?\n/u).map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
   }
 
-  const result = spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' });
+  const result = spawnSync('ps', ['-axo', 'pid=,stat=,command='], { encoding: 'utf8' });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not inspect isolated test processes: ${result.stderr || result.error || result.status}`);
   }
   return result.stdout.split('\n').flatMap((line) => {
-    const match = line.trim().match(/^(\d+)\s+(.+)$/u);
-    if (!match || !match[2].includes(home)) return [];
+    const match = line.trim().match(/^(\d+)\s+(\S+)\s+(.+)$/u);
+    // A zombie is already terminated and cannot be signalled or hold files
+    // open; container init may not reap it before this short cleanup check.
+    // Keep checking every live state so an actual leaked child still fails.
+    if (!match || match[2].startsWith('Z') || !match[3].includes(home)) return [];
     const pid = Number(match[1]);
     return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid ? [pid] : [];
   });
