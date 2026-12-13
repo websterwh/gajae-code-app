@@ -165,6 +165,26 @@ jobs:
           rustup default stable
           rustc --version
 
+      - name: Test native core for the release target
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup target add "$EXPECTED_TARGET"
+          cargo fmt --manifest-path native/gaja-core/Cargo.toml -- --check
+          if [[ "$EXPECTED_TARGET" == *-unknown-linux-musl ]]; then
+            command -v musl-gcc >/dev/null || { echo '::error::musl-gcc is required for native core musl tests'; exit 1; }
+            export CC=musl-gcc
+            case "$EXPECTED_TARGET" in
+              x86_64-unknown-linux-musl) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              aarch64-unknown-linux-musl) export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              *) echo "::error::Unsupported musl target $EXPECTED_TARGET"; exit 1 ;;
+            esac
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-static"
+          fi
+          cargo test --locked --manifest-path native/gajae-core/Cargo.toml --target "$EXPECTED_TARGET"
+
       - name: Install GnuPG for publisher-signed Bun checksums
         if: runner.os == 'Linux'
         run: sudo apt-get install -y gnupg
