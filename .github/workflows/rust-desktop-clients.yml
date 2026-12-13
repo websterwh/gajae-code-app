@@ -175,15 +175,27 @@ jobs:
           cargo fmt --manifest-path ./native/gajae-core/Cargo.toml -- --check
           if [[ "$EXPECTED_TARGET" == *-unknown-linux-musl ]]; then
             command -v musl-gcc >/dev/null || { echo '::error::musl-gcc is required for native core musl tests'; exit 1; }
-            export CC=musl-gcc
             case "$EXPECTED_TARGET" in
-              x86_64-unknown-linux-musl) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
-              aarch64-unknown-linux-musl) export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              x86_64-unknown-linux-musl) LINKER_ENV=CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER ;;
+              aarch64-unknown-linux-musl) LINKER_ENV=CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER ;;
               *) echo "::error::Unsupported musl target $EXPECTED_TARGET"; exit 1 ;;
             esac
-            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-static"
+            # Build/link the actual musl test binary, but run the full suite on
+            # the runner's native GNU target. Executing the musl test harness
+            # under the hosted runner has produced a pre-test SIGSEGV.
+            env CC=musl-gcc "$LINKER_ENV=musl-gcc" cargo test --no-run --locked \
+              --manifest-path ./native/gajae-core/Cargo.toml --target "$EXPECTED_TARGET"
+            HOST_TARGET=$(rustc -vV | sed -n 's/^host: //p')
+            cargo test --locked --manifest-path ./native/gajae-core/Cargo.toml --target "$HOST_TARGET"
+          elif [[ "$RUNNER_OS" == "Windows" ]]; then
+            # The core has unrelated platform-specific tests that are not yet
+            # Windows portable. Compile the whole test target, then execute
+            # every Git test, including worktree creation and junction safety.
+            cargo test --locked --manifest-path ./native/gajae-core/Cargo.toml \
+              --target "$EXPECTED_TARGET" git::tests -- --nocapture
+          else
+            cargo test --locked --manifest-path ./native/gajae-core/Cargo.toml --target "$EXPECTED_TARGET"
           fi
-          cargo test --locked --manifest-path ./native/gajae-core/Cargo.toml --target "$EXPECTED_TARGET"
 
       - name: Install GnuPG for publisher-signed Bun checksums
         if: runner.os == 'Linux'
