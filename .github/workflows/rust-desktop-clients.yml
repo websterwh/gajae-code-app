@@ -172,7 +172,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add "$EXPECTED_TARGET"
-          cargo fmt --manifest-path native/gaja-core/Cargo.toml -- --check
+          cargo fmt --manifest-path ./native/gajae-core/Cargo.toml -- --check
           if [[ "$EXPECTED_TARGET" == *-unknown-linux-musl ]]; then
             command -v musl-gcc >/dev/null || { echo '::error::musl-gcc is required for native core musl tests'; exit 1; }
             export CC=musl-gcc
@@ -183,7 +183,7 @@ jobs:
             esac
             export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-static"
           fi
-          cargo test --locked --manifest-path native/gajae-core/Cargo.toml --target "$EXPECTED_TARGET"
+          cargo test --locked --manifest-path ./native/gajae-core/Cargo.toml --target "$EXPECTED_TARGET"
 
       - name: Install GnuPG for publisher-signed Bun checksums
         if: runner.os == 'Linux'
