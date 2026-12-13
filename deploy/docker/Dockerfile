@@ -72,6 +72,7 @@ RUN --mount=type=secret,id=github_token \
 FROM build-tools AS bun-runtime
 WORKDIR /src
 COPY --from=appsource /src/scripts/fetch-bun.mjs /src/scripts/
+COPY --from=appsource /src/scripts/desktop-runtime/keys/oven-sh-bun-release-key.asc /src/scripts/desktop-runtime/keys/oven-sh-bun-release-key.asc
 RUN node scripts/fetch-bun.mjs
 
 # Cargo downloads persist in an ordinary layer across GitHub-hosted runners.
