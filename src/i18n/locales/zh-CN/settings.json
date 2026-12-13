@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "设备",
     "memory": "Memory",
     "appearance": "外观",
     "git": "Git",

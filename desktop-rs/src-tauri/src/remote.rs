@@ -16,7 +16,6 @@ use std::{
     time::Duration,
 };
 use tauri::Manager;
-use tauri_plugin_shell::ShellExt;
 use url::Url;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,6 +62,8 @@ struct BrowserEnrollmentRequest<'a> {
     exchange_hash: String,
     access_hash: String,
     renewal_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_credential_hash: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -187,14 +188,22 @@ fn native_client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-fn new_native_device() -> DeviceCredential {
-    DeviceCredential {
-        device_id: uuid::Uuid::new_v4().to_string(),
+fn new_native_device_with_id(
+    preferred_device_id: Option<&str>,
+) -> Result<DeviceCredential, String> {
+    let device_id = match preferred_device_id {
+        Some(value) => uuid::Uuid::parse_str(value)
+            .map_err(|_| "Saved native device identity is invalid; clear it before re-enrolling.")?
+            .to_string(),
+        None => uuid::Uuid::new_v4().to_string(),
+    };
+    Ok(DeviceCredential {
+        device_id,
         credential: random_secret(),
         renewal: Some(random_secret()),
         access_expires_at: None,
         renewal_expires_at: None,
-    }
+    })
 }
 
 pub fn credential_path(config_dir: &Path, origin: &str) -> PathBuf {
@@ -434,30 +443,54 @@ fn is_native_secret(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
 }
 
-/// A real Pocket ID session is approved in the OS default browser. The
+/// Convert the old companion bearer into a one-time migration proof. The raw
+/// bearer is never sent to Gajae, persisted in the native vault, or forwarded
+/// to the browser; the server compares this digest with its existing hash and
+/// immediately replaces that legacy credential during an approved migration.
+pub(crate) fn legacy_credential_hash(value: &str) -> Option<String> {
+    is_native_secret(value).then(|| digest(value))
+}
+
+/// A real Pocket ID session is approved in the user's system browser. The
 /// handshake stores only SHA-256 proofs on the server until the user confirms
 /// this exact installation. Fresh bearer credentials never enter browser JS.
-pub async fn enroll_with_browser(
-    app: &tauri::AppHandle,
+async fn enroll_with_browser_for_device(
     origin: &str,
     secret_path: &Path,
+    preferred_device_id: Option<&str>,
+    legacy_credential_hash: Option<&str>,
 ) -> Result<DeviceCredential, String> {
-    enroll_with_opener(origin, secret_path, |authorize| {
-        app.shell()
-            .open(authorize.to_string(), None)
-            .map_err(|e| format!("Could not open Pocket ID in the system browser: {e}"))
-    })
+    enroll_with_opener_for_device(
+        origin,
+        secret_path,
+        preferred_device_id,
+        legacy_credential_hash,
+        crate::auth_window::open_system_browser,
+    )
     .await
 }
 
-// The system browser owns consent. Only the non-secret authorization URL
-// crosses this boundary, allowing the same protocol to run in a loopback test.
+// Only the non-secret authorization URL crosses into the system browser,
+// keeping OIDC cookies and identity-provider content outside privileged
+// workspace WebViews while allowing the same protocol in loopback tests.
+#[cfg_attr(test, allow(dead_code))] // Exercised by the standalone session_probe example.
+#[allow(dead_code)] // Exercised by the standalone session_probe example.
 pub(crate) async fn enroll_with_opener(
     origin: &str,
     secret_path: &Path,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<DeviceCredential, String> {
-    let device = new_native_device();
+    enroll_with_opener_for_device(origin, secret_path, None, None, open).await
+}
+
+async fn enroll_with_opener_for_device(
+    origin: &str,
+    secret_path: &Path,
+    preferred_device_id: Option<&str>,
+    legacy_credential_hash: Option<&str>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
+) -> Result<DeviceCredential, String> {
+    let device = new_native_device_with_id(preferred_device_id)?;
     let verifier = random_secret();
     let client = native_client()?;
     let started = client
@@ -475,6 +508,7 @@ pub(crate) async fn enroll_with_opener(
                     .as_deref()
                     .ok_or("Missing native renewal secret")?,
             ),
+            legacy_credential_hash,
         })
         .send()
         .await
@@ -496,7 +530,7 @@ pub(crate) async fn enroll_with_opener(
 
 pub(crate) async fn sign_in_with_opener(
     origin: &str,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<Url, String> {
     let verifier = random_secret();
     let started = native_client()?
@@ -529,7 +563,7 @@ async fn browser_exchange(
     origin: &str,
     started: reqwest::Response,
     verifier: &str,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<reqwest::Response, String> {
     let client = native_client()?;
     if started.status() != reqwest::StatusCode::CREATED {
@@ -562,7 +596,10 @@ async fn browser_exchange(
     {
         return Err("Gajae returned a browser authorization URL on an unexpected origin.".into());
     }
-    open(authorize)?;
+    // The browser launcher independently enforces this configured origin.
+    // Do not rely solely on the URL construction and validation above: the
+    // final OS handoff is its own security boundary.
+    open(expected, authorize)?;
     let exchange_url = native_endpoint(origin, "/api/auth/oidc/desktop/exchange")?;
     for _ in 0..290 {
         let response = client
@@ -827,10 +864,16 @@ pub async fn enroll(
     app: &tauri::AppHandle,
     origin: &str,
     secret_path: &Path,
+    preferred_device_id: Option<&str>,
+    legacy_credential_hash: Option<&str>,
 ) -> Result<DeviceCredential, String> {
     let safe_origin = crate::config::server_url(origin)?;
+    let mut stable_device_id = preferred_device_id.map(str::to_owned);
     if is_pending_revoke(secret_path) {
         revoke(app, &safe_origin, secret_path).await?;
+        // A completed explicit revocation is terminal for that identity.
+        // Re-enabling remote control must register a fresh device ID.
+        stable_device_id = None;
     }
     if let Some(saved) = load_record(secret_path)? {
         if saved.staged.is_some() {
@@ -838,11 +881,18 @@ pub async fn enroll(
         }
         let needs_rotation = saved.needs_rotation;
         let saved = saved.active;
+        stable_device_id = Some(saved.device_id.clone());
         if saved.renewal.is_some() {
             // Only an explicit enable action may start new browser consent.
             // A network error is not permission to replace a stored grant.
             if !renewal_is_live(&safe_origin, &saved).await? {
-                return enroll_with_browser(app, &safe_origin, secret_path).await;
+                return enroll_with_browser_for_device(
+                    &safe_origin,
+                    secret_path,
+                    stable_device_id.as_deref(),
+                    None,
+                )
+                .await;
             }
             if saved
                 .access_expires_at
@@ -857,15 +907,30 @@ pub async fn enroll(
         }
     } else {
         // Fresh installations use the durable native approval grant from the
-        // outset. The old cookie enrollment endpoint remains compatible with
-        // existing installations that predate renewable credentials.
-        return enroll_with_browser(app, &safe_origin, secret_path).await;
+        // outset. A previously saved device ID lets an installation recover
+        // the same server registration even if its OS-vault proof was lost.
+        return enroll_with_browser_for_device(
+            &safe_origin,
+            secret_path,
+            stable_device_id.as_deref(),
+            legacy_credential_hash,
+        )
+        .await;
     }
     let cookie = match authenticated_cookie(app, &safe_origin).await {
         Ok(cookie) => cookie,
-        // Embedded WebViews may be rejected by the identity provider's
-        // passkey/browser policy. Complete OIDC in the OS default browser.
-        Err(_) => return enroll_with_browser(app, &safe_origin, secret_path).await,
+        // Embedded workspace WebViews may be rejected by the identity
+        // provider's passkey/browser policy. Complete OIDC in the user's
+        // system browser, which owns the identity-provider session.
+        Err(_) => {
+            return enroll_with_browser_for_device(
+                &safe_origin,
+                secret_path,
+                stable_device_id.as_deref(),
+                None,
+            )
+            .await
+        }
     };
     let credential = read_credential(secret_path).unwrap_or_else(|| {
         // Two independently generated v4 UUID byte arrays supply 244 bits
@@ -906,7 +971,13 @@ pub async fn enroll(
             response.status(),
             reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
         ) {
-            return enroll_with_browser(app, &safe_origin, secret_path).await;
+            return enroll_with_browser_for_device(
+                &safe_origin,
+                secret_path,
+                stable_device_id.as_deref(),
+                None,
+            )
+            .await;
         }
         return Err(format!(
             "Desktop enrollment refused by Gajae (HTTP {}).",
@@ -1043,6 +1114,10 @@ pub async fn revoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn new_native_device() -> DeviceCredential {
+        new_native_device_with_id(None).expect("new native device ID is always valid")
+    }
     #[test]
     fn server_urls_become_scoped_outbound_websocket_urls() {
         assert_eq!(
@@ -1066,6 +1141,46 @@ mod tests {
         .unwrap();
         assert!(read_credential(&filename).is_none());
         fs::remove_file(filename).unwrap();
+    }
+    #[test]
+    fn native_reenrollment_preserves_device_identity_but_rotates_both_proofs() {
+        let preferred = uuid::Uuid::new_v4().to_string();
+        let first = new_native_device_with_id(Some(&preferred)).unwrap();
+        let second = new_native_device_with_id(Some(&preferred)).unwrap();
+        assert_eq!(first.device_id, preferred);
+        assert_eq!(second.device_id, first.device_id);
+        assert_ne!(second.credential, first.credential);
+        assert_ne!(second.renewal, first.renewal);
+        assert!(new_native_device_with_id(Some("not-a-uuid")).is_err());
+    }
+    #[test]
+    fn legacy_companion_migration_sends_only_a_valid_hash_proof() {
+        let legacy = "A".repeat(43);
+        let proof = legacy_credential_hash(&legacy).expect("valid legacy bearer has a proof");
+        assert_eq!(proof, digest(&legacy));
+        assert_ne!(proof, legacy);
+        assert!(legacy_credential_hash("not-a-bearer").is_none());
+
+        let request = BrowserEnrollmentRequest {
+            device_id: "1515bd46-f59e-4d3e-94d4-31f270958055",
+            name: "MacBook".to_owned(),
+            os: "macos",
+            exchange_hash: "a".repeat(64),
+            access_hash: "b".repeat(64),
+            renewal_hash: "c".repeat(64),
+            legacy_credential_hash: Some(&proof),
+        };
+        let serialized = serde_json::to_value(&request).unwrap();
+        assert_eq!(serialized["legacyCredentialHash"], proof);
+        assert!(!serialized.to_string().contains(&legacy));
+        let fresh = BrowserEnrollmentRequest {
+            legacy_credential_hash: None,
+            ..request
+        };
+        assert!(serde_json::to_value(fresh)
+            .unwrap()
+            .get("legacyCredentialHash")
+            .is_none());
     }
     #[test]
     fn companion_state_excludes_independent_renewal_proof() {

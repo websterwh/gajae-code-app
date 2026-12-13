@@ -144,6 +144,42 @@ test('add → list → toggle → pin → verify → remove against a temporary 
   assert.deepEqual(await service.list('global'), []);
 });
 
+test('the bundled desktop CLI runner executes Bun with its explicit GJC entrypoint', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mcp-bundled-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const keys = ['GJC_WORKER_AGENT_DIR', 'GJC_CLI_PATH', 'GJC_CLI_ENTRY'];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  t.after(() => {
+    for (const key of keys) {
+      const value = previous[key];
+      if (typeof value === 'string') process.env[key] = value;
+      else delete process.env[key];
+    }
+  });
+  const entry = join(root, 'gjc-fixture.mjs');
+  await writeFile(entry, `
+    import { mkdir, writeFile } from 'node:fs/promises';
+    import path from 'node:path';
+    const args = process.argv.slice(2);
+    if (args[0] !== 'mcp' || args[1] !== 'add') process.exit(2);
+    const directory = process.env.GJC_WORKER_AGENT_DIR;
+    await mkdir(directory, { recursive: true });
+    const name = args[2];
+    const value = args.find((arg) => arg.startsWith('--command='))?.slice('--command='.length);
+    await writeFile(path.join(directory, 'mcp.json'), JSON.stringify({ mcpServers: { [name]: { type: 'stdio', command: value } } }));
+  `);
+  process.env.GJC_WORKER_AGENT_DIR = root;
+  process.env.GJC_CLI_PATH = process.execPath;
+  process.env.GJC_CLI_ENTRY = entry;
+  const service = new McpService({ agentDir: root });
+  const server = await service.add({ name: 'bundled', transport: 'stdio', command: 'probe' });
+  assert.equal(server.name, 'bundled');
+  assert.equal(server.command, 'probe');
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'mcp.json'), 'utf8')), {
+    mcpServers: { bundled: { type: 'stdio', command: 'probe', timeout: 30_000 } },
+  });
+});
+
 test('a stored legacy disabled flag is migrated to the switch the runtime reads', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mcp-legacy-'));
   t.after(() => rm(root, { recursive: true, force: true }));

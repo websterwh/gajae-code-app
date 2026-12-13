@@ -78,6 +78,8 @@ test('native Pocket ID authorization is explicit, single-use, renewable and inde
     fetch(url('/desktop/sign-in'), json(payload, headers));
   assert.equal((await begin(signIn, { Origin: origin })).status, 403);
   assert.equal((await begin({ ...signIn, deviceId: randomUUID(), accessHash: hash(secret()), renewalHash: hash(secret()) })).status, 400);
+  assert.equal((await begin({ ...signIn, legacyCredentialHash: hash(secret()) })).status, 400,
+    'workspace-only sign-in cannot carry device migration proof');
   const loginRequest = await begin(signIn);
   assert.equal(loginRequest.status, 201);
   const login = await loginRequest.json() as { requestId: string; authorizeUrl: string };
@@ -111,16 +113,20 @@ test('native Pocket ID authorization is explicit, single-use, renewable and inde
   assert.equal((await consume()).status, 401);
   assert.deepEqual(registry.list(), []);
 
-  const deviceId = randomUUID();
+  const legacy = registry.consumePairing(registry.issuePairing().token, 'Existing MacBook', 'darwin');
+  const legacyPublicIdentity = legacy.device.publicIdentity;
+  const deviceId = legacy.device.id;
   const access = secret();
   const renewal = secret();
   const verifier = secret();
   const startPayload = {
     deviceId, name: 'My <Laptop>', os: 'darwin',
     accessHash: hash(access), renewalHash: hash(renewal), exchangeHash: hash(verifier),
+    legacyCredentialHash: hash(legacy.credential),
   };
   const requestWithoutMarker = await fetch(url('/desktop/start'), json(startPayload, { 'X-Gajae-Desktop-Client': '0' }));
   assert.equal(requestWithoutMarker.status, 403);
+  assert.equal((await fetch(url('/desktop/start'), json({ ...startPayload, legacyCredentialHash: 'not-a-hash' }))).status, 400);
   const startedResponse = await fetch(url('/desktop/start'), json(startPayload));
   assert.equal(startedResponse.status, 201);
   const started = await startedResponse.json() as { requestId: string; authorizeUrl: string };
@@ -164,6 +170,9 @@ test('native Pocket ID authorization is explicit, single-use, renewable and inde
   assert.ok(enrollment.accessExpiresAt > Date.now());
   assert.equal((await exchange()).status, 401);
   assert.equal(registry.verifyLiveCredential(deviceId, access), true);
+  assert.equal(registry.verifyLiveCredential(deviceId, legacy.credential), false, 'legacy companion bearer is retired');
+  assert.equal(registry.list().length, 1, 'Pocket ID migration updates the existing device instead of duplicating it');
+  assert.equal(registry.list()[0]?.publicIdentity, legacyPublicIdentity, 'the existing public device identity is preserved');
   assert.equal(registry.isOidcOwner(deviceId, { issuer: 'https://id.example.test/', sub: 'owner-123' }), false);
   assert.equal(registry.isOidcOwner(deviceId, { issuer: 'https://id.example.test', sub: 'owner-123' }), true);
 

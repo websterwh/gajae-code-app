@@ -10,7 +10,7 @@ import type { GjcGoalCommand, GjcGoalSnapshot, GjcGoalScope } from '../shared/gj
 
 import { relocateLiveGjcTranscript } from './gjc-transcript-store.js';
 import { resolveGjcResumeSessionLocation, resolveGjcResumeSessionRoot, resumableGjcTranscript } from './gjc-worker-transcripts.js';
-import { killWorkerTree, type Child } from './gjc-worker-process.js';
+import { killWorkerTree, shouldDetachGjcWorker, type Child } from './gjc-worker-process.js';
 import { reportWorkerDiagnostic } from './gjc-worker-diagnostics.js';
 import {
   GJC_ASIDE_UNAVAILABLE_CODE,
@@ -477,6 +477,8 @@ export class GjcWorkerSupervisor {
 
   constructor(runtime: GjcWorkerSupervisorRuntime = {}) {
     this.hasRunProcessReaper = runtime.killProcessTree !== undefined;
+    const environment = runtime.environment ?? process.env;
+    const desktopMode = environment.GJC_DESKTOP === '1';
     this.runtime = {
       spawn: runtime.spawn ?? spawnChild as unknown as Spawn,
       corePath: runtime.corePath,
@@ -495,10 +497,10 @@ export class GjcWorkerSupervisor {
       diagnostic: runtime.diagnostic ?? (() => {}),
       notifyRunStopped: runtime.notifyRunStopped ?? notifyRunStopped as unknown as RunStoppedNotifier,
       notifyRunFailed: runtime.notifyRunFailed ?? notifyRunFailed as unknown as RunFailedNotifier,
-      killTree: runtime.killTree ?? ((child) => killWorkerTree(child, runtime.platform ?? process.platform)),
+      killTree: runtime.killTree ?? ((child) => killWorkerTree(child, runtime.platform ?? process.platform, process.kill, !desktopMode)),
       killProcessTree: runtime.killProcessTree ?? (() => {}),
       platform: runtime.platform ?? process.platform,
-      environment: runtime.environment ?? process.env,
+      environment,
       nativeAcpEnvironment: runtime.nativeAcpEnvironment ?? (() => ({})),
     };
   }
@@ -1089,8 +1091,9 @@ export class GjcWorkerSupervisor {
   private startWorker(releaseStartup: () => void): Promise<void> {
     const compiled = this.runtime.compiled ?? !import.meta.url.endsWith('.ts');
     const workerPath = this.runtime.workerPath ?? fileURLToPath(new URL(compiled ? './gjc-bun-worker.js' : './gjc-bun-worker.ts', import.meta.url));
+    const bunExecutable = (this.runtime.platform ?? process.platform) === 'win32' ? 'bun.exe' : 'bun';
     const bundledBunPath = fileURLToPath(new URL(
-      compiled ? '../../dist-native/bun' : '../dist-native/bun',
+      compiled ? `../../dist-native/${bunExecutable}` : `../dist-native/${bunExecutable}`,
       import.meta.url,
     ));
     const bunPath = this.runtime.bunPath
@@ -1137,7 +1140,7 @@ export class GjcWorkerSupervisor {
           env: workerEnv,
         };
     const child = this.runtime.spawn(launch.command, launch.args, {
-      detached: this.runtime.platform !== 'win32',
+      detached: shouldDetachGjcWorker(this.runtime.platform, this.runtime.environment.GJC_DESKTOP === '1'),
       env: launch.env,
       stdio: this.runtime.protocolFd === 3 ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

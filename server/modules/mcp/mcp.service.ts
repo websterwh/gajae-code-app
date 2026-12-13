@@ -174,7 +174,14 @@ function messageOf(error: unknown, fallback: string): string {
 
 function defaultCliRunner(args: string[], options: { cwd?: string }): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.env.GJC_CLI_PATH || 'gjc', args, {
+    // Standalone desktop has no system-installed `gjc` command. Its CLI is a
+    // Bun entrypoint inside the signed payload, so Rust supplies the exact
+    // Bun executable and JS entry separately. Remote/container deployments
+    // retain the ordinary `gjc`-on-PATH behavior.
+    const entry = process.env.GJC_CLI_ENTRY;
+    const command = process.env.GJC_CLI_PATH || 'gjc';
+    const commandArgs = entry ? [entry, ...args] : args;
+    const child = spawn(command, commandArgs, {
       cwd: options.cwd,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -5,14 +5,17 @@ import {
   createDesktopAuth,
   DESKTOP_AUTH_COOKIE_NAME,
   DESKTOP_BOOTSTRAP_PATH,
+  requireRemoteMode,
 } from './desktop-auth.js';
 
 const secret = 'a'.repeat(64);
+const supervisorSecret = 'c'.repeat(64);
 const nonce = 'b'.repeat(64);
 const server = { address: () => ({ port: 43123 }) };
 const env = {
   GJC_DESKTOP: '1',
   GJC_DESKTOP_API_KEY: secret,
+  GJC_DESKTOP_SUPERVISOR_KEY: supervisorSecret,
   GJC_DESKTOP_BOOTSTRAP_NONCE: nonce,
 };
 
@@ -27,7 +30,7 @@ const response = () => {
   };
 };
 
-const request = (headers = {}) => ({ headers });
+const request = (headers = {}, remoteAddress = '127.0.0.1') => ({ headers, socket: { remoteAddress } });
 
 test('desktop bootstrap rejects incorrect nonce, consumes the correct nonce, and never returns either secret', () => {
   const auth = createDesktopAuth({ env, server });
@@ -90,6 +93,36 @@ test('desktop HTTP and WebSocket authentication require the launch cookie and ex
   assert.equal(pageAdvanced, true);
 });
 
+test('desktop supervisor shutdown requires the per-launch key, exact origin and loopback peer', () => {
+  const auth = createDesktopAuth({ env, server });
+  const headers = {
+    origin: 'http://127.0.0.1:43123',
+    'x-gajae-supervisor-key': supervisorSecret,
+  };
+  let advanced = false;
+  auth.authenticateSupervisor(request(headers), response(), () => { advanced = true; });
+  assert.equal(advanced, true);
+
+  for (const [candidate, peer] of [
+    [{ ...headers, 'x-gajae-supervisor-key': 'wrong' }, '127.0.0.1'],
+    [{ ...headers, 'x-gajae-supervisor-key': secret }, '127.0.0.1'],
+    [{ ...headers, origin: 'http://127.0.0.1:43124' }, '127.0.0.1'],
+    [headers, '192.168.1.8'],
+    [{ ...headers, 'x-gajae-supervisor-key': undefined }, '127.0.0.1'],
+  ]) {
+    const rejected = response();
+    let nextCalled = false;
+    auth.authenticateSupervisor(request(candidate, peer), rejected, () => { nextCalled = true; });
+    assert.equal(nextCalled, false);
+    assert.equal(rejected.state.statusCode, 401);
+  }
+
+  const disabled = createDesktopAuth({ env: {}, server });
+  const rejected = response();
+  disabled.authenticateSupervisor(request(headers), rejected, () => { throw new Error('disabled desktop mode must not expose supervisor shutdown'); });
+  assert.equal(rejected.state.statusCode, 401);
+});
+
 test('desktop auth adapter is inert when desktop mode is unset', () => {
   const auth = createDesktopAuth({ env: {}, server });
   let advanced = false;
@@ -100,4 +133,25 @@ test('desktop auth adapter is inert when desktop mode is unset', () => {
   auth.authenticatePage(request(), response(), () => { pageAdvanced = true; });
   assert.equal(pageAdvanced, true);
   assert.equal(auth.corsOptions, null);
+});
+
+test('standalone mode denies remote-only package and device administration at the backend', () => {
+  const previous = process.env.GJC_DESKTOP;
+  process.env.GJC_DESKTOP = '1';
+  try {
+    const denied = response();
+    let advanced = false;
+    requireRemoteMode({}, denied, () => { advanced = true; });
+    assert.equal(advanced, false);
+    assert.equal(denied.state.statusCode, 403);
+    assert.equal(denied.state.body.error.code, 'REMOTE_MODE_REQUIRED');
+  } finally {
+    if (previous === undefined) delete process.env.GJC_DESKTOP;
+    else process.env.GJC_DESKTOP = previous;
+  }
+
+  const allowed = response();
+  let advanced = false;
+  requireRemoteMode({}, allowed, () => { advanced = true; });
+  assert.equal(advanced, true, 'authenticated remote servers retain remote-only APIs');
 });

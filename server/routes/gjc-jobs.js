@@ -6,6 +6,7 @@ import { Octokit } from '@octokit/rest';
 import { githubTokensDb } from '../modules/database/index.js';
 import { getProductionJobAuthority, getProductionJobOrchestrator } from '../services/gjc-job-orchestrator.js';
 import { getProductionGjcJobGitService } from '../services/gjc-job-git.service.js';
+import { GjcNativeUnavailableError } from '../services/gjc-native-diagnostics.js';
 import { asyncHandler } from '../shared/utils.js';
 
 const MAX_LIST_LIMIT = 100;
@@ -60,13 +61,27 @@ export const decodeGitSummariesQuery = query => {
 };
 export const statusForGjcError = error => {
   const code = error?.code;
+  if (error instanceof GjcNativeUnavailableError) return 503;
   if (code === 'GJC_JOB_AUTHORITY_UNAVAILABLE' || code === 'authority_unavailable' || code === 'authority-down' || code === 'authority_down' || /authority is unavailable/u.test(error?.message ?? '')) return 503;
   if (code === 'storage_failure') return 503;
   if (code === 'not_found') return 404;
   if (CONFLICT_CODES.has(code) || error?.name === 'GjcCapacityExhaustedError') return 409;
   return 400;
 };
-const fail = (res, error) => res.status(statusForGjcError(error)).json({ error: error instanceof Error ? error.message : 'GJC job request failed.', code: error?.code });
+export const serializeGjcError = (error, env = process.env) => {
+  const payload = { error: error instanceof Error ? error.message : 'GJC job request failed.', code: error?.code };
+  const nativeFailure = error instanceof GjcNativeUnavailableError
+    ? error
+    : error?.cause instanceof GjcNativeUnavailableError ? error.cause : undefined;
+  // The desktop API is loopback-only and API-key authenticated. Surface the
+  // native client's already-redacted, bounded evidence there so packaged
+  // failures are diagnosable; never expose it from the remote web server.
+  if (env.GJC_DESKTOP === '1' && nativeFailure && nativeFailure.category !== 'none') {
+    payload.diagnostics = { category: nativeFailure.category, evidence: nativeFailure.evidence };
+  }
+  return payload;
+};
+const fail = (res, error) => res.status(statusForGjcError(error)).json(serializeGjcError(error));
 const appSession = body => text(body.appSessionId) ?? `gjc-${crypto.randomUUID()}`;
 const jobResponse = (res, handle, appSessionId) => res.status(202).json({ provider: 'gjc', appSessionId, jobId: handle.jobId, runId: handle.runId });
 const listResponse = value => {

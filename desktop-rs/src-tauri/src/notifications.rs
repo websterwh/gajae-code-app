@@ -71,10 +71,37 @@ fn endpoint_id(settings_file: &Path) -> Result<String, String> {
     Ok(format!("gajae-rust-desktop-{id}"))
 }
 
-async fn connect_once(app: &AppHandle, origin: &str, identity: &str) -> Result<(), String> {
+async fn connection_cookie(app: &AppHandle, origin: &str, local: bool) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    if state.active_connection().as_ref() != Some(&(origin.to_owned(), local)) {
+        return Err("Connection changed".into());
+    }
+    if local {
+        let guard = state
+            .local
+            .lock()
+            .map_err(|_| "Local runtime unavailable")?;
+        let runtime = guard
+            .as_ref()
+            .filter(|r| r.origin == origin)
+            .ok_or("Local runtime unavailable")?;
+        return Ok(format!("gajae_desktop_api_key={}", runtime.key));
+    }
+    Ok(format!(
+        "gajae_oidc_session={}",
+        remote::authenticated_cookie(app, origin).await?
+    ))
+}
+
+async fn connect_once(
+    app: &AppHandle,
+    origin: &str,
+    local: bool,
+    identity: &str,
+) -> Result<(), String> {
     // Read the HttpOnly OIDC cookie from the OS webview inside Rust only.
     // The worker is never granted a credential by the untrusted web page.
-    let cookie = remote::authenticated_cookie(app, origin).await?;
+    let cookie = connection_cookie(app, origin, local).await?;
     let url = ws_address(origin)?;
     let mut request = url
         .as_str()
@@ -82,8 +109,17 @@ async fn connect_once(app: &AppHandle, origin: &str, identity: &str) -> Result<(
         .map_err(|e| e.to_string())?;
     request.headers_mut().insert(
         "Cookie",
-        HeaderValue::from_str(&format!("gajae_oidc_session={cookie}"))
-            .map_err(|_| "Invalid session cookie".to_owned())?,
+        HeaderValue::from_str(&cookie).map_err(|_| "Invalid session cookie".to_owned())?,
+    );
+    request.headers_mut().insert(
+        "Origin",
+        HeaderValue::from_str(
+            &Url::parse(origin)
+                .map_err(|e| e.to_string())?
+                .origin()
+                .ascii_serialization(),
+        )
+        .map_err(|_| "Invalid origin")?,
     );
     let (mut socket, _) = connect_async(request)
         .await
@@ -100,21 +136,15 @@ async fn connect_once(app: &AppHandle, origin: &str, identity: &str) -> Result<(
     // Check before delivery as well as while idle, including after reconnect.
     loop {
         let next = tokio::time::timeout(Duration::from_secs(30), socket.next()).await;
-        let current = app
-            .state::<AppState>()
-            .settings
-            .lock()
-            .ok()
-            .and_then(|s| s.server_url.clone());
-        if current.as_deref() != Some(origin) {
+        let current = app.state::<AppState>().active_connection();
+        if current.as_ref() != Some(&(origin.to_owned(), local)) {
             break;
         }
         let frame = match next {
             Ok(Some(frame)) => frame,
             Ok(None) => break,
             Err(_) => {
-                if remote::authenticated_cookie(app, origin).await.as_deref() != Ok(cookie.as_str())
-                {
+                if connection_cookie(app, origin, local).await.as_deref() != Ok(cookie.as_str()) {
                     break;
                 }
                 continue;
@@ -123,8 +153,7 @@ async fn connect_once(app: &AppHandle, origin: &str, identity: &str) -> Result<(
         match frame {
             Ok(Message::Text(contents)) => {
                 if let Some((title, body)) = browser_notification(contents.as_ref()) {
-                    if remote::authenticated_cookie(app, origin).await.as_deref()
-                        != Ok(cookie.as_str())
+                    if connection_cookie(app, origin, local).await.as_deref() != Ok(cookie.as_str())
                     {
                         break;
                     }
@@ -149,16 +178,11 @@ pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let state = app.state::<AppState>();
-            let server = state
-                .settings
-                .lock()
-                .ok()
-                .and_then(|s| s.server_url.clone());
-            if let Some(origin) = server {
+            if let Some((origin, local)) = state.active_connection() {
                 if let Ok(id) = endpoint_id(&state.path) {
                     // Never log session cookies, upstream WebSocket responses,
                     // or device bearer credentials on a failed handshake.
-                    let _ = connect_once(&app, &origin, &id).await;
+                    let _ = connect_once(&app, &origin, local, &id).await;
                 }
             }
             tokio::time::sleep(RECONNECT_DELAY).await;

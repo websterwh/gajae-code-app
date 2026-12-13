@@ -592,6 +592,7 @@ test('shares one handshake and sends one start request per concurrent run', asyn
   assert.equal(command, '/test/gajae-core');
   assert.deepEqual(args, ['--', '/test/bun', '/test/gjc-bun-worker.js']);
 });
+
 test('spawnRun preserves caller-owned identifiers and resolves started when its request is written', async () => {
   const child = new FakeChild();
   const peer = new FakePeer(child);
@@ -671,6 +672,7 @@ test('the worker never inherits the keys that authenticate a caller to this serv
       PATH: '/usr/bin',
       HOME: '/home/owner',
       GJC_DESKTOP_API_KEY: 'a'.repeat(64),
+      GJC_DESKTOP_SUPERVISOR_KEY: 'c'.repeat(64),
       GJC_DESKTOP_BOOTSTRAP_NONCE: 'b'.repeat(64),
       API_KEY: 'self-hosted-key',
     },
@@ -1389,10 +1391,10 @@ test('production POSIX terminator waits for direct-child close and process-group
     (error: unknown) => (error as NodeJS.ErrnoException).code === 'ESRCH',
   );
 });
-test('Windows tree reaping is explicitly fail-closed while the v2 runtime is frozen', async () => {
+test('Windows worker reaping is fail-closed when the job guard has no process identity', async () => {
   await assert.rejects(
     killWorkerTree(new FakeChild(), 'win32'),
-    /unconfirmed on Windows/,
+    /no verifiable process ID/,
   );
 });
 test('OAuth requests and chat runs share one supervised worker process', async () => {

@@ -5,9 +5,32 @@ import test from 'node:test';
 
 import sdkPolicy from '../shared/sdkLifecyclePolicy.json' with { type: 'json' };
 
+import runtimeManifest from './gjc-runtime-manifest.json' with { type: 'json' };
 import { isVerifiedSdkPatch, verifyRuntimeManifest } from './gjc-runtime-manifest.js';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+const standalonePlatforms = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64'];
+
+test('runtime manifest pins native GJC assets for all five standalone desktop targets', () => {
+  const platforms = runtimeManifest.platforms as Record<string, { files: Array<{ package: string; path: string; sha256: string }> }>;
+  assert.deepEqual(Object.keys(platforms).sort(), [...standalonePlatforms].sort());
+  for (const platform of standalonePlatforms) {
+    const files = platforms[platform].files;
+    assert.ok(files.length > 0, `${platform} must contain native GJC assets`);
+    assert.ok(files.some((file) => file.package === `@gajae-code/natives-${platform}` && file.path.endsWith('.node')),
+      `${platform} must pin its platform-specific native addon`);
+    assert.ok(files.some((file) => file.package === '@gajae-code/natives' && file.path.endsWith('.js')),
+      `${platform} must pin the shared native loader files`);
+    for (const file of files) {
+      assert.ok(file.package === '@gajae-code/natives' || file.package === `@gajae-code/natives-${platform}`,
+        `${platform} manifest contains an unrelated package: ${file.package}`);
+      assert.match(file.path, /^[a-zA-Z0-9._/-]+$/u);
+      assert.ok(!file.path.includes('\\'), `${platform} manifest paths must use portable forward slashes`);
+      assert.match(file.sha256, /^[a-f0-9]{64}$/u);
+    }
+  }
+});
+
 function fixture(t: test.TestContext) {
   const platform = `${process.platform}-${process.arch}`;
   const root = path.resolve('/runtime-fixture/node_modules/@gajae-code');

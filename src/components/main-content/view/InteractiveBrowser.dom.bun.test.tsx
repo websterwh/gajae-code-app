@@ -77,7 +77,7 @@ test('toolbar history, reload and blank new tab navigate embedded content', () =
   const beforeReload = embedded();
   fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
   assert.notEqual(embedded(), beforeReload);
-  fireEvent.click(screen.getByRole('button', { name: 'New tab page' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
   assert.equal(screen.queryByTitle('Embedded webpage'), null);
   assert.equal(address().value, '');
   assert.equal(screen.queryByRole('link', { name: 'Open website in new tab' }), null);
@@ -161,6 +161,38 @@ test('an allowed native popup becomes a separate tab and foreign tab events are 
   }
 });
 
+test('native browser child is hidden during server restart and restored after reconnect', async () => {
+  const nativeScope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
+  nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
+  nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__ = 'test-token';
+  const originalAssign = window.location.assign;
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const requests: string[] = [];
+  window.location.assign = ((value: string | URL) => { requests.push(String(value)); }) as typeof window.location.assign;
+  HTMLElement.prototype.getBoundingClientRect = () => ({
+    x: 10, y: 10, left: 10, top: 10, right: 510, bottom: 500, width: 500, height: 490,
+    toJSON: () => ({}),
+  });
+  try {
+    const view = render(<InteractiveBrowser sessionId="restart-overlay" onClose={() => {}} />);
+    navigate('example.org');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.ok(requests.some(value => new URL(value).searchParams.get('action') === 'open'));
+
+    window.dispatchEvent(new Event('gaja-server-draining'));
+    assert.equal(new URL(requests.at(-1)!).searchParams.get('action'), 'hide');
+    window.dispatchEvent(new Event('gaja-server-reconnected'));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(new URL(requests.at(-1)!).searchParams.get('action'), 'bounds', 'the active child is restored after the overlay clears');
+    view.unmount();
+  } finally {
+    window.location.assign = originalAssign;
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    delete nativeScope.__GAJAE_REMOTE_NATIVE__;
+    delete nativeScope.__GAJAE_NATIVE_BROWSER_TOKEN__;
+  }
+});
+
 test('OIDC pagehide preserves native tab identities and restores each tab history after return', () => {
   const nativeScope = window as Window & { __GAJAE_REMOTE_NATIVE__?: boolean; __GAJAE_NATIVE_BROWSER_TOKEN__?: string };
   nativeScope.__GAJAE_REMOTE_NATIVE__ = true;
@@ -188,4 +220,15 @@ test('OIDC pagehide preserves native tab identities and restores each tab histor
   });
   assert.equal(address().value, 'https://example.org/start');
   returned.unmount();
+});
+
+test('keyboard selection moves between tabs and keeps the address synchronized', () => {
+  render(<InteractiveBrowser sessionId="keyboard" onClose={() => {}} />);
+  navigate('example.org');
+  fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
+  navigate('example.net');
+  const tabs = screen.getAllByRole('tab');
+  fireEvent.keyDown(tabs[1], { key: 'ArrowLeft' });
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  assert.equal(address().value, 'https://example.org/');
 });

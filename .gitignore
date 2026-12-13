@@ -188,3 +188,9 @@ __pycache__/
 /desktop-rs/src-tauri/target/
 /desktop-rs/src-tauri/binaries/
 /desktop-rs/src-tauri/gen/
+
+/desktop-rs/src-tauri/server-payload/
+/desktop-rs/src-tauri/server-payload.staging/
+
+# Local desktop UI screenshots and automation evidence
+/.qa/

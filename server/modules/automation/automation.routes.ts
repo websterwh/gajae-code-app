@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 
 import { GJC_BROWSER_BACKENDS } from '@/gjc-engine.js';
+import { requireRemoteMode } from '@/middleware/desktop-auth.js';
 import { oidcEnforcing, readOidcConfig, readSession, revokeDesktopSessions } from '@/modules/oidc/index.js';
 import { asyncHandler, routeParam } from '@/shared/utils.js';
 
@@ -139,6 +140,10 @@ export function createBrowserAutomationRouter(service: AutomationService = autom
 
 export function createAutomationRouter(service: AutomationService = automationService): Router {
   const router = Router();
+
+  // The local standalone runtime has no remote companion hub. Enforce the
+  // same restriction at the API boundary as in both desktop Settings views.
+  router.use('/remote-computers', requireRemoteMode);
   router.get('/status', asyncHandler(async (_request, response) => {
     try {
       response.json(await service.status());

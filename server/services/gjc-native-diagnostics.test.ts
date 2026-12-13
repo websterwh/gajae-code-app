@@ -177,6 +177,39 @@ test('fixture: native stderr is preserved but filesystem paths are redacted', as
   assert.ok(!stderr.detail?.includes('someone'), 'path segments must not be retained');
 });
 
+test('semantic Git failures expose only the fixed worktree diagnostic stage', async (t) => {
+  keepAlive(t);
+  const children: FakeChild[] = [];
+  const client = new GjcNativeClient('git', options(() => {
+    const child = new FakeChild();
+    children.push(child);
+    return child;
+  }));
+  const starting = client.start();
+  await settled();
+  const child = children[0]!;
+  child.emitStdout('{"protocolVersion":1,"kind":"ready"}\n');
+  await starting;
+
+  const first = client.request('worktree.create', {}).then(() => null, (error: unknown) => error);
+  await settled();
+  const firstRequest = JSON.parse(child.written.at(-1)!);
+  child.emitStdout(`${JSON.stringify({ protocolVersion: 1, kind: 'response', id: firstRequest.id, ok: false, error: { code: 'git_failed', stage: 'worktree.create.lookup' } })}\n`);
+  const firstError = await first;
+  assert.ok(firstError instanceof GjcNativeRequestError);
+  assert.equal(firstError.code, 'git_failed');
+  assert.equal(firstError.diagnosticStage, 'worktree.create.lookup');
+
+  const second = client.request('worktree.create', {}).then(() => null, (error: unknown) => error);
+  await settled();
+  const secondRequest = JSON.parse(child.written.at(-1)!);
+  child.emitStdout(`${JSON.stringify({ protocolVersion: 1, kind: 'response', id: secondRequest.id, ok: false, error: { code: 'git_failed', stage: '/Users/someone/private/path' } })}\n`);
+  const secondError = await second;
+  assert.ok(secondError instanceof GjcNativeRequestError);
+  assert.equal(secondError.diagnosticStage, undefined, 'unrecognized stage data is never surfaced');
+  client.close();
+});
+
 test('fixture: repeated restart attempts stay individually attributable and stay bounded', async (t) => {
   keepAlive(t);
   const children: FakeChild[] = [];

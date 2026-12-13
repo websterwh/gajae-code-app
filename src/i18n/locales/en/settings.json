@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "Desktop devices",
     "memory": "Memory",
     "appearance": "Appearance",
     "git": "Git",

@@ -72,6 +72,13 @@ function matchesCredential(device: RemoteComputerDevice, credential: string): bo
   return stored.length === candidate.length && timingSafeEqual(stored, candidate);
 }
 
+function matchesDigest(storedDigest: string, candidateDigest: string): boolean {
+  if (!/^[a-f0-9]{64}$/iu.test(storedDigest) || !/^[a-f0-9]{64}$/iu.test(candidateDigest)) return false;
+  const stored = Buffer.from(storedDigest, 'hex');
+  const candidate = Buffer.from(candidateDigest, 'hex');
+  return stored.length === candidate.length && timingSafeEqual(stored, candidate);
+}
+
 function accessLive(device: RemoteComputerDevice, now: number): boolean {
   return device.accessExpiresAt === undefined || device.accessExpiresAt > now;
 }
@@ -157,10 +164,41 @@ export class RemoteComputerDeviceRegistry {
   enrollNativeHashed(owner: { issuer: string; sub: string }, input: {
     id: string; name: string; os: string; credentialHash: string;
     renewalHash: string; policyHash: string;
+    /** Hash of the existing legacy companion bearer, used only to migrate
+     * that exact enabled registration after explicit Pocket ID approval. */
+    legacyCredentialHash?: string;
     identity: { sub: string; email: string; name?: string };
   }): { device: Omit<RemoteComputerDevice, 'credentialHash'>; renewalExpiresAt: number } | null {
     const state = read(this.storage);
-    if (state.revokedEnrollmentIds?.includes(input.id) || state.devices.some(device => device.id === input.id)) return null;
+    if (state.revokedEnrollmentIds?.includes(input.id)) return null;
+    const ownerKey = hash(JSON.stringify([owner.issuer, owner.sub]));
+    const existing = state.devices.find(device => device.id === input.id);
+    if (existing) {
+      // An explicitly approved Pocket ID re-enrollment may rotate an expired
+      // offline installation's native proofs, but it must preserve the same
+      // device identity and owner. A legacy companion can be upgraded in place
+      // only when the native client proves possession of its old random bearer
+      // by presenting that bearer’s SHA-256 digest. Never adopt a legacy,
+      // disabled, revoked or differently owned registration from its ID alone.
+      if (!existing.enabled || existing.revoked) return null;
+      if (existing.enrollmentOwner) {
+        if (existing.enrollmentOwner !== ownerKey) return null;
+      } else {
+        if (!input.legacyCredentialHash
+          || !matchesDigest(existing.credentialHash, input.legacyCredentialHash)) return null;
+        existing.enrollmentOwner = ownerKey;
+      }
+      existing.name = input.name.trim().slice(0, 100) || existing.name;
+      existing.os = input.os.trim().slice(0, 100) || existing.os;
+      existing.credentialHash = input.credentialHash;
+      existing.renewalHash = input.renewalHash;
+      existing.oidcPolicyHash = input.policyHash;
+      existing.desktopIdentity = input.identity;
+      existing.accessExpiresAt = this.now() + NATIVE_ACCESS_LIFETIME_MS;
+      existing.renewalExpiresAt = this.now() + NATIVE_RENEWAL_LIFETIME_MS;
+      this.save(state);
+      return { device: publicDevice(existing), renewalExpiresAt: existing.renewalExpiresAt };
+    }
     const device: StoredDevice = {
       id: input.id,
       name: input.name.trim().slice(0, 100) || 'Remote computer',
@@ -170,7 +208,7 @@ export class RemoteComputerDeviceRegistry {
       renewalHash: input.renewalHash,
       oidcPolicyHash: input.policyHash,
       desktopIdentity: input.identity,
-      enrollmentOwner: hash(JSON.stringify([owner.issuer, owner.sub])),
+      enrollmentOwner: ownerKey,
       accessExpiresAt: this.now() + NATIVE_ACCESS_LIFETIME_MS,
       renewalExpiresAt: this.now() + NATIVE_RENEWAL_LIFETIME_MS,
       publicIdentity: randomBytes(32).toString('base64url'),

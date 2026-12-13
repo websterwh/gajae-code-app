@@ -17,8 +17,14 @@ const manifestPath = path.join(rootDir, 'server', 'gjc-runtime-manifest.json');
 const resolverFrom = path.join(rootDir, 'server');
 const argv = process.argv.slice(2);
 const update = argv.includes('--update');
-// Runtime v2 supports Linux x64, Linux arm64 and macOS arm64; Windows remains intentionally frozen out.
-const SUPPORTED_PLATFORMS = new Set(['linux-x64', 'darwin-arm64', 'linux-arm64']);
+// Keep the runtime closure complete for every standalone desktop release target.
+const SUPPORTED_PLATFORMS = new Set([
+  'darwin-arm64',
+  'darwin-x64',
+  'win32-x64',
+  'linux-x64',
+  'linux-arm64',
+]);
 
 /**
  * Fill the closure for a platform this machine is not.
@@ -134,17 +140,24 @@ async function platformClosure(nativesRoot, platform, foreignRoot) {
 
   const loaderFiles = (await fs.readdir(path.join(nativesRoot, 'native')))
     .filter((filename) => filename.endsWith('.js'))
-    .map((filename) => path.join('native', filename));
+    // Manifest paths are portable POSIX paths, not host filesystem paths.
+    .map((filename) => `native/${filename}`);
   const addonFiles = (await fs.readdir(path.join(platformRoot, 'native')))
     .filter((filename) => filename.endsWith('.node'))
-    .map((filename) => path.join('native', filename));
+    .map((filename) => `native/${filename}`);
   if (addonFiles.length === 0) throw new Error(`${platformPackage} has no native addons.`);
 
   const files = [
     ...await closureFiles('@gajae-code/natives', nativesRoot, loaderFiles),
     ...await closureFiles(platformPackage, platformRoot, addonFiles),
   ];
-  return { files: files.sort((left, right) => `${left.package}/${left.path}`.localeCompare(`${right.package}/${right.path}`)) };
+  const compareCodeUnits = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+  return {
+    files: files.sort((left, right) => compareCodeUnits(
+      `${left.package}/${left.path}`,
+      `${right.package}/${right.path}`,
+    )),
+  };
 }
 
 const manifestText = await fs.readFile(manifestPath, 'utf8');

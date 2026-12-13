@@ -1,5 +1,6 @@
 {
   "bundle": {
-    "externalBin": ["binaries/agent-desktop-companion"]
+    "externalBin": ["binaries/agent-desktop-companion"],
+    "resources": { "server-payload/": "server-payload/" }
   }
 }

@@ -10,10 +10,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 // still rendered, but the desktop shell never learned it was one, so every
 // external link went to window.open and silently died in the webview. The
 // sidecar answers late while it starts up and runs its initial session sync,
-// so server trouble gets a bounded quiet retry. A 4xx is a real auth state
-// (the browser login screen) and keeps the single-attempt behavior.
-const BOOTSTRAP_RETRY_DELAY_MS = 3000;
-const BOOTSTRAP_RETRY_LIMIT = 12;
+// so transient outages do not strand a cold-started desktop/web client on an
+// unauthenticated shell. Retry forever at a capped exponential interval; a
+// 4xx is a real auth state (the browser login screen) and is not retried.
+const BOOTSTRAP_RETRY_BASE_DELAY_MS = 1000;
+const BOOTSTRAP_RETRY_MAX_DELAY_MS = 30_000;
 
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
@@ -47,17 +48,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
             setUser(payload.user ?? null);
           }
         }
-      } catch (error) {
+      } catch {
         if (controller.signal.aborted) return;
-        if (attempts < BOOTSTRAP_RETRY_LIMIT) {
-          attempts += 1;
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            void bootstrapUser();
-          }, BOOTSTRAP_RETRY_DELAY_MS);
-          return;
-        }
-        console.error('[Auth] Owner bootstrap failed:', error);
+        const delay = Math.min(BOOTSTRAP_RETRY_MAX_DELAY_MS,
+          BOOTSTRAP_RETRY_BASE_DELAY_MS * 2 ** Math.min(attempts++, 5));
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          void bootstrapUser();
+        }, delay);
       } finally {
         if (!controller.signal.aborted) {
           setIsLoading(false);

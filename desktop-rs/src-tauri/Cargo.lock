@@ -1031,6 +1031,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
+ "libc",
  "reqwest 0.12.28",
  "security-framework",
  "serde",
@@ -1045,6 +1046,7 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

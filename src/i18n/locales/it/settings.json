@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "Dispositivi",
     "memory": "Memory",
     "appearance": "Presentazione",
     "git": "Git",

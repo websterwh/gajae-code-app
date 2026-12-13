@@ -21,6 +21,7 @@ await i18n.init({ lng: 'en', resources: { en: { chat: english }, ko: { chat: kor
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  Reflect.deleteProperty(window, '__GAJAE_LOCAL_NATIVE__');
 });
 
 function composerProps(overrides: Partial<ComposerProps> = {}): ComposerProps {
@@ -81,6 +82,33 @@ function composerProps(overrides: Partial<ComposerProps> = {}): ComposerProps {
 function composer(props: ComposerProps) {
   return createElement(I18nextProvider, { i18n }, createElement(ChatComposer, props));
 }
+
+
+test('standalone mode retains scheduled messaging and loads the local queue', async () => {
+  Object.defineProperty(window, '__GAJAE_LOCAL_NATIVE__', { value: true, configurable: true });
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ items: [], next: null }), { status: 200 })) as typeof fetch;
+  try {
+    const view = render(composer(composerProps({ scheduleSessionId: 'session-a', input: 'local draft' })));
+    assert.ok(view.getByRole('button', { name: 'Schedule send' }));
+    await waitFor(() => assert.equal(view.queryByText('The string did not match the expected pattern.'), null));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('authenticated remote mode retains scheduled message controls', async () => {
+  Object.defineProperty(window, '__GAJAE_LOCAL_NATIVE__', { value: false, configurable: true });
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ items: [], next: null }), { status: 200 })) as typeof fetch;
+  try {
+    const view = render(composer(composerProps({ scheduleSessionId: 'session-a', input: 'remote draft' })));
+    assert.ok(view.getByRole('button', { name: 'Schedule send' }));
+    await waitFor(() => assert.equal(view.queryByText('The string did not match the expected pattern.'), null));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
 
 test('the chat toolbar does not expose a project or worktree selector', async () => {
   await i18n.changeLanguage('en');

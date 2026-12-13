@@ -159,6 +159,8 @@ enum Action {
     Hide,
     Close,
     CloseAll,
+    OpenExternal(Url),
+    OpenSettings,
     /// Internal desktop-origin lifecycle event; never accepted from a page.
     Reset,
     /// Internal OIDC handoff; preserve child webview history while hidden.
@@ -221,6 +223,22 @@ fn parse_request(url: &Url, token: &str) -> Option<Request> {
                 Action::Open(destination, Bounds::parse(url)?)
             }
         }
+        "open-external" if id == "workspace" && parameters.len() == 4 => {
+            let target = param("url")?;
+            if target.len() > 4096 || target.chars().any(char::is_control) {
+                return None;
+            }
+            let destination = Url::parse(&target).ok()?;
+            if !matches!(destination.scheme(), "http" | "https")
+                || destination.host_str().is_none()
+                || !destination.username().is_empty()
+                || destination.password().is_some()
+            {
+                return None;
+            }
+            Action::OpenExternal(destination)
+        }
+        "open-settings" if id == "workspace" && parameters.len() == 3 => Action::OpenSettings,
         "bounds" => Action::Bounds(Bounds::parse(url)?),
         "back" => Action::Back,
         "forward" => Action::Forward,
@@ -397,6 +415,21 @@ fn apply(message: Message, tabs: &mut Tabs) -> Result<(), String> {
         return Ok(());
     }
     match action {
+        Action::OpenExternal(destination) => {
+            use tauri_plugin_shell::ShellExt;
+            app.shell()
+                .open(destination.to_string(), None)
+                .map_err(|_| "Could not open the system browser".to_owned())?;
+        }
+        Action::OpenSettings => {
+            let handle = app.clone();
+            app.run_on_main_thread(move || {
+                crate::show_settings(&handle);
+                if let Some(settings) = handle.get_webview("settings") {
+                    let _ = settings.eval("document.getElementById('remote')?.focus(); document.getElementById('remote')?.scrollIntoView({block:'center'});");
+                }
+            }).map_err(|e| e.to_string())?;
+        }
         Action::Reset => {
             // The parent workspace was replaced after changing servers. All
             // child views belong to its former origin and must be discarded.

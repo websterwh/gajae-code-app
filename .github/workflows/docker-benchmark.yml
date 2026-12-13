@@ -6,6 +6,7 @@ on:
       - 'deploy/docker/**'
       - 'scripts/release/**'
       - 'scripts/fetch-bun.mjs'
+      - 'scripts/desktop-runtime/keys/**'
       - 'scripts/build-rust-core.mjs'
       - 'package.json'
       - 'package-lock.json'

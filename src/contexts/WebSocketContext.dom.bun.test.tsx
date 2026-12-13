@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 
 import { AuthProvider } from '../components/auth/context/AuthContext';
 
-import { useWebSocket, WebSocketProvider } from './WebSocketContext';
+import { ServerDrainingOverlay, useWebSocket, WebSocketProvider } from './WebSocketContext';
 
 const originalSocket = globalThis.WebSocket;
 const originalFetch = globalThis.fetch;
@@ -82,4 +82,40 @@ test('a job failure reaches its subscriber even before the subscription is confi
     sockets[0].onmessage?.({ data: JSON.stringify({ protocolVersion: 1, kind: 'gjc_job_error', code: 'not_found', retryable: false, message: 'not_found', jobId: 'other-job' }) });
   });
   assert.deepEqual(errors, ['authority_unavailable'], 'another job\u2019s failure is not this subscriber\u2019s');
+});
+
+test('graceful drain retries after downtime and restores the authenticated connection', async () => {
+  globalThis.WebSocket = TestSocket as unknown as typeof WebSocket;
+  let available = true;
+  let checks = 0;
+  globalThis.fetch = async () => {
+    checks++;
+    return available ? new Response(JSON.stringify({ user: { id: 'owner', username: 'owner' } })) : new Response('', { status: 503 });
+  };
+  const view = renderHook(useWebSocket, {
+    wrapper: ({ children }: { children: ReactNode }) => createElement(AuthProvider, null, createElement(WebSocketProvider, null, children)),
+  });
+  await waitFor(() => assert.equal(sockets.length, 1));
+  act(() => { sockets[0].readyState = 1; sockets[0].onopen?.(); });
+  available = false;
+  act(() => { sockets[0].readyState = 3; sockets[0].onclose?.({ code: 1001, reason: 'server-draining' }); });
+  assert.equal(view.result.current.isServerDraining, true);
+  assert.equal(view.result.current.isConnected, false);
+  await waitFor(() => assert.ok(checks >= 2), { timeout: 2500 });
+  assert.equal(sockets.length, 1);
+  available = true;
+  await waitFor(() => assert.equal(sockets.length, 2), { timeout: 4000 });
+  act(() => { sockets[1].readyState = 1; sockets[1].onopen?.(); });
+  assert.equal(view.result.current.isConnected, true);
+  assert.equal(view.result.current.isServerDraining, false);
+  assert.equal(view.result.current.latestMessage?.kind, 'websocket_reconnected');
+});
+
+test('restart overlay exposes a right-click Reload command and dismisses the menu with Escape', () => {
+  render(<ServerDrainingOverlay isServerDraining />);
+  const overlay = screen.getByRole('alertdialog');
+  fireEvent.contextMenu(overlay, { clientX: 42, clientY: 54 });
+  assert.equal(screen.getByRole('menuitem', { name: 'Reload' }).textContent, 'Reload');
+  fireEvent.keyDown(overlay, { key: 'Escape' });
+  assert.equal(screen.queryByRole('menu'), null);
 });

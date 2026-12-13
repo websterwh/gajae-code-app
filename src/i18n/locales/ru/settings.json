@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "Устройства",
     "memory": "Memory",
     "appearance": "Оформление",
     "git": "Гит",

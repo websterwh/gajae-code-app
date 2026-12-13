@@ -187,9 +187,12 @@ test('a failing provider does not blank the providers that succeeded', async () 
 
 test('no connected provider renders no quota section at all', async () => {
   stubQuota([]);
-  renderRow();
+  const view = renderRow();
 
-  await waitFor(() => assert.equal(document.querySelector('svg'), null));
+  // Wait for the initial summary read before asserting that the loading
+  // placeholder has disappeared; an empty provider list needs only one read.
+  await waitFor(() => assert.equal(requestedUrls.length, 1));
+  await waitFor(() => assert.equal(view.container.innerHTML, ''));
   assert.equal(screen.queryByLabelText('Provider quota'), null, 'an empty row must not reserve footer height');
 });
 

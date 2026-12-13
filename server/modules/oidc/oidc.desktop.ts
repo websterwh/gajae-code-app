@@ -41,7 +41,10 @@ type Pending = {
   exchangeHash: string;
   csrf: string; expiresAt: number; policyHash: string;
   approved?: Approved;
-} & ({ signInOnly: true } | { signInOnly?: false; deviceId: string; accessHash: string; renewalHash: string });
+} & ({ signInOnly: true } | {
+  signInOnly?: false; deviceId: string; accessHash: string; renewalHash: string;
+  legacyCredentialHash?: string;
+});
 type Ticket = { hash: string; policyHash: string; expiresAt: number } & (
   { deviceId: string; identity?: never } | { identity: Approved; deviceId?: never }
 );
@@ -120,13 +123,14 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     if (!allowStart(clientAddress(request))) return response.status(429).json(deny(429));
     const policyHash = currentPolicyHash();
     if (!policyHash) return response.status(403).json(deny(403));
-    const { deviceId, name, os, exchangeHash, accessHash, renewalHash } = request.body ?? {};
+    const { deviceId, name, os, exchangeHash, accessHash, renewalHash, legacyCredentialHash } = request.body ?? {};
     const signInOnly = request.path === '/desktop/sign-in';
     if (typeof name !== 'string' || !name.trim() || name.length > 100
       || typeof os !== 'string' || !os.trim() || os.length > 100
       || !hexProof(exchangeHash) || (signInOnly
-        ? deviceId !== undefined || accessHash !== undefined || renewalHash !== undefined
-        : !deviceIdValid(deviceId) || !hexProof(accessHash) || !hexProof(renewalHash))) {
+        ? deviceId !== undefined || accessHash !== undefined || renewalHash !== undefined || legacyCredentialHash !== undefined
+        : !deviceIdValid(deviceId) || !hexProof(accessHash) || !hexProof(renewalHash)
+          || (legacyCredentialHash !== undefined && !hexProof(legacyCredentialHash)))) {
       return response.status(400).json(deny(400));
     }
     const items = pending();
@@ -135,7 +139,10 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     const expiresAt = Date.now() + PENDING_MS;
     items.push({
       id, name: name.trim(), os: os.trim(), exchangeHash, expiresAt, policyHash,
-      ...(signInOnly ? { signInOnly: true as const } : { deviceId, accessHash, renewalHash }),
+      ...(signInOnly ? { signInOnly: true as const } : {
+        deviceId, accessHash, renewalHash,
+        ...(legacyCredentialHash ? { legacyCredentialHash } : {}),
+      }),
       csrf: randomBytes(32).toString('base64url'),
     });
     persistPending(items);
@@ -213,13 +220,15 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
       {
         id: current.deviceId, name: current.name, os: current.os,
         credentialHash: current.accessHash, renewalHash: current.renewalHash,
+        ...(current.legacyCredentialHash ? { legacyCredentialHash: current.legacyCredentialHash } : {}),
         policyHash: current.policyHash,
         identity: { sub: current.approved.sub, email: current.approved.email, ...(current.approved.name ? { name: current.approved.name } : {}) },
       },
     );
-    // Never use an existing device as a fallback: a replay must not replace
-    // its credentials or owner. A transient service error requires a fresh
-    // consent request rather than reviving a consumed proof.
+    // The browser enrollment request is single-use. The registry permits an
+    // existing OIDC ID only for the same owner, or upgrades a legacy record in
+    // place when the native client proves possession of its old bearer hash.
+    // Disabled, revoked and differently owned registrations remain rejected.
     if (!result) return response.status(403).json(deny(403));
     if (!service.remoteDevices.selectedDeviceId()) service.remoteDevices.select(current.deviceId);
     if (!service.computerUseStatus().enabled) service.setComputerUseEnabled(true);

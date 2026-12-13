@@ -1,4 +1,5 @@
 import { authenticatedFetch } from './api';
+import { isNativeWorkspace, sendDesktopWorkspaceEvent } from './desktopWorkspaceBridge';
 
 const MAX_URL_LENGTH = 4096;
 
@@ -26,7 +27,7 @@ export function safeBrowserUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return null;
   try {
     const url = new URL(value);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname ? url.href : null;
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname && !url.username && !url.password ? url.href : null;
   } catch {
     return null;
   }
@@ -48,6 +49,8 @@ export async function openBrowserUrl(value: unknown): Promise<boolean> {
 
 async function openValidatedUrl(url: string | null, endpoint: string): Promise<boolean> {
   if (!url || typeof window === 'undefined') return false;
+
+  if (isNativeWorkspace()) return sendDesktopWorkspaceEvent({ action: 'open-external', url });
 
   if (desktopShell) {
     try {
@@ -87,7 +90,7 @@ async function openValidatedUrl(url: string | null, endpoint: string): Promise<b
  */
 export function routeExternalAnchors(root: Document): () => void {
   const onClick = (event: MouseEvent) => {
-    if (!desktopShell || event.defaultPrevented || event.button !== 0) return;
+    if ((!desktopShell && !isNativeWorkspace()) || event.defaultPrevented || event.button !== 0) return;
     const anchor = (event.target as Element | null)?.closest?.('a[href]');
     if (!(anchor instanceof HTMLAnchorElement)) return;
     if (anchor.target !== '_blank') return;

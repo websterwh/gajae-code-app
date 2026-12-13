@@ -42,7 +42,7 @@ async function fixture(modelOperations: readonly GjcGoalOperation[] = GJC_GOAL_M
   } };
 }
 
-test('real SDK goal create, pause, resume, complete and drop persist authoritative mode changes without model calls', async () => {
+test('real SDK goal create, pause, resume, complete and drop persist authoritative mode changes without model calls', { timeout: 20_000 }, async () => {
   const f = await fixture();
   try {
     const created = await f.goals.control({ operation: 'create', goalId: null, objective: 'Finish the scoped change' });

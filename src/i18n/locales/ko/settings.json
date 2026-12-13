@@ -125,6 +125,7 @@
     }
   },
   "mainTabs": {
+    "devices": "기기",
     "memory": "Memory",
     "appearance": "화면 모양",
     "git": "Git",

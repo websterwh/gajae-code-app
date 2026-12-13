@@ -1,6 +1,8 @@
 //! Separate invocations exercise actual OS vault persistence across processes.
 //! Only the loopback integration fixture supplies a browser approval.
 #![allow(dead_code)]
+#[path = "../src/auth_window.rs"]
+mod auth_window;
 #[path = "../src/config.rs"]
 mod config;
 #[path = "../src/remote.rs"]
@@ -42,7 +44,7 @@ fn main() -> Result<(), String> {
                     config::add_directory(&mut saved, &root.join(name))?;
                 }
                 config::save(&settings, &saved)?;
-                remote::enroll_with_opener(&origin, &path, |url| {
+                remote::enroll_with_opener(&origin, &path, |_expected_origin, url| {
                     println!(
                         "{}",
                         url.path().to_owned() + "?" + url.query().unwrap_or_default()
@@ -53,16 +55,17 @@ fn main() -> Result<(), String> {
             }
             "restore" | "sign-in" => {
                 let ticket = if action == "sign-in" {
-                    let url = remote::sign_in_with_opener(&origin, |authorize| {
-                        println!(
-                            "{}",
-                            authorize.path().to_owned()
-                                + "?"
-                                + authorize.query().unwrap_or_default()
-                        );
-                        Ok(())
-                    })
-                    .await?;
+                    let url =
+                        remote::sign_in_with_opener(&origin, |_expected_origin, authorize| {
+                            println!(
+                                "{}",
+                                authorize.path().to_owned()
+                                    + "?"
+                                    + authorize.query().unwrap_or_default()
+                            );
+                            Ok(())
+                        })
+                        .await?;
                     assert!(remote::read_credential_checked(&path)?.is_none());
                     url
                 } else {

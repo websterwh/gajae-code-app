@@ -2,7 +2,7 @@
  * The environment a child process is allowed to see.
  *
  * The server holds credentials that authorize its own API: the desktop shell
- * injects `GJC_DESKTOP_API_KEY` and the bootstrap nonce into the sidecar, and a
+ * injects the API key, separate native-supervisor key and bootstrap nonce, and a
  * self-hosted deployment may set `API_KEY`. Everything the server starts -
  * the GJC worker (which runs the agent's `bash`), the user's terminal, `git` -
  * inherits `process.env` verbatim, so `env` in a chat turn, a crash report or
@@ -18,6 +18,7 @@
  */
 export const SERVER_ONLY_ENVIRONMENT_NAMES: readonly string[] = [
   'GJC_DESKTOP_API_KEY',
+  'GJC_DESKTOP_SUPERVISOR_KEY',
   'GJC_DESKTOP_BOOTSTRAP_NONCE',
   'API_KEY',
   'GAJAE_LOCAL_PASSWORD',

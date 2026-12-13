@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import express from 'express';
 
+import { GjcNativeUnavailableError, NativeDiagnostics } from '../services/gjc-native-diagnostics.js';
 import { getProductionJobOrchestrator } from '../services/gjc-job-orchestrator.js';
 
 const moduleDatabaseDirectory = await mkdtemp(path.join(os.tmpdir(), 'gjc-jobs-router-'));
@@ -21,6 +22,7 @@ const {
   decodeListQuery,
   decodeReplayQuery,
   decodeGitSummariesQuery,
+  serializeGjcError,
   statusForGjcError,
 } = await import('./gjc-jobs.js');
 
@@ -288,4 +290,31 @@ test('GJC jobs errors use availability, conflict, and missing-resource statuses'
   assert.equal(statusForGjcError(error('not_found')), 404);
   assert.equal(statusForGjcError(error('invalid_request')), 400);
   assert.equal(statusForGjcError(error('storage_failure')), 503);
+});
+
+test('native GJC diagnostics are desktop-only, redacted, and cover direct Git plus wrapped jobs failures', () => {
+  const gitDiagnostics = new NativeDiagnostics('git');
+  gitDiagnostics.record('spawn_failed', 1, 'spawn C:\\Users\\alice\\AppData\\Local\\gajae-core.exe ENOENT');
+  const directGitFailure = new GjcNativeUnavailableError('GJC native client is unavailable.', gitDiagnostics);
+
+  assert.equal(statusForGjcError(directGitFailure), 503);
+  const desktopGit = serializeGjcError(directGitFailure, { GJC_DESKTOP: '1' });
+  assert.equal(desktopGit.diagnostics.category, 'spawn_failed');
+  assert.equal(desktopGit.diagnostics.evidence[0].stage, 'spawn_failed');
+  assert.equal(desktopGit.diagnostics.evidence[0].command, 'git');
+  assert.equal(desktopGit.diagnostics.evidence[0].detail.includes('C:\\Users'), false);
+  assert.match(desktopGit.diagnostics.evidence[0].detail, /<path>/u);
+  assert.deepEqual(serializeGjcError(directGitFailure, {}), { error: 'GJC native client is unavailable.', code: undefined });
+
+  const jobsDiagnostics = new NativeDiagnostics('jobs');
+  jobsDiagnostics.record('ready_timeout', 2, 'afterMs=5000');
+  const cause = new GjcNativeUnavailableError('GJC native client is unavailable.', jobsDiagnostics);
+  const wrappedJobsFailure = Object.assign(new Error(cause.message), { code: 'authority_unavailable', cause });
+  const desktopJobs = serializeGjcError(wrappedJobsFailure, { GJC_DESKTOP: '1' });
+  assert.equal(desktopJobs.diagnostics.category, 'ready_timeout');
+  assert.equal(desktopJobs.diagnostics.evidence[0].command, 'jobs');
+  assert.deepEqual(serializeGjcError(wrappedJobsFailure, {}), {
+    error: 'GJC native client is unavailable.',
+    code: 'authority_unavailable',
+  });
 });

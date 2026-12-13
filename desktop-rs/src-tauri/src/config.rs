@@ -12,7 +12,16 @@ use url::Url;
 pub struct Settings {
     pub server_url: Option<String>,
     #[serde(default)]
+    pub local_mode: bool,
+    #[serde(default)]
     pub remote_control_enabled: bool,
+    /// Stable native device ID retained across credential renewal/recovery.
+    /// The access and renewal proofs remain exclusively in the OS vault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_device_id: Option<String>,
+    /// Server origin that owns `remote_device_id`; IDs are not shared between servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_device_origin: Option<String>,
     #[serde(default)]
     pub shared_directories: Vec<String>,
 }
@@ -168,6 +177,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("gajae-desktop-test-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let mut settings = Settings::default();
+        settings.remote_device_id = Some(uuid::Uuid::new_v4().to_string());
+        settings.remote_device_origin = Some("https://gjc.gleggers.com".into());
         let canonical = add_directory(&mut settings, &root).unwrap();
         assert_eq!(add_directory(&mut settings, &root).unwrap(), canonical);
         assert_eq!(settings.shared_directories.len(), 1);
