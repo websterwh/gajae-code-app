@@ -91,6 +91,10 @@ function runTests(label, files, { tsconfig, timeout } = {}) {
 }
 
 const REQUIRED_BUN_VERSION = '1.4.0';
+// The 5-second Bun default is too tight for real SDK/MCP fixtures on slower
+// hosted runners (notably Intel macOS). Keep per-test isolation/concurrency,
+// but give those fixtures the same headroom as the Node server lane.
+const BUN_TEST_TIMEOUT_MS = 20_000;
 
 function resolveBunExecutable() {
   const bundled = path.join(process.cwd(), 'dist-native', process.platform === 'win32' ? 'bun.exe' : 'bun');
@@ -231,6 +235,7 @@ function runBunTests(label, files) {
       const bunArgs = useIsolatedClientCwd
         ? [`--preload=${path.resolve('scripts/bun-dom-preload.ts')}`, 'test', '--max-concurrency=1']
         : ['test', '--max-concurrency=1'];
+      bunArgs.push(`--timeout=${BUN_TEST_TIMEOUT_MS}`);
       if (pattern) bunArgs.push(`--test-name-pattern=${pattern}`);
       bunArgs.push(path.resolve(file));
       const result = spawnSync(bunPath, bunArgs, {
