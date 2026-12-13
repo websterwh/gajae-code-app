@@ -75,6 +75,23 @@ fn wait_for_child_exit(child: &mut Child, timeout: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+
+fn ensure_runtime_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err("The standalone runtime data path must be a real directory.".into());
+        }
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(path, permissions).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 impl LocalRuntime {
     pub fn alive(&mut self) -> bool {
         match self.child.try_wait() {
@@ -97,7 +114,11 @@ impl LocalRuntime {
         if !executable.is_file() || !entry.is_file() {
             return Err("The bundled local Gajae runtime is missing. Reinstall the complete desktop package.".into());
         }
-        std::fs::create_dir_all(data).map_err(|e| e.to_string())?;
+        // Database, agent, session and workspace roots contain private user
+        // state. Keep their directory entries inaccessible to other local
+        // accounts, and make every subsequently-created file owner-only.
+        ensure_runtime_directory(data)?;
+        ensure_runtime_directory(home)?;
         let nonce = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -121,6 +142,12 @@ impl LocalRuntime {
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
+            unsafe {
+                command.pre_exec(|| {
+                    libc::umask(0o077);
+                    Ok(())
+                });
+            }
         }
         #[cfg(windows)]
         {
@@ -636,6 +663,37 @@ server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({{
 
         let mut runtime =
             LocalRuntime::start(&payload, &data, &home).expect("start supervised fake runtime");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&data)
+                    .expect("runtime data metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700,
+                "runtime databases and credentials must live in a private directory"
+            );
+            assert_eq!(
+                fs::metadata(&home)
+                    .expect("workspace metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700,
+                "standalone workspace root must be private"
+            );
+            assert_eq!(
+                fs::metadata(data.join("worker.pid"))
+                    .expect("worker pid metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600,
+                "runtime-created files must inherit the owner-only umask"
+            );
+        }
         assert_ne!(
             runtime.key, runtime.supervisor_key,
             "workspace and supervisor privileges must be separate"

@@ -18,9 +18,28 @@ const payload = supplied.endsWith('.app')
 const windows = process.platform === 'win32';
 const node = path.join(payload, windows ? 'node.exe' : 'node');
 const entry = path.join(payload, 'dist-server', 'server', 'index.js');
+if (!windows) process.umask(0o077);
 const data = await fs.mkdtemp(path.join(os.tmpdir(), 'gajae-packaged-runtime-'));
 const workspaces = path.join(data, 'workspaces');
-await fs.mkdir(workspaces, { recursive: true });
+await fs.mkdir(workspaces, { recursive: true, mode: 0o700 });
+if (!windows) await fs.chmod(workspaces, 0o700);
+
+async function assertPrivateTree(directory) {
+  if (windows) return;
+  const stat = await fs.lstat(directory);
+  const mode = stat.mode & 0o777;
+  if (mode !== 0o700) throw new Error(`Standalone directory is not owner-only (${mode.toString(8)}): ${directory}`);
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    const target = path.join(directory, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink in private standalone data: ${target}`);
+    if (entry.isDirectory()) {
+      await assertPrivateTree(target);
+      continue;
+    }
+    const fileMode = (await fs.stat(target)).mode & 0o777;
+    if ((fileMode & 0o077) !== 0) throw new Error(`Standalone file is accessible to another account (${fileMode.toString(8)}): ${target}`);
+  }
+}
 let apiKey;
 let supervisorKey;
 let nonce;
@@ -470,6 +489,8 @@ try {
     await new Promise((resolve) => provider.close(resolve));
     throw new Error(`GJC worker did not recover for a new job after cancellation: ${JSON.stringify(afterCancelEvents).slice(-4000)}`);
   }
+  await assertPrivateTree(data);
+  await assertPrivateTree(workspaces);
 
   const mcpDisabled = await api('/api/mcp/servers/desktop-smoke?scope=global', {
     method: 'PATCH', body: JSON.stringify({ enabled: false }),
@@ -570,6 +591,7 @@ try {
     standaloneAgent: 'OFFLINE_STANDALONE_AGENT_OK', mcpToolInvoked: true, agentModelRequests: providerRequests.length,
     targetedAgentCancellation: true, postCancellationAgentRecovery: true,
     runtimeRestartPersistence: true, freshCredentialsAfterRestart: true,
+    protectedStandaloneData: true,
     unauthenticatedSupervisorShutdown: deniedShutdown.status,
     workspaceKeySupervisorRejection: apiKeyCannotStopRuntime.status,
     unauthenticatedWebSocket: deniedStatus,
