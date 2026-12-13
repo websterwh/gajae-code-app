@@ -277,16 +277,20 @@ fn create(workdir: &Path, params: &Value) -> Result<Value, GitError> {
     std::fs::create_dir_all(&root).map_err(|_| GitError::InvalidPath)?;
     let base = git_text(workdir, ["rev-parse", "HEAD^{commit}"])
         .map_err(|error| git_failed_at(error, "worktree.create.base_lookup"))?;
+    let git_path = git_child_path(&path);
+    if git_path.to_str().is_none() {
+        return Err(GitError::UnsupportedEncoding);
+    }
     let status = git_status(
         workdir,
         [
-            "worktree",
-            "add",
-            "-b",
-            &branch,
-            "--",
-            path.to_str().ok_or(GitError::UnsupportedEncoding)?,
-            &base,
+            OsString::from("worktree"),
+            OsString::from("add"),
+            OsString::from("-b"),
+            OsString::from(branch.as_str()),
+            OsString::from("--"),
+            git_path.into_os_string(),
+            OsString::from(base),
         ],
     );
     if !status {
@@ -998,12 +1002,16 @@ fn is_managed_worktree_path(root: &Path, path: &Path) -> bool {
 /// The rest are the same kind of per-invocation policy: hooks off, fsmonitor
 /// off, no external diff driver.
 fn git_config_overrides(dir: &Path) -> Vec<OsString> {
+    #[cfg(windows)]
+    let safe_directory = git_child_path(dir).to_string_lossy().replace('\\', "/");
+    #[cfg(not(windows))]
+    let safe_directory = git_child_path(dir).to_string_lossy().into_owned();
     [
         "core.hooksPath=/dev/null".to_owned(),
         "core.fsmonitor=false".to_owned(),
         "core.useBuiltinFSMonitor=false".to_owned(),
         "diff.external=".to_owned(),
-        format!("safe.directory={}", dir.to_string_lossy()),
+        format!("safe.directory={safe_directory}"),
     ]
     .into_iter()
     .flat_map(|value| [OsString::from("-c"), OsString::from(value)])
@@ -1025,7 +1033,7 @@ where
 {
     let mut command = Command::new("git");
     command
-        .current_dir(dir)
+        .current_dir(git_child_path(dir))
         .env_clear()
         .envs(git_environment())
         .args(git_config_overrides(dir))
@@ -1075,6 +1083,46 @@ where
         stdout,
         stderr,
     })
+}
+
+/// Git for Windows expects conventional drive/UNC paths at process boundaries.
+/// Keep verbatim paths inside this core for filesystem validation and identity,
+/// and strip only the Win32 extended-length prefix before invoking Git.
+#[cfg(windows)]
+fn git_child_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    const VERBATIM_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const VERBATIM_UNC_PREFIX: [u16; 8] = [
+        b'\\' as u16,
+        b'\\' as u16,
+        b'?' as u16,
+        b'\\' as u16,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        b'\\' as u16,
+    ];
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.starts_with(&VERBATIM_UNC_PREFIX) {
+        let mut conventional = vec![b'\\' as u16, b'\\' as u16];
+        conventional.extend_from_slice(&wide[VERBATIM_UNC_PREFIX.len()..]);
+        PathBuf::from(OsString::from_wide(&conventional))
+    } else if wide.starts_with(&VERBATIM_PREFIX)
+        && wide.len() >= VERBATIM_PREFIX.len() + 3
+        && wide[VERBATIM_PREFIX.len() + 1] == b':' as u16
+        && wide[VERBATIM_PREFIX.len() + 2] == b'\\' as u16
+    {
+        PathBuf::from(OsString::from_wide(&wide[VERBATIM_PREFIX.len()..]))
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[cfg(not(windows))]
+fn git_child_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
 }
 
 /// The environment every `git` this core runs is given, and nothing else.
@@ -1199,8 +1247,12 @@ mod tests {
 
     impl TestRepo {
         fn new() -> Self {
+            Self::new_in(&std::env::temp_dir())
+        }
+
+        fn new_in(parent: &Path) -> Self {
             static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
+            let path = parent.join(format!(
                 "gajae-core-git-test-{}-{}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -1480,8 +1532,65 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn git_child_path_converts_verbatim_drive_and_unc_paths_only() {
+        assert_eq!(
+            git_child_path(Path::new(r"\\?\C:\repo\worktree")),
+            PathBuf::from(r"C:\repo\worktree")
+        );
+        assert_eq!(
+            git_child_path(Path::new(r"\\?\UNC\server\share\repo\worktree")),
+            PathBuf::from(r"\\server\share\repo\worktree")
+        );
+        let volume = Path::new(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\repo");
+        assert_eq!(git_child_path(volume), volume);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn create_and_list_accept_verbatim_and_conventional_worktree_paths() {
+        let workspace = std::env::current_dir().unwrap();
+        let repo = TestRepo::new_in(&workspace);
+        let canonical = repo.path.join(".gjc-worktrees/job-1");
+        let conventional = git_child_path(&canonical);
+        assert_ne!(canonical, conventional);
+
+        let params = |path: PathBuf| {
+            json!({
+                "jobId": "job-1",
+                "branch": "job/job-1",
+                "path": path,
+            })
+        };
+        let created = create(&repo.path, &params(canonical.clone())).unwrap();
+        assert_eq!(created["created"], true);
+        assert_eq!(created["path"], json!(canonical));
+
+        let existing = create(&repo.path, &params(conventional)).unwrap();
+        assert_eq!(existing["created"], false);
+        assert_eq!(existing["path"], json!(canonical));
+
+        let mut stream = Vec::new();
+        let result = list(&repo.path, "list-test", &json!({}), &mut stream).unwrap();
+        assert_eq!(result["count"], 1);
+        assert_eq!(stream[0]["item"]["path"], json!(canonical));
+    }
+
+    #[cfg(windows)]
     fn create_directory_junction(link: &Path, target: &Path) {
-        let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
+        // Rust canonicalize returns verbatim `\\?\` paths on Windows. The
+        // cmd.exe `mklink` builtin expects conventional drive/UNC paths.
+        let cmd_path = |path: &Path| {
+            let path = path.to_string_lossy();
+            if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{unc}")
+            } else if let Some(drive) = path.strip_prefix(r"\\?\") {
+                drive.to_owned()
+            } else {
+                path.into_owned()
+            }
+        };
+        let command = format!("mklink /J \"{}\" \"{}\"", cmd_path(link), cmd_path(target));
         let output = Command::new("cmd").arg("/C").arg(command).output().unwrap();
         assert!(
             output.status.success(),
@@ -1493,7 +1602,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn normalized_managed_paths_reject_windows_junctions_at_root_and_existing_prefixes() {
-        let repo = TestRepo::new();
+        // The Windows runner's TEMP may be a different volume from its
+        // workspace. Junctions require local volume paths, so keep the link
+        // and target under the checkout's local working directory.
+        let workspace = std::env::current_dir().unwrap();
+        let repo = TestRepo::new_in(&workspace);
         let root = repo.path.join(".gjc-worktrees");
         let outside = repo.path.join("outside");
         std::fs::create_dir_all(&root).unwrap();
