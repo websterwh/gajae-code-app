@@ -242,8 +242,16 @@ jobs:
               aarch64-unknown-linux-musl) export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
               *) echo "::error::Unsupported musl target $EXPECTED_TARGET"; exit 1 ;;
             esac
+            # Force the final link to be fully static; this companion must
+            # run on Linux hosts without a musl dynamic loader installed.
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-static"
             cargo build --locked --release --target "$EXPECTED_TARGET" --manifest-path companion-rs/Cargo.toml
             target="$EXPECTED_TARGET"
+            bundle_target="$(rustc -vV | sed -n 's/^host: //p')"
+            case "$EXPECTED_TARGET:$bundle_target" in
+              x86_64-unknown-linux-musl:x86_64-unknown-linux-gnu|aarch64-unknown-linux-musl:aarch64-unknown-linux-gnu) ;;
+              *) echo "::error::Unexpected Linux bundle host $bundle_target for companion $EXPECTED_TARGET"; exit 1 ;;
+            esac
           else
             cargo build --locked --release --manifest-path companion-rs/Cargo.toml
             target="$(rustc -vV | sed -n 's/^host: //p')"
@@ -251,6 +259,7 @@ jobs:
               echo "::error::Expected $EXPECTED_TARGET, got Rust host $target"
               exit 1
             fi
+            bundle_target="$target"
           fi
           suffix=""
           if [ "${{ runner.os }}" = Windows ]; then suffix=.exe; fi
@@ -266,7 +275,7 @@ jobs:
             companion="companion-rs/target/release/agent-desktop-companion${suffix}"
           fi
           cp "$companion" \
-             "desktop-rs/src-tauri/binaries/agent-desktop-companion-${target}${suffix}"
+             "desktop-rs/src-tauri/binaries/agent-desktop-companion-${bundle_target}${suffix}"
 
       - name: Check Rust format and tests
         shell: bash
