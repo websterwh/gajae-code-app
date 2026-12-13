@@ -478,6 +478,22 @@ fn companion_device_identity_from_path(
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 4096 {
         return None;
     }
+    let parent = path.parent()?;
+    let parent_metadata = std::fs::symlink_metadata(parent).ok()?;
+    if !parent_metadata.is_dir()
+        || parent_metadata.file_type().is_symlink()
+        || parent.file_name()?.to_str()? != "gajae-agent-desktop-companion"
+    {
+        return None;
+    }
+    // Legacy companion versions created this bearer file with the process
+    // umask. Tighten the dedicated directory and file before reading it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).ok()?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).ok()?;
+    }
     let bytes = std::fs::read(path).ok()?;
     let identity: CompanionDeviceIdentity = serde_json::from_slice(&bytes).ok()?;
     let id = uuid::Uuid::parse_str(&identity.device_id).ok()?;
@@ -1239,13 +1255,19 @@ fn main() {
 #[cfg(test)]
 mod companion_identity_tests {
     use super::{clear_companion_device_identity, companion_device_identity_from_path, remote};
+    use std::path::PathBuf;
+
+    fn legacy_identity_path() -> (PathBuf, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("gajae-companion-identity-{}", uuid::Uuid::new_v4()));
+        let directory = root.join("gajae-agent-desktop-companion");
+        std::fs::create_dir_all(&directory).unwrap();
+        (root, directory.join("device.json"))
+    }
 
     #[test]
     fn reuses_legacy_companion_uuid_with_hash_only_migration_proof() {
-        let path = std::env::temp_dir().join(format!(
-            "gajae-companion-identity-{}.json",
-            uuid::Uuid::new_v4()
-        ));
+        let (root, path) = legacy_identity_path();
         let id = uuid::Uuid::new_v4();
         let credential = "A".repeat(43);
         std::fs::write(
@@ -1257,6 +1279,16 @@ mod companion_identity_tests {
             .to_string(),
         )
         .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                path.parent().unwrap(),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
         let proof = companion_device_identity_from_path(&path).unwrap();
         assert_eq!(proof.device_id, id.to_string());
         assert_eq!(
@@ -1267,15 +1299,28 @@ mod companion_identity_tests {
             proof.legacy_credential_hash.as_deref(),
             Some(credential.as_str())
         );
-        std::fs::remove_file(path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(path.parent().unwrap())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn rejects_invalid_or_non_random_legacy_device_ids() {
-        let path = std::env::temp_dir().join(format!(
-            "gajae-companion-identity-{}.json",
-            uuid::Uuid::new_v4()
-        ));
+        let (root, path) = legacy_identity_path();
         for id in ["not-a-uuid", "00000000-0000-1000-8000-000000000000"] {
             std::fs::write(
                 &path,
@@ -1284,15 +1329,12 @@ mod companion_identity_tests {
             .unwrap();
             assert!(companion_device_identity_from_path(&path).is_none());
         }
-        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn keeps_the_stable_id_but_omits_a_migration_proof_for_invalid_legacy_credentials() {
-        let path = std::env::temp_dir().join(format!(
-            "gajae-companion-identity-{}.json",
-            uuid::Uuid::new_v4()
-        ));
+        let (root, path) = legacy_identity_path();
         let id = uuid::Uuid::new_v4();
         std::fs::write(
             &path,
@@ -1303,15 +1345,12 @@ mod companion_identity_tests {
         let proof = companion_device_identity_from_path(&path).unwrap();
         assert_eq!(proof.device_id, id.to_string());
         assert!(proof.legacy_credential_hash.is_none());
-        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn removes_the_retired_legacy_identity_only_after_it_is_recognized() {
-        let path = std::env::temp_dir().join(format!(
-            "gajae-companion-identity-{}.json",
-            uuid::Uuid::new_v4()
-        ));
+        let (root, path) = legacy_identity_path();
         std::fs::write(
             &path,
             serde_json::json!({
@@ -1327,6 +1366,6 @@ mod companion_identity_tests {
         std::fs::write(&path, b"not a companion identity").unwrap();
         clear_companion_device_identity(&path).unwrap();
         assert!(path.exists(), "unexpected state is not deleted");
-        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
