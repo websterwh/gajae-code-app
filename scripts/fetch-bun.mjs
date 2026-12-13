@@ -185,10 +185,31 @@ async function extractBinary(archivePath, archiveBinaryPath, destinationPath) {
   if (process.platform === 'win32') {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'gajae-bun-extract-'));
     try {
+      // The Node process runs under Git Bash in CI. Its PATH resolves
+      // `tar.exe` to Git-for-Windows/MSYS tar, which interprets native drive
+      // paths such as C:\\... as remote `host:path` archive syntax. Use the
+      // inbox Windows PowerShell ZIP implementation so archive and output
+      // paths stay native Windows paths all the way through extraction.
+      const scriptPath = path.join(directory, 'extract-archive.ps1');
+      await fs.writeFile(scriptPath, [
+        'param([Parameter(Mandatory=$true)][string]$ArchivePath, [Parameter(Mandatory=$true)][string]$DestinationPath)',
+        '$ErrorActionPreference = "Stop"',
+        'Expand-Archive -LiteralPath $ArchivePath -DestinationPath $DestinationPath -Force',
+        '',
+      ].join('\n'), { mode: 0o600 });
+      const powershell = path.join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe',
+      );
       await new Promise((resolve, reject) => {
-        const child = spawn('tar.exe', ['-xf', archivePath, '-C', directory], { stdio: 'inherit' });
+        const child = spawn(powershell, [
+          '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+          '-File', scriptPath, archivePath, directory,
+        ], { stdio: 'inherit', windowsHide: true });
         child.once('error', reject);
-        child.once('close', code => code === 0 ? resolve() : reject(new Error(`tar extraction failed: ${code}`)));
+        child.once('close', code => code === 0
+          ? resolve()
+          : reject(new Error(`PowerShell ZIP extraction failed: ${code}`)));
       });
       await fs.copyFile(path.join(directory, archiveBinaryPath), destinationPath);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }

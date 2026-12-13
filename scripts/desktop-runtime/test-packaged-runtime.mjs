@@ -201,6 +201,22 @@ try {
   const authenticated = await fetch(`${origin}/`, { headers: { Cookie: cookie }, redirect: 'manual' });
   if (authenticated.status !== 200) throw new Error(`Authenticated desktop page returned HTTP ${authenticated.status}.`);
 
+  // The local server deliberately chooses a fresh loopback port on every
+  // launch. Session-tab preferences therefore have to live in the protected
+  // app_config database, not only in the WebView's origin-scoped localStorage.
+  const initialUiPreferences = await fetch(`${origin}/api/desktop/ui-preferences`, { headers: { Cookie: cookie } });
+  if (initialUiPreferences.status !== 200 || (await initialUiPreferences.json()).sessionTabs !== null) {
+    throw new Error(`Standalone UI preferences did not start empty (HTTP ${initialUiPreferences.status}).`);
+  }
+  const savedUiPreferences = await fetch(`${origin}/api/desktop/ui-preferences`, {
+    method: 'PUT', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionTabs: { enabled: true, style: 'browser' } }),
+  });
+  if (savedUiPreferences.status !== 200
+    || JSON.stringify((await savedUiPreferences.json()).sessionTabs) !== JSON.stringify({ enabled: true, style: 'browser' })) {
+    throw new Error(`Standalone UI preferences could not be persisted (HTTP ${savedUiPreferences.status}).`);
+  }
+
   for (const route of ['/api/packages', '/api/updates', '/api/automation/remote-computers']) {
     const response = await fetch(`${origin}${route}`, { headers: { Cookie: cookie } });
     const body = await response.json().catch(() => null);
@@ -305,6 +321,7 @@ try {
   // Bun worker, SDK session, skills, MCP tool invocation and job event stream
   // without credentials, Docker, production services or internet access.
   const providerRequests = [];
+  let persistedScheduleId = '';
   let issuedMcpCall = false;
   let cancelRequestStartedResolve;
   const cancelRequestStarted = new Promise((resolve) => { cancelRequestStartedResolve = resolve; });
@@ -324,12 +341,13 @@ try {
     request.on('end', () => {
       let body;
       try { body = JSON.parse(raw); } catch { response.writeHead(400); response.end(); return; }
+      const promptText = JSON.stringify(body.messages ?? []);
       providerRequests.push({
         model: body.model,
         tools: body.tools?.map((tool) => tool.function?.name ?? tool.name) ?? [],
         skillInjected: JSON.stringify(body.messages ?? []).includes('desktop skill active'),
+        scheduledPrompt: promptText.includes('SCHEDULED_OFFLINE_OK'),
       });
-      const promptText = JSON.stringify(body.messages ?? []);
       if (promptText.includes('CANCEL_AGENT_RUN')) {
         cancelRequestStartedResolve();
         response.writeHead(200, {
@@ -355,7 +373,8 @@ try {
         }] }, finish_reason: null }] });
         emit({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
       } else {
-        const finalText = promptText.includes('AFTER_CANCEL_OK') ? 'AFTER_CANCEL_OK' : 'OFFLINE_STANDALONE_AGENT_OK';
+        const finalText = promptText.includes('SCHEDULED_OFFLINE_OK') ? 'SCHEDULED_OFFLINE_OK'
+          : promptText.includes('AFTER_CANCEL_OK') ? 'AFTER_CANCEL_OK' : 'OFFLINE_STANDALONE_AGENT_OK';
         emit({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content: finalText }, finish_reason: null }] });
         emit({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
       }
@@ -500,6 +519,69 @@ try {
     await new Promise((resolve) => provider.close(resolve));
     throw new Error(`GJC worker did not recover for a new job after cancellation: ${JSON.stringify(afterCancelEvents).slice(-4000)}`);
   }
+
+  // Exercise the real persistent scheduler in the packaged runtime. This
+  // first schedule is due immediately and must execute through the same chat
+  // pipeline against the loopback-only model fixture, without internet.
+  const scheduledSessionResponse = await api('/api/providers/sessions', {
+    method: 'POST', body: JSON.stringify({ provider: 'gjc', projectPath: workspacePath }),
+  });
+  const scheduledSessionBody = scheduledSessionResponse.status === 201 ? await scheduledSessionResponse.json() : null;
+  const scheduledSessionId = scheduledSessionBody?.data?.sessionId;
+  if (typeof scheduledSessionId !== 'string' || !scheduledSessionId) {
+    throw new Error(`Could not create a persistent GJC chat session for scheduled messaging (HTTP ${scheduledSessionResponse.status}): ${JSON.stringify(scheduledSessionBody)}`);
+  }
+  const immediateScheduleResponse = await api('/api/chat-schedules', {
+    method: 'POST', body: JSON.stringify({
+      sessionId: scheduledSessionId, model: 'desktop-smoke/smoke', effort: 'default',
+      prompt: 'SCHEDULED_OFFLINE_OK', mode: 'idle', authorized: true,
+    }),
+  });
+  const immediateScheduleBody = immediateScheduleResponse.status === 201 ? await immediateScheduleResponse.json() : null;
+  if (typeof immediateScheduleBody?.id !== 'string') {
+    throw new Error(`Standalone scheduler rejected an authorized local message (HTTP ${immediateScheduleResponse.status}): ${JSON.stringify(immediateScheduleBody)}`);
+  }
+  const immediateScheduleDeadline = Date.now() + 45_000;
+  let immediateScheduleState = 'scheduled';
+  while (Date.now() < immediateScheduleDeadline) {
+    const response = await api('/api/chat-schedules?after=');
+    const body = response.status === 200 ? await response.json() : null;
+    const task = body?.items?.find((item) => item.id === immediateScheduleBody.id);
+    immediateScheduleState = task?.state ?? immediateScheduleState;
+    if (immediateScheduleState === 'completed' || immediateScheduleState === 'failed' || immediateScheduleState === 'uncertain') break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  if (immediateScheduleState !== 'completed'
+    || !providerRequests.some((request) => request.model === 'smoke' && request.scheduledPrompt)) {
+    throw new Error(`Standalone scheduled message did not execute successfully (state=${immediateScheduleState}, requests=${JSON.stringify(providerRequests)}).`);
+  }
+
+  // Keep a future schedule pending over the server restart below, and exercise
+  // the owner-scoped editor and pause/resume/cancel controls used by the UI.
+  const futureScheduleResponse = await api('/api/chat-schedules', {
+    method: 'POST', body: JSON.stringify({
+      sessionId: scheduledSessionId, model: 'desktop-smoke/smoke', effort: 'default',
+      prompt: 'PERSIST_THIS_SCHEDULE', mode: 'time', authorized: true, dueAt: Date.now() + 3_600_000,
+    }),
+  });
+  const futureScheduleBody = futureScheduleResponse.status === 201 ? await futureScheduleResponse.json() : null;
+  persistedScheduleId = futureScheduleBody?.id ?? '';
+  if (typeof persistedScheduleId !== 'string' || !persistedScheduleId) {
+    throw new Error(`Standalone scheduler could not queue a future message (HTTP ${futureScheduleResponse.status}): ${JSON.stringify(futureScheduleBody)}`);
+  }
+  const listedSchedulesResponse = await api('/api/chat-schedules?after=');
+  const listedSchedules = listedSchedulesResponse.status === 200 ? await listedSchedulesResponse.json() : null;
+  if (!listedSchedules?.items?.some((item) => item.id === persistedScheduleId && item.state === 'scheduled')) {
+    throw new Error(`Standalone scheduled-message queue did not show the new item (HTTP ${listedSchedulesResponse.status}): ${JSON.stringify(listedSchedules)}`);
+  }
+  const scheduleUpdated = await api(`/api/chat-schedules/${encodeURIComponent(persistedScheduleId)}`, {
+    method: 'PATCH', body: JSON.stringify({ prompt: 'PERSIST_THIS_SCHEDULE_EDITED' }),
+  });
+  if (scheduleUpdated.status !== 200) throw new Error(`Standalone scheduled-message edit returned HTTP ${scheduleUpdated.status}: ${await scheduleUpdated.text()}`);
+  for (const action of ['pause', 'resume']) {
+    const changed = await api(`/api/chat-schedules/${encodeURIComponent(persistedScheduleId)}/${action}`, { method: 'POST' });
+    if (changed.status !== 200) throw new Error(`Standalone scheduled-message ${action} returned HTTP ${changed.status}: ${await changed.text()}`);
+  }
   await assertPrivateTree(data);
   await assertPrivateTree(workspaces);
 
@@ -566,7 +648,9 @@ try {
   const previousSupervisorKey = supervisorKey;
   const previousNonce = nonce;
   await stopTree();
+  const previousOrigin = origin;
   await startRuntime();
+  if (origin === previousOrigin) throw new Error('Standalone runtime reused its previous loopback origin; preference persistence was not tested across an origin change.');
   if (apiKey === previousApiKey || supervisorKey === previousSupervisorKey || nonce === previousNonce) {
     throw new Error('Standalone restart reused a previous launch credential or bootstrap nonce.');
   }
@@ -576,6 +660,23 @@ try {
   if (restartedBootstrap.status !== 303) throw new Error(`Restarted standalone bootstrap returned HTTP ${restartedBootstrap.status}.`);
   cookie = restartedBootstrap.headers.get('set-cookie')?.split(';', 1)[0];
   if (!cookie?.endsWith(`=${apiKey}`)) throw new Error('Restarted standalone runtime did not issue its new API credential.');
+  const restartedUiPreferences = await api('/api/desktop/ui-preferences');
+  const restartedUiPreferenceBody = restartedUiPreferences.status === 200 ? await restartedUiPreferences.json() : null;
+  if (JSON.stringify(restartedUiPreferenceBody?.sessionTabs) !== JSON.stringify({ enabled: true, style: 'browser' })) {
+    throw new Error(`Standalone UI preferences did not survive a fresh loopback origin (HTTP ${restartedUiPreferences.status}): ${JSON.stringify(restartedUiPreferenceBody)}`);
+  }
+  const restartedSchedulesResponse = await api('/api/chat-schedules?after=');
+  const restartedSchedules = restartedSchedulesResponse.status === 200 ? await restartedSchedulesResponse.json() : null;
+  if (!restartedSchedules?.items?.some((item) => item.id === persistedScheduleId && item.state === 'scheduled')) {
+    throw new Error(`Standalone scheduled message did not persist across restart (HTTP ${restartedSchedulesResponse.status}): ${JSON.stringify(restartedSchedules)}`);
+  }
+  const cancelledSchedule = await api(`/api/chat-schedules/${encodeURIComponent(persistedScheduleId)}/cancel`, { method: 'POST' });
+  if (cancelledSchedule.status !== 200) throw new Error(`Standalone scheduled-message cancellation returned HTTP ${cancelledSchedule.status}: ${await cancelledSchedule.text()}`);
+  const cancelledScheduleDetail = await api(`/api/chat-schedules/${encodeURIComponent(persistedScheduleId)}`);
+  const cancelledScheduleBody = cancelledScheduleDetail.status === 200 ? await cancelledScheduleDetail.json() : null;
+  if (cancelledScheduleBody?.state !== 'cancelled' || cancelledScheduleBody?.prompt !== 'PERSIST_THIS_SCHEDULE_EDITED') {
+    throw new Error(`Standalone scheduled-message cancellation/edit state was not retained (HTTP ${cancelledScheduleDetail.status}): ${JSON.stringify(cancelledScheduleBody)}`);
+  }
   const persistedFile = await api(`/api/projects/${encodeURIComponent(projectId)}/file?filePath=${encodeURIComponent('desktop-smoke.txt')}`);
   const persistedContent = persistedFile.status === 200 ? await persistedFile.json() : null;
   if (persistedContent?.content !== 'standalone file edited\n') throw new Error('Workspace file did not persist across standalone runtime restart.');
@@ -602,6 +703,8 @@ try {
     standaloneAgent: 'OFFLINE_STANDALONE_AGENT_OK', mcpToolInvoked: true, agentModelRequests: providerRequests.length,
     targetedAgentCancellation: true, postCancellationAgentRecovery: true,
     runtimeRestartPersistence: true, freshCredentialsAfterRestart: true,
+    uiPreferencesPersistedAcrossEphemeralPortRestart: true,
+    scheduledMessageExecutedOffline: true, scheduledQueueEditPauseResumeCancelPersisted: true,
     protectedStandaloneData: true,
     unauthenticatedSupervisorShutdown: deniedShutdown.status,
     workspaceKeySupervisorRejection: apiKeyCannotStopRuntime.status,

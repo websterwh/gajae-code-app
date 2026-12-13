@@ -20,6 +20,10 @@ const targets = new Map([
     target: 'aarch64-apple-darwin',
     sha256: '2fa16464fd8638588a67c7fc172d3c4b57fbdc65dff366e10b0b0e90734628a6',
   }],
+  ['darwin-x64', {
+    target: 'x86_64-apple-darwin',
+    sha256: '591c693e80bb444ef1907b2a906feb9c77bcafe1cdf509107cc75dcf0e875bd2',
+  }],
   ['linux-x64', {
     target: 'x86_64-unknown-linux-musl',
     sha256: '4499958bfd5252df3d9e7504127fd448e4a14fbf2805ef4f14baaa1bcf775188',

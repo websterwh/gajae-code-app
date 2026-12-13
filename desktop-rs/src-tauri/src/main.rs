@@ -2,7 +2,7 @@
 
 mod auth_window;
 mod browser;
-use auth_window::{close_auth_window, open_auth_window};
+use auth_window::open_system_browser;
 mod config;
 mod local_runtime;
 mod notifications;
@@ -201,8 +201,8 @@ fn open_workspace_at(
         }
     })
     .on_navigation(move |navigation| {
-        // Keep passkeys in the separate native authentication window, never
-        // inside the privileged workspace webview. Never pass a
+        // Keep passkeys in the user's system browser, never inside the
+        // privileged workspace webview. Never pass a
         // navigation-supplied URL to the OS or begin enrollment from a
         // webview event.
         if navigation.origin().ascii_serialization() == browser_origin
@@ -459,6 +459,29 @@ struct RemoteControlResult {
     driver_warning: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompanionDeviceIdentity {
+    device_id: String,
+}
+
+fn companion_device_id_from_path(path: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let identity: CompanionDeviceIdentity = serde_json::from_slice(&bytes).ok()?;
+    let id = uuid::Uuid::parse_str(&identity.device_id).ok()?;
+    (id.get_version_num() == 4).then(|| id.to_string())
+}
+
+fn existing_companion_device_id(app: &tauri::AppHandle) -> Option<String> {
+    let path = app
+        .path()
+        .config_dir()
+        .ok()?
+        .join("gajae-agent-desktop-companion")
+        .join("device.json");
+    companion_device_id_from_path(&path)
+}
+
 #[tauri::command]
 async fn toggle_remote_control(
     app: tauri::AppHandle,
@@ -509,7 +532,7 @@ async fn toggle_remote_control(
         .authorization
         .try_lock()
         .map_err(|_| "Desktop authorization is busy. Try again shortly.")?;
-    let (origin, preferred_device_id) = {
+    let (origin, preferred_device_id, may_reuse_companion_identity) = {
         let settings = state.settings.lock().map_err(|e| e.to_string())?;
         let origin = settings
             .server_url
@@ -519,8 +542,22 @@ async fn toggle_remote_control(
             == Some(origin.as_str()))
         .then(|| settings.remote_device_id.clone())
         .flatten();
-        (origin, preferred_device_id)
+        (
+            origin,
+            preferred_device_id,
+            settings.remote_device_origin.is_none(),
+        )
     };
+    // The older Agent Desktop companion stored its stable device UUID in a
+    // sibling state file. Reuse only that public identity (never its bearer)
+    // when this app has no server-bound native identity yet. The server still
+    // enforces the Pocket ID owner and rejects legacy/foreign registrations;
+    // this prevents a needless second device ID without adopting old trust.
+    let preferred_device_id = preferred_device_id.or_else(|| {
+        may_reuse_companion_identity
+            .then(|| existing_companion_device_id(&app))
+            .flatten()
+    });
     let secret_path =
         remote::credential_path(state.path.parent().ok_or("Invalid config path")?, &origin);
     let credential =
@@ -535,7 +572,7 @@ async fn toggle_remote_control(
         config::save(&state.path, &settings)?;
     }
     let restored_workspace = remote::workspace_bootstrap_url(&origin, &secret_path).await?;
-    // The separate native auth window returns a one-shot ticket. Validate its
+    // The system-browser consent returns a one-shot ticket. Validate its
     // origin and format even on the first connection.
     open_workspace_at(&app, &origin, restored_workspace)?;
     let driver_warning = ensure_desktop_driver(&app).await.err();
@@ -707,8 +744,8 @@ async fn connect_server(
     Ok(())
 }
 
-// Authentication lives in a separate, unprivileged native window. It never
-// receives the workspace bridge token or bundled settings IPC capabilities.
+// OIDC and passkey authentication run in the user's system browser. The
+// identity-provider session never enters the privileged workspace WebView.
 #[tauri::command]
 async fn sign_in_workspace(
     app: tauri::AppHandle,
@@ -730,9 +767,7 @@ async fn sign_in_workspace(
     {
         return Err("The configured server changed. Try signing in again.".into());
     }
-    let result =
-        remote::sign_in_with_opener(&origin, |authorize| open_auth_window(&app, authorize)).await;
-    close_auth_window(&app);
+    let result = remote::sign_in_with_opener(&origin, open_system_browser).await;
     open_workspace_at(&app, &origin, Some(result?))
 }
 
@@ -850,6 +885,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &settings, &browser, &quit])?;
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
+        .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
                 let state = app.state::<AppState>();
@@ -899,6 +935,28 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn install_settings_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // The tray menu remains available, but it is not reliably exposed by
+    // Accessibility on every macOS menu-bar layout. Keep Settings reachable
+    // from the standard application menu as well, including Command-comma.
+    let menu = Menu::default(app.handle())?;
+    let app_menu = menu
+        .items()?
+        .into_iter()
+        .find_map(|item| item.as_submenu().cloned())
+        .ok_or_else(|| std::io::Error::other("default macOS application menu is missing"))?;
+    let settings = MenuItem::with_id(app, "settings", "Settings...", true, Some("CmdOrCtrl+,"))?;
+    app_menu.insert(&settings, 1)?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|handle, event| {
+        if event.id().as_ref() == "settings" {
+            show_settings(handle);
+        }
+    });
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -928,6 +986,9 @@ fn main() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            install_settings_app_menu(app)?;
+
             let path = app.path().app_config_dir()?.join("settings.json");
             let saved = config::load(&path);
             let local_mode = saved.local_mode;
@@ -976,6 +1037,7 @@ fn main() {
                     }
                 });
             }
+
             if let Some(server) = origin {
                 let handle = app.handle().clone();
                 let secret_path = remote::credential_path(
@@ -1104,4 +1166,46 @@ fn main() {
                 };
             }
         });
+}
+
+#[cfg(test)]
+mod companion_identity_tests {
+    use super::companion_device_id_from_path;
+
+    #[test]
+    fn reuses_only_the_legacy_companion_uuid_without_reusing_its_bearer() {
+        let path = std::env::temp_dir().join(format!(
+            "gajae-companion-identity-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let id = uuid::Uuid::new_v4();
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "deviceId": id.to_string(),
+                "credential": "legacy-bearer-must-never-be-adopted"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(companion_device_id_from_path(&path), Some(id.to_string()));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_or_non_random_legacy_device_ids() {
+        let path = std::env::temp_dir().join(format!(
+            "gajae-companion-identity-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        for id in ["not-a-uuid", "00000000-0000-1000-8000-000000000000"] {
+            std::fs::write(
+                &path,
+                serde_json::json!({ "deviceId": id, "credential": "ignored" }).to_string(),
+            )
+            .unwrap();
+            assert_eq!(companion_device_id_from_path(&path), None);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }

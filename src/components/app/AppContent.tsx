@@ -16,6 +16,7 @@ import { useSessionProtection } from '../../hooks/useSessionProtection';
 import { useProjectsState } from '../../hooks/useProjectsState';
 import { useQueuedMessageAutoSend } from '../../hooks/useQueuedMessageAutoSend';
 import { useSessionAttentionSync } from '../../hooks/useSessionAttentionSync';
+import { hydrateSessionTabsPreferences } from '../../stores/useSessionTabsPreferences';
 
 import AcpPage from './AcpPage';
 import { hiddenKeyboardHeight } from './appContentUtils';
@@ -80,6 +81,7 @@ export default function AppContent() {
   const showingAcp = pathname === '/acp';
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { t } = useTranslation('common');
+  useEffect(() => { void hydrateSessionTabsPreferences(); }, []);
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage: sendToServer, subscribe } = useWebSocket();
   // Answering an approval and starting a run are facts the sidebar's status

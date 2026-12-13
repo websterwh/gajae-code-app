@@ -10,6 +10,8 @@ import { createDesktopAuth, DESKTOP_BOOTSTRAP_PATH } from './middleware/desktop-
 import { admitsWithoutSession, hasSessionCookie, isTrustedProxy } from './modules/oidc/index.js';
 import { createWebSocketServer } from './modules/websocket/index.js';
 import { createGjcJobsRouter } from './routes/gjc-jobs.js';
+import { createDesktopUiPreferencesRouter } from './routes/desktop-ui-preferences.js';
+import { appConfigDb } from './modules/database/index.js';
 import { isAllowedRequestOrigin } from './shared/request-origin.js';
 import { asyncHandler } from './shared/utils.js';
 
@@ -31,6 +33,7 @@ export function createGjcAppFactory({
   shell,
   voice = undefined,
   desktopUpdateRelay = undefined,
+  desktopUiPreferencesStore = appConfigDb,
   desktopRestartAdmission = /** @type {import('./shared/interfaces.js').DesktopWorkAdmission | undefined} */ (undefined),
 }) {
   orchestrator.deps.broadcast = (jobId, event) => {
@@ -150,6 +153,9 @@ export function createGjcAppFactory({
   app.use('/api/auth', express.urlencoded({ limit: '64kb', extended: true }));
   app.use(express.json({ limit: '50mb', type: jsonType }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
+  if (desktopAuth.enabled) {
+    app.use('/api/desktop/ui-preferences', createDesktopUiPreferencesRouter({ configStore: desktopUiPreferencesStore }));
+  }
   app.post('/api/desktop/update', (request, response) => {
     response.set('Cache-Control', 'no-store');
     if (!desktopAuth.enabled || !desktopUpdateRelay?.isAvailable()) return response.status(404).json({ error: 'updater_unavailable' });

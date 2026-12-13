@@ -441,34 +441,32 @@ fn is_native_secret(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
 }
 
-/// A real Pocket ID session is approved in a separate, unprivileged native
-/// authentication window. The handshake stores only SHA-256 proofs on the
-/// server until the user confirms this exact installation. Fresh bearer
-/// credentials never enter browser JS.
+/// A real Pocket ID session is approved in the user's system browser. The
+/// handshake stores only SHA-256 proofs on the server until the user confirms
+/// this exact installation. Fresh bearer credentials never enter browser JS.
 async fn enroll_with_browser_for_device(
-    app: &tauri::AppHandle,
     origin: &str,
     secret_path: &Path,
     preferred_device_id: Option<&str>,
 ) -> Result<DeviceCredential, String> {
-    let result =
-        enroll_with_opener_for_device(origin, secret_path, preferred_device_id, |authorize| {
-            crate::auth_window::open_auth_window(app, authorize)
-        })
-        .await;
-    crate::auth_window::close_auth_window(app);
-    result
+    enroll_with_opener_for_device(
+        origin,
+        secret_path,
+        preferred_device_id,
+        crate::auth_window::open_system_browser,
+    )
+    .await
 }
 
-// The isolated native auth window owns consent. Only the non-secret
-// authorization URL crosses this boundary, allowing the same protocol to run
-// in a loopback test without exposing native workspace capabilities.
+// Only the non-secret authorization URL crosses into the system browser,
+// keeping OIDC cookies and identity-provider content outside privileged
+// workspace WebViews while allowing the same protocol in loopback tests.
 #[cfg_attr(test, allow(dead_code))] // Exercised by the standalone session_probe example.
 #[allow(dead_code)] // Exercised by the standalone session_probe example.
 pub(crate) async fn enroll_with_opener(
     origin: &str,
     secret_path: &Path,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<DeviceCredential, String> {
     enroll_with_opener_for_device(origin, secret_path, None, open).await
 }
@@ -477,7 +475,7 @@ async fn enroll_with_opener_for_device(
     origin: &str,
     secret_path: &Path,
     preferred_device_id: Option<&str>,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<DeviceCredential, String> {
     let device = new_native_device_with_id(preferred_device_id)?;
     let verifier = random_secret();
@@ -518,7 +516,7 @@ async fn enroll_with_opener_for_device(
 
 pub(crate) async fn sign_in_with_opener(
     origin: &str,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<Url, String> {
     let verifier = random_secret();
     let started = native_client()?
@@ -551,7 +549,7 @@ async fn browser_exchange(
     origin: &str,
     started: reqwest::Response,
     verifier: &str,
-    open: impl FnOnce(Url) -> Result<(), String>,
+    open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<reqwest::Response, String> {
     let client = native_client()?;
     if started.status() != reqwest::StatusCode::CREATED {
@@ -584,7 +582,10 @@ async fn browser_exchange(
     {
         return Err("Gajae returned a browser authorization URL on an unexpected origin.".into());
     }
-    open(authorize)?;
+    // The browser launcher independently enforces this configured origin.
+    // Do not rely solely on the URL construction and validation above: the
+    // final OS handoff is its own security boundary.
+    open(expected, authorize)?;
     let exchange_url = native_endpoint(origin, "/api/auth/oidc/desktop/exchange")?;
     for _ in 0..290 {
         let response = client
@@ -871,7 +872,6 @@ pub async fn enroll(
             // A network error is not permission to replace a stored grant.
             if !renewal_is_live(&safe_origin, &saved).await? {
                 return enroll_with_browser_for_device(
-                    app,
                     &safe_origin,
                     secret_path,
                     stable_device_id.as_deref(),
@@ -894,7 +894,6 @@ pub async fn enroll(
         // outset. A previously saved device ID lets an installation recover
         // the same server registration even if its OS-vault proof was lost.
         return enroll_with_browser_for_device(
-            app,
             &safe_origin,
             secret_path,
             stable_device_id.as_deref(),
@@ -904,11 +903,10 @@ pub async fn enroll(
     let cookie = match authenticated_cookie(app, &safe_origin).await {
         Ok(cookie) => cookie,
         // Embedded workspace WebViews may be rejected by the identity
-        // provider's passkey/browser policy. Complete OIDC in the separate,
-        // unprivileged native authentication window.
+        // provider's passkey/browser policy. Complete OIDC in the user's
+        // system browser, which owns the identity-provider session.
         Err(_) => {
             return enroll_with_browser_for_device(
-                app,
                 &safe_origin,
                 secret_path,
                 stable_device_id.as_deref(),
@@ -956,7 +954,6 @@ pub async fn enroll(
             reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
         ) {
             return enroll_with_browser_for_device(
-                app,
                 &safe_origin,
                 secret_path,
                 stable_device_id.as_deref(),

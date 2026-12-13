@@ -461,7 +461,7 @@ app.use('/api/system', authenticateToken, systemRoutes);
 
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, providerRoutes);
-if (!isDesktopMode()) app.use('/api/chat-schedules', authenticateToken, chatSchedules.router);
+app.use('/api/chat-schedules', authenticateToken, chatSchedules.router);
 
 // Experimental ACP is explicitly enabled from authenticated web settings. It is not
 // admitted to desktop restart fencing or native GJC job orchestration.
@@ -1799,7 +1799,7 @@ async function startServer() {
         }
         if (shutdownStarted)
             return;
-        if (!isDesktopMode()) chatSchedules.start();
+        chatSchedules.start();
         // HOST decides the interface; a non-loopback bind is reported, because a
         // container has to bind 0.0.0.0 to be port-mapped at all. A remote bind
         // with no credential is refused unless the operator asks for it: this
