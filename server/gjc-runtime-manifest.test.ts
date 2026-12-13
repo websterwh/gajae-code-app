@@ -25,6 +25,7 @@ test('runtime manifest pins native GJC assets for all five standalone desktop ta
       assert.ok(file.package === '@gajae-code/natives' || file.package === `@gajae-code/natives-${platform}`,
         `${platform} manifest contains an unrelated package: ${file.package}`);
       assert.match(file.path, /^[a-zA-Z0-9._/-]+$/u);
+      assert.ok(!file.path.includes('\\'), `${platform} manifest paths must use portable forward slashes`);
       assert.match(file.sha256, /^[a-f0-9]{64}$/u);
     }
   }
