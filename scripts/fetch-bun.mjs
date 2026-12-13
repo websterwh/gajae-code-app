@@ -110,8 +110,22 @@ async function verifyPublisherChecksumManifest(signaturePath, temporaryDir, arch
   const home = path.join(temporaryDir, 'gnupg-home');
   const verifiedManifest = path.join(temporaryDir, 'SHASUMS256.verified.txt');
   await fs.mkdir(home, { recursive: true, mode: 0o700 });
+  const gpgExecutable = process.env.GPG_EXECUTABLE || 'gpg';
+  const gpgPath = (value) => {
+    if (process.platform !== 'win32') return value;
+    // The Windows runner's Git-for-Windows GnuPG uses MSYS paths. Convert
+    // every filesystem argument explicitly; passing C:\... makes MSYS GPG
+    // treat it as a relative path under the current D: checkout directory.
+    const converter = process.env.GPG_PATH_CONVERTER || 'cygpath';
+    const converted = spawnSync(converter, ['-u', value], { encoding: 'utf8', windowsHide: true });
+    if (converted.error || converted.status !== 0 || !converted.stdout.trim()) {
+      throw new Error(`Unable to convert a Windows path for GnuPG (${converted.error?.message || converted.stderr || converted.status}).`);
+    }
+    return converted.stdout.trim();
+  };
+  const gpgHome = gpgPath(home);
   const runGpg = (args) => {
-    const result = spawnSync('gpg', ['--homedir', home, '--batch', '--status-fd', '1', ...args], {
+    const result = spawnSync(gpgExecutable, ['--homedir', gpgHome, '--batch', '--status-fd', '1', ...args], {
       encoding: 'utf8',
       windowsHide: true,
     });
@@ -124,13 +138,13 @@ async function verifyPublisherChecksumManifest(signaturePath, temporaryDir, arch
     return result;
   };
 
-  runGpg(['--import', RELEASE_KEY]);
+  runGpg(['--import', gpgPath(RELEASE_KEY)]);
   // The signer fingerprint is pinned independently of the downloaded key.
   // Use the portable machine-readable VALIDSIG status rather than
   // `--assert-signer`, which is unavailable in GnuPG 2.2 on Ubuntu runners.
   // `--decrypt --output` verifies a clear-signed manifest and extracts its body.
   const verification = runGpg([
-    '--decrypt', '--output', verifiedManifest, signaturePath,
+    '--decrypt', '--output', gpgPath(verifiedManifest), gpgPath(signaturePath),
   ]);
   const validSignature = verification.stdout.split(/\r?\n/)
     .find((line) => line.startsWith('[GNUPG:] VALIDSIG '));

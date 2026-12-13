@@ -397,6 +397,9 @@ try {
   }
   let agentEvents = [];
   let agentState = 'running';
+  let mcpCall = '';
+  let agentResultSeen = false;
+  let agentTerminal = null;
   const agentDeadline = Date.now() + 90_000;
   while (Date.now() < agentDeadline) {
     const [eventsResponse, statusResponse] = await Promise.all([
@@ -407,16 +410,24 @@ try {
     const statusBody = statusResponse.status === 200 ? await statusResponse.json() : null;
     agentEvents = Array.isArray(eventBody?.events) ? eventBody.events : agentEvents;
     agentState = statusBody?.state ?? statusBody?.job?.state ?? statusBody?.data?.state ?? agentState;
-    if (JSON.stringify(agentEvents).includes('OFFLINE_STANDALONE_AGENT_OK')) break;
+    // session_title can contain text copied from the prompt. It is not proof
+    // that the agent answered or that an MCP tool ran. Wait for the actual
+    // streamed assistant result, the durable successful job terminal, and the
+    // side effect written by the MCP process before ending this smoke test.
+    agentResultSeen = agentEvents.some(({ payload }) => payload?.kind === 'stream_end'
+      && payload.content === 'OFFLINE_STANDALONE_AGENT_OK');
+    agentTerminal = agentEvents.find(({ payload }) => payload?.kind === 'job_terminal')?.payload ?? null;
+    mcpCall = await fs.readFile(mcpCallLog, 'utf8').catch(() => '');
+    if (agentResultSeen && agentTerminal?.outcome === 'succeeded' && mcpCall.includes('desktop_probe_echo')) break;
+    if (agentTerminal && agentTerminal.outcome !== 'succeeded') break;
     if (['failed', 'aborted', 'interrupted'].includes(String(agentState).toLowerCase())) break;
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
-  const mcpCall = await fs.readFile(mcpCallLog, 'utf8').catch(() => '');
-  if (!JSON.stringify(agentEvents).includes('OFFLINE_STANDALONE_AGENT_OK') || !mcpCall.includes('desktop_probe_echo')
+  if (!agentResultSeen || agentTerminal?.outcome !== 'succeeded' || !mcpCall.includes('desktop_probe_echo')
     || !providerRequests.some((request) => request.skillInjected)) {
     const mcpConfig = await fs.readFile(path.join(data, 'agent', 'mcp.json'), 'utf8').catch(() => '<missing>');
     const agentConfig = await fs.readFile(path.join(data, 'agent', 'config.yml'), 'utf8').catch(() => '<missing>');
-    throw new Error(`Offline standalone agent/MCP execution failed (state=${agentState}, requests=${JSON.stringify(providerRequests)}, MCP=${mcpCall.slice(0, 1000)}, config=${mcpConfig.slice(0, 2000)}, settings=${agentConfig.slice(0, 1000)}, events=${JSON.stringify(agentEvents).slice(-5000)}).`);
+    throw new Error(`Offline standalone agent/MCP execution failed (state=${agentState}, result=${agentResultSeen}, terminal=${JSON.stringify(agentTerminal)}, requests=${JSON.stringify(providerRequests)}, MCP=${mcpCall.slice(0, 1000)}, config=${mcpConfig.slice(0, 2000)}, settings=${agentConfig.slice(0, 1000)}, events=${JSON.stringify(agentEvents).slice(-5000)}).`);
   }
   // Cancel one active run while its model stream is blocked. The local
   // worker/runtime must remain healthy and accept another job afterward.

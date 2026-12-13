@@ -171,40 +171,53 @@ jobs:
 
       - name: Install GnuPG for publisher-signed Bun checksums
         if: runner.os == 'macOS'
-        run: brew install gnupg
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v gpg >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install gnupg
+          fi
+          gpg --version
 
-      - name: Install GnuPG for publisher-signed Bun checksums
+      - name: Configure Git-for-Windows GnuPG for publisher-signed Bun checksums
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install gnupg -y --no-progress
-          $gpg = Get-Command gpg.exe -ErrorAction SilentlyContinue
-          if ($gpg) {
-            $gpgDirectory = Split-Path -Parent $gpg.Source
-          } else {
-            $candidates = @(
-              (Join-Path ${env:ProgramFiles(x86)} 'GnuPG\bin'),
-              (Join-Path $env:ProgramFiles 'GnuPG\bin')
-            )
-            $gpgDirectory = $candidates | Where-Object { Test-Path (Join-Path $_ 'gpg.exe') } | Select-Object -First 1
-          }
-          if (!$gpgDirectory) { throw 'GnuPG was installed but gpg.exe was not found.' }
-          Add-Content -Path $env:GITHUB_PATH -Value $gpgDirectory
-          $env:PATH = "$gpgDirectory;$env:PATH"
-          & (Join-Path $gpgDirectory 'gpg.exe') --version
+          # GitHub's Windows image already includes GnuPG in Git for Windows.
+          # Avoid the slow/failing Chocolatey install and pass MSYS-compatible
+          # paths to that executable instead of accidentally resolving a
+          # Windows drive path relative to the D: checkout.
+          $gpg = Get-Command gpg.exe -ErrorAction Stop
+          $gpgDirectory = Split-Path -Parent $gpg.Source
+          $cygpath = Join-Path $gpgDirectory 'cygpath.exe'
+          if (!(Test-Path $cygpath)) { throw 'Git-for-Windows cygpath.exe was not found beside gpg.exe.' }
+          Add-Content -Path $env:GITHUB_ENV -Value "GPG_EXECUTABLE=$($gpg.Source)"
+          Add-Content -Path $env:GITHUB_ENV -Value "GPG_PATH_CONVERTER=$cygpath"
+          & $gpg.Source --version
           if ($LASTEXITCODE -ne 0) { throw 'GnuPG cannot execute on this runner.' }
+          & $cygpath -u $env:TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'cygpath cannot convert Windows paths for GnuPG.' }
 
       - name: Build standalone server and frontend
+        shell: bash
         run: |
+          set -euo pipefail
           npm ci
           node scripts/fetch-bun.mjs
           npm run build
           npm run typecheck
-          node scripts/run-tests.mjs --group=server-node
-          node scripts/run-tests.mjs --group=server-bun
-          node scripts/run-tests.mjs --group=client-node
-          node scripts/run-tests.mjs --group=client-bun
-          node scripts/run-tests.mjs --group=desktop-ui
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The full suites include Unix-domain-socket and POSIX-mode fixtures;
+            # they run on Linux/macOS. Windows is covered by Rust Job Object
+            # tests and the actual packaged .exe/settings/tray/runtime smoke.
+            node scripts/run-tests.mjs --group=desktop-ui
+          else
+            node scripts/run-tests.mjs --group=server-node
+            node scripts/run-tests.mjs --group=server-bun
+            node scripts/run-tests.mjs --group=client-node
+            node scripts/run-tests.mjs --group=client-bun
+            node scripts/run-tests.mjs --group=desktop-ui
+          fi
           npm prune --omit=dev --ignore-scripts
           node scripts/desktop-runtime/stage-payload.mjs
 
