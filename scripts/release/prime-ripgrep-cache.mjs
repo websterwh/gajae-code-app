@@ -28,6 +28,14 @@ const targets = new Map([
     target: 'x86_64-unknown-linux-musl',
     sha256: '4499958bfd5252df3d9e7504127fd448e4a14fbf2805ef4f14baaa1bcf775188',
   }],
+  ['win32-x64', {
+    target: 'x86_64-pc-windows-msvc',
+    sha256: 'bd28761f4918ea8fcb7a95f636b4422a915d55af268d9805be82d8ce0fdfc823',
+  }],
+  ['linux-arm64', {
+    target: 'aarch64-unknown-linux-musl',
+    sha256: 'dd3738a4b6e8df0fb3bc3edc5af352c4c39e0d97ad118a23e5176bdc5d48ba08',
+  }],
 ]);
 const selected = targets.get(`${process.platform}-${process.arch}`);
 
@@ -35,7 +43,8 @@ if (!selected) {
   throw new Error(`No verified ripgrep release cache is defined for ${process.platform}-${process.arch}.`);
 }
 
-const assetName = `ripgrep-${releaseVersion}-${selected.target}.tar.gz`;
+const extension = selected.target.endsWith('-windows-msvc') ? 'zip' : 'tar.gz';
+const assetName = `ripgrep-${releaseVersion}-${selected.target}.${extension}`;
 const assetUrl = `https://github.com/microsoft/ripgrep-prebuilt/releases/download/${releaseVersion}/${assetName}`;
 const cacheDir = join(tmpdir(), `vscode-ripgrep-cache-${ripgrepPackageVersion}`);
 const cachePath = join(cacheDir, assetName);

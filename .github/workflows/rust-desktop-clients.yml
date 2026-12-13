@@ -198,8 +198,7 @@ jobs:
           & $cygpath -u $env:TEMP
           if ($LASTEXITCODE -ne 0) { throw 'cygpath cannot convert Windows paths for GnuPG.' }
 
-      - name: Prime verified ripgrep release cache on macOS
-        if: runner.os == 'macOS'
+      - name: Prime verified ripgrep release cache
         run: node scripts/release/prime-ripgrep-cache.mjs
 
       - name: Install Node dependencies
