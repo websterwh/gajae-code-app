@@ -641,11 +641,21 @@ fn validate_workdir(workdir: &Path) -> Result<PathBuf, GitError> {
     let canonical = std::fs::canonicalize(workdir).map_err(|_| GitError::InvalidPath)?;
     let top = git_text(&canonical, ["rev-parse", "--show-toplevel"])
         .map_err(|_| GitError::NotRepository)?;
-    let top = PathBuf::from(top);
+    let top = canonicalize_git_toplevel(Path::new(&top))?;
     if canonical != top {
         return Err(GitError::InvalidPath);
     }
     Ok(canonical)
+}
+
+/// Git for Windows may print a conventional drive/UNC path while Rust's
+/// canonicalize returns the equivalent verbatim `\\?\` path. Resolve both
+/// spellings through the OS before comparing physical repository identity.
+fn canonicalize_git_toplevel(path: &Path) -> Result<PathBuf, GitError> {
+    if !path.is_absolute() {
+        return Err(GitError::NotRepository);
+    }
+    std::fs::canonicalize(path).map_err(|_| GitError::NotRepository)
 }
 
 fn managed_root(workdir: &Path) -> Result<PathBuf, GitError> {
@@ -1105,6 +1115,37 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn validate_workdir_canonicalizes_git_reported_top_level_before_comparing() {
+        let repo = TestRepo::new();
+        let canonical = std::fs::canonicalize(&repo.path).unwrap();
+        let reported = git_text(&canonical, ["rev-parse", "--show-toplevel"]).unwrap();
+        let reported = PathBuf::from(reported);
+
+        assert!(reported.is_absolute());
+        assert_eq!(canonicalize_git_toplevel(&reported).unwrap(), canonical);
+        assert_eq!(validate_workdir(&repo.path).unwrap(), canonical);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonicalize_git_toplevel_normalizes_verbatim_and_conventional_windows_paths() {
+        let repo = TestRepo::new();
+        let canonical = std::fs::canonicalize(&repo.path).unwrap();
+        let text = canonical.to_string_lossy();
+        let conventional = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else if let Some(drive) = text.strip_prefix(r"\\?\") {
+            PathBuf::from(drive)
+        } else {
+            panic!("Windows canonicalize should return a verbatim path: {text}");
+        };
+
+        assert_ne!(canonical, conventional);
+        assert_eq!(canonicalize_git_toplevel(&conventional).unwrap(), canonical);
+        assert_eq!(validate_workdir(&repo.path).unwrap(), canonical);
     }
 
     fn request_frame(length: usize) -> Vec<u8> {
