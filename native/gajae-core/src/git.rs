@@ -637,7 +637,9 @@ fn registered(
     branch: &str,
     requested: &Path,
 ) -> Result<PathBuf, GitError> {
+    reject_path_redirections(requested)?;
     let path = managed_path(workdir, job_id, requested)?;
+    reject_path_redirections(&path)?;
     if canonicalize_existing_prefix(requested)? != path {
         return Err(GitError::InvalidPath);
     }
@@ -645,6 +647,7 @@ fn registered(
         .into_iter()
         .find(|item| item.path == path)
         .ok_or(GitError::NotManagedWorktree)?;
+    reject_path_redirections(&item.path)?;
     if item.branch.as_deref() != Some(&format!("refs/heads/{branch}"))
         || !is_registered_with_common_git_dir(&common_git_dir(workdir)?, &path)
     {
@@ -696,10 +699,10 @@ fn canonicalize_git_toplevel(path: &Path) -> Result<PathBuf, GitError> {
 
 fn managed_root(workdir: &Path) -> Result<PathBuf, GitError> {
     let root = workdir.join(".gjc-worktrees");
+    reject_path_redirections(&root)?;
     match std::fs::symlink_metadata(&root) {
         Ok(meta)
-            if meta.file_type().is_symlink()
-                || !meta.is_dir()
+            if !meta.is_dir()
                 || std::fs::canonicalize(&root).map_err(|_| GitError::InvalidPath)? != root =>
         {
             return Err(GitError::InvalidPath);
@@ -728,6 +731,7 @@ fn managed_path(workdir: &Path, job_id: &str, requested: &Path) -> Result<PathBu
 }
 
 fn canonicalize_existing_prefix(path: &Path) -> Result<PathBuf, GitError> {
+    reject_path_redirections(path)?;
     let ancestor = nearest_existing(path)?;
     let canonical_ancestor = std::fs::canonicalize(&ancestor).map_err(|_| GitError::InvalidPath)?;
     let tail = path
@@ -754,6 +758,51 @@ fn nearest_existing(path: &Path) -> Result<PathBuf, GitError> {
         current = current.parent().ok_or(GitError::InvalidPath)?;
     }
     Ok(current.to_path_buf())
+}
+
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+fn is_path_redirection(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn reject_path_redirections(path: &Path) -> Result<(), GitError> {
+    #[cfg(windows)]
+    {
+        // Check every existing component: a junction can redirect a missing
+        // descendant even when the final path itself has no metadata yet.
+        for prefix in path.ancestors() {
+            match std::fs::symlink_metadata(prefix) {
+                Ok(metadata) if is_path_redirection(&metadata) => {
+                    return Err(GitError::InvalidPath);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(GitError::InvalidPath),
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if is_path_redirection(&metadata) => {
+                return Err(GitError::InvalidPath);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(GitError::InvalidPath),
+        }
+    }
+    Ok(())
 }
 
 fn worktrees(workdir: &Path) -> Result<Vec<Worktree>, GitError> {
@@ -890,8 +939,11 @@ fn normalize_managed_worktree(root: &Path, mut item: Worktree) -> Option<Worktre
     {
         return None;
     }
+    if reject_path_redirections(&item.path).is_err() {
+        return None;
+    }
     match std::fs::symlink_metadata(&item.path) {
-        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => return None,
+        Ok(meta) if !meta.is_dir() => return None,
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return None,
@@ -1345,6 +1397,22 @@ mod tests {
             normalize_managed_worktree(&root, porcelain_item(path.clone(), true)).unwrap();
         assert!(missing.prunable);
         assert_eq!(missing.path.as_os_str(), path.as_os_str());
+        #[cfg(windows)]
+        let ordinary = {
+            let text = path.to_str().unwrap();
+            if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+                PathBuf::from(format!(r"\\{unc}"))
+            } else {
+                PathBuf::from(text.strip_prefix(r"\\?\").unwrap())
+            }
+        };
+        #[cfg(windows)]
+        {
+            let missing_ordinary =
+                normalize_managed_worktree(&root, porcelain_item(ordinary.clone(), true)).unwrap();
+            assert!(missing_ordinary.prunable);
+            assert_eq!(missing_ordinary.path.as_os_str(), path.as_os_str());
+        }
         std::fs::create_dir_all(&path).unwrap();
         let existing =
             normalize_managed_worktree(&root, porcelain_item(path.join(""), false)).unwrap();
@@ -1354,12 +1422,6 @@ mod tests {
         assert!(!existing.prunable);
         #[cfg(windows)]
         {
-            let text = path.to_str().unwrap();
-            let ordinary = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-                PathBuf::from(format!(r"\\{unc}"))
-            } else {
-                PathBuf::from(text.strip_prefix(r"\\?\").unwrap())
-            };
             assert_eq!(
                 normalize_managed_worktree(&root, porcelain_item(ordinary, false))
                     .unwrap()
@@ -1415,6 +1477,57 @@ mod tests {
             normalize_managed_worktree(&root, porcelain_item(root.join("job-1"), true)).is_none()
         );
         assert!(managed_root(&repo.path).is_err());
+    }
+
+    #[cfg(windows)]
+    fn create_directory_junction(link: &Path, target: &Path) {
+        let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
+        let output = Command::new("cmd").arg("/C").arg(command).output().unwrap();
+        assert!(
+            output.status.success(),
+            "mklink /J failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalized_managed_paths_reject_windows_junctions_at_root_and_existing_prefixes() {
+        let repo = TestRepo::new();
+        let root = repo.path.join(".gjc-worktrees");
+        let outside = repo.path.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let leaf = root.join("job-1");
+        create_directory_junction(&leaf, &outside);
+        assert!(reject_path_redirections(&leaf).is_err());
+        assert!(normalize_managed_worktree(&root, porcelain_item(leaf.clone(), true)).is_none());
+        assert!(registered(&repo.path, "job-1", "job/job-1", &leaf).is_err());
+        std::fs::remove_dir(&leaf).unwrap();
+
+        let redirected_parent = root.join("redirected-parent");
+        create_directory_junction(&redirected_parent, &outside);
+        let missing_descendant = redirected_parent.join("job-2");
+        assert!(reject_path_redirections(&missing_descendant).is_err());
+        assert!(
+            normalize_managed_worktree(&root, porcelain_item(missing_descendant.clone(), true))
+                .is_none()
+        );
+        assert!(registered(&repo.path, "job-2", "job/job-2", &missing_descendant).is_err());
+        std::fs::remove_dir(&redirected_parent).unwrap();
+
+        std::fs::remove_dir(&root).unwrap();
+        create_directory_junction(&root, &outside);
+        let redirected_leaf = root.join("job-3");
+        assert!(managed_root(&repo.path).is_err());
+        assert!(reject_path_redirections(&redirected_leaf).is_err());
+        assert!(
+            normalize_managed_worktree(&root, porcelain_item(redirected_leaf.clone(), true))
+                .is_none()
+        );
+        assert!(registered(&repo.path, "job-3", "job/job-3", &redirected_leaf).is_err());
+        std::fs::remove_dir(&root).unwrap();
     }
 
     #[test]
