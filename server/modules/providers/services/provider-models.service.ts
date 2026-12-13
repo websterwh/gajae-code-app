@@ -166,7 +166,17 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     if (options.bypassCache) return fetching.get(provider) ?? retrieve(provider);
 
     const fromMemory = usable(provider, clock(), 'memory');
-    if (fromMemory && !await sourceHasChanged(provider, fromMemory)) return fromMemory;
+    if (fromMemory) {
+      const changed = await sourceHasChanged(provider, fromMemory);
+      // A background stale-cache refresh updates the in-memory entry before
+      // its disk write has completed. Do not return that entry while the
+      // refresh is still in flight: callers that immediately tear down their
+      // cache directory (including tests and service shutdown) must wait for
+      // the pending persistence operation to settle.
+      const pending = fetching.get(provider);
+      if (pending) return pending;
+      if (!changed) return fromMemory;
+    }
     const inFlight = fetching.get(provider);
     if (inFlight) return inFlight;
 
