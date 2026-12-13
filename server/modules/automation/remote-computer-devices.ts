@@ -72,6 +72,13 @@ function matchesCredential(device: RemoteComputerDevice, credential: string): bo
   return stored.length === candidate.length && timingSafeEqual(stored, candidate);
 }
 
+function matchesDigest(storedDigest: string, candidateDigest: string): boolean {
+  if (!/^[a-f0-9]{64}$/iu.test(storedDigest) || !/^[a-f0-9]{64}$/iu.test(candidateDigest)) return false;
+  const stored = Buffer.from(storedDigest, 'hex');
+  const candidate = Buffer.from(candidateDigest, 'hex');
+  return stored.length === candidate.length && timingSafeEqual(stored, candidate);
+}
+
 function accessLive(device: RemoteComputerDevice, now: number): boolean {
   return device.accessExpiresAt === undefined || device.accessExpiresAt > now;
 }
@@ -157,6 +164,9 @@ export class RemoteComputerDeviceRegistry {
   enrollNativeHashed(owner: { issuer: string; sub: string }, input: {
     id: string; name: string; os: string; credentialHash: string;
     renewalHash: string; policyHash: string;
+    /** Hash of the existing legacy companion bearer, used only to migrate
+     * that exact enabled registration after explicit Pocket ID approval. */
+    legacyCredentialHash?: string;
     identity: { sub: string; email: string; name?: string };
   }): { device: Omit<RemoteComputerDevice, 'credentialHash'>; renewalExpiresAt: number } | null {
     const state = read(this.storage);
@@ -166,9 +176,18 @@ export class RemoteComputerDeviceRegistry {
     if (existing) {
       // An explicitly approved Pocket ID re-enrollment may rotate an expired
       // offline installation's native proofs, but it must preserve the same
-      // device identity and owner. Never adopt legacy, disabled, revoked or
-      // another user's registration merely because its ID was presented.
-      if (existing.enrollmentOwner !== ownerKey || !existing.enabled || existing.revoked) return null;
+      // device identity and owner. A legacy companion can be upgraded in place
+      // only when the native client proves possession of its old random bearer
+      // by presenting that bearer’s SHA-256 digest. Never adopt a legacy,
+      // disabled, revoked or differently owned registration from its ID alone.
+      if (!existing.enabled || existing.revoked) return null;
+      if (existing.enrollmentOwner) {
+        if (existing.enrollmentOwner !== ownerKey) return null;
+      } else {
+        if (!input.legacyCredentialHash
+          || !matchesDigest(existing.credentialHash, input.legacyCredentialHash)) return null;
+        existing.enrollmentOwner = ownerKey;
+      }
       existing.name = input.name.trim().slice(0, 100) || existing.name;
       existing.os = input.os.trim().slice(0, 100) || existing.os;
       existing.credentialHash = input.credentialHash;

@@ -463,23 +463,73 @@ struct RemoteControlResult {
 #[serde(rename_all = "camelCase")]
 struct CompanionDeviceIdentity {
     device_id: String,
+    credential: Option<String>,
 }
 
-fn companion_device_id_from_path(path: &std::path::Path) -> Option<String> {
+struct CompanionDeviceIdentityProof {
+    device_id: String,
+    legacy_credential_hash: Option<String>,
+}
+
+fn companion_device_identity_from_path(
+    path: &std::path::Path,
+) -> Option<CompanionDeviceIdentityProof> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 4096 {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
     let identity: CompanionDeviceIdentity = serde_json::from_slice(&bytes).ok()?;
     let id = uuid::Uuid::parse_str(&identity.device_id).ok()?;
-    (id.get_version_num() == 4).then(|| id.to_string())
+    if id.get_version_num() != 4 {
+        return None;
+    }
+    Some(CompanionDeviceIdentityProof {
+        device_id: id.to_string(),
+        // Hash the old companion bearer in memory. The raw value is never
+        // copied into the native vault, logs, browser URL, or enrollment body.
+        legacy_credential_hash: identity
+            .credential
+            .as_deref()
+            .and_then(remote::legacy_credential_hash),
+    })
 }
 
-fn existing_companion_device_id(app: &tauri::AppHandle) -> Option<String> {
+fn existing_companion_device_identity(
+    app: &tauri::AppHandle,
+) -> Option<CompanionDeviceIdentityProof> {
     let path = app
         .path()
         .config_dir()
         .ok()?
         .join("gajae-agent-desktop-companion")
         .join("device.json");
-    companion_device_id_from_path(&path)
+    companion_device_identity_from_path(&path)
+}
+
+fn clear_companion_device_identity(path: &std::path::Path) -> Result<(), String> {
+    // Once the server has rotated the legacy bearer and the new native
+    // companion is running, the old file is no longer a valid rollback
+    // credential. Remove it so a later re-enable cannot resurrect a revoked
+    // device ID. Keep unexpected files/symlinks untouched and fail closed.
+    if companion_device_identity_from_path(path).is_none() {
+        return Ok(());
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Could not erase the retired legacy companion identity.".into()),
+    }
+}
+
+fn clear_legacy_companion_device_identity(app: &tauri::AppHandle) -> Result<(), String> {
+    let path = app
+        .path()
+        .config_dir()
+        .map_err(|e| e.to_string())?
+        .join("gajae-agent-desktop-companion")
+        .join("device.json");
+    clear_companion_device_identity(&path)
 }
 
 #[tauri::command]
@@ -548,20 +598,33 @@ async fn toggle_remote_control(
             settings.remote_device_origin.is_none(),
         )
     };
-    // The older Agent Desktop companion stored its stable device UUID in a
-    // sibling state file. Reuse only that public identity (never its bearer)
-    // when this app has no server-bound native identity yet. The server still
-    // enforces the Pocket ID owner and rejects legacy/foreign registrations;
-    // this prevents a needless second device ID without adopting old trust.
+    // The older Agent Desktop companion stored its stable UUID and bearer in
+    // a sibling state file. Reuse the UUID and derive a one-time SHA-256 proof
+    // of the old bearer when this app has no server-bound identity. The raw
+    // bearer never leaves this process; after Pocket ID approval the server
+    // rotates it in place, preserving the existing registration without
+    // silently adopting disabled, revoked, or differently owned OIDC devices.
+    let companion_identity = (may_reuse_companion_identity && preferred_device_id.is_none())
+        .then(|| existing_companion_device_identity(&app))
+        .flatten();
     let preferred_device_id = preferred_device_id.or_else(|| {
-        may_reuse_companion_identity
-            .then(|| existing_companion_device_id(&app))
-            .flatten()
+        companion_identity
+            .as_ref()
+            .map(|identity| identity.device_id.clone())
     });
+    let legacy_credential_hash = companion_identity
+        .as_ref()
+        .and_then(|identity| identity.legacy_credential_hash.as_deref());
     let secret_path =
         remote::credential_path(state.path.parent().ok_or("Invalid config path")?, &origin);
-    let credential =
-        remote::enroll(&app, &origin, &secret_path, preferred_device_id.as_deref()).await?;
+    let credential = remote::enroll(
+        &app,
+        &origin,
+        &secret_path,
+        preferred_device_id.as_deref(),
+        legacy_credential_hash,
+    )
+    .await?;
     if state.revocations.load(Ordering::SeqCst) != generation {
         return Err("Desktop enrollment cancelled".into());
     }
@@ -595,6 +658,11 @@ async fn toggle_remote_control(
             settings.remote_control_enabled = false;
             config::save(&state.path, &settings)?;
             return Err(error);
+        }
+        if companion_identity.is_some() {
+            if let Err(error) = clear_legacy_companion_device_identity(&app) {
+                eprintln!("Legacy companion identity cleanup deferred: {error}");
+            }
         }
         state.settings.lock().map_err(|e| e.to_string())?.clone()
     };
@@ -1187,25 +1255,35 @@ fn main() {
 
 #[cfg(test)]
 mod companion_identity_tests {
-    use super::companion_device_id_from_path;
+    use super::{clear_companion_device_identity, companion_device_identity_from_path, remote};
 
     #[test]
-    fn reuses_only_the_legacy_companion_uuid_without_reusing_its_bearer() {
+    fn reuses_legacy_companion_uuid_with_hash_only_migration_proof() {
         let path = std::env::temp_dir().join(format!(
             "gajae-companion-identity-{}.json",
             uuid::Uuid::new_v4()
         ));
         let id = uuid::Uuid::new_v4();
+        let credential = "A".repeat(43);
         std::fs::write(
             &path,
             serde_json::json!({
                 "deviceId": id.to_string(),
-                "credential": "legacy-bearer-must-never-be-adopted"
+                "credential": credential,
             })
             .to_string(),
         )
         .unwrap();
-        assert_eq!(companion_device_id_from_path(&path), Some(id.to_string()));
+        let proof = companion_device_identity_from_path(&path).unwrap();
+        assert_eq!(proof.device_id, id.to_string());
+        assert_eq!(
+            proof.legacy_credential_hash,
+            remote::legacy_credential_hash(&credential)
+        );
+        assert_ne!(
+            proof.legacy_credential_hash.as_deref(),
+            Some(credential.as_str())
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -1221,8 +1299,51 @@ mod companion_identity_tests {
                 serde_json::json!({ "deviceId": id, "credential": "ignored" }).to_string(),
             )
             .unwrap();
-            assert_eq!(companion_device_id_from_path(&path), None);
+            assert!(companion_device_identity_from_path(&path).is_none());
         }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_stable_id_but_omits_a_migration_proof_for_invalid_legacy_credentials() {
+        let path = std::env::temp_dir().join(format!(
+            "gajae-companion-identity-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let id = uuid::Uuid::new_v4();
+        std::fs::write(
+            &path,
+            serde_json::json!({ "deviceId": id.to_string(), "credential": "not-a-bearer" })
+                .to_string(),
+        )
+        .unwrap();
+        let proof = companion_device_identity_from_path(&path).unwrap();
+        assert_eq!(proof.device_id, id.to_string());
+        assert!(proof.legacy_credential_hash.is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn removes_the_retired_legacy_identity_only_after_it_is_recognized() {
+        let path = std::env::temp_dir().join(format!(
+            "gajae-companion-identity-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "deviceId": uuid::Uuid::new_v4().to_string(),
+                "credential": "A".repeat(43),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        clear_companion_device_identity(&path).unwrap();
+        assert!(!path.exists());
+
+        std::fs::write(&path, b"not a companion identity").unwrap();
+        clear_companion_device_identity(&path).unwrap();
+        assert!(path.exists(), "unexpected state is not deleted");
         std::fs::remove_file(path).unwrap();
     }
 }

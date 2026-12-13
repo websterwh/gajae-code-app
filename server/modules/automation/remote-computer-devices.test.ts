@@ -165,3 +165,49 @@ test('a fresh Pocket ID approval renews an offline native registration in place 
     identity: { sub: owner.sub, email: 'owner@example.test' },
   }), null, 'an explicitly disabled registration is not silently re-enabled');
 });
+
+test('Pocket ID approval upgrades an existing legacy companion in place only with its old bearer proof', () => {
+  const registry = new RemoteComputerDeviceRegistry(storage(), () => 1_910_000_000_000);
+  const owner = { issuer: 'https://pocket.example', sub: 'legacy-owner' };
+  const legacy = registry.consumePairing(registry.issuePairing().token, 'Williams MacBook', 'darwin');
+  registry.select(legacy.device.id);
+  const originalPublicIdentity = legacy.device.publicIdentity;
+  const originalPairedAt = legacy.device.pairedAt;
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const nextAccess = randomBytes(32).toString('base64url');
+  const nextRenewal = randomBytes(32).toString('base64url');
+  const input = {
+    id: legacy.device.id, name: 'Williams MacBook', os: 'darwin',
+    credentialHash: hash(nextAccess), renewalHash: hash(nextRenewal),
+    policyHash: 'policy-migrated',
+    identity: { sub: owner.sub, email: 'owner@example.test' },
+  };
+
+  assert.equal(registry.enrollNativeHashed(owner, input), null, 'an ID alone cannot adopt a legacy registration');
+  assert.equal(registry.enrollNativeHashed(owner, {
+    ...input, legacyCredentialHash: hash('not-the-old-bearer'),
+  }), null, 'a wrong legacy proof cannot adopt the registration');
+
+  const migrated = registry.enrollNativeHashed(owner, {
+    ...input, legacyCredentialHash: hash(legacy.credential),
+  });
+  assert.equal(migrated?.device.id, legacy.device.id);
+  assert.equal(migrated?.device.publicIdentity, originalPublicIdentity);
+  assert.equal(migrated?.device.pairedAt, originalPairedAt);
+  assert.equal(registry.list().length, 1, 'migration must not create a duplicate device');
+  assert.equal(registry.selectedDeviceId(), legacy.device.id, 'selection survives the in-place migration');
+  assert.equal(registry.verifyLiveCredential(legacy.device.id, legacy.credential), false, 'legacy bearer is retired');
+  assert.equal(registry.verifyLiveCredential(legacy.device.id, nextAccess), true);
+  assert.equal(registry.verifyNativeRenewal(legacy.device.id, nextRenewal, 'policy-migrated'), true);
+  assert.equal(registry.isOidcOwner(legacy.device.id, owner), true);
+
+  assert.equal(registry.enrollNativeHashed({ ...owner, sub: 'other-owner' }, {
+    ...input, legacyCredentialHash: hash(legacy.credential),
+  }), null, 'another Pocket ID owner cannot take over the migrated device');
+
+  const disabled = registry.consumePairing(registry.issuePairing().token, 'Disabled legacy device', 'darwin');
+  registry.update(disabled.device.id, { enabled: false });
+  assert.equal(registry.enrollNativeHashed(owner, {
+    ...input, id: disabled.device.id, legacyCredentialHash: hash(disabled.credential),
+  }), null, 'an explicitly disabled legacy registration is not silently re-enabled');
+});

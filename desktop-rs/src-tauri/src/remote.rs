@@ -62,6 +62,8 @@ struct BrowserEnrollmentRequest<'a> {
     exchange_hash: String,
     access_hash: String,
     renewal_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_credential_hash: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -441,6 +443,14 @@ fn is_native_secret(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
 }
 
+/// Convert the old companion bearer into a one-time migration proof. The raw
+/// bearer is never sent to Gajae, persisted in the native vault, or forwarded
+/// to the browser; the server compares this digest with its existing hash and
+/// immediately replaces that legacy credential during an approved migration.
+pub(crate) fn legacy_credential_hash(value: &str) -> Option<String> {
+    is_native_secret(value).then(|| digest(value))
+}
+
 /// A real Pocket ID session is approved in the user's system browser. The
 /// handshake stores only SHA-256 proofs on the server until the user confirms
 /// this exact installation. Fresh bearer credentials never enter browser JS.
@@ -448,11 +458,13 @@ async fn enroll_with_browser_for_device(
     origin: &str,
     secret_path: &Path,
     preferred_device_id: Option<&str>,
+    legacy_credential_hash: Option<&str>,
 ) -> Result<DeviceCredential, String> {
     enroll_with_opener_for_device(
         origin,
         secret_path,
         preferred_device_id,
+        legacy_credential_hash,
         crate::auth_window::open_system_browser,
     )
     .await
@@ -468,13 +480,14 @@ pub(crate) async fn enroll_with_opener(
     secret_path: &Path,
     open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<DeviceCredential, String> {
-    enroll_with_opener_for_device(origin, secret_path, None, open).await
+    enroll_with_opener_for_device(origin, secret_path, None, None, open).await
 }
 
 async fn enroll_with_opener_for_device(
     origin: &str,
     secret_path: &Path,
     preferred_device_id: Option<&str>,
+    legacy_credential_hash: Option<&str>,
     open: impl FnOnce(Url, Url) -> Result<(), String>,
 ) -> Result<DeviceCredential, String> {
     let device = new_native_device_with_id(preferred_device_id)?;
@@ -495,6 +508,7 @@ async fn enroll_with_opener_for_device(
                     .as_deref()
                     .ok_or("Missing native renewal secret")?,
             ),
+            legacy_credential_hash,
         })
         .send()
         .await
@@ -851,6 +865,7 @@ pub async fn enroll(
     origin: &str,
     secret_path: &Path,
     preferred_device_id: Option<&str>,
+    legacy_credential_hash: Option<&str>,
 ) -> Result<DeviceCredential, String> {
     let safe_origin = crate::config::server_url(origin)?;
     let mut stable_device_id = preferred_device_id.map(str::to_owned);
@@ -875,6 +890,7 @@ pub async fn enroll(
                     &safe_origin,
                     secret_path,
                     stable_device_id.as_deref(),
+                    None,
                 )
                 .await;
             }
@@ -897,6 +913,7 @@ pub async fn enroll(
             &safe_origin,
             secret_path,
             stable_device_id.as_deref(),
+            legacy_credential_hash,
         )
         .await;
     }
@@ -910,6 +927,7 @@ pub async fn enroll(
                 &safe_origin,
                 secret_path,
                 stable_device_id.as_deref(),
+                None,
             )
             .await
         }
@@ -957,6 +975,7 @@ pub async fn enroll(
                 &safe_origin,
                 secret_path,
                 stable_device_id.as_deref(),
+                None,
             )
             .await;
         }
@@ -1133,6 +1152,35 @@ mod tests {
         assert_ne!(second.credential, first.credential);
         assert_ne!(second.renewal, first.renewal);
         assert!(new_native_device_with_id(Some("not-a-uuid")).is_err());
+    }
+    #[test]
+    fn legacy_companion_migration_sends_only_a_valid_hash_proof() {
+        let legacy = "A".repeat(43);
+        let proof = legacy_credential_hash(&legacy).expect("valid legacy bearer has a proof");
+        assert_eq!(proof, digest(&legacy));
+        assert_ne!(proof, legacy);
+        assert!(legacy_credential_hash("not-a-bearer").is_none());
+
+        let request = BrowserEnrollmentRequest {
+            device_id: "1515bd46-f59e-4d3e-94d4-31f270958055",
+            name: "MacBook".to_owned(),
+            os: "macos",
+            exchange_hash: "a".repeat(64),
+            access_hash: "b".repeat(64),
+            renewal_hash: "c".repeat(64),
+            legacy_credential_hash: Some(&proof),
+        };
+        let serialized = serde_json::to_value(&request).unwrap();
+        assert_eq!(serialized["legacyCredentialHash"], proof);
+        assert!(!serialized.to_string().contains(&legacy));
+        let fresh = BrowserEnrollmentRequest {
+            legacy_credential_hash: None,
+            ..request
+        };
+        assert!(serde_json::to_value(fresh)
+            .unwrap()
+            .get("legacyCredentialHash")
+            .is_none());
     }
     #[test]
     fn companion_state_excludes_independent_renewal_proof() {
