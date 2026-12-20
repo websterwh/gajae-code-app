@@ -15,10 +15,21 @@ import { asyncHandler, routeParam } from '@/shared/utils.js';
 
 const assetsRouter = express.Router();
 
-function generatedFilename(mimeType: string): string {
+const UNSAFE_EXTENSIONS = new Set(['.html', '.htm', '.xhtml', '.svg']);
+
+function generatedFilename(mimeType: string, originalname?: string): string {
   // The original extension is untrusted: an allowed image MIME with an HTML
   // filename must never become an executable document on the app's origin.
-  return `${randomUUID()}.${mime.extension(mimeType)}`;
+  if (isAllowedImageMimeType(mimeType)) {
+    return `${randomUUID()}.${mime.extension(mimeType)}`;
+  }
+  const originalExt = typeof originalname === 'string' ? path.extname(originalname).toLowerCase() : '';
+  if (/^\.[a-z0-9]{1,10}$/i.test(originalExt) && !UNSAFE_EXTENSIONS.has(originalExt)) {
+    return `${randomUUID()}${originalExt}`;
+  }
+  const mimeExt = mime.extension(mimeType);
+  const safeMimeExt = typeof mimeExt === 'string' && !UNSAFE_EXTENSIONS.has(`.${mimeExt.toLowerCase()}`) ? mimeExt : 'bin';
+  return `${randomUUID()}.${safeMimeExt}`;
 }
 
 async function receiveImages(request: express.Request, response: express.Response): Promise<void> {
@@ -45,7 +56,7 @@ async function receiveImages(request: express.Request, response: express.Respons
         const write: Promise<Partial<Express.Multer.File>> = Promise.resolve().then(async () => {
           const destination = await ensureImageAssetsDir();
           if (request.aborted || file.stream.destroyed) throw new Error('Request aborted');
-          const filename = generatedFilename(file.mimetype);
+          const filename = generatedFilename(file.mimetype, file.originalname);
           const target = path.join(destination, filename);
           file.path = target;
           writes.set(target, write);
@@ -64,12 +75,6 @@ async function receiveImages(request: express.Request, response: express.Respons
           done(null);
         }, (error: Error) => done(error)));
       },
-    },
-    fileFilter: (_request, file, done) => {
-      if (!isAllowedImageMimeType(file.mimetype)) {
-        return done(new Error('Invalid file type. Only JPEG, PNG, GIF, WebP, and SVG are allowed.'));
-      }
-      done(null, true);
     },
     limits: { files: 5, fileSize: 5 * 1024 * 1024 },
   });

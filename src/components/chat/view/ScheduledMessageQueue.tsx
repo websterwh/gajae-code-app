@@ -1,8 +1,10 @@
-import { CalendarClock, Pencil, RotateCw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CalendarClock, Paperclip, Pencil, RotateCw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 import { authenticatedFetch } from '../../../utils/api';
 import { subscribeServerQueue } from '../utils/queuedMessageSync';
+
+export type ScheduledAttachment = { name?: string; path: string; size?: number; mimeType?: string };
 
 type Schedule = {
   id: string;
@@ -13,6 +15,7 @@ type Schedule = {
   dueAt: number;
   intervalMs: number | null;
   state: 'scheduled' | 'running' | 'paused' | 'failed' | 'uncertain' | 'completed' | 'cancelled';
+  images?: ScheduledAttachment[];
 };
 
 const visibleStates = new Set<Schedule['state']>(['scheduled', 'running', 'paused', 'failed', 'uncertain']);
@@ -38,8 +41,18 @@ function repeatLabel(intervalMs: number | null): string | null {
   return 'Repeats every ' + Math.round(intervalMs / 60_000) + ' min';
 }
 
-/** A read-only projection of persistent native schedules, not the immediate-send draft queue. */
-export default function ScheduledMessageQueue({ sessionId, refreshKey = 0 }: { sessionId?: string; refreshKey?: number }) {
+/** A projection of persistent native schedules and server-queued follow-ups. */
+export default function ScheduledMessageQueue({
+  sessionId,
+  refreshKey = 0,
+  isLoading = false,
+  onEditQueuedMessage,
+}: {
+  sessionId?: string;
+  refreshKey?: number;
+  isLoading?: boolean;
+  onEditQueuedMessage?: (item: { id: string; prompt: string; images?: ScheduledAttachment[] }) => void | Promise<void>;
+}) {
   const [items, setItems] = useState<Schedule[]>([]);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -48,6 +61,14 @@ export default function ScheduledMessageQueue({ sessionId, refreshKey = 0 }: { s
   const [editing, setEditing] = useState<{ id: string; prompt: string } | null>(null);
   // The list returns a prompt preview only, so the full text is read on demand.
   const [fullPrompts, setFullPrompts] = useState<Record<string, string>>({});
+  const wasLoading = useRef(isLoading);
+
+  useEffect(() => {
+    if (wasLoading.current && !isLoading) {
+      setRevision(value => value + 1);
+    }
+    wasLoading.current = isLoading;
+  }, [isLoading]);
 
   useEffect(() => {
     if (!sessionId) { setItems([]); setError(''); return; }
@@ -96,20 +117,43 @@ export default function ScheduledMessageQueue({ sessionId, refreshKey = 0 }: { s
     } finally { setBusyId(null); }
   }
 
-  async function fetchPrompt(id: string): Promise<string | null> {
+  async function fetchScheduleDetail(id: string): Promise<{ prompt: string | null; images?: ScheduledAttachment[] }> {
     try {
       const response = await authenticatedFetch('/api/chat-schedules/' + encodeURIComponent(id));
-      if (!response.ok) return null;
-      const body = await response.json() as { prompt?: unknown };
-      return typeof body.prompt === 'string' ? body.prompt : null;
-    } catch { return null; }
+      if (!response.ok) return { prompt: null };
+      const body = await response.json() as { prompt?: unknown; images?: ScheduledAttachment[] };
+      return {
+        prompt: typeof body.prompt === 'string' ? body.prompt : null,
+        images: Array.isArray(body.images) ? body.images : undefined,
+      };
+    } catch { return { prompt: null }; }
+  }
+
+  async function fetchPrompt(id: string): Promise<string | null> {
+    return (await fetchScheduleDetail(id)).prompt;
   }
 
   async function startEdit(task: Schedule) {
     setBusyId(task.id);
-    const prompt = await fetchPrompt(task.id);
-    setBusyId(null);
-    setEditing({ id: task.id, prompt: prompt ?? task.prompt });
+    setError('');
+    try {
+      const detail = await fetchScheduleDetail(task.id);
+      const prompt = detail.prompt ?? task.prompt;
+      const images = detail.images ?? task.images;
+      if (onEditQueuedMessage && task.mode === 'idle') {
+        const response = await authenticatedFetch('/api/chat-schedules/' + encodeURIComponent(task.id) + '/cancel', { method: 'POST' });
+        if (!response.ok) throw new Error('Could not move queued message back to composer.');
+        setItems(current => current.filter(item => item.id !== task.id));
+        setRevision(value => value + 1);
+        await onEditQueuedMessage({ id: task.id, prompt, images });
+        return;
+      }
+      setEditing({ id: task.id, prompt });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not edit queued message.');
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function saveEdit() {
@@ -191,6 +235,12 @@ export default function ScheduledMessageQueue({ sessionId, refreshKey = 0 }: { s
                   {isExpanded ? 'See less' : 'See more'}
                 </button>}
               </>
+            )}
+            {task.images && task.images.length > 0 && (
+              <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Paperclip className="size-3 shrink-0" aria-hidden />
+                <span>{task.images.length} {task.images.length === 1 ? 'attachment' : 'attachments'}</span>
+              </p>
             )}
             <p className="mt-0.5 truncate text-[11px] text-muted-foreground" title={task.model}>
               {task.model}

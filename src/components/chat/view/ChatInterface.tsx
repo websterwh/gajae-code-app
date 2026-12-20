@@ -625,6 +625,7 @@ function ChatInterface({
       queuedDrafts={composer.queuedDrafts}
       autoCompacting={/auto context-full maintenance|auto-compaction|auto compaction/iu.test(session.sessionActivity?.statusText ?? '')}
       onEditQueuedDraft={composer.editQueuedDraft}
+      onEditServerQueuedMessage={composer.editServerQueuedMessage}
       onDeleteQueuedDraft={composer.deleteQueuedDraft}
       onMoveQueuedDraft={composer.moveQueuedDraft}
       pastedTextBlocks={composer.pastedTextBlocks}

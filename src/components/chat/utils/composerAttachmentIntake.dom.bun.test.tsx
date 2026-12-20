@@ -76,42 +76,35 @@ afterEach(() => {
   resetComposerFreezeForTests(); localStorage.clear(); globalThis.fetch = originalFetch;
 });
 
-test('a chosen markdown file is refused out loud and never disappears in silence', async () => {
+test('a chosen markdown file and a file with no MIME type are both accepted', async () => {
   render(<Composer />);
-  await chooseFiles([new File(['# notes'], 'notes.md', { type: 'text/markdown' })]);
+  await chooseFiles([
+    new File(['# notes'], 'notes.md', { type: 'text/markdown' }),
+    new File(['plan'], 'PLAN', { type: '' }),
+  ]);
 
-  await waitFor(() => assert.match(notice() ?? '', /notes\.md/));
-  assert.match(notice() ?? '', /Only images can be attached/);
-  assert.match(notice() ?? '', /@/, 'the refusal must point at the mention path that does work');
-  assert.equal(attached(), '', 'a refused file must not be attached');
+  await waitFor(() => assert.equal(attached(), 'notes.md,PLAN'));
+  assert.equal(notice(), null);
 });
 
-test('a file with no MIME type at all is still named rather than dropped', async () => {
+test('an empty file is refused out loud while valid files still attach', async () => {
   render(<Composer />);
-  await chooseFiles([new File(['plan'], 'PLAN', { type: '' })]);
+  await chooseFiles([png('kept.png'), new File([], 'empty.txt', { type: 'text/plain' })]);
 
-  await waitFor(() => assert.match(notice() ?? '', /PLAN/));
-  assert.equal(attached(), '');
+  await waitFor(() => assert.equal(attached(), 'kept.png'));
+  assert.match(notice() ?? '', /empty\.txt/);
+  assert.doesNotMatch(notice() ?? '', /kept\.png/);
 });
 
-test('an accepted image attaches and clears a previous refusal', async () => {
+test('an accepted file clears a previous refusal', async () => {
   render(<Composer />);
-  await chooseFiles([new File(['# notes'], 'notes.md', { type: 'text/markdown' })]);
-  await waitFor(() => assert.match(notice() ?? '', /notes\.md/));
+  await chooseFiles([new File([], 'empty.txt', { type: 'text/plain' })]);
+  await waitFor(() => assert.match(notice() ?? '', /empty\.txt/));
 
   await chooseFiles([png('shot.png')]);
 
   await waitFor(() => assert.equal(attached(), 'shot.png'));
   assert.equal(notice(), null, 'a successful attachment must not leave the old refusal on screen');
-});
-
-test('a mixed selection attaches the images and names only what was refused', async () => {
-  render(<Composer />);
-  await chooseFiles([png('kept.png'), new File(['x'], 'skipped.md', { type: 'text/markdown' })]);
-
-  await waitFor(() => assert.equal(attached(), 'kept.png'));
-  assert.match(notice() ?? '', /skipped\.md/);
-  assert.doesNotMatch(notice() ?? '', /kept\.png/);
 });
 
 test('an oversized image and a sixth image are both reported instead of vanishing', async () => {
@@ -127,7 +120,7 @@ test('an oversized image and a sixth image are both reported instead of vanishin
   assert.match(notice() ?? '', /shot-6\.png/);
 });
 
-test('pasted text is never mistaken for a refused attachment, but a pasted file is refused', async () => {
+test('pasted text is never mistaken for an attachment, and a pasted non-image file is accepted', async () => {
   render(<Composer />);
   const textarea = screen.getByPlaceholderText('Attachment fixture');
 
@@ -136,14 +129,14 @@ test('pasted text is never mistaken for a refused attachment, but a pasted file 
 
   const markdown = new File(['# notes'], 'pasted.md', { type: 'text/markdown' });
   await act(async () => { fireEvent.paste(textarea, { clipboardData: { items: [{ kind: 'file', type: markdown.type, getAsFile: () => markdown }], files: [] } }); });
-  await waitFor(() => assert.match(notice() ?? '', /pasted\.md/));
-  assert.equal(attached(), '');
+  await waitFor(() => assert.equal(attached(), 'pasted.md'));
+  assert.equal(notice(), null);
 });
 
 test('the refusal can be dismissed', async () => {
   render(<Composer />);
-  await chooseFiles([new File(['# notes'], 'notes.md', { type: 'text/markdown' })]);
-  await waitFor(() => assert.match(notice() ?? '', /notes\.md/));
+  await chooseFiles([new File([], 'empty.txt', { type: 'text/plain' })]);
+  await waitFor(() => assert.match(notice() ?? '', /empty\.txt/));
 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: english.input.attachment.dismiss })); });
 

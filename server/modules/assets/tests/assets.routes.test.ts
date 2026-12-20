@@ -64,6 +64,25 @@ test('an image MIME cannot turn an HTML filename into an active same-origin docu
   await downloaded.arrayBuffer();
 });
 
+test('non-image files can be uploaded and are served safely as downloads', async (t) => {
+  const server = await serve(t);
+  const form = new FormData();
+  form.append('images', new Blob(['# Notes\nHello'], { type: 'text/markdown' }), 'notes.md');
+  form.append('images', new Blob(['<script>alert(1)</script>'], { type: 'text/html' }), 'page.html');
+  const uploaded = await server.request('/images', { method: 'POST', body: form });
+  assert.equal(uploaded.status, 200);
+  const { images } = await uploaded.json() as { images: Array<{ path: string; name: string }> };
+  assert.equal(images.length, 2);
+  assert.match(images[0].path, /\.md$/);
+  assert.doesNotMatch(images[1].path, /\.html$/);
+  const downloaded = await server.request(`/images/${path.basename(images[0].path)}`);
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(downloaded.headers.get('content-disposition'), 'attachment');
+  assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(await downloaded.text(), '# Notes\nHello');
+});
+
 function deferred(t: TestContext) {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });

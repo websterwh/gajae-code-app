@@ -5,12 +5,10 @@ import { beginComposerOperation } from '../../../shared/composerFreeze';
 export const MAX_COMPOSER_IMAGES = 5;
 export const MAX_COMPOSER_IMAGE_BYTES = 5 * 1024 * 1024;
 
-export type ComposerAttachmentRejection = { name: string; reason: 'not-image' | 'empty' | 'too-large' | 'too-many' };
+export type ComposerAttachmentRejection = { name: string; reason: 'empty' | 'too-large' | 'too-many' };
 
-/** The composer attaches images only. The desktop shell's open panel ignores the
- * `accept` filter, and a drop or paste carries whatever the user had, so the
- * composer is routinely handed files it cannot take. Name every rejection here
- * so the caller can say so instead of discarding the file in silence. */
+/** Name every rejection here (empty, too-large, too-many) so the caller can
+ * report it instead of discarding the file in silence. */
 export function partitionComposerAttachments(files: readonly unknown[], room: number): { accepted: File[]; rejected: ComposerAttachmentRejection[] } {
   const accepted: File[] = [];
   const rejected: ComposerAttachmentRejection[] = [];
@@ -18,8 +16,7 @@ export function partitionComposerAttachments(files: readonly unknown[], room: nu
   for (const candidate of files) {
     if (!(candidate instanceof File)) continue;
     const name = candidate.name || 'file';
-    if (!candidate.type?.startsWith('image/')) rejected.push({ name, reason: 'not-image' });
-    else if (!candidate.size) rejected.push({ name, reason: 'empty' });
+    if (!candidate.size) rejected.push({ name, reason: 'empty' });
     else if (candidate.size > MAX_COMPOSER_IMAGE_BYTES) rejected.push({ name, reason: 'too-large' });
     else if (accepted.length >= free) rejected.push({ name, reason: 'too-many' });
     else accepted.push(candidate);
@@ -33,7 +30,7 @@ export function chooseComposerAttachments(onFiles: (files: File[]) => void | Pro
   const finish = beginComposerOperation('attachment');
   if (!finish) return;
   const input = document.createElement('input');
-  input.type = 'file'; input.accept = 'image/*'; input.multiple = true; input.hidden = true;
+  input.type = 'file'; input.multiple = true; input.hidden = true;
   input.dataset.composerAttachmentPicker = 'true';
   let settling = false;
   const cleanup = () => { input.remove(); finish(); };

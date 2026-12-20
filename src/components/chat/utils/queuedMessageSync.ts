@@ -24,20 +24,28 @@ export type QueuedFollowUpArgs = {
   model: string;
   effort: string;
   prompt: string;
+  images?: unknown[];
 };
 
 /**
  * Returns true only when the server has durably accepted the message. Anything
- * else - no session, no explicit provider/model, a quick chat, an older server -
- * leaves it in the local queue, which keeps working as before.
+ * else - no session, a quick chat, an older server - leaves it in the local
+ * queue, which keeps working as before.
  */
-export async function queueFollowUpOnServer({ sessionId, model, effort, prompt }: QueuedFollowUpArgs): Promise<boolean> {
-  // The scheduler dispatches an explicit provider/model into a stored session.
-  if (!sessionId || !model.includes('/') || !prompt.trim()) return false;
+export async function queueFollowUpOnServer({ sessionId, model, effort, prompt, images }: QueuedFollowUpArgs): Promise<boolean> {
+  if (!sessionId || !prompt.trim()) return false;
   try {
     const response = await authenticatedFetch('/api/chat-schedules', {
       method: 'POST',
-      body: JSON.stringify({ sessionId, model, effort, prompt, mode: 'idle', authorized: true }),
+      body: JSON.stringify({
+        sessionId,
+        model: model || '',
+        effort: effort || 'default',
+        prompt,
+        mode: 'idle',
+        authorized: true,
+        ...(images?.length ? { images } : {}),
+      }),
     });
     if (!response.ok) return false;
     notifyServerQueueChanged();

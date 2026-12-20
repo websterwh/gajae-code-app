@@ -2,18 +2,48 @@ import { randomUUID } from 'node:crypto';
 
 import express from 'express';
 
-import { sessionsDb, userDb } from '@/modules/database/index.js';
+import { getConnection, sessionsDb, userDb } from '@/modules/database/index.js';
 import { isQuickChatWorkspace } from '@/modules/providers/services/quick-chat-workspace.service.js';
 import { providerQuotaService } from '@/modules/providers/services/provider-quota.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
+import { filterImagesToUploadStore } from '@/modules/websocket/services/chat-websocket.service.js';
+import type { AnyRecord } from '@/shared/types.js';
 import { asyncHandler } from '@/shared/utils.js';
 
 import { requestProductionSchedule } from './gjc-job-orchestrator.js';
 
 type Outcome = 'completed' | 'failed' | 'uncertain' | 'busy';
-type ScheduledTurn = (sessionId: string, prompt: string, owner: number, model: string, effort: string) => Promise<Outcome>;
-type Schedule = { id: string; owner: string; sessionId: string; model: string; effort: string; prompt: string; mode: 'time' | 'quota' | 'idle'; dueAt: number; attempt: number };
+type ScheduledTurn = (sessionId: string, prompt: string, owner: number, model: string, effort: string, images?: AnyRecord[]) => Promise<Outcome>;
+type Schedule = { id: string; owner: string; sessionId: string; model: string; effort: string; prompt: string; mode: 'time' | 'quota' | 'idle'; dueAt: number; attempt: number; images?: AnyRecord[] };
 type AuthRequest = express.Request & { user?: { id?: unknown } };
+
+function saveScheduleAttachments(scheduleId: string, images: AnyRecord[]): void {
+  if (!images.length) return;
+  try {
+    getConnection()
+      .prepare('INSERT OR REPLACE INTO schedule_attachments (schedule_id, attachments_json, created_at) VALUES (?, ?, ?)')
+      .run(scheduleId, JSON.stringify(images), Date.now());
+  } catch { /* schedule_attachments unavailable */ }
+}
+
+function readScheduleAttachments(scheduleId: string): AnyRecord[] {
+  try {
+    const row = getConnection()
+      .prepare('SELECT attachments_json FROM schedule_attachments WHERE schedule_id = ?')
+      .get(scheduleId) as { attachments_json?: string } | undefined;
+    if (!row?.attachments_json) return [];
+    const parsed = JSON.parse(row.attachments_json);
+    return Array.isArray(parsed) ? filterImagesToUploadStore(parsed) : [];
+  } catch {
+    return [];
+  }
+}
+
+function deleteScheduleAttachments(scheduleId: string): void {
+  try {
+    getConnection().prepare('DELETE FROM schedule_attachments WHERE schedule_id = ?').run(scheduleId);
+  } catch { /* schedule_attachments unavailable */ }
+}
 
 function ownerOf(req: AuthRequest): string | null {
   const id = Number(req.user?.id);
@@ -62,7 +92,14 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     const owner = ownerOf(req);
     if (!owner) return res.status(401).json({ error: 'Authentication required.' });
     const after = typeof req.query.after === 'string' && req.query.after.length <= 128 ? req.query.after : '';
-    return res.json(await requestProductionSchedule('list', { owner, after }));
+    const page = await requestProductionSchedule('list', { owner, after }) as { items?: Schedule[]; next?: string | null };
+    if (Array.isArray(page?.items)) {
+      page.items = page.items.map((item) => {
+        const images = readScheduleAttachments(item.id);
+        return images.length ? { ...item, images } : item;
+      });
+    }
+    return res.json(page);
   }));
 
   router.post('/', asyncHandler(async (req, res) => {
@@ -71,7 +108,8 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     const body = req.body ?? {};
     const { sessionId, model, effort, prompt, mode, intervalMs } = body;
     if (typeof sessionId !== 'string' || !availableSession(sessionId)) return res.status(400).json({ error: 'Choose an existing, persistent GJC session.' });
-    if (typeof model !== 'string' || model.length > 256 || !directProvider(model)
+    const hasValidModel = typeof model === 'string' && model.length <= 256 && (mode === 'quota' ? Boolean(directProvider(model)) : (model === '' || Boolean(directProvider(model))));
+    if (!hasValidModel
       || typeof effort !== 'string' || effort.length > 32 || !effort
       || typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 16_000 || prompt.trimStart().startsWith('/')
       || !['time','quota','idle'].includes(mode) || body.authorized !== true) {
@@ -85,7 +123,11 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     if (typeof dueAt !== 'number' || !Number.isSafeInteger(dueAt) || dueAt < now || dueAt > now + 31_536_000_000) {
       return res.status(400).json({ error: mode === 'quota' ? 'No fresh quota reset time is available for the selected model. Refresh its quota and try again.' : 'Choose a future time within one year.' });
     }
-    return res.status(201).json(await requestProductionSchedule('create', { id: randomUUID(), owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }));
+    const images = filterImagesToUploadStore(body.images);
+    const id = randomUUID();
+    const created = await requestProductionSchedule('create', { id, owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }) as Record<string, unknown>;
+    if (images.length) saveScheduleAttachments(id, images);
+    return res.status(201).json(images.length ? { ...created, images } : created);
   }));
 
   router.get('/:id', asyncHandler(async (req, res) => {
@@ -95,8 +137,10 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     if (typeof id !== 'string') return res.status(400).json({ error: 'Invalid schedule id.' });
     // The list carries only a prompt preview; the editor and the expanded view
     // need the whole message.
-    const task = await requestProductionSchedule('get', { id, owner });
-    return task ? res.json(task) : res.status(404).json({ error: 'Schedule not found.' });
+    const task = await requestProductionSchedule('get', { id, owner }) as Schedule | null;
+    if (!task) return res.status(404).json({ error: 'Schedule not found.' });
+    const images = readScheduleAttachments(id);
+    return res.json(images.length ? { ...task, images } : task);
   }));
 
   router.patch('/:id', asyncHandler(async (req, res) => {
@@ -118,6 +162,7 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
     const { id, action } = req.params;
     if (typeof id !== 'string' || typeof action !== 'string' || !['pause','resume','cancel'].includes(action)) return res.status(400).json({ error: 'Invalid schedule action.' });
     const changed = await requestProductionSchedule('control', { id, owner, action, now: Date.now() });
+    if (changed && action === 'cancel') deleteScheduleAttachments(id);
     return res.status(changed ? 200 : 409).json(changed ? { success: true } : { error: 'Schedule not found or action not available.' });
   }));
 
@@ -138,12 +183,14 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
       running.add(task.sessionId);
       void (async () => {
         let outcome: Outcome = 'uncertain';
+        const images = readScheduleAttachments(task.id);
         try {
           outcome = stopping ? 'busy' : (!availableSession(task.sessionId) || !userDb.getUserById(Number(task.owner))) ? 'failed'
-            : await dispatch(task.sessionId, task.prompt, Number(task.owner), task.model, task.effort);
+            : await dispatch(task.sessionId, task.prompt, Number(task.owner), task.model, task.effort, images);
         } catch { /* unknown admission is never automatically retried */ }
         try {
           await requestProductionSchedule('finish', { id: task.id, attempt: task.attempt + 1, now: Date.now(), outcome });
+          if (outcome === 'completed') deleteScheduleAttachments(task.id);
         } catch { console.warn('[Schedules] Could not persist turn outcome; recovery requires review.'); }
         finally { running.delete(task.sessionId); }
       })();

@@ -432,10 +432,15 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       const queuedRoute = { projectId: projectId ?? '', conversation: draftConversation };
       clearComposer();
       eraseDraft();
-      // A plain follow-up goes to the durable server queue, which sends it when
+      // A follow-up goes to the durable server queue, which sends it when
       // this session's turn ends even if this tab or device is gone by then.
-      // Attachments, quick chats and a chat with no explicit model stay local.
-      if (files.length === 0 && await queueFollowUpOnServer({ sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text })) return;
+      // Quick chats or offline/unsupported servers fall back to local.
+      try {
+        const uploadedImages = files.length > 0 ? await upload(files) : undefined;
+        if (await queueFollowUpOnServer({ sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text, images: uploadedImages })) return;
+      } catch {
+        // Fall back to local queued draft when upload/server queue is unavailable.
+      }
       if (latestOwner.current === composerOwner) setQueuedDrafts((q) => [...q, queuedDraft]);
       else updateQueue(queuedRoute, (q) => [...q, queuedDraft]);
       return;
@@ -631,14 +636,12 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const describeRejections = useCallback((rejected: ComposerAttachmentRejection[]) => {
     const named = (reason: ComposerAttachmentRejection['reason']) => rejected.filter((item) => item.reason === reason).map((item) => item.name);
     const parts: string[] = [];
-    const notImage = named('not-image');
-    if (notImage.length) parts.push(t('input.attachment.onlyImages', { names: notImage.join(', '), defaultValue: 'Only images can be attached, so {{names}} was not added. Reference a text file with @ instead, or paste its contents.' }));
     const tooLarge = named('too-large');
     if (tooLarge.length) parts.push(t('input.attachment.tooLarge', { names: tooLarge.join(', '), defaultValue: '{{names}} is larger than 5 MB.' }));
     const empty = named('empty');
     if (empty.length) parts.push(t('input.attachment.empty', { names: empty.join(', '), defaultValue: '{{names}} is empty.' }));
     const tooMany = named('too-many');
-    if (tooMany.length) parts.push(t('input.attachment.tooMany', { count: MAX_COMPOSER_IMAGES, names: tooMany.join(', '), defaultValue: 'At most {{count}} images can be attached, so {{names}} was not added.' }));
+    if (tooMany.length) parts.push(t('input.attachment.tooMany', { count: MAX_COMPOSER_IMAGES, names: tooMany.join(', '), defaultValue: 'At most {{count}} files can be attached, so {{names}} was not added.' }));
     return parts.join(' ') || null;
   }, [t]);
   const handleImageFiles = useCallback((files: readonly unknown[]) => {
@@ -661,7 +664,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       return files;
     } finally { finish(); }
   };
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'] }, maxSize: MAX_COMPOSER_IMAGE_BYTES, maxFiles: MAX_COMPOSER_IMAGES, getFilesFromEvent, onError: attachmentError, noClick: true, noKeyboard: true });
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({ maxSize: MAX_COMPOSER_IMAGE_BYTES, maxFiles: MAX_COMPOSER_IMAGES, getFilesFromEvent, onError: attachmentError, noClick: true, noKeyboard: true });
   const open = () => chooseComposerAttachments(handleImageFiles, attachmentError);
   const handleInputChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.target.value = inputRef.current; return; } const value = event.target.value; const position = event.target.selectionStart; if (voiceInsertion.active) voiceInsertion.anchor(value, position, event.target.selectionEnd, true); setVoicePaint(null); setInput(value); inputRef.current = value; setCursorPosition(position); if (!value.trim()) { event.target.style.height = 'auto'; setExpanded(false); resetCommandMenuState(); } else handleCommandInputChange(value, position); }, [handleCommandInputChange, resetCommandMenuState, setCursorPosition, setInput, voiceInsertion]);
   // Only clipboard entries that really are files reach the attachment path: a
@@ -761,6 +764,33 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     setQueuedDrafts((q) => [...q.filter((_, position) => position !== index), ...(currentText || attachedImages.length ? [{ id: newQueuedDraftId(), content: currentText, images: attachedImages, requiresReview: true }] : [])]);
     replaceInput(item.content); inputRef.current = item.content; setAttachedImages(item.images); textareaRef.current?.focus();
   }, [attachedImages, draftReady, queuedDrafts, setAttachedImages, replaceInput, setQueuedDrafts]);
+  const editServerQueuedMessage = useCallback(async (item: { id: string; prompt: string; images?: Array<{ name?: string; path: string; size?: number; mimeType?: string }> }) => {
+    if (!draftReady || isComposerSealed()) return;
+    const currentText = fullPastedText({ ...decodePastedTextDraft(storedInputRef.current), input: inputRef.current });
+    if (currentText || attachedImages.length) {
+      setQueuedDrafts((q) => [...q, { id: newQueuedDraftId(), content: currentText, images: attachedImages, requiresReview: true }]);
+    }
+    replaceInput(item.prompt);
+    inputRef.current = item.prompt;
+    if (item.images?.length) {
+      const restored = await Promise.all(item.images.map(async (attachment) => {
+        const filename = attachment.path.split(/[\\/]/).pop() || '';
+        if (!filename) return null;
+        try {
+          const response = await authenticatedFetch(`/api/assets/images/${encodeURIComponent(filename)}`);
+          if (!response.ok) return null;
+          const blob = await response.blob();
+          return new File([blob], attachment.name || filename, { type: attachment.mimeType || blob.type || 'application/octet-stream' });
+        } catch {
+          return null;
+        }
+      }));
+      setAttachedImages(restored.filter((file): file is File => file !== null));
+    } else {
+      setAttachedImages([]);
+    }
+    textareaRef.current?.focus();
+  }, [attachedImages, draftReady, replaceInput, setAttachedImages, setQueuedDrafts]);
   const deleteQueuedDraft = useCallback((index: number) => { if (draftReady && !isComposerSealed()) setQueuedDrafts((q) => q.filter((_, position) => position !== index)); }, [draftReady, setQueuedDrafts]);
   const moveQueuedDraft = useCallback((from: number, to: number) => { if (draftReady && !isComposerSealed()) setQueuedDrafts((q) => reorderQueue(q, from, to)); }, [draftReady, setQueuedDrafts]);
   const handleClearInput = useCallback(() => { clearComposer(); textareaRef.current?.focus(); }, [clearComposer]);
@@ -799,5 +829,5 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     }
   }, [allocate, composerOwner, conversation, draftReady, onSessionEstablished, selectedProject, selectedSession]);
   const handleInputFocusChange = useCallback((focused: boolean) => { setFocused(focused); onInputFocusChange?.(focused); }, [onInputFocusChange]);
-  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, ensureSessionForSchedule, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
+  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, editServerQueuedMessage, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, ensureSessionForSchedule, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
 }

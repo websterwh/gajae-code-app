@@ -485,7 +485,7 @@ export function createHeadlessChatTurn(
 
 /** Run a scheduled turn through the same admission and server policy as a user turn. */
 export function createScheduledChatTurn(dependencies: ChatWebSocketDependencies) {
-  return async (sessionId: string, content: string, userId: number, model: string, effort: string): Promise<'completed' | 'failed' | 'uncertain' | 'busy'> => {
+  return async (sessionId: string, content: string, userId: number, model: string, effort: string, images?: AnyRecord[]): Promise<'completed' | 'failed' | 'uncertain' | 'busy'> => {
     let outcome: 'completed' | 'failed' | 'uncertain' | 'busy' = 'uncertain';
     const connection = { readyState: WS_OPEN_STATE, send(raw: string) {
       const frame = JSON.parse(raw) as AnyRecord;
@@ -494,7 +494,22 @@ export function createScheduledChatTurn(dependencies: ChatWebSocketDependencies)
     } } as unknown as WebSocket;
     const release = dependencies.desktopRestartAdmission?.enter('schedule:dispatch');
     try {
-      await sendChat(connection, userId, { sessionId, content, options: { model, effort } }, dependencies, undefined, model);
+      await sendChat(
+        connection,
+        userId,
+        {
+          sessionId,
+          content,
+          options: {
+            ...(model ? { model } : {}),
+            effort,
+            ...(images?.length ? { images } : {}),
+          },
+        },
+        dependencies,
+        undefined,
+        model || undefined,
+      );
       return outcome;
     } finally { release?.(); }
   };

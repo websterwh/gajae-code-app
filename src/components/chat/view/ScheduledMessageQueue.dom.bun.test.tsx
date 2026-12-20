@@ -126,3 +126,33 @@ test('completed schedules disappear and paused schedules offer resume controls',
   assert.equal(screen.queryByText('Follow up after quota'), null);
   assert.ok(screen.getByRole('button', { name: 'Resume scheduled message' }));
 });
+
+test('editing a server-queued idle message cancels it on the server and sends it back to the composer', async () => {
+  const idleTask = {
+    ...quotaTask, id: 'idle-edit', mode: 'idle', prompt: 'Follow up with attachment',
+    images: [{ name: 'notes.md', path: '/assets/notes.md', size: 12, mimeType: 'text/markdown' }],
+  };
+  const requests: { path: string; method: string | undefined }[] = [];
+  const edited: Array<{ id: string; prompt: string; images?: unknown[] }> = [];
+  let active = true;
+  globalThis.fetch = (async (input, init) => {
+    requests.push({ path: String(input), method: init?.method });
+    if (String(input).endsWith('/api/chat-schedules/idle-edit/cancel') && init?.method === 'POST') {
+      active = false;
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    if (String(input).endsWith('/api/chat-schedules/idle-edit')) {
+      return new Response(JSON.stringify(idleTask), { status: 200 });
+    }
+    return new Response(JSON.stringify({ items: active ? [idleTask] : [], next: null }), { status: 200 });
+  }) as typeof fetch;
+  render(<ScheduledMessageQueue sessionId="session-a" onEditQueuedMessage={(item) => { edited.push(item); }} />);
+  await waitFor(() => assert.ok(screen.getByText('Follow up with attachment')));
+  assert.ok(screen.getByText('1 attachment'));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled message' }));
+  await waitFor(() => assert.equal(edited.length, 1));
+  assert.equal(edited[0].prompt, 'Follow up with attachment');
+  assert.equal(edited[0].images?.length, 1);
+  assert.equal(screen.queryByText('Follow up with attachment'), null);
+  assert.ok(requests.some(request => request.path.endsWith('/api/chat-schedules/idle-edit/cancel') && request.method === 'POST'));
+});

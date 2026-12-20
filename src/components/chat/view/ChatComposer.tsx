@@ -56,7 +56,7 @@ import type { ReasoningEffort } from './reasoningEffort';
 import SkillPicker from './SkillPicker';
 import WorkspaceTargetChip from './WorkspaceTargetChip';
 import ScheduleSendControl from './ScheduleSendControl';
-import ScheduledMessageQueue from './ScheduledMessageQueue';
+import ScheduledMessageQueue, { type ScheduledAttachment } from './ScheduledMessageQueue';
 
 interface MentionableFile {
   name: string;
@@ -112,6 +112,7 @@ interface ChatComposerProps {
   queuedDrafts: QueuedDraft[];
   autoCompacting?: boolean;
   onEditQueuedDraft: (index: number) => void;
+  onEditServerQueuedMessage?: (item: { id: string; prompt: string; images?: ScheduledAttachment[] }) => void | Promise<void>;
   onDeleteQueuedDraft: (index: number) => void;
   onMoveQueuedDraft: (from: number, to: number) => void;
   pastedTextBlocks?: PastedTextBlock[];
@@ -209,6 +210,7 @@ export default function ChatComposer({
   queuedDrafts,
   autoCompacting = false,
   onEditQueuedDraft,
+  onEditServerQueuedMessage,
   onDeleteQueuedDraft,
   onMoveQueuedDraft,
   pastedTextBlocks = [],
@@ -407,7 +409,15 @@ export default function ChatComposer({
         />
       ))}
 
-      {scheduleSessionId && <ScheduledMessageQueue key={scheduleSessionId} sessionId={scheduleSessionId} refreshKey={scheduleRevision} />}
+      {scheduleSessionId && (
+        <ScheduledMessageQueue
+          key={scheduleSessionId}
+          sessionId={scheduleSessionId}
+          refreshKey={scheduleRevision}
+          isLoading={isLoading}
+          onEditQueuedMessage={onEditServerQueuedMessage}
+        />
+      )}
 
       {draftPersistence?.phase === 'error' && onRetryDraftPersistence && (
         <div role="alert" className="mx-auto mb-2 flex max-w-chat items-center justify-between gap-2 rounded-md border border-destructive/30 p-2 text-xs text-destructive">

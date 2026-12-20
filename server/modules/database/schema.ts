@@ -182,6 +182,14 @@ export const AUTH_SESSIONS_TABLE_SCHEMA_SQL = table(`
   );
 `);
 
+export const SCHEDULE_ATTACHMENTS_TABLE_SCHEMA_SQL = table(`
+  CREATE TABLE IF NOT EXISTS schedule_attachments (
+      schedule_id TEXT PRIMARY KEY,
+      attachments_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+  );
+`);
+
 const statements = [
   'PRAGMA foreign_keys = ON;',
   USER_TABLE_SCHEMA_SQL,
@@ -212,6 +220,7 @@ const statements = [
   LAST_SCANNED_AT_SQL,
   APP_CONFIG_TABLE_SCHEMA_SQL,
   AUTH_SESSIONS_TABLE_SCHEMA_SQL,
+  SCHEDULE_ATTACHMENTS_TABLE_SCHEMA_SQL,
 ];
 
 export const INIT_SCHEMA_SQL = `${statements.join('\n')}\n`;

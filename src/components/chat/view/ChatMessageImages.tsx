@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { FileIcon, X } from 'lucide-react';
 
 import { authenticatedFetch } from '../../../utils/api';
 import type { ChatImage } from '../types/types';
@@ -125,22 +125,41 @@ function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClos
   );
 }
 
+const IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|webp|svg)$/iu;
+
+function isImageAttachment(image: ChatImage): boolean {
+  if (image.data?.startsWith('data:image/')) return true;
+  if (image.mimeType?.startsWith('image/')) return true;
+  const target = image.name || image.path || '';
+  return IMAGE_EXTENSION.test(target);
+}
+
 function ChatMessageImage({ image, projectId, toolImage = false }: { image: ChatImage; projectId?: string | null; toolImage?: boolean }) {
+  const isImage = isImageAttachment(image);
   const placeholder = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(!toolImage);
+  const [visible, setVisible] = useState(isImage && !toolImage);
   useEffect(() => {
-    if (visible) return;
+    if (visible || !isImage) return;
     const node = placeholder.current;
     if (!node || typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
     }, { rootMargin: '200px' });
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [visible]);
-  const { src, failed } = useChatImageSrc(image, toolImage ? undefined : projectId, visible);
+    return () => observer.disconnect(); }
+  , [isImage, visible]);
+  const { src, failed } = useChatImageSrc(image, toolImage ? undefined : projectId, visible && isImage);
   const [expanded, setExpanded] = useState(false);
-  const alt = image.name || 'Attached image';
+  const alt = image.name || image.path?.split(/[\\/]/).pop() || 'Attached file';
+
+  if (!isImage) {
+    return (
+      <div className="flex h-12 max-w-56 items-center gap-2 rounded-xl border border-border/50 bg-muted/60 px-3 text-xs text-foreground">
+        <FileIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="truncate" title={alt}>{alt}</span>
+      </div>
+    );
+  }
 
   if (failed) {
     return (
