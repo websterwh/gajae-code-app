@@ -2,28 +2,28 @@
   "schemaVersion": 1,
   "id": "gjc-sdk-lifecycle-v1",
   "packages": {
-    "@gajae-code/coding-agent": "0.22.5",
-    "@gajae-code/agent-core": "0.22.5",
-    "@gajae-code/ai": "0.22.5"
+    "@gajae-code/coding-agent": "0.23.4",
+    "@gajae-code/agent-core": "0.23.4",
+    "@gajae-code/ai": "0.23.4"
   },
   "files": [
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/session.ts",
-      "beforeSha256": "354dd43366138cde0882b04892d2df7f2f2bd61c7e44b4c7859f1ec7aeafa67a",
-      "afterSha256": "a0e0bd3f5bfbd13ede9168e15a8e40f09d42fdbe18d0fc594e6894beb649c896",
+      "beforeSha256": "957ee6d2c4c9dd6e5325e5eefd79c30b70f7317a04322a8ed86ba58f8e937b22",
+      "afterSha256": "ad3fd1adb255226a10792f271c47178a8fdf4a77831b0312c6024285a955af7a",
       "replacements": [
         {
-          "before": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n",
-          "after": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise);\n\t\tvoid Promise.resolve().then(operation).finally(() => {\n\t\t\tstartupTasks.delete(owner.promise);\n\t\t\towner.resolve();\n\t\t}).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n"
+          "before": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n",
+          "after": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise);\n\t\tvoid Promise.resolve().then(operation).finally(() => {\n\t\t\tstartupTasks.delete(owner.promise);\n\t\t\towner.resolve();\n\t\t}).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n"
         },
         {
           "before": "\t\t\t// Keep the legacy startup trigger for the model-host preconnect. The\n\t\t\t// runtime service preserves the best-effort fetch.preconnect contract while\n\t\t\t// allowing startup.networkPrewarm=false to skip the call entirely.\n\t\t\tvoid runtimeServices.networkPrewarm\n\t\t\t\t.get(\"legacy-startup\")\n\t\t\t\t.then(prewarm => prewarm.preconnect(resolvedModel.baseUrl))\n\t\t\t\t.catch(error => {\n\t\t\t\t\tlogger.warn(\"Model-host prewarm service failed\", {\n\t\t\t\t\t\terror: error instanceof Error ? error.message : String(error),\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t}\n\n\t\tlet skills: Skill[];\n",
           "after": "\t\t\t// Keep the legacy startup trigger for the model-host preconnect. The\n\t\t\t// runtime service preserves the best-effort fetch.preconnect contract while\n\t\t\t// allowing startup.networkPrewarm=false to skip the call entirely.\n\t\t\tstartOwnedStartupTask(async () => { await runtimeServices.networkPrewarm\n\t\t\t\t.get(\"legacy-startup\")\n\t\t\t\t.then(prewarm => prewarm.preconnect(resolvedModel.baseUrl))\n\t\t\t\t.catch(error => {\n\t\t\t\t\tlogger.warn(\"Model-host prewarm service failed\", {\n\t\t\t\t\t\terror: error instanceof Error ? error.message : String(error),\n\t\t\t\t\t});\n\t\t\t\t}); });\n\t\t}\n\n\t\tlet skills: Skill[];\n"
         },
         {
-          "before": "\t\t\tthinkingLevel,\n\t\t\tsessionManager,\n\t\t\tsettings,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n\t\t\t// supplied it, independent of the reused global Settings singleton\n\t\t\t// (which may belong to an earlier session). When the option is\n",
-          "after": "\t\t\tthinkingLevel,\n\t\t\tsessionManager,\n\t\t\tsettings,\n\t\t\tflushBorrowedSettingsOnDispose: !ownsScopedSettings,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n\t\t\t// supplied it, independent of the reused global Settings singleton\n\t\t\t// (which may belong to an earlier session). When the option is\n"
+          "before": "\t\t\tsessionManager,\n\t\t\tsettings,\n\t\t\ttrustedPromptOnly,\n\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n",
+          "after": "\t\t\tsessionManager,\n\t\t\tsettings,\n\t\t\ttrustedPromptOnly,\n\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\tflushBorrowedSettingsOnDispose: !ownsScopedSettings,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n"
         },
         {
           "before": "\t\tconst cleanupOwnedManager = cleanupOwnedMcpManager;\n\t\tconst sessionOwnedMcpManager = ownsMcpManager ? mcpManager : undefined;",
@@ -46,16 +46,16 @@
           "after": "\t\t\t\tawait attemptCleanup(async () => {\n\t\t\t\t\tif (!(await ownedAsyncJobManager.dispose({ timeoutMs: 100 })))\n\t\t\t\t\t\tawait ownedAsyncJobManager.awaitRetainedDisposalCompletion();\n\t\t\t\t});"
         },
         {
-          "before": "\tlet agent: Agent;\n\tlet sessionAgent: Agent | undefined;\n\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise);\n\t\tvoid Promise.resolve().then(operation).finally(() => {\n\t\t\tstartupTasks.delete(owner.promise);\n\t\t\towner.resolve();\n\t\t}).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n",
-          "after": "\tlet agent: Agent;\n\tlet sessionAgent: Agent | undefined;\n\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tlet appFactoryRevision = 0;\n\tconst appFactoryUnknown = new Set<string>();\n\tconst appHostOwners = new Set<{\n\t\tgetAppLifecycleActivity(): { generation: string; complete: boolean; starting: number; queued: number; running: number; settling: number; unknown: string[] };\n\t\tawaitAppLifecycleSettlement(): Promise<void>;\n\t}>();\n\tconst joinAppHosts = async () => { for (const owner of appHostOwners) await owner.awaitAppLifecycleSettlement(); };\n\tconst ownFactoryTask = <T>(operation: () => Promise<T>): Promise<T> => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise); appFactoryRevision++;\n\t\tconst finish = () => { startupTasks.delete(owner.promise); appFactoryRevision++; owner.resolve(); };\n\t\ttry { return Promise.resolve(operation()).finally(finish); }\n\t\tcatch (error) { finish(); return Promise.reject(error); }\n\t};\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tvoid ownFactoryTask(operation).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n"
+          "before": "\tlet agent: Agent;\n\tlet sessionAgent: Agent | undefined;\n\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise);\n\t\tvoid Promise.resolve().then(operation).finally(() => {\n\t\t\tstartupTasks.delete(owner.promise);\n\t\t\towner.resolve();\n\t\t}).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet releaseExtensionResources: (() => Promise<void>) | undefined;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n",
+          "after": "\tlet agent: Agent;\n\tlet sessionAgent: Agent | undefined;\n\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tlet appFactoryRevision = 0;\n\tconst appFactoryUnknown = new Set<string>();\n\tconst appHostOwners = new Set<{\n\t\tgetAppLifecycleActivity(): { generation: string; complete: boolean; starting: number; queued: number; running: number; settling: number; unknown: string[] };\n\t\tawaitAppLifecycleSettlement(): Promise<void>;\n\t}>();\n\tconst joinAppHosts = async () => { for (const owner of appHostOwners) await owner.awaitAppLifecycleSettlement(); };\n\tconst ownFactoryTask = <T>(operation: () => Promise<T>): Promise<T> => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise); appFactoryRevision++;\n\t\tconst finish = () => { startupTasks.delete(owner.promise); appFactoryRevision++; owner.resolve(); };\n\t\ttry { return Promise.resolve(operation()).finally(finish); }\n\t\tcatch (error) { finish(); return Promise.reject(error); }\n\t};\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tvoid ownFactoryTask(operation).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet releaseExtensionResources: (() => Promise<void>) | undefined;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n"
         },
         {
           "before": "\t\tunsubscribeCredentialDisabled = authStorage.onCredentialDisabled(event => {\n\t\t\tif (credentialDisabledTarget) {\n\t\t\t\tvoid credentialDisabledTarget.emitCredentialDisabled(event);",
           "after": "\t\tunsubscribeCredentialDisabled = authStorage.onCredentialDisabled(event => {\n\t\t\t// Runner.initialize() may defer buffered delivery to its own microtask.\n\t\t\t// Its returned promise does not yet represent that buffered dispatch.\n\t\t\tappFactoryUnknown.add(\"sdk_extension_credential_dispatch_unrepresented\"); appFactoryRevision++;\n\t\t\tif (credentialDisabledTarget) {\n\t\t\t\treturn ownFactoryTask(() => credentialDisabledTarget!.emitCredentialDisabled(event));"
         },
         {
-          "before": "\t\t\tagentsMdFiles: [],\n\t\t};\n\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\"\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t);\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority });\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: logger.time(\"discoverPromptTemplates\", discoverPromptTemplates, cwd, agentDir);\n\t\tpromptTemplatesPromise.catch(() => {});\n\t\tconst slashCommandsPromise = options.slashCommands ? Promise.resolve(options.slashCommands) : Promise.resolve([]);\n\t\tslashCommandsPromise.catch(() => {});\n\n\t\t// Initialize provider preferences from settings\n\t\tconst { getConfiguredSearchProviderPreference, setPreferredSearchProvider, setSearchFallbackProviders } =\n",
-          "after": "\t\t\tagentsMdFiles: [],\n\t\t};\n\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\"\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: ownFactoryTask(() => logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t));\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority }));\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverPromptTemplates\", discoverPromptTemplates, cwd, agentDir));\n\t\tpromptTemplatesPromise.catch(() => {});\n\t\tconst slashCommandsPromise = options.slashCommands ? Promise.resolve(options.slashCommands) : Promise.resolve([]);\n\t\tslashCommandsPromise.catch(() => {});\n\n\t\t// Initialize provider preferences from settings\n\t\tconst { getConfiguredSearchProviderPreference, setPreferredSearchProvider, setSearchFallbackProviders } =\n"
+          "before": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t);\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority });\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: logger.time(\"discoverPromptTemplates\", discoverPromptTemplates, cwd, agentDir);\n\t\tpromptTemplatesPromise.catch(() => {});",
+          "after": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: ownFactoryTask(() => logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t));\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority }));\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverPromptTemplates\", discoverPromptTemplates, cwd, agentDir));\n\t\tpromptTemplatesPromise.catch(() => {});"
         },
         {
           "before": "\t\tconst inlineExtensions: ExtensionFactory[] = [...(options.extensions ?? [])];\n",
@@ -74,8 +74,8 @@
           "after": "\t\tconst sdkHostEligible =\n\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) && (options.sdkHostModeSupported ?? true);\n\t\t// These hosts have independent retry/delivery roots beyond their shutdown handler.\n\t\t// Do not certify them from the extension runner's returned callback alone.\n\t\tif (sdkHostEligible) appFactoryUnknown.add(\"sdk_host_effects_unrepresented\");\n\t\tif (notificationsExtensionEligible) appFactoryUnknown.add(\"sdk_notification_effects_unrepresented\");"
         },
         {
-          "before": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tagentDir,",
-          "after": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tregisterAppLifecycleOwner: owner => {\n\t\t\t\t\t\t\t\tappHostOwners.add(owner); appFactoryUnknown.delete(\"sdk_host_effects_unrepresented\"); appFactoryRevision++;\n\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\tagentDir,"
+          "before": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tonRuntimeReady,\n\t\t\t\t\t\t\tagentDir,",
+          "after": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tonRuntimeReady,\n\t\t\t\t\t\t\tregisterAppLifecycleOwner: owner => {\n\t\t\t\t\t\t\t\tappHostOwners.add(owner); appFactoryUnknown.delete(\"sdk_host_effects_unrepresented\"); appFactoryRevision++;\n\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\tagentDir,"
         },
         {
           "before": "\t\t}\n\n\t\tif (extensionRunner) {\n\t\t\tcredentialDisabledTarget = extensionRunner;\n\t\t\tfor (const event of startupCredentialDisabledEvents.splice(0)) {\n\t\t\t\t// Discard return: any handler error is routed through runner.onError listeners.\n\t\t\t\tvoid extensionRunner.emitCredentialDisabled(event);\n\t\t\t}\n\t\t} else {\n\t\t\t// No runner to forward to; release our subscription. The embedder's own\n\t\t\t// onCredentialDisabled (if any) keeps firing through its own subscription.\n\t\t\tstartupCredentialDisabledEvents.length = 0;\n\t\t\treleaseCredentialDisabledSubscription();\n",
@@ -126,16 +126,16 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/agent-session.ts",
-      "beforeSha256": "e3fa78b39489df7681e1b21738239fe251d4f8b301c57b9b4d6024279844778f",
-      "afterSha256": "6bee8162e958bf7380887c2204aaff0347e092c92ffc15d0d420d3d34494befc",
+      "beforeSha256": "8ee7f703c55280bf106c0e21b544807e67720215bf57581944e2892b73d12893",
+      "afterSha256": "c3f01107ac4197778e08e6d7f21edd97fa7934b363c18e039ff8ab59bf450c94",
       "replacements": [
         {
           "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
           "after": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport * as appLifecycle from \"@gajae-code/agent-core/run-resource-ledger\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n"
         },
         {
-          "before": "\tagent: Agent;\n\tsessionManager: SessionManager;\n\tsettings: Settings;\n\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n",
-          "after": "\tagent: Agent;\n\tsessionManager: SessionManager;\n\tsettings: Settings;\n\t/** Caller-owned settings are flushed at terminal cleanup, never closed here. */\n\tflushBorrowedSettingsOnDispose?: boolean;\n\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n"
+          "before": "\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n",
+          "after": "\t/** Caller-owned settings are flushed at terminal cleanup, never closed here. */\n\tflushBorrowedSettingsOnDispose?: boolean;\n\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n"
         },
         {
           "before": "\treadonly agent: Agent;\n\tsessionManager: SessionManager;\n\treadonly settings: Settings;\n\treadonly #requestedAgentDir: string | undefined;\n\n\t/**\n",
@@ -154,8 +154,8 @@
           "after": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\ttry { await this.#settleEndedInFlightLogical(token, promptWait, sdkPublication); }\n\t\tfinally {\n\t\t\tthis.#physicalPromptCompletions.get(token)?.resolve();\n\t\t\tthis.#physicalPromptCompletions.delete(token);\n\t\t}\n\t}\n\n\tasync #settleEndedInFlightLogical(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);"
         },
         {
-          "before": "\t\tthis.agent.bindRunCancellationDomainBridge(this.#runCancellationDomains, this.#agentSessionClaimKey);\n\t\tthis.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;\n\t\tthis.sessionManager.setSessionMemoryMode(this.settings.get(\"sessionMemory.mode\"));\n\t\tthis.#unregisterSessionMemorySettings = this.settings.onChanged(settingPath => {\n",
-          "after": "\t\tthis.agent.bindRunCancellationDomainBridge(this.#runCancellationDomains, this.#agentSessionClaimKey);\n\t\tthis.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#flushBorrowedSettingsOnDispose = config.flushBorrowedSettingsOnDispose === true;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;\n\t\tthis.sessionManager.setSessionMemoryMode(this.settings.get(\"sessionMemory.mode\"));\n\t\tthis.#unregisterSessionMemorySettings = this.settings.onChanged(settingPath => {\n"
+          "before": "this.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;",
+          "after": "this.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#flushBorrowedSettingsOnDispose = config.flushBorrowedSettingsOnDispose === true;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;"
         },
         {
           "before": "\t\tthis.#postPromptTasks.add(task);\n\t\tthis.#postPromptWorkLeases.set(task, this.#sessionWorkLease.acquire());\n",
@@ -170,12 +170,12 @@
           "after": "\tawaitDisposeCompletion(): Promise<void> {\n\t\tif (!this.#disposeRunPromise) void this.dispose().catch(() => {});\n\t\treturn this.#disposeRunPromise!;\n\t}\n\n\tasync #joinPhysicalExecutions(): Promise<void> {\n\t\t// Runtime helper is additive; the app-facing public signature stays unchanged.\n\t\tconst lifecycle = appLifecycle as typeof appLifecycle & {\n\t\t\tawaitPhysicalRunResources?: (ledger: ReturnType<typeof appLifecycle.createRunResourceLedger>) => Promise<void>;\n\t\t};\n\t\tif (typeof lifecycle.awaitPhysicalRunResources !== \"function\")\n\t\t\tthrow new Error(\"GJC app lifecycle patch is incomplete\");\n\t\tdo {\n\t\t\tawait Promise.allSettled([\n\t\t\t\t...[...this.#physicalPromptCompletions.values()].map(owner => owner.promise),\n\t\t\t\t...this.#physicalPostPromptTasks,\n\t\t\t]);\n\t\t\tawait lifecycle.awaitPhysicalRunResources(this.agent.resourceLedger);\n\t\t} while (this.#physicalPromptCompletions.size > 0 || this.#physicalPostPromptTasks.size > 0);\n\t}"
         },
         {
-          "before": "\t\t\t}\n\t\t\tif (AsyncJobManager.instance() === ownedAsyncManager) AsyncJobManager.setInstance(undefined);\n\t\t}\n\t\tawait awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);\n\t\t// Only disconnect the MCP manager THIS session owns (top-level sessions that\n",
-          "after": "\t\t\t}\n\t\t\tif (AsyncJobManager.instance() === ownedAsyncManager) AsyncJobManager.setInstance(undefined);\n\t\t}\n\t\tawait awaitDisposeStep(\"physical session executions\", this.#joinPhysicalExecutions(), true);\n\t\tawait awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);\n\t\t// Only disconnect the MCP manager THIS session owns (top-level sessions that\n"
+          "before": "await awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);",
+          "after": "await awaitDisposeStep(\"physical session executions\", this.#joinPhysicalExecutions(), true);\n\t\tawait awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);"
         },
         {
-          "before": "\t\t}\n\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (criticalDisposeError !== undefined) {\n\t\t\tdisposeFailures.push({ label: \"session manager close\", error: criticalDisposeError, critical: true });\n\t\t}\n",
-          "after": "\t\t}\n\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (this.#flushBorrowedSettingsOnDispose)\n\t\t\tawait awaitDisposeStep(\"borrowed settings persistence\", this.settings.flushOrThrow(), true);\n\t\tif (criticalDisposeError !== undefined) {\n\t\t\tdisposeFailures.push({ label: \"session manager close\", error: criticalDisposeError, critical: true });\n\t\t}\n"
+          "before": "\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (criticalDisposeError !== undefined) {",
+          "after": "\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (this.#flushBorrowedSettingsOnDispose)\n\t\t\tawait awaitDisposeStep(\"borrowed settings persistence\", this.settings.flushOrThrow(), true);\n\t\tif (criticalDisposeError !== undefined) {"
         },
         {
           "before": "\t#sessionShutdownReason: \"detached_idle\" | undefined;",
@@ -234,8 +234,8 @@
     {
       "package": "@gajae-code/agent-core",
       "path": "src/agent-loop.ts",
-      "beforeSha256": "7cfe254e67159e2d798d93c9dcd5ac841121e9c7679c79e3327bdc926a92805f",
-      "afterSha256": "9a1b2b87f4d6a584e2640ae941029de9f3df5551832789aa8ea8b588bda7cf66",
+      "beforeSha256": "4e4bddf0cea8b44fc36a7ae0f4159a78bf153861eb814206a67c657f625f26dc",
+      "afterSha256": "37554d3a826d1a6d82bdc11d7a24a325e004ca85c313461f97a42f958066dcfd",
       "replacements": [
         {
           "before": "import type { AttemptScope } from \"./attempt-scope\";",
@@ -250,12 +250,12 @@
           "after": "\t\t\t\tstream.push({ type: \"message_end\", message: prompt, scope });\n\t\t\t}\n\t\t\tawait runLoop(currentContext, newMessages, config, signal, stream, streamFn, transaction, scope);\n\t\t} catch (err) {\n\t\t\tsealStandaloneOnError(config);\n\t\t\tstream.fail(err);\n\t\t} finally {\n\t\t\tphysical.resolve();\n\t\t}\n\t})();\n\n\treturn stream;\n}\n\n"
         },
         {
-          "before": "\n\tif (context.messages[context.messages.length - 1].role === \"assistant\") {\n\t\tthrow new Error(\"Cannot continue from message role: assistant\");\n\t}\n\n\tconst stream = createAgentStream();\n\n\t(async () => {\n\t\tconst newMessages: AgentMessage[] = [];\n\t\tconst currentContext: AgentContext = { ...context };\n\t\t// Allocate before constructing the provisional transaction so every first turn\n\t\t// has one stable scope for lifecycle events, transform hooks, and transport.\n",
-          "after": "\n\tif (context.messages[context.messages.length - 1].role === \"assistant\") {\n\t\tthrow new Error(\"Cannot continue from message role: assistant\");\n\t}\n\n\tconst stream = createAgentStream();\n\tconst physical = Promise.withResolvers<void>();\n\tif (config.resourceLedger) retainPhysicalRunResource(config.resourceLedger, physical.promise);\n\n\t(async () => {\n\t\tconst newMessages: AgentMessage[] = [];\n\t\tconst currentContext: AgentContext = { ...context };\n\t\t// Allocate before constructing the provisional transaction so every first turn\n\t\t// has one stable scope for lifecycle events, transform hooks, and transport.\n"
+          "before": "\tconst currentContext: AgentContext = { ...context, messages: [...context.messages] };\n\tconst stream = new ContinuationHistoryStream(context.messages, currentContext);\n\n\t(async () => {",
+          "after": "\tconst currentContext: AgentContext = { ...context, messages: [...context.messages] };\n\tconst stream = new ContinuationHistoryStream(context.messages, currentContext);\n\tconst physical = Promise.withResolvers<void>();\n\tif (config.resourceLedger) retainPhysicalRunResource(config.resourceLedger, physical.promise);\n\n\t(async () => {"
         },
         {
-          "before": "\t\t\tif (emitAgentStart) stream.push({ type: \"agent_start\", ...(scope ? { scope } : {}) });\n\t\t\tattemptStream.push({ type: \"turn_start\", ...(scope ? { scope } : {}) });\n\t\t\tawait runLoop(currentContext, newMessages, config, signal, stream, streamFn, transaction, scope);\n\t\t} catch (err) {\n\t\t\tsealStandaloneOnError(config);\n\t\t\tstream.fail(err);\n\t\t}\n\t})();\n\n\treturn stream;\n}\n\n",
-          "after": "\t\t\tif (emitAgentStart) stream.push({ type: \"agent_start\", ...(scope ? { scope } : {}) });\n\t\t\tattemptStream.push({ type: \"turn_start\", ...(scope ? { scope } : {}) });\n\t\t\tawait runLoop(currentContext, newMessages, config, signal, stream, streamFn, transaction, scope);\n\t\t} catch (err) {\n\t\t\tsealStandaloneOnError(config);\n\t\t\tstream.fail(err);\n\t\t} finally {\n\t\t\tphysical.resolve();\n\t\t}\n\t})();\n\n\treturn stream;\n}\n\n"
+          "before": "\t\t\tattemptStream.push({ type: \"turn_start\", ...(scope ? { scope } : {}) });\n\t\t\tawait runLoop(currentContext, newMessages, config, signal, stream, streamFn, transaction, scope);\n\t\t} catch (err) {\n\t\t\tsealStandaloneOnError(config);\n\t\t\tstream.fail(err);\n\t\t}\n\t})();\n\n\treturn stream;\n}\n\nconst isAgentEndEvent = (event: AgentEvent): boolean => event.type === \"agent_end\";",
+          "after": "\t\t\tattemptStream.push({ type: \"turn_start\", ...(scope ? { scope } : {}) });\n\t\t\tawait runLoop(currentContext, newMessages, config, signal, stream, streamFn, transaction, scope);\n\t\t} catch (err) {\n\t\t\tsealStandaloneOnError(config);\n\t\t\tstream.fail(err);\n\t\t} finally {\n\t\t\tphysical.resolve();\n\t\t}\n\t})();\n\n\treturn stream;\n}\n\nconst isAgentEndEvent = (event: AgentEvent): boolean => event.type === \"agent_end\";"
         },
         {
           "before": "import { revokeProviderSafetyStop } from \"../../ai/src/adapter-internals/provider-safety-stop\";\nimport type { AttemptScope } from \"./attempt-scope\";\nimport { retainPhysicalRunResource } from \"./run-resource-ledger\";",
@@ -270,40 +270,40 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-registry.ts",
-      "beforeSha256": "4637d60fad30ae1784af3ee174e505a59222101324fc9485fbb59ed2ac0b3960",
-      "afterSha256": "078668634142c0271a3d39fa8756247908653f447a7df441bda18a2f0108d0ca",
+      "beforeSha256": "feb7d9ba00b9f0c774aff2afe79a809e140ed9178ae5526ed8378033d0492422",
+      "afterSha256": "5e9dc49a5c35357f82e741e3163553d1b84f7e968a1534f4b95b19065acead7f",
       "replacements": [
         {
           "before": "\ttype ProviderSelectionPolicy,\n\tprojectCatalogProviderOrder,\n} from \"./provider-selection-policy\";\nimport { type Settings, settings } from \"./settings\";\n\nexport type { BillingPath, BillingPathKind } from \"./billing-path\";\nexport type { EffectiveProviderAuth, ProviderSelectionPolicy } from \"./provider-selection-policy\";\n",
           "after": "\ttype ProviderSelectionPolicy,\n\tprojectCatalogProviderOrder,\n} from \"./provider-selection-policy\";\nimport { type Settings, isSettingsInitialized, settings } from \"./settings\";\n\nexport type { BillingPath, BillingPathKind } from \"./billing-path\";\nexport type { EffectiveProviderAuth, ProviderSelectionPolicy } from \"./provider-selection-policy\";\n"
         },
         {
-          "before": " */\nexport class ModelRegistry {\n\t#models: Model<Api>[] = [];\n\t#catalogChangeListeners: Set<() => void> = new Set();\n\t#canonicalIndex: CanonicalModelIndex = {\n\t\trecords: [],\n\t\tbyId: new Map(),\n",
-          "after": " */\nexport class ModelRegistry {\n\t#models: Model<Api>[] = [];\n\t#catalogChangeListeners: Set<() => void | Promise<void>> = new Set();\n\treadonly #appCatalogCallbacks = new Set<Promise<void>>();\n\treadonly #appLifecycleEpoch = crypto.randomUUID();\n\t#appLifecycleRevision = 0;\n\t#appLifecycleFenced = false;\n\t#appDisposing = false;\n\t#appSettingsUnaccounted = false;\n\t#appSettingsFailure = false;\n\t#appDeferredRefresh: { strategy: ModelRefreshStrategy; credentialSessionId?: string } | undefined;\n\t#canonicalIndex: CanonicalModelIndex = {\n\t\trecords: [],\n\t\tbyId: new Map(),\n"
+          "before": "export class ModelRegistry {\n\t#models: Model<Api>[] = [];\n\t#catalogChangeListeners: Set<() => void> = new Set();\n",
+          "after": "export class ModelRegistry {\n\t#models: Model<Api>[] = [];\n\t#catalogChangeListeners: Set<() => void | Promise<void>> = new Set();\n\treadonly #appCatalogCallbacks = new Set<Promise<void>>();\n\treadonly #appLifecycleEpoch = crypto.randomUUID();\n\t#appLifecycleRevision = 0;\n\t#appLifecycleFenced = false;\n\t#appDisposing = false;\n\t#appSettingsUnaccounted = false;\n\t#appSettingsFailure = false;\n\t#appDeferredRefresh: { strategy: ModelRefreshStrategy; credentialSessionId?: string } | undefined;\n"
         },
         {
-          "before": "\t#loadedModelPresetRegistryManifestSha256: string | undefined;\n\t#modelPresetRegistryAgentDir: string;\n\t#modelPresetRegistryDependencies: Omit<ModelPresetRegistryDependencies, \"agentDir\">;\n\t#cancelModelPresetRegistryRefresh: (() => Promise<void>) | undefined;\n\t#disposePromise: Promise<void> | undefined;\n\t#unsubscribeAuthGeneration: (() => void) | undefined;\n\t#staticModelsLoaded = false;\n",
-          "after": "\t#loadedModelPresetRegistryManifestSha256: string | undefined;\n\t#modelPresetRegistryAgentDir: string;\n\t#modelPresetRegistryDependencies: Omit<ModelPresetRegistryDependencies, \"agentDir\">;\n\t#cancelModelPresetRegistryRefresh: ReturnType<typeof refreshModelPresetRegistryInBackground> | undefined;\n\t#disposePromise: Promise<void> | undefined;\n\t#unsubscribeAuthGeneration: (() => void) | undefined;\n\t#staticModelsLoaded = false;\n"
+          "before": "\t#cancelModelPresetRegistryRefresh: (() => Promise<void>) | undefined;\n\t#disposePromise: Promise<void> | undefined;\n\t#unsubscribeAuthGeneration: (() => void) | undefined;\n\t#staticModelsLoaded = false;\n",
+          "after": "\t#cancelModelPresetRegistryRefresh: ReturnType<typeof refreshModelPresetRegistryInBackground> | undefined;\n\t#disposePromise: Promise<void> | undefined;\n\t#unsubscribeAuthGeneration: (() => void) | undefined;\n\t#staticModelsLoaded = false;\n"
         },
         {
           "before": "\t\tthis.#settings = registrySettings ?? settings;",
           "after": "\t\tthis.#settings = registrySettings ?? settings;\n\t\tthis.#appSettingsUnaccounted = registrySettings !== undefined\n\t\t\t&& typeof (registrySettings as Partial<Pick<Settings, \"flushOrThrow\">>).flushOrThrow !== \"function\";"
         },
         {
-          "before": "\t\t\t\t() => {\n\t\t\t\t\tvoid this.#enqueueCatalogMutation(() => {\n\t\t\t\t\t\tif (this.#disposed) return;\n\t\t\t\t\t\tthis.#reloadStaticModels();\n\t\t\t\t\t\tthis.#modelBindingsApplier.apply();\n\t\t\t\t\t\tthis.#notifyCatalogChanged();\n\t\t\t\t\t}).catch(() => undefined);\n\t\t\t\t},\n\t\t\t);\n\t\t}\n\t}\n\n\t#copyRuntimeStateFrom(source: ModelRegistry): void {",
-          "after": "\t\t\t\tasync () => {\n\t\t\t\t\tawait this.#enqueueCatalogMutation(() => {\n\t\t\t\t\t\tif (this.#disposed) return;\n\t\t\t\t\t\tthis.#reloadStaticModels();\n\t\t\t\t\t\tthis.#modelBindingsApplier.apply();\n\t\t\t\t\t\tthis.#notifyCatalogChanged();\n\t\t\t\t\t});\n\t\t\t\t\tawait Promise.allSettled([...this.#appCatalogCallbacks]);\n\t\t\t\t\tawait this.#flushAppSettings();\n\t\t\t\t},\n\t\t\t);\n\t\t}\n\t}\n\n\t/** Registry maintenance only; borrowed AuthStorage/Settings require separate owners. */\n\tgetAppLifecycleActivity(): {\n\t\tgeneration: string; complete: boolean; starting: number; queued: number;\n\t\trunning: number; settling: number; unknown: string[];\n\t} {\n\t\tconst helper = this.#cancelModelPresetRegistryRefresh?.getActivity();\n\t\tconst unknown = this.#appLifecycleFenced ? [] : [\"model_registry_admission_open\"];\n\t\tif (!helper && !this.#disposed) unknown.push(\"model_registry_maintenance_unaccounted\");\n\t\tif (this.#appSettingsUnaccounted) unknown.push(\"model_registry_settings_unaccounted\");\n\t\tif (this.#appSettingsFailure) unknown.push(\"model_registry_settings_unconfirmed\");\n\t\treturn {\n\t\t\tgeneration: `${this.#appLifecycleEpoch}:${this.#appLifecycleRevision}:${helper?.revision ?? 0}`,\n\t\t\tcomplete: unknown.length === 0,\n\t\t\tstarting: Number(helper?.scheduled === true), queued: this.#pendingCatalogMutations,\n\t\t\trunning: (helper?.pending ?? 0) + this.#backgroundRefreshes.size,\n\t\t\tsettling: this.#appCatalogCallbacks.size + Number(this.#appDisposing), unknown,\n\t\t};\n\t}\n\n\tsetAppLifecycleAdmission(closed: boolean): void {\n\t\tif (this.#disposed || this.#appLifecycleFenced === closed) return;\n\t\tthis.#appLifecycleFenced = closed; this.#appLifecycleRevision++;\n\t\tthis.#cancelModelPresetRegistryRefresh?.setAdmissionFence(closed);\n\t\tif (!closed && this.#appDeferredRefresh !== undefined) {\n\t\t\tconst { strategy, credentialSessionId } = this.#appDeferredRefresh; this.#appDeferredRefresh = undefined;\n\t\t\tthis.refreshInBackground(strategy, credentialSessionId);\n\t\t}\n\t}\n\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\tif (!this.#appLifecycleFenced && !this.#disposed) throw new Error(\"Model registry admission is not fenced\");\n\t\tdo {\n\t\t\tawait Promise.allSettled([\n\t\t\t\tthis.#cancelModelPresetRegistryRefresh?.awaitSettlement(), ...this.#backgroundRefreshes.values(),\n\t\t\t\tthis.#catalogMutationTail, ...this.#appCatalogCallbacks,\n\t\t\t]);\n\t\t\tif (!this.#appLifecycleFenced && !this.#disposed) throw new Error(\"Model registry admission fence changed\");\n\t\t} while ((this.#cancelModelPresetRegistryRefresh?.getActivity().pending ?? 0) > 0\n\t\t\t|| this.#backgroundRefreshes.size > 0 || this.#pendingCatalogMutations > 0 || this.#appCatalogCallbacks.size > 0);\n\t\tif (this.#appSettingsFailure) throw new Error(\"Model registry settings persistence is unconfirmed\");\n\t}\n\n\tasync #flushAppSettings(): Promise<void> {\n\t\t// The default proxy has no object or pending writes before initialization.\n\t\tif (this.#settings === settings && !isSettingsInitialized()) return;\n\t\tconst owner = this.#settings as Partial<Pick<Settings, \"flushOrThrow\">>;\n\t\tif (typeof owner.flushOrThrow !== \"function\") return;\n\t\ttry { await owner.flushOrThrow(); }\n\t\tcatch (error) { this.#appSettingsFailure = true; this.#appLifecycleRevision++; throw error; }\n\t}\n\n\t#copyRuntimeStateFrom(source: ModelRegistry): void {"
+          "before": "\t\t\t\t() =>\n\t\t\t\t\tthis.#afterSavedModelRestores(() => {\n\t\t\t\t\t\tvoid this.#enqueueCatalogMutation(() => {\n\t\t\t\t\t\t\tif (this.#disposed) return;\n\t\t\t\t\t\t\tthis.#reloadStaticModels();\n\t\t\t\t\t\t\tthis.#modelBindingsApplier.apply();\n\t\t\t\t\t\t\tthis.#notifyCatalogChanged();\n\t\t\t\t\t\t}).catch(() => undefined);\n\t\t\t\t\t}),\n\t\t\t);\n\t\t}\n\t}\n\n\t#copyRuntimeStateFrom(source: ModelRegistry): void {",
+          "after": "\t\t\t\t() =>\n\t\t\t\t\tthis.#afterSavedModelRestores(async () => {\n\t\t\t\t\t\tawait this.#enqueueCatalogMutation(() => {\n\t\t\t\t\t\t\tif (this.#disposed) return;\n\t\t\t\t\t\t\tthis.#reloadStaticModels();\n\t\t\t\t\t\t\tthis.#modelBindingsApplier.apply();\n\t\t\t\t\t\t\tthis.#notifyCatalogChanged();\n\t\t\t\t\t\t});\n\t\t\t\t\t\tawait Promise.allSettled([...this.#appCatalogCallbacks]);\n\t\t\t\t\t\tawait this.#flushAppSettings();\n\t\t\t\t\t}),\n\t\t\t);\n\t\t}\n\t}\n\n\t/** Registry maintenance only; borrowed AuthStorage/Settings require separate owners. */\n\tgetAppLifecycleActivity(): {\n\t\tgeneration: string; complete: boolean; starting: number; queued: number;\n\t\trunning: number; settling: number; unknown: string[];\n\t} {\n\t\tconst helper = this.#cancelModelPresetRegistryRefresh?.getActivity();\n\t\tconst unknown = this.#appLifecycleFenced ? [] : [\"model_registry_admission_open\"];\n\t\tif (!helper && !this.#disposed) unknown.push(\"model_registry_maintenance_unaccounted\");\n\t\tif (this.#appSettingsUnaccounted) unknown.push(\"model_registry_settings_unaccounted\");\n\t\tif (this.#appSettingsFailure) unknown.push(\"model_registry_settings_unconfirmed\");\n\t\treturn {\n\t\t\tgeneration: `${this.#appLifecycleEpoch}:${this.#appLifecycleRevision}:${helper?.revision ?? 0}`,\n\t\t\tcomplete: unknown.length === 0,\n\t\t\tstarting: Number(helper?.scheduled === true), queued: this.#pendingCatalogMutations,\n\t\t\trunning: (helper?.pending ?? 0) + this.#backgroundRefreshes.size,\n\t\t\tsettling: this.#appCatalogCallbacks.size + Number(this.#appDisposing), unknown,\n\t\t};\n\t}\n\n\tsetAppLifecycleAdmission(closed: boolean): void {\n\t\tif (this.#disposed || this.#appLifecycleFenced === closed) return;\n\t\tthis.#appLifecycleFenced = closed; this.#appLifecycleRevision++;\n\t\tthis.#cancelModelPresetRegistryRefresh?.setAdmissionFence(closed);\n\t\tif (!closed && this.#appDeferredRefresh !== undefined) {\n\t\t\tconst { strategy, credentialSessionId } = this.#appDeferredRefresh; this.#appDeferredRefresh = undefined;\n\t\t\tthis.refreshInBackground(strategy, credentialSessionId);\n\t\t}\n\t}\n\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\tif (!this.#appLifecycleFenced && !this.#disposed) throw new Error(\"Model registry admission is not fenced\");\n\t\tdo {\n\t\t\tawait Promise.allSettled([\n\t\t\t\tthis.#cancelModelPresetRegistryRefresh?.awaitSettlement(), ...this.#backgroundRefreshes.values(),\n\t\t\t\tthis.#catalogMutationTail, ...this.#appCatalogCallbacks,\n\t\t\t]);\n\t\t\tif (!this.#appLifecycleFenced && !this.#disposed) throw new Error(\"Model registry admission fence changed\");\n\t\t} while ((this.#cancelModelPresetRegistryRefresh?.getActivity().pending ?? 0) > 0\n\t\t\t|| this.#backgroundRefreshes.size > 0 || this.#pendingCatalogMutations > 0 || this.#appCatalogCallbacks.size > 0);\n\t\tif (this.#appSettingsFailure) throw new Error(\"Model registry settings persistence is unconfirmed\");\n\t}\n\n\tasync #flushAppSettings(): Promise<void> {\n\t\t// The default proxy has no object or pending writes before initialization.\n\t\tif (this.#settings === settings && !isSettingsInitialized()) return;\n\t\tconst owner = this.#settings as Partial<Pick<Settings, \"flushOrThrow\">>;\n\t\tif (typeof owner.flushOrThrow !== \"function\") return;\n\t\ttry { await owner.flushOrThrow(); }\n\t\tcatch (error) { this.#appSettingsFailure = true; this.#appLifecycleRevision++; throw error; }\n\t}\n\n\t#copyRuntimeStateFrom(source: ModelRegistry): void {"
         },
         {
-          "before": "\t\tthis.#disposeAuthStorageFallbackResolver?.();\n\t\tthis.#disposeAuthStorageFallbackResolver = undefined;\n\t\tthis.#catalogChangeListeners.clear();\n\t\tthis.#disposePromise = awaitRefreshDisposal;\n\t\treturn this.#disposePromise;\n\t}\n\n\t#enqueueCatalogMutation(operation: () => void | Promise<void>): Promise<void> {\n\t\tthis.#pendingCatalogMutations++;\n\t\tlet run: Promise<void>;\n\t\tif (this.#pendingCatalogMutations === 1) {\n\t\t\ttry {\n",
-          "after": "\t\tthis.#disposeAuthStorageFallbackResolver?.();\n\t\tthis.#disposeAuthStorageFallbackResolver = undefined;\n\t\tthis.#catalogChangeListeners.clear();\n\t\tthis.#disposePromise = awaitRefreshDisposal.then(() => this.awaitAppLifecycleSettlement()).finally(() => {\n\t\t\tthis.#appDisposing = false; this.#appLifecycleRevision++;\n\t\t});\n\t\treturn this.#disposePromise;\n\t}\n\n\t#enqueueCatalogMutation(operation: () => void | Promise<void>): Promise<void> {\n\t\tthis.#pendingCatalogMutations++;\n\t\tthis.#appLifecycleRevision++;\n\t\tlet run: Promise<void>;\n\t\tif (this.#pendingCatalogMutations === 1) {\n\t\t\ttry {\n"
+          "before": "\t\tthis.#disposePromise = awaitRefreshDisposal;\n\t\treturn this.#disposePromise;\n\t}\n\n\t#enqueueCatalogMutation(operation: () => void | Promise<void>): Promise<void> {\n\t\tthis.#pendingCatalogMutations++;\n\t\tlet run: Promise<void>;\n\t\tif (this.#pendingCatalogMutations === 1) {\n\t\t\ttry {",
+          "after": "\t\tthis.#disposePromise = awaitRefreshDisposal.then(() => this.awaitAppLifecycleSettlement()).finally(() => {\n\t\t\tthis.#appDisposing = false; this.#appLifecycleRevision++;\n\t\t});\n\t\treturn this.#disposePromise;\n\t}\n\n\t#enqueueCatalogMutation(operation: () => void | Promise<void>): Promise<void> {\n\t\tthis.#pendingCatalogMutations++;\n\t\tthis.#appLifecycleRevision++;\n\t\tlet run: Promise<void>;\n\t\tif (this.#pendingCatalogMutations === 1) {\n\t\t\ttry {"
         },
         {
           "before": "\t\t}\n\t\tconst completion = run.finally(() => {\n\t\t\tthis.#pendingCatalogMutations--;\n\t\t});\n\t\tthis.#catalogMutationTail = completion.catch(() => undefined);\n\t\treturn completion;\n\t}\n\n\tonCatalogChanged(listener: () => void): () => void {\n\t\tthis.#catalogChangeListeners.add(listener);\n\t\treturn () => {\n\t\t\tthis.#catalogChangeListeners.delete(listener);\n",
           "after": "\t\t}\n\t\tconst completion = run.finally(() => {\n\t\t\tthis.#pendingCatalogMutations--;\n\t\t\tthis.#appLifecycleRevision++;\n\t\t});\n\t\tthis.#catalogMutationTail = completion.catch(() => undefined);\n\t\treturn completion;\n\t}\n\n\tonCatalogChanged(listener: () => void | Promise<void>): () => void {\n\t\tthis.#catalogChangeListeners.add(listener);\n\t\treturn () => {\n\t\t\tthis.#catalogChangeListeners.delete(listener);\n"
         },
         {
-          "before": "\tsetScopedSettings(settingsReader: Pick<Settings, \"get\" | \"getGlobal\">): void {\n\t\tthis.#catalogRefreshGeneration++;\n\t\tthis.#settings = settingsReader;\n\t\tthis.#staticModelsLoaded = false;\n\t\tthis.#reloadStaticModels();\n\t\tthis.#rebuildCanonicalIndex();\n",
-          "after": "\tsetScopedSettings(settingsReader: Pick<Settings, \"get\" | \"getGlobal\">): void {\n\t\tthis.#catalogRefreshGeneration++;\n\t\tthis.#settings = settingsReader;\n\t\tthis.#appSettingsUnaccounted = typeof (settingsReader as Partial<Pick<Settings, \"flushOrThrow\">>).flushOrThrow !== \"function\";\n\t\tthis.#appLifecycleRevision++;\n\t\tthis.#staticModelsLoaded = false;\n\t\tthis.#reloadStaticModels();\n\t\tthis.#rebuildCanonicalIndex();\n"
+          "before": "\tsetScopedSettings(settingsReader: Pick<Settings, \"get\" | \"getGlobal\">): void {\n\t\tthis.#afterSavedModelRestores(() => {\n\t\t\tthis.#catalogRefreshGeneration++;\n\t\t\tthis.#settings = settingsReader;\n\t\t\tthis.#staticModelsLoaded = false;\n\t\t\tthis.#reloadStaticModels();\n\t\t\tthis.#invalidateCanonicalIndex();\n\t\t});\n\t}",
+          "after": "\tsetScopedSettings(settingsReader: Pick<Settings, \"get\" | \"getGlobal\">): void {\n\t\tthis.#afterSavedModelRestores(() => {\n\t\t\tthis.#catalogRefreshGeneration++;\n\t\t\tthis.#settings = settingsReader;\n\t\t\tthis.#appSettingsUnaccounted = typeof (settingsReader as Partial<Pick<Settings, \"flushOrThrow\">>).flushOrThrow !== \"function\";\n\t\t\tthis.#appLifecycleRevision++;\n\t\t\tthis.#staticModelsLoaded = false;\n\t\t\tthis.#reloadStaticModels();\n\t\t\tthis.#invalidateCanonicalIndex();\n\t\t});\n\t}"
         },
         {
           "before": "\trefreshInBackground(strategy: ModelRefreshStrategy = \"online-if-uncached\", credentialSessionId?: string): void {",
@@ -322,8 +322,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-preset-registry.ts",
-      "beforeSha256": "6b7bacce7f1fc813454d21d9d69350950e7f712c9be59c03eb6b7f468c6d4be2",
-      "afterSha256": "f94683135c2dadae9c9bd967492a93f740de133c2eaa0ab1c91f25c80db8e8fd",
+      "beforeSha256": "018af8c99c6d9e381921b419845527cd260a5c2fb8490ff5311abb4dcf59468a",
+      "afterSha256": "f89a86061a726f7248f613982418eb001eb3d030769f0353bb01a79b5d722608",
       "replacements": [
         {
           "before": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void,\n): () => Promise<void> {\n\tif (dependencies.automaticRefresh === false) return async () => {};\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n",
@@ -354,8 +354,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/auth-storage.ts",
-      "beforeSha256": "52e9137a92047968551d6ea5e85227ad18d5cd046a782a78d8139b472aa0bb30",
-      "afterSha256": "60d6b4289230bd9a7c70994026a1b8970be7b21fb797d98e8a522f69901aaf86",
+      "beforeSha256": "925c553d823c3768f378815db5a5ed43674756b3cd767b89534192e1783922cf",
+      "afterSha256": "36bd96a5e278af01d7111ee50adce32d6dec35f43452c0fd77e1dd852764f6a1",
       "replacements": [
         {
           "before": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tthis.#configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n",
@@ -402,20 +402,20 @@
           "after": "\t\tconst promise = this.#ownAppTask(() => this.#refreshOAuthCredentialUnshared(\n\t\t\tprovider,\n\t\t\tcredential,\n\t\t\tcredentialId,\n\t\t\tundefined,\n\t\t\tforce,\n\t\t\tmcpClient,\n\t\t\texpectedRevision,\n\t\t)).finally(() => {"
         },
         {
-          "before": "\t\t\trefreshPromise = overrideRefresh(provider, credentialId, credential, signal, expectedRevision);",
-          "after": "\t\t\trefreshPromise = this.#ownAppTask(() => overrideRefresh(provider, credentialId!, credential, signal, expectedRevision));"
+          "before": "\t\t\trefreshPromise = overrideRefresh(\n\t\t\t\tprovider,\n\t\t\t\tcredentialId,\n\t\t\t\tcredential,\n\t\t\t\tsignal,\n\t\t\t\texpectedRevision,\n\t\t\t\tthis.#rejectedOAuthAccessTokens.get(credentialId),\n\t\t\t);",
+          "after": "\t\t\trefreshPromise = this.#ownAppTask(() => overrideRefresh(\n\t\t\t\tprovider,\n\t\t\t\tcredentialId!,\n\t\t\t\tcredential,\n\t\t\t\tsignal,\n\t\t\t\texpectedRevision,\n\t\t\t\tthis.#rejectedOAuthAccessTokens.get(credentialId),\n\t\t\t));"
         },
         {
           "before": "\t\t\t\ttry {\n\t\t\t\t\trefreshPromise = refreshBoundMCPOAuthCredential(credential, mcpClient, signal);\n\t\t\t\t} catch (error) {\n\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\tthrow error;\n\t\t\t\t}\n\t\t\t} else {\n\t\t\t\tconst customProvider = getOAuthProvider(provider);\n\t\t\t\tif (customProvider) {\n\t\t\t\t\tif (!customProvider.refreshToken) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow new Error(`OAuth provider \"${provider}\" does not support token refresh`);\n\t\t\t\t\t}\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = customProvider.refreshToken(credential);\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t} else {\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = refreshOAuthToken(provider as OAuthProvider, credential);\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}",
           "after": "\t\t\t\ttry {\n\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshBoundMCPOAuthCredential(credential, mcpClient, signal));\n\t\t\t\t} catch (error) {\n\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\tthrow error;\n\t\t\t\t}\n\t\t\t} else {\n\t\t\t\tconst customProvider = getOAuthProvider(provider);\n\t\t\t\tif (customProvider) {\n\t\t\t\t\tif (!customProvider.refreshToken) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow new Error(`OAuth provider \"${provider}\" does not support token refresh`);\n\t\t\t\t\t}\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => customProvider.refreshToken!(credential));\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t} else {\n\t\t\t\t\ttry {\n\t\t\t\t\t\trefreshPromise = this.#ownAppTask(() => refreshOAuthToken(provider as OAuthProvider, credential));\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\treleaseRefreshLease();\n\t\t\t\t\t\tthrow error;\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
         },
         {
-          "before": "\t\tif (existing) return raceCredentialRefreshWithSignal(existing, signal);\n\n\t\tconst promise = (async () => {",
-          "after": "\t\tif (existing) return raceCredentialRefreshWithSignal(existing, signal);\n\n\t\tconst promise = this.#ownAppTask(async () => {"
+          "before": "\t\tconst promise = (async () => {\n\t\t\tthis.#bumpGeneration(\"credential-refresh-start\");\n",
+          "after": "\t\tconst promise = this.#ownAppTask(async () => {\n\t\t\tthis.#bumpGeneration(\"credential-refresh-start\");\n"
         },
         {
-          "before": "\t\t\t} finally {\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t})();\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n",
-          "after": "\t\t\t} finally {\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t});\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n"
+          "before": "\t\t\t} finally {\n\t\t\t\tthis.#rejectedOAuthAccessTokens.delete(id);\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t})();\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n",
+          "after": "\t\t\t} finally {\n\t\t\t\tthis.#rejectedOAuthAccessTokens.delete(id);\n\t\t\t\tthis.#oauthRefreshInFlight.delete(id);\n\t\t\t}\n\t\t});\n\t\tthis.#oauthRefreshInFlight.set(id, promise);\n\t\treturn raceCredentialRefreshWithSignal(promise, signal);\n\t}\n"
         },
         {
           "before": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n",
@@ -434,8 +434,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/settings.ts",
-      "beforeSha256": "c53492da3ca9329fa12b2c21da1be4f32abc8cef2836a305a118418e86ddf3f5",
-      "afterSha256": "5df8d30d59c5c984fece21e2c0c95a03b87172af886209c84454c41667028bc5",
+      "beforeSha256": "74cccdc9d94f125b039756f7bbc114d112d7fdffdca7116c78f898e025b65d99",
+      "afterSha256": "1c9bc3f557db30de2be6978dabc4baef8d671e704c2687604bb39ac9e6d611ca",
       "replacements": [
         {
           "before": "\t#pendingSaveSlot?: PendingSaveSlot;",
@@ -450,8 +450,12 @@
           "after": "\t\t\t\tlogger.warn(\"Settings: background save failed\", { error: String(error) });\n\t\t\t\tthis.#appSaveFailed = true; this.#appLifecycleRevision++;"
         },
         {
-          "before": "\t\t\t\tthrow error;\n\t\t\t});\n\t\tthis.#savePromise = save;\n\t\tvoid save.catch(() => {});\n\t\tthis.#armSaveTimer(slot);\n\t}\n\n\t#armSaveTimer(slot: PendingSaveSlot): void {\n\t\tif (this.#saveTimer) clearTimeout(this.#saveTimer);\n\t\tthis.#saveTimer = setTimeout(() => {\n\t\t\tthis.#saveTimer = undefined;\n\t\t\tif (slot.released) return;\n\t\t\tslot.released = true;\n\t\t\tslot.release();\n",
-          "after": "\t\t\t\tthrow error;\n\t\t\t});\n\t\tthis.#savePromise = save;\n\t\tthis.#appSaves.add(save);\n\t\tvoid save.finally(() => { this.#appSaves.delete(save); this.#appLifecycleRevision++; }).catch(() => {});\n\t\tvoid save.catch(() => {});\n\t\tthis.#armSaveTimer(slot);\n\t}\n\n\t#armSaveTimer(slot: PendingSaveSlot): void {\n\t\tif (this.#saveTimer) clearTimeout(this.#saveTimer);\n\t\tthis.#appLifecycleRevision++;\n\t\tthis.#saveTimer = setTimeout(() => {\n\t\t\tthis.#saveTimer = undefined;\n\t\t\tthis.#appLifecycleRevision++;\n\t\t\tif (slot.released) return;\n\t\t\tslot.released = true;\n\t\t\tslot.release();\n"
+          "before": "\t\tthis.#savePromise = save;\n\t\tvoid save.catch(() => {});\n\t\tthis.#armSaveTimer(slot);\n\t}\n",
+          "after": "\t\tthis.#savePromise = save;\n\t\tthis.#appSaves.add(save);\n\t\tvoid save.finally(() => { this.#appSaves.delete(save); this.#appLifecycleRevision++; }).catch(() => {});\n\t\tvoid save.catch(() => {});\n\t\tthis.#armSaveTimer(slot);\n\t}\n"
+        },
+        {
+          "before": "\t#armSaveTimer(slot: PendingSaveSlot): void {\n\t\tif (this.#saveTimer) clearTimeout(this.#saveTimer);\n\t\tthis.#saveTimer = setTimeout(() => {\n\t\t\tthis.#saveTimer = undefined;\n\t\t\tif (slot.released) return;\n\t\t\tslot.released = true;\n\t\t\tslot.release();\n\t\t}, 100);\n\t}",
+          "after": "\t#armSaveTimer(slot: PendingSaveSlot): void {\n\t\tif (this.#saveTimer) clearTimeout(this.#saveTimer);\n\t\tthis.#appLifecycleRevision++;\n\t\tthis.#saveTimer = setTimeout(() => {\n\t\t\tthis.#saveTimer = undefined;\n\t\t\tthis.#appLifecycleRevision++;\n\t\t\tif (slot.released) return;\n\t\t\tslot.released = true;\n\t\t\tslot.release();\n\t\t}, 100);\n\t}"
         },
         {
           "before": "\t\treturn [...this.#modified.values()].sort((left, right) => left.generation - right.generation);\n\t}\n\t#releasePendingSaveSlot(): void {\n\t\tif (this.#saveTimer) {\n\t\t\tclearTimeout(this.#saveTimer);\n\t\t\tthis.#saveTimer = undefined;\n",
@@ -494,8 +498,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/stream.ts",
-      "beforeSha256": "e1b31cd09bb570953dbb590b8f0cb171e46fd0a51c878cad1d6202bca1154261",
-      "afterSha256": "80cb4614f48f3645bd5b4f2bdf7457cb8a077cb83115a19ddcf1b21e44248a56",
+      "beforeSha256": "15a98d22ac3c840d52c1c9ad1e2c9abb4bdeda24e3c94715a14ee0034caddabf",
+      "afterSha256": "1decc088f9c26b18bb2dc32678ba424d951d4729571cff136d41fd6fe83e8357",
       "replacements": [
         {
           "before": "} from \"./types\";\nimport { AssistantMessageEventStream } from \"./utils/event-stream\";",
@@ -594,8 +598,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/anthropic.ts",
-      "beforeSha256": "3e00d1381d9b5b95381dcfa7b3d255d67068fa85f06908d158cb01e32d4f7fee",
-      "afterSha256": "198c8ccd448b0027c417030bb87f76fb88a8feb245866909475229e5b3f6efab",
+      "beforeSha256": "343f4c5fc02253f0d64e025ce1422f17c0b359022f7be22d879c9b341f6269a4",
+      "afterSha256": "1c86287839d59c594395e54754bccb41679f975fded12c5dd4cea6566aa91fe4",
       "replacements": [
         {
           "before": "import * as nodeCrypto from \"node:crypto\";",
@@ -606,16 +610,16 @@
           "after": "\n\trunAppStreamProducer(stream, async () => {"
         },
         {
-          "before": "\t\t\toutput.errorMessage = rewriteCopilotError(output.errorMessage, error, model.provider);\n\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t})();\n\n\treturn stream;\n};\n\nexport type AnthropicSystemBlock = {\n\ttype: \"text\";\n",
-          "after": "\t\t\toutput.errorMessage = rewriteCopilotError(output.errorMessage, error, model.provider);\n\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t});\n\n\treturn stream;\n};\n\nexport type AnthropicSystemBlock = {\n\ttype: \"text\";\n"
+          "before": "\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t})();\n\n\treturn stream;\n};",
+          "after": "\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t});\n\n\treturn stream;\n};"
         }
       ]
     },
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/azure-openai-responses.ts",
-      "beforeSha256": "a95eda0a45e0abce0cca17a5d05e9dc6099dbaa05342d03c762c536441393a0b",
-      "afterSha256": "397cef5b1b1b068d837918a91726659ea03b4acfe16f16175cac28fb09225380",
+      "beforeSha256": "09b83254c34b3b20a1f4b9007bb62d787fb2e4695f248817fde980260f1cf88d",
+      "afterSha256": "5c053ae850b9477c0dd9ba591c905fe708f45669ca7625752abe512134f6037e",
       "replacements": [
         {
           "before": "import { getEnvApiKey } from \"../stream\";",
@@ -626,8 +630,8 @@
           "after": "\t// Start async processing\n\trunAppStreamProducer(stream, async () => {"
         },
         {
-          "before": "\t\t\t\tfirstEventTimeoutError?.message ?? (await finalizeErrorMessage(normalizedError, rawRequestDump));\n\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t})();\n\n\treturn stream;\n};\n\nfunction normalizeAzureBaseUrl(baseUrl: string): string {\n\treturn baseUrl.replace(/\\/+$/, \"\");\n",
-          "after": "\t\t\t\tfirstEventTimeoutError?.message ?? (await finalizeErrorMessage(normalizedError, rawRequestDump));\n\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t});\n\n\treturn stream;\n};\n\nfunction normalizeAzureBaseUrl(baseUrl: string): string {\n\treturn baseUrl.replace(/\\/+$/, \"\");\n"
+          "before": "\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t})();\n\n\treturn stream;\n};",
+          "after": "\t\t\toutput.duration = Date.now() - startTime;\n\t\t\tif (firstTokenTime) output.ttft = firstTokenTime - startTime;\n\t\t\tstream.push({ type: \"error\", reason: output.stopReason, error: output });\n\t\t\tstream.end();\n\t\t}\n\t});\n\n\treturn stream;\n};"
         }
       ]
     },
@@ -654,8 +658,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/antigravity-acp.ts",
-      "beforeSha256": "22cfcd9f7585ffed895bbe8be0f7b887886df042d233316b74449682a74a18f5",
-      "afterSha256": "61d5032793ba3881237b29d6b773303ac47d53cedeca53a73aedeed523c1054d",
+      "beforeSha256": "31a48a1d9a73807eb492b42663e08657450da5148e21630e5f6501434fb9f008",
+      "afterSha256": "c2da5e2c68bcfe23d87892d6ebc97097c09812a6e8e9ac72a482e2d90b049ac2",
       "replacements": [
         {
           "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
@@ -682,8 +686,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/google-shared.ts",
-      "beforeSha256": "8b979cc7053abdb6b70b9ed469cd40d5430edcfbae8627087d1f932e35fdb282",
-      "afterSha256": "fff3e058b7f57c093ffecf7cbb28f1d307c521a7e7ed7bc19b702869281e3e1c",
+      "beforeSha256": "ed4b08515e46674f21f78ddd05044c43f37b75a773c876e83ede9f5efb800d0e",
+      "afterSha256": "a42cd76572e2b5215d11759412057f4d5806eff155d760057bdf7861a683b43a",
       "replacements": [
         {
           "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
@@ -734,8 +738,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/kiro-codewhisperer.ts",
-      "beforeSha256": "db7467c1bfe0b8c8a25f3cd9cfd90674eebc32b23a2c082aadeaa486af7ea110",
-      "afterSha256": "818645183847cebe3d1d40b6880005b76e75c2e0515341819dc86a84d2e633f2",
+      "beforeSha256": "97bc4071ba619b14f71a844871c297cf9b5bbf6323cd2beac887af4443af0078",
+      "afterSha256": "0eed4e0526d1da011c3c57da3c6dff227eb44dbf5330396ecf8f6c8eaeb42c74",
       "replacements": [
         {
           "before": "/**\n * Kiro / Amazon Q Developer / CodeWhisperer streaming transport.",
@@ -774,8 +778,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-completions.ts",
-      "beforeSha256": "9017c1079aa51cb31617622d20259cec05d2d3f4b57cc32b381ea2217b9f79a3",
-      "afterSha256": "d96596ae492227635e5d8ae65bc0dd4fab9938b218d1032faf9c8de1dcec5787",
+      "beforeSha256": "32800930b6f117979c3f9e6145fb2ed667d01b1ad68e4abba3ddd6a35a9f7e7d",
+      "afterSha256": "10f43a873aa023b652c155b0911c26f4e85561a480d2ef18e987245e8e03b621",
       "replacements": [
         {
           "before": "import { scheduler } from \"node:timers/promises\";",
@@ -794,8 +798,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-responses.ts",
-      "beforeSha256": "378d570d5c68060959ee837572669a57589617ac22772143e0a7c6acc23e9816",
-      "afterSha256": "972388b964b753fdb48dc94e0a739f8d061177d1a56209207ef3d0d571eef049",
+      "beforeSha256": "47368a8ffb0de3a51ad5246ef0c647ac1c846955381d8326f222a9ad227d0b0a",
+      "afterSha256": "ed581464ff38a0ec9053483acf03e5628ba72b39072ec42809f3f92c4fc4ac9f",
       "replacements": [
         {
           "before": "import packageJson from \"../../package.json\" with { type: \"json\" };",
@@ -814,8 +818,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-codex-responses.ts",
-      "beforeSha256": "d833995a4a6f811e2c333eb2b798b6de4a7242ebd19a7c7560b0d4e77eaa82a5",
-      "afterSha256": "dd92baa6bd6b2f6ea773b421598b3ebfa9c4bad6ce5e388adfd779b26859df8d",
+      "beforeSha256": "7aaec40ccd047ec91dd317efdc33d64a4452f744979a69ffa646a22d4814ddbc",
+      "afterSha256": "633cd21b620f0cc0e144375d283da8cdbcde0917034e2aeebb4cc988e2fea228",
       "replacements": [
         {
           "before": "import * as os from \"node:os\";\nimport { scheduler } from \"node:timers/promises\";\nimport {\n\t$env,\n\t$pickflag,\n\tasRecord,\n",
@@ -898,8 +902,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/host.ts",
-      "beforeSha256": "4e200257d595ca0ad073123e74f8be2541e643974a14eeb6af242b2aa04a3d17",
-      "afterSha256": "45544a7243d1911afa0fd171ac67a64da87f445f9b394d28bce9029dec04d990",
+      "beforeSha256": "c098f350c528bcd23828571e1650c3203d80ee5c022673f93a9b6b0c4ca9bea0",
+      "afterSha256": "d58cc8abbaeafac385ea46b60a1f244dc075050c62ff9a61103cf2b121256113",
       "replacements": [
         {
           "before": "import { logger } from \"@gajae-code/utils\";",
@@ -926,8 +930,8 @@
           "after": "\t/** Release reverse leases after the transport reports a WebSocket disconnect. */\n\thandleDisconnect(connectionId: string): void {\n\t\tthis.reverse.disconnect(connectionId);\n\t}\n\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tif (this.#stopping || !this.#started) return;\n\t\tvoid this.appLifecycleOwner.own(() => this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t}));\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n"
         },
         {
-          "before": "\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\tvoid this.#onFrame(connectionId, frame);",
-          "after": "\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\tif (this.#stopping || !this.#started) return;\n\t\t\tvoid this.appLifecycleOwner.own(() => {\n\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\treturn this.#onFrame(connectionId, frame);\n\t\t\t});"
+          "before": "\t\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\t\tif (!this.#started || this.#stopping) return;\n\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\tthis.#dispatches++;\n\t\t\t\tvoid this.#onFrame(connectionId, frame).finally(() => {\n\t\t\t\t\tthis.#dispatches--;\n\t\t\t\t});\n\t\t\t});",
+          "after": "\t\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\t\tif (!this.#started || this.#stopping) return;\n\t\t\t\tthis.#dispatches++;\n\t\t\t\tvoid this.appLifecycleOwner.own(() => {\n\t\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\t\treturn this.#onFrame(connectionId, frame);\n\t\t\t\t}).finally(() => {\n\t\t\t\t\tthis.#dispatches--;\n\t\t\t\t});\n\t\t\t});"
         },
         {
           "before": "\t * at that same generation. Authority is re-proved after the gate resolves,\n\t * because a stop or an endpoint roll can land while it is in flight, and an\n\t * exact retry after a successful activation is answered `already` instead of\n\t * publishing a second readiness signal.\n\t */\n\tactivate(expectedGeneration?: number): Promise<SessionActivationOutcome> {\n\t\tconst attempt = this.#activation.then(\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t);\n\t\tthis.#activation = attempt.then(\n\t\t\toutcome => outcome,\n\t\t\t() => \"authority_unavailable\" as const,\n\t\t);\n\t\treturn attempt;\n\t}\n",
@@ -942,12 +946,12 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/session-runtime.ts",
-      "beforeSha256": "48732ab621cfc5ab838cfc08c9551fc2b95dfc764827513cc3633cc580ea5b11",
-      "afterSha256": "bd4e04274bace3cba2347c5357fc70aea929ef516739238aa5df16ba46c4fab1",
+      "beforeSha256": "6dccecca6891803e302c80e026a7e294dec41f3d62955231833f339843e4184a",
+      "afterSha256": "d41dd29d588e27246405e8095ae701f8ab94c4b9e9b44a2afd5805e60bec3d65",
       "replacements": [
         {
-          "before": "import { SessionSdkHost, type SessionSdkHostOptions, TURN_STREAM_CAPABILITY } from \"./host\";",
-          "after": "import { AppSdkHostOwner, ownAppSdkHostTask, SessionSdkHost, type SessionSdkHostOptions, TURN_STREAM_CAPABILITY } from \"./host\";"
+          "before": "import {\n\tSessionSdkHost,\n\ttype SessionSdkHostOptions,\n\tTURN_STREAM_CAPABILITY,\n\tTURN_STREAM_COMPACT_CAPABILITY,\n} from \"./host\";",
+          "after": "import {\n\tAppSdkHostOwner,\n\townAppSdkHostTask,\n\tSessionSdkHost,\n\ttype SessionSdkHostOptions,\n\tTURN_STREAM_CAPABILITY,\n\tTURN_STREAM_COMPACT_CAPABILITY,\n} from \"./host\";"
         },
         {
           "before": "export class SessionSdkSessionRuntime {\n\treadonly host: SessionSdkHost;\n",
@@ -1062,8 +1066,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/websocket-transport.ts",
-      "beforeSha256": "23859e03c54196be2f1cc62f6cb30481395d9dfb15137b4c63edaafc5d58a829",
-      "afterSha256": "5e70b5d0353e96f29828dae33e9a166d7424e852b29fad8fea5055d59456a4cb",
+      "beforeSha256": "3a72f4be63efb0f6405343a06262dcb55e3a69bf6abac11310f9c90221824a8f",
+      "afterSha256": "b7b870eaa5d011916572db7746a0bfcc1fc870b9d87667db0bcaaae0d9b9c940",
       "replacements": [
         {
           "before": "import type { SessionSdkTransport } from \"./session-runtime\";",
@@ -1086,16 +1090,16 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/prompt-deadline-manager.ts",
-      "beforeSha256": "60bb85301e85cf31d6593db5d94fd2d4d77c8abd364e115eb0299beebb4bea67",
-      "afterSha256": "c7b437b0f85781419e650dd6f039cfd53d10209f91da67d4ea852bda3cc92694",
+      "beforeSha256": "9a77c4e17445ad08c1a20d9f8fffcc41eb4eb71f4a3b77c5032e3c18a4e74de8",
+      "afterSha256": "8c875e26001c54aa82fd03f0741564941f2e3bdd193e3766f4bd44d52c2730a0",
       "replacements": [
         {
           "before": "import type { KindAwareReconciliation } from \"./bus/kind-aware-reconciliation\";\nimport type { InvocationCorrelation, InvocationReconciliation } from \"./host/session-runtime\";\nimport {\n\tcreatePromptDeadlineLease,\n\tisAttributableProgressEventType,\n\ttype PromptDeadlineLease,\n\tpromptDeadlineAt,\n",
           "after": "import type { KindAwareReconciliation } from \"./bus/kind-aware-reconciliation\";\nimport { AppSdkHostOwner, currentAppSdkHostOwner } from \"./host/host\";\nimport type { InvocationCorrelation, InvocationReconciliation } from \"./host/session-runtime\";\nimport {\n\tcreatePromptDeadlineLease,\n\tisAttributableProgressEventType,\n\ttype PromptDeadlineLease,\n\tpromptDeadlineAt,\n"
         },
         {
-          "before": "\nfunction leaseKey(correlation: InvocationCorrelation): string {\n\treturn `${correlation.commandId}:${correlation.turnId}`;\n}\n\nexport class PromptDeadlineManager {\n\treadonly #leases = new Map<string, PromptDeadlineLease>();\n\treadonly #correlations = new Map<string, InvocationCorrelation>();\n\treadonly #timers = new Map<string, ReturnType<typeof setTimeout>>();\n\treadonly #reconciliation: DeadlineReconciliation;\n\treadonly #expiryRetries = new Map<string, number>();\n\treadonly #uncertaintyRetries = new Map<string, number>();\n",
-          "after": "\nfunction leaseKey(correlation: InvocationCorrelation): string {\n\treturn `${correlation.commandId}:${correlation.turnId}`;\n}\n\nexport class PromptDeadlineManager {\n\treadonly #appOwner: AppSdkHostOwner;\n\treadonly #leases = new Map<string, PromptDeadlineLease>();\n\treadonly #correlations = new Map<string, InvocationCorrelation>();\n\treadonly #timers = new Map<string, ReturnType<typeof setTimeout>>();\n\treadonly #reconciliation: DeadlineReconciliation;\n\treadonly #expiryRetries = new Map<string, number>();\n\treadonly #uncertaintyRetries = new Map<string, number>();\n"
+          "before": "export class PromptDeadlineManager {\n\treadonly #leases = new Map<string, PromptDeadlineLease>();\n",
+          "after": "export class PromptDeadlineManager {\n\treadonly #appOwner: AppSdkHostOwner;\n\treadonly #leases = new Map<string, PromptDeadlineLease>();\n"
         },
         {
           "before": "\tconstructor(options: {\n\t\treconciliation: DeadlineReconciliation;\n",
@@ -1158,36 +1162,40 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/session-manager.ts",
-      "beforeSha256": "f3887de368a4e779b676f0b4dc726d9ea5cfd67ccc8ce19064d72df552cc5c10",
-      "afterSha256": "ccedddeb1f8101bd8781d58a650bcd6a3bb3b857b97a6d79f2ae16752b0d62a8",
+      "beforeSha256": "d126e48afc31196409f7000503f59dfee155baaa9b31d29e488dead151b05c74",
+      "afterSha256": "1b4782de008dd51aae144971f71274370057ae5fe20a5bbad35bbf4efbcdbfc8",
       "replacements": [
         {
-          "before": "\t/** Lists picker candidates within this manager's captured destination authority. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
-          "after": "\t/** Read-only picker inventory, including sibling web worktrees in this workspace. */\n\tasync listForResumePickerReadOnly(): Promise<SessionInfo[]> {\n\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listWorkspaceForResumePickerReadOnly(this.cwd, this.destination.securityContext.agentDir, this.#storage)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}\n\n\t/** Shared by the in-session picker and bare --resume; explicit directories stay exact. */\n\tstatic async listWorkspaceForResumePickerReadOnly(\n\t\tcwd: string,\n\t\tmanagedAgentDir?: string,\n\t\tstorage: SessionStorage = new FileSessionStorage(),\n\t): Promise<SessionInfo[]> {\n\t\tconst scoped = await SessionManager.listManagedForResumePickerReadOnly(cwd, managedAgentDir, storage);\n\t\t// Web sessions keep their real execution cwd in a workspace's .gjc-worktrees.\n\t\t// Discovery must not move transcripts or weaken selection-time ownership checks.\n\t\tconst marker = path.sep + \".gjc-worktrees\" + path.sep;\n\t\tconst resolvedCwd = path.resolve(cwd);\n\t\tconst markerIndex = resolvedCwd.indexOf(marker);\n\t\tconst workspace = markerIndex < 0 ? resolvedCwd : resolvedCwd.slice(0, markerIndex);\n\t\tconst worktrees = workspace + marker;\n\t\tconst related = (await SessionManager.listAll(storage, managedAgentDir)).filter(session => {\n\t\t\tconst candidateCwd = path.resolve(session.cwd);\n\t\t\treturn candidateCwd === workspace || candidateCwd.startsWith(worktrees);\n\t\t});\n\t\tconst sessions = mergeSessionInventories(scoped, related);\n\t\tif (process.env.GJC_APP_PATCHED_CLI !== \"1\" || typeof process.send !== \"function\") return sessions;\n\t\t// The app launcher owns its database; the SDK only accepts display aliases\n\t\t// for identities already discovered in this profile's read-only inventory.\n\t\tconst titles = await new Promise<Map<string, string>>(resolve => {\n\t\t\tconst requestId = crypto.randomUUID();\n\t\t\tconst finish = (titles: Map<string, string>) => {\n\t\t\t\tclearTimeout(timer);\n\t\t\t\tprocess.off(\"message\", receive);\n\t\t\t\tresolve(titles);\n\t\t\t};\n\t\t\tconst receive = (message: unknown) => {\n\t\t\t\tif (!message || typeof message !== \"object\") return;\n\t\t\t\tconst result = message as { type?: string; requestId?: string; titles?: { id?: unknown; title?: unknown }[] };\n\t\t\t\tif (result.type !== \"gajae-app.resume-titles\" || result.requestId !== requestId || !Array.isArray(result.titles)) return;\n\t\t\t\tfinish(new Map(result.titles.filter(row => row && typeof row.id === \"string\" && typeof row.title === \"string\" && row.title.trim())\n\t\t\t\t\t.map(row => [row.id as string, row.title as string])));\n\t\t\t};\n\t\t\tconst timer = setTimeout(() => finish(new Map()), 1_000);\n\t\t\tprocess.on(\"message\", receive);\n\t\t\ttry {\n\t\t\t\tprocess.send!({ type: \"gajae-app.resume-titles\", requestId, ids: sessions.map(session => session.id) }, error => {\n\t\t\t\t\tif (error) finish(new Map());\n\t\t\t\t});\n\t\t\t} catch { finish(new Map()); }\n\t\t});\n\t\treturn sessions.map(session => titles.has(session.id) ? { ...session, title: titles.get(session.id)! } : session);\n\t}"
+          "before": "\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
+          "after": "\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listWorkspaceForResumePickerReadOnly(this.cwd, this.destination.securityContext.agentDir, this.#storage)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}\n\n\t/** Shared by the in-session picker and bare --resume; explicit directories stay exact. */\n\tstatic async listWorkspaceForResumePickerReadOnly(\n\t\tcwd: string,\n\t\tmanagedAgentDir?: string,\n\t\tstorage: SessionStorage = new FileSessionStorage(),\n\t): Promise<SessionInfo[]> {\n\t\tconst scoped = await SessionManager.listManagedForResumePickerReadOnly(cwd, managedAgentDir, storage);\n\t\t// Web sessions keep their real execution cwd in a workspace's .gjc-worktrees.\n\t\t// Discovery must not move transcripts or weaken selection-time ownership checks.\n\t\tconst marker = path.sep + \".gjc-worktrees\" + path.sep;\n\t\tconst resolvedCwd = path.resolve(cwd);\n\t\tconst markerIndex = resolvedCwd.indexOf(marker);\n\t\tconst workspace = markerIndex < 0 ? resolvedCwd : resolvedCwd.slice(0, markerIndex);\n\t\tconst worktrees = workspace + marker;\n\t\tconst related = (await SessionManager.listAll(storage, managedAgentDir)).filter(session => {\n\t\t\tconst candidateCwd = path.resolve(session.cwd);\n\t\t\treturn candidateCwd === workspace || candidateCwd.startsWith(worktrees);\n\t\t});\n\t\tconst sessions = mergeSessionInventories(scoped, related);\n\t\tif (process.env.GJC_APP_PATCHED_CLI !== \"1\" || typeof process.send !== \"function\") return sessions;\n\t\t// The app launcher owns its database; the SDK only accepts display aliases\n\t\t// for identities already discovered in this profile's read-only inventory.\n\t\tconst titles = await new Promise<Map<string, string>>(resolve => {\n\t\t\tconst requestId = crypto.randomUUID();\n\t\t\tconst finish = (titles: Map<string, string>) => {\n\t\t\t\tclearTimeout(timer);\n\t\t\t\tprocess.off(\"message\", receive);\n\t\t\t\tresolve(titles);\n\t\t\t};\n\t\t\tconst receive = (message: unknown) => {\n\t\t\t\tif (!message || typeof message !== \"object\") return;\n\t\t\t\tconst result = message as { type?: string; requestId?: string; titles?: { id?: unknown; title?: unknown }[] };\n\t\t\t\tif (result.type !== \"gajae-app.resume-titles\" || result.requestId !== requestId || !Array.isArray(result.titles)) return;\n\t\t\t\tfinish(new Map(result.titles.filter(row => row && typeof row.id === \"string\" && typeof row.title === \"string\" && row.title.trim())\n\t\t\t\t\t.map(row => [row.id as string, row.title as string])));\n\t\t\t};\n\t\t\tconst timer = setTimeout(() => finish(new Map()), 1_000);\n\t\t\tprocess.on(\"message\", receive);\n\t\t\ttry {\n\t\t\t\tprocess.send!({ type: \"gajae-app.resume-titles\", requestId, ids: sessions.map(session => session.id) }, error => {\n\t\t\t\t\tif (error) finish(new Map());\n\t\t\t\t});\n\t\t\t} catch { finish(new Map()); }\n\t\t});\n\t\treturn sessions.map(session => titles.has(session.id) ? { ...session, title: titles.get(session.id)! } : session);\n\t}"
         }
       ]
     },
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/modes/components/session-selector.ts",
-      "beforeSha256": "9935bdcc905ceceeb259505c2960b0cb48d980b05deecade317570028b25ce3e",
-      "afterSha256": "47a4cde698a96974a16ea8bb708d345251399e18184e503bd2f4aa744813985d",
+      "beforeSha256": "3d61ddc0b977c33024fc536ca6a9ec66c7bdca0aef91124e9e8b267e4c0948c3",
+      "afterSha256": "3ad821ab75862999f8081b09863a0b829533d087a92d80505e013186f469229f",
       "replacements": [
+        {
+          "before": "\tconstructor(private readonly allSessions: SessionInfo[]) {\n\t\tconst initial = this.#createSessionLevel(\"current\");\n\t\tthis.#levels = [initial];\n\t\tthis.#refreshLevel(initial);\n\t}",
+          "after": "\tconstructor(\n\t\tprivate readonly allSessions: SessionInfo[],\n\t\tprivate readonly showCwd = false,\n\t) {\n\t\tconst initial = this.#createSessionLevel(\"current\");\n\t\tthis.#levels = [initial];\n\t\tthis.#refreshLevel(initial);\n\t}"
+        },
         {
           "before": "this.#sessionList = new SessionList([...sessions]);",
           "after": "this.#sessionList = new SessionList([...sessions], true);"
         },
         {
-          "before": "\t\t\tlines.push(\n\t\t\t\ttheme.fg(\n\t\t\t\t\t\"dim\",",
-          "after": "\t\t\tif (this.showCwd && session.cwd)\n\t\t\t\tlines.push(theme.fg(\"muted\", truncateToWidth(`  ${sessionRowText(session.cwd)}`, width)));\n\t\t\tlines.push(\n\t\t\t\ttheme.fg(\n\t\t\t\t\t\"dim\","
+          "before": "\t\t\t} else if (session.title) {\n\t\t\t\tlines.push(`  ${theme.fg(\"dim\", truncateToWidth(message, width - cursorWidth))}`);\n\t\t\t}\n\t\t\tlines.push(\n\t\t\t\ttheme.fg(\n\t\t\t\t\t\"dim\",",
+          "after": "\t\t\t} else if (session.title) {\n\t\t\t\tlines.push(`  ${theme.fg(\"dim\", truncateToWidth(message, width - cursorWidth))}`);\n\t\t\t}\n\t\t\tif (this.showCwd && session.cwd)\n\t\t\t\tlines.push(theme.fg(\"muted\", truncateToWidth(`  ${sessionRowText(session.cwd)}`, width)));\n\t\t\tlines.push(\n\t\t\t\ttheme.fg(\n\t\t\t\t\t\"dim\","
         }
       ]
     },
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/modes/controllers/selector-controller.ts",
-      "beforeSha256": "d6d594ef9734d7480e2bf36bb3cf275f9ac4b1d27170175c4001f07be2bf95a1",
-      "afterSha256": "36679848748a481172030f385746a48b28ada72c241dc5f7b9e44491e13c4637",
+      "beforeSha256": "c0d9f8d018d33e7fa9de7ab78354785ce081374e67518ffdb91adc260a5f6d9d",
+      "afterSha256": "892ddc14a1b49a75f148f9a020d2df7c215bbaadfdd83ef551e9d12f95c0b326",
       "replacements": [
         {
           "before": "\t\t\t\t\tdone();\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {",
@@ -1198,8 +1206,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/main.ts",
-      "beforeSha256": "3a1588bdcede1ef33ef9b239829eb697e948db458684c09f1825d03da7980338",
-      "afterSha256": "64eb9dfd12d916b128c453ce28bd12008c4b5f74ade7651bf06b04aef713a928",
+      "beforeSha256": "c43037d83662f59405c8b92ad845986bc51f6e672186e1942e3af8fb36e1aa56",
+      "afterSha256": "f223f12f573e30b6a47571759a9261186788daa854407f840aed6390ebe1f4ba",
       "replacements": [
         {
           "before": "deps.listManagedForResumePickerReadOnly ?? SessionManager.listManagedForResumePickerReadOnly",

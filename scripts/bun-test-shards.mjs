@@ -13,7 +13,6 @@ const PROFILE = Object.freeze({
   "src/components/settings/view/tabs/McpSettingsTab.dom.bun.test.tsx": 10840,
   "src/components/chat/hooks/composerFreeze.dom.bun.test.tsx": 7200,
   "src/components/chat/hooks/useChatComposerState.dom.bun.test.tsx": 5610,
-  "src/components/updates/UpdatesPopup.dom.bun.test.tsx": 2770,
   "src/components/chat/hooks/useSteadyLabel.dom.bun.test.tsx": 2190,
   "src/components/chat/hooks/useWorkspaceTarget.dom.bun.test.tsx": 2140,
   "src/components/command-palette/sources/useSessionMessageSearch.dom.bun.test.tsx": 2000,

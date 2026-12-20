@@ -7,7 +7,7 @@ export type GjcBuiltinModelProfile = {
   roles: Partial<Record<GjcPresetRole, string>>;
 };
 
-// Generated from the installed SDK (0.22.5) by scripts/generate-builtin-model-profiles.mjs.
+// Generated from the installed SDK (0.23.4) by scripts/generate-builtin-model-profiles.mjs.
 // Labels and groups remain app-authored; new presets default to OTHER.
 export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
   {
@@ -63,8 +63,8 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Astra Lite",
     "group": "CODEX",
     "roles": {
-      "default": "openai-codex/gpt-6.2-astra:medium",
-      "planner": "openai-codex/gpt-6.2-astra:xhigh",
+      "default": "openai-codex/gpt-6.3-astra:medium",
+      "planner": "openai-codex/gpt-6.3-astra:xhigh",
       "executor": "openai-codex/gpt-6-luna:xhigh",
       "architect": "openai-codex/gpt-6.2-sol:xhigh",
       "critic": "openai-codex/gpt-6.2-sol:high"
@@ -75,8 +75,8 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Astra Default",
     "group": "CODEX",
     "roles": {
-      "default": "openai-codex/gpt-6.2-astra:medium",
-      "planner": "openai-codex/gpt-6.2-astra:xhigh",
+      "default": "openai-codex/gpt-6.3-astra:medium",
+      "planner": "openai-codex/gpt-6.3-astra:xhigh",
       "executor": "openai-codex/gpt-6-luna:max",
       "architect": "openai-codex/gpt-6.2-sol:xhigh",
       "critic": "openai-codex/gpt-6.2-sol:xhigh"
@@ -87,11 +87,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Astra Heavy",
     "group": "CODEX",
     "roles": {
-      "default": "openai-codex/gpt-6.2-astra:medium",
+      "default": "openai-codex/gpt-6.3-astra:medium",
       "planner": "openai-codex/gpt-6.2-sol:max",
       "executor": "openai-codex/gpt-6.2-sol:max",
-      "architect": "openai-codex/gpt-6.2-astra:max",
-      "critic": "openai-codex/gpt-6.2-astra:max"
+      "architect": "openai-codex/gpt-6.3-astra:max",
+      "critic": "openai-codex/gpt-6.3-astra:max"
     }
   },
   {
@@ -159,11 +159,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "OpenCodeGo",
     "group": "OPENCODEGO",
     "roles": {
-      "default": "opencode-go/kimi-k3",
-      "planner": "opencode-go/kimi-k3",
-      "executor": "opencode-go/deepseek-v4-flash",
+      "default": "opencode-go/kimi-k3.1-pro",
+      "planner": "opencode-go/kimi-k3.1-pro",
+      "executor": "opencode-go/deepseek-v4.1-flash",
       "architect": "opencode-go/deepseek-v4-pro",
-      "critic": "opencode-go/mimo-v2.5-pro"
+      "critic": "opencode-go/mimo-v2.6-pro"
     }
   },
   {
@@ -339,11 +339,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Claude Fable",
     "group": "CLAUDE",
     "roles": {
-      "default": "anthropic/claude-fable-5-1:xhigh",
-      "planner": "anthropic/claude-fable-5-1:low",
+      "default": "anthropic/claude-fable-5-2:xhigh",
+      "planner": "anthropic/claude-fable-5-2:low",
       "executor": "anthropic/claude-sonnet-5-5",
-      "architect": "anthropic/claude-fable-5-1:xhigh",
-      "critic": "anthropic/claude-fable-5-1:high"
+      "architect": "anthropic/claude-fable-5-2:xhigh",
+      "critic": "anthropic/claude-fable-5-2:high"
     }
   },
   {
@@ -651,11 +651,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Alibaba Token Plan Balanced",
     "group": "ALIBABA TOKEN PLAN",
     "roles": {
-      "default": "alibaba-token-plan/qwen3.8-max-preview:medium",
-      "planner": "alibaba-token-plan/glm-5.2:high",
+      "default": "alibaba-token-plan/qwen4-max:medium",
+      "planner": "alibaba-token-plan/glm-5.3:high",
       "executor": "alibaba-token-plan/deepseek-v4-pro:xhigh",
-      "architect": "alibaba-token-plan/qwen3.8-max-preview:xhigh",
-      "critic": "alibaba-token-plan/glm-5.2:high"
+      "architect": "alibaba-token-plan/qwen4-max:xhigh",
+      "critic": "alibaba-token-plan/glm-5.3:high"
     }
   },
   {
@@ -663,11 +663,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Alibaba Token Plan Pro",
     "group": "ALIBABA TOKEN PLAN",
     "roles": {
-      "default": "alibaba-token-plan/qwen3.8-max-preview:medium",
-      "planner": "alibaba-token-plan/glm-5.2:high",
-      "executor": "alibaba-token-plan/deepseek-v4-flash-0731:max",
-      "architect": "alibaba-token-plan/qwen3.8-max-preview:xhigh",
-      "critic": "alibaba-token-plan/glm-5.2:xhigh"
+      "default": "alibaba-token-plan/qwen4-max:medium",
+      "planner": "alibaba-token-plan/glm-5.3:high",
+      "executor": "alibaba-token-plan/deepseek-v4.1-flash-1017:max",
+      "architect": "alibaba-token-plan/qwen4-max:xhigh",
+      "critic": "alibaba-token-plan/glm-5.3:max"
     }
   },
   {
@@ -675,11 +675,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Alibaba Token Plan Qwenmaxxing",
     "group": "ALIBABA TOKEN PLAN",
     "roles": {
-      "default": "alibaba-token-plan/qwen3.8-max-preview:medium",
-      "planner": "alibaba-token-plan/qwen3.8-max-preview:medium",
-      "executor": "alibaba-token-plan/qwen3.8-max-preview:low",
-      "architect": "alibaba-token-plan/qwen3.8-max-preview:xhigh",
-      "critic": "alibaba-token-plan/qwen3.8-max-preview:xhigh"
+      "default": "alibaba-token-plan/qwen4-max:medium",
+      "planner": "alibaba-token-plan/qwen4-max:medium",
+      "executor": "alibaba-token-plan/qwen4-max:low",
+      "architect": "alibaba-token-plan/qwen4-max:xhigh",
+      "critic": "alibaba-token-plan/qwen4-max:xhigh"
     }
   },
   {
@@ -687,11 +687,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Alibaba Token Plan Qwen + DeepSeek",
     "group": "ALIBABA TOKEN PLAN",
     "roles": {
-      "default": "alibaba-token-plan/qwen3.8-max:high",
-      "planner": "alibaba-token-plan/deepseek-v4-flash-0731:max",
-      "executor": "alibaba-token-plan/deepseek-v4-flash-0731:high",
-      "architect": "alibaba-token-plan/qwen3.8-max:xhigh",
-      "critic": "alibaba-token-plan/qwen3.8-max:xhigh"
+      "default": "alibaba-token-plan/qwen4-max:high",
+      "planner": "alibaba-token-plan/deepseek-v4.1-flash-1017:max",
+      "executor": "alibaba-token-plan/deepseek-v4.1-flash-1017:high",
+      "architect": "alibaba-token-plan/qwen4-max:xhigh",
+      "critic": "alibaba-token-plan/qwen4-max:xhigh"
     }
   },
   {
@@ -699,11 +699,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Alibaba Token Plan GLM + DeepSeek",
     "group": "ALIBABA TOKEN PLAN",
     "roles": {
-      "default": "alibaba-token-plan/glm-5.2:high",
-      "planner": "alibaba-token-plan/deepseek-v4-flash-0731:max",
-      "executor": "alibaba-token-plan/deepseek-v4-flash-0731:high",
-      "architect": "alibaba-token-plan/glm-5.2:xhigh",
-      "critic": "alibaba-token-plan/glm-5.2:xhigh"
+      "default": "alibaba-token-plan/glm-5.3:high",
+      "planner": "alibaba-token-plan/deepseek-v4.1-flash-1017:max",
+      "executor": "alibaba-token-plan/deepseek-v4.1-flash-1017:high",
+      "architect": "alibaba-token-plan/glm-5.3:max",
+      "critic": "alibaba-token-plan/glm-5.3:max"
     }
   },
   {
@@ -724,10 +724,10 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "group": "COMBOS",
     "roles": {
       "default": "openai-codex/gpt-6.2-sol:low",
-      "planner": "opencode-go/kimi-k3",
+      "planner": "opencode-go/kimi-k3.1-pro",
       "executor": "opencode-go/deepseek-v4-pro",
       "architect": "openai-codex/gpt-6.2-sol:high",
-      "critic": "opencode-go/mimo-v2.5-pro"
+      "critic": "opencode-go/mimo-v2.6-pro"
     }
   },
   {
@@ -735,7 +735,7 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Fable + Opus + Codex",
     "group": "COMBOS",
     "roles": {
-      "default": "anthropic/claude-fable-5-1:high",
+      "default": "anthropic/claude-fable-5-2:high",
       "planner": "anthropic/claude-opus-5-5:medium",
       "executor": "openai-codex/gpt-6.2-sol:medium",
       "architect": "openai-codex/gpt-6.2-sol:xhigh",
@@ -747,11 +747,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Astra + Fable",
     "group": "COMBOS",
     "roles": {
-      "default": "openai-codex/gpt-6.2-astra:medium",
-      "planner": "openai-codex/gpt-6.2-astra:xhigh",
+      "default": "openai-codex/gpt-6.3-astra:medium",
+      "planner": "openai-codex/gpt-6.3-astra:xhigh",
       "executor": "openai-codex/gpt-6-luna:max",
-      "architect": "anthropic/claude-fable-5-1:xhigh",
-      "critic": "anthropic/claude-fable-5-1:xhigh"
+      "architect": "anthropic/claude-fable-5-2:xhigh",
+      "critic": "anthropic/claude-fable-5-2:xhigh"
     }
   },
   {
@@ -759,11 +759,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Astra + Fable + Opus",
     "group": "COMBOS",
     "roles": {
-      "default": "openai-codex/gpt-6.2-astra:medium",
+      "default": "openai-codex/gpt-6.3-astra:medium",
       "planner": "anthropic/claude-opus-5-5:medium",
       "executor": "openai-codex/gpt-6-luna:max",
-      "architect": "anthropic/claude-fable-5-1:xhigh",
-      "critic": "anthropic/claude-fable-5-1:xhigh"
+      "architect": "anthropic/claude-fable-5-2:xhigh",
+      "critic": "anthropic/claude-fable-5-2:xhigh"
     }
   }
 ];
