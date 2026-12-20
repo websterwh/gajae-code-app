@@ -30,7 +30,6 @@ import { probeAsideCli, type AsideCliProbe } from '@gajae-code/coding-agent/slas
 import { initTheme, theme } from '@gajae-code/coding-agent/modes/theme/theme';
 import { generateSessionTitle } from '@gajae-code/coding-agent/utils/title-generator';
 import { getSupportedEfforts } from '@gajae-code/ai/model-thinking';
-import { collapseUsageLimitsForDisplay, type UsageReport } from '@gajae-code/ai/usage';
 
 import { CHAT_SYSTEM_PROMPT, CHAT_TOOL_NAMES } from '../shared/conversationMode.js';
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
@@ -51,7 +50,7 @@ import { forwardPromptTerminal, forwardSdkEvent, normalizeBuiltinCommandStdout, 
 import { parseGjcRunPermissions, type GjcRunPermissions } from './gjc-permission-policy.js';
 import { GjcModelResolutionError } from './gjc-model-resolution.js';
 import { awaitProviderQuotaProbe, buildProviderQuotaInventory, buildProviderQuotaSnapshot, PROVIDER_QUOTA_PROBE_MS, type ProviderQuotaInventoryRow, type ProviderUsageReportLike } from './gjc-provider-quota.js';
-import { prepareQuotaDisplayReport, selectModelQuotaReport } from './gjc-quota-display.js';
+import { selectModelQuotaReport } from './gjc-quota-display.js';
 import {
   isGjcBrowserBackend,
   probeEgoBrowserCli,
@@ -1056,20 +1055,20 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
 
   async #providerQuota(refresh: boolean, model?: string, scope?: { inventory?: boolean; provider?: string }): Promise<JsonObject> {
     // The SDK's Bun source types are not fully resolved by the Node build.
-    // Both inventory and fetch reports carry the complete UsageLimit scope at runtime.
-    const displayReport = (raw: ProviderUsageReportLike): ProviderUsageReportLike => {
-      const report = model ? selectModelQuotaReport(raw, model) : raw;
-      return !model && report.provider === 'google-antigravity'
-        ? prepareQuotaDisplayReport(report as UsageReport, collapseUsageLimitsForDisplay)
-        : report;
-    };
+    const displayReport = (raw: ProviderUsageReportLike): ProviderUsageReportLike =>
+      model ? selectModelQuotaReport(raw, model) : raw;
     const inventory = () => buildAccountInventorySnapshot({
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
     });
+    // The legacy OAuth 'google-antigravity' quota has been fully superseded by
+    // the native 'agy' ACP provider; never surface its credential or usage in
+    // the app's quota snapshot or inventory, even if the SDK still retains the
+    // credential for compatibility.
+    const dropLegacyAntigravity = (rows: readonly ProviderQuotaInventoryRow[]) => rows.filter(row => row.provider !== 'google-antigravity');
     let snapshot = inventory();
-    if (scope?.inventory) return buildProviderQuotaInventory(snapshot.rows as readonly ProviderQuotaInventoryRow[]) as unknown as JsonObject;
-    const matches = (row: { provider: string }) => (!scope?.provider || row.provider === scope.provider) && (!model || model.startsWith(`${row.provider}/`));
+    if (scope?.inventory) return buildProviderQuotaInventory(dropLegacyAntigravity(snapshot.rows as readonly ProviderQuotaInventoryRow[])) as unknown as JsonObject;
+    const matches = (row: { provider: string }) => row.provider !== 'google-antigravity' && (!scope?.provider || row.provider === scope.provider) && (!model || model.startsWith(`${row.provider}/`));
     const deadline = Date.now() + PROVIDER_QUOTA_PROBE_MS;
     const baseUrlResolver = (provider: string) => this.modelRegistry.getProviderBaseUrl(provider);
     const checked = new Map<string, { reports: readonly ProviderUsageReportLike[]; failed: boolean }>();

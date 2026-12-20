@@ -71,7 +71,7 @@ const KNOWN_PROVIDER_NAMES: Readonly<Record<string, string>> = {
   opencodex: 'Codex',
   'github-copilot': 'Copilot',
   google: 'Gemini',
-  'google-antigravity': 'Antigravity',
+  agy: 'Antigravity',
   'grok-build': 'Grok',
   'kimi-code': 'Kimi',
   'minimax-code': 'MiniMax',

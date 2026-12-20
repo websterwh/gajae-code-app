@@ -122,8 +122,8 @@ test('a later exhausted window survives the bounded detail projection', async ()
 
 test('distinct limits sharing a duration keep their identity and useful labels', async () => {
   const snapshot = await build(
-    [row({ provider: 'google-antigravity' })],
-    async () => [report('google-antigravity', [
+    [row({ provider: 'agy' })],
+    async () => [report('agy', [
       limit({
         id: 'gemini-pro:default:5h',
         label: 'Gemini Pro',
@@ -139,7 +139,7 @@ test('distinct limits sharing a duration keep their identity and useful labels',
     ])],
   );
 
-  const entry = entryFor(snapshot, 'google-antigravity')!;
+  const entry = entryFor(snapshot, 'agy')!;
   assert.deepEqual(entry.windows.map((window) => window.id), ['gemini-pro:default:5h', 'gemini-flash:default:5h']);
   assert.deepEqual(entry.windows.map((window) => window.label), ['Gemini Pro', 'Gemini Flash']);
   assert.equal(representativeRemainingPercent(entry), 5, 'the tighter model limit must drive the ring');

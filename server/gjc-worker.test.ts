@@ -518,8 +518,8 @@ test('model quota requests preserve the selected model across the worker boundar
   const calls: unknown[] = [];
   fake.runtime.providerQuota = async (refresh, model) => { calls.push([refresh, model]); return { providers: [] }; };
   const { host, frames } = await initialized(fake);
-  await host.handle({ protocolVersion: GJC_WORKER_PROTOCOL_VERSION, kind: 'request', id: 'model-quota', method: 'quota.providers', payload: { refresh: true, model: 'google-antigravity/gemini-pro' } });
-  assert.deepEqual(calls, [[true, 'google-antigravity/gemini-pro']]);
+  await host.handle({ protocolVersion: GJC_WORKER_PROTOCOL_VERSION, kind: 'request', id: 'model-quota', method: 'quota.providers', payload: { refresh: true, model: 'agy/gemini-pro' } });
+  assert.deepEqual(calls, [[true, 'agy/gemini-pro']]);
   assert.equal((frames.find((frame: any) => frame.id === 'model-quota') as any).payload.ok, true);
   await host.close();
 });

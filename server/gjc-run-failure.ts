@@ -25,7 +25,7 @@ const PROVIDER_SIGN_IN_LABELS: Readonly<Record<string, string>> = {
   'grok-build': 'Grok Build',
   'github-copilot': 'GitHub Copilot',
   google: 'Google',
-  'google-antigravity': 'Google',
+  agy: 'Antigravity',
   nvidia: 'NVIDIA',
   'alibaba-token-plan': 'Alibaba Coding Plan',
   'glm-zcode': 'GLM Coding Plan',
