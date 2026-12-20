@@ -44,8 +44,6 @@ type MessageComponentProps = {
   recognizedCommands?: readonly { name: string }[];
   provider: Provider | string;
   runActive?: boolean;
-  /** Present only on the failure that ends the transcript: resends the turn. */
-  onRetryFailedTurn?: () => void;
 };
 
 type InteractiveOption = {
@@ -81,7 +79,7 @@ const NOTICE_STYLES = {
   },
 } as const;
 
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, density, showImagePreviews = true, selectedProject, recognizedCommands, provider, runActive, onRetryFailedTurn }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, density, showImagePreviews = true, selectedProject, recognizedCommands, provider, runActive }: MessageComponentProps) => {
   const densityRules = toolOutputDensityRules(density);
   // Remounting the cards on a level change is what discards the folds and
   // unfolds the reader made by hand under the previous level.
@@ -231,23 +229,6 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
                 <span className="sr-only">{t(`messageTypes.notice.${level}`)}</span>
                 <span dir="auto" className="max-h-80 min-w-0 overflow-auto wrap-break-word whitespace-pre-wrap">{message.content}</span>
               </div>
-              {message.type === 'error' && onRetryFailedTurn ? (
-                // The run stopped, so there is nothing to wait for and nothing
-                // in the transcript to click: one text control under the
-                // failure sends the same turn again, the same control the tail
-                // of a stopped turn offers.
-                <div className="mt-1 flex pl-1">
-                  <button
-                    type="button"
-                    onClick={onRetryFailedTurn}
-                    aria-label={t('messageTypes.retryFailedTurn', { defaultValue: 'Retry' })}
-                    title={t('messageTypes.retryFailedTurn', { defaultValue: 'Retry' })}
-                    className="text-xs text-primary underline underline-offset-2 hover:text-primary/80"
-                  >
-                    {t('messageTypes.retryFailedTurn', { defaultValue: 'Retry' })}
-                  </button>
-                </div>
-              ) : null}
             </div>
           );
         })()

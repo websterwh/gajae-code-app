@@ -84,6 +84,21 @@ test('only the failure that ends the transcript offers Retry', () => {
   assert.doesNotMatch(pending, />Retry</, 'a retry already in flight takes no second click');
 });
 
+test('Retry renders at the bottom even when an error notice follows the failed message', () => {
+  const records: NormalizedMessage[] = [
+    { kind: 'error', content: 'First failure.' },
+    { kind: 'system_notice', level: 'error', content: 'Final error notice.' },
+  ].map((message, index) => ({ id: `failure-notice-${index}`, sessionId: 'session', provider: 'gjc', timestamp: '2026-09-07T00:00:00Z', ...message } as NormalizedMessage));
+  const messages = normalizedToChatMessages(records);
+  const html = renderCount(messages.length, records.length, {
+    chatMessages: messages, visibleMessages: messages,
+    allMessagesLoaded: true, showLoadAllOverlay: false, retryFailedTurn: () => {},
+  });
+  const lastErrorPos = html.indexOf('Final error notice.');
+  const retryPos = html.indexOf('>Retry<');
+  assert.ok(lastErrorPos !== -1 && retryPos > lastErrorPos, 'Retry must appear below the last error message');
+});
+
 test('all chat densities omit auto-approval rows while showing other notices and failures', () => {
   const records: NormalizedMessage[] = [
     { kind: 'system_notice', level: 'info', content: 'Auto-approved bash (bypass)' },

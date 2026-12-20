@@ -51,12 +51,17 @@ function ComposerSurface(props: ComponentProps<typeof ChatComposer>) {
 }
 
 /** The failure rows that end the transcript, newest first. */
+function isFailureMessage(message: ChatMessage | undefined): boolean {
+  return Boolean(message && (message.type === 'error' || (message.isSystemNotice === true && message.noticeLevel === 'error')));
+}
+
 function trailingFailureIds(messages: readonly ChatMessage[]): string[] {
   const ids: string[] = [];
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (!message || message.isSystemNotice) continue;
-    if (message.type !== 'error' || typeof message.id !== 'string') break;
+    if (!message) continue;
+    if (message.isSystemNotice && message.noticeLevel !== 'error') continue;
+    if (!isFailureMessage(message) || typeof message.id !== 'string') break;
     ids.push(message.id);
   }
   return ids;
@@ -542,24 +547,25 @@ function ChatInterface({
   let lastOutcome: (typeof session.chatMessages)[number] | undefined;
   for (let index = session.chatMessages.length - 1; index >= 0; index -= 1) {
     const message = session.chatMessages[index];
-    if (!message || message.isSystemNotice === true) continue;
+    if (!message) continue;
+    if (message.isSystemNotice === true && message.noticeLevel !== 'error') continue;
     lastOutcome = message;
     break;
   }
-  const endsInFailure = lastOutcome?.type === 'error';
+  const endsInFailure = isFailureMessage(lastOutcome);
 
   // A retry stops taking clicks once one is in flight. It resumes when the run
   // it started reports in, or when the runtime answers with a fresh failure
   // that deserves its own Retry; the timer covers a frame that never settles.
   useEffect(() => {
     if (!retryPending) return;
-    const failedAgain = lastOutcome?.type === 'error'
-      && Boolean(lastOutcome.id)
-      && !dismissedFailures.current.has(String(lastOutcome.id));
+    const failedAgain = endsInFailure
+      && Boolean(lastOutcome?.id)
+      && !dismissedFailures.current.has(String(lastOutcome?.id));
     if (!session.isProcessing && !failedAgain) return;
     retryPendingRef.current = false;
     setRetryPending(false);
-  }, [lastOutcome, retryPending, session.isProcessing]);
+  }, [endsInFailure, lastOutcome, retryPending, session.isProcessing]);
 
   useEffect(() => {
     if (!retryPending) return;

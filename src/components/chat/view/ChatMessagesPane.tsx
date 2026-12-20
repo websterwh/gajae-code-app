@@ -125,17 +125,6 @@ function ChatMessagesPane({
     () => buildPaneList(visibleMessages, density, { running: isProcessing }),
     [visibleMessages, density, isProcessing],
   );
-  // Only the failure that ends the transcript owns the Retry control. Every
-  // error row used to carry one, so a run that failed a few times offered the
-  // same button several times over.
-  const outcomeIndex = useMemo(() => {
-    for (let index = paneItems.length - 1; index >= 0; index -= 1) {
-      const last = lastMessageOf(paneItems[index]);
-      if (!last || last.isSystemNotice) continue;
-      return last.type === 'error' ? index : -1;
-    }
-    return -1;
-  }, [paneItems]);
   const densityRules = toolOutputDensityRules(density);
   const showInlineRunningRow = isProcessing && !densityRules.workBlock;
   // Layout stays intact (so the landing can still measure and pin the pane);
@@ -210,7 +199,6 @@ function ChatMessagesPane({
                     recognizedCommands,
                     provider: displayProvider,
                     runActive: isProcessing && (!isTurnWorkBlockItem(item) || item.isTail),
-                    onRetryFailedTurn: index === outcomeIndex && !retryPending ? retryFailedTurn : undefined,
                   };
                   return (
                     <div key={stablePaneKey} data-scroll-anchor={stablePaneKey} className="flow-root">
@@ -237,7 +225,23 @@ function ChatMessagesPane({
                   </div>
                 )}
 
-                {stoppedTurnRetry && !retryPending && (
+                {!isProcessing && !retryPending && retryFailedTurn ? (
+                  // Always render Retry at the bottom of the transcript, below the
+                  // last error message and any trailing notices.
+                  <div data-scroll-anchor="failed-turn-retry" className="flow-root">
+                    <div className="flex px-3 pl-4 sm:px-0 sm:pl-1">
+                      <button
+                        type="button"
+                        onClick={retryFailedTurn}
+                        aria-label={t('messageTypes.retryFailedTurn', { defaultValue: 'Retry' })}
+                        title={t('messageTypes.retryFailedTurn', { defaultValue: 'Retry' })}
+                        className="text-xs text-primary underline underline-offset-2 hover:text-primary/80"
+                      >
+                        {t('messageTypes.retryFailedTurn', { defaultValue: 'Retry' })}
+                      </button>
+                    </div>
+                  </div>
+                ) : stoppedTurnRetry && !retryPending ? (
                   // Stop leaves the partial answer in place with nothing that
                   // says the turn can be run again; this is the tail's own
                   // Retry, the same action as typing /retry.
@@ -253,7 +257,7 @@ function ChatMessagesPane({
                       </button>
                     </div>
                   </div>
-                )}
+                ) : null}
               </>
             )}
           </div>

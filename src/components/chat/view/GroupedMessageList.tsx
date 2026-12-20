@@ -25,8 +25,6 @@ export interface MessageRenderProps {
   recognizedCommands?: readonly { name: string }[];
   provider: Provider | string;
   runActive?: boolean;
-  /** Set only for the failure that ends the transcript; see MessageComponent. */
-  onRetryFailedTurn?: () => void;
 }
 
 interface GroupedMessageListProps extends MessageRenderProps {
@@ -87,7 +85,6 @@ export default function GroupedMessageList({ items, prevMessage, ...renderProps 
         recognizedCommands={renderProps.recognizedCommands}
         runActive={renderProps.runActive}
         provider={renderProps.provider}
-        onRetryFailedTurn={renderProps.onRetryFailedTurn}
       />,
     );
   }
