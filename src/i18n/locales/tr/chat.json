@@ -114,7 +114,7 @@
     "attachImages": "Resim ekle",
     "attachment": {
       "onlyImages": "Yalnızca görsel eklenebilir, bu yüzden {{names}} eklenmedi. Metin dosyasına @ ile başvurun veya içeriğini yapıştırın.",
-      "tooLarge": "{{names}} 5 MB’tan büyük.",
+      "tooLarge": "{{names}} 500 MB’tan büyük.",
       "empty": "{{names}} boş.",
       "tooMany": "En fazla {{count}} görsel eklenebilir, bu yüzden {{names}} eklenmedi.",
       "dropHere": "Görselleri buraya bırakın",

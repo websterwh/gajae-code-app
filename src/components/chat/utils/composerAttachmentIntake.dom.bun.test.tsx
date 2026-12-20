@@ -109,9 +109,11 @@ test('an accepted file clears a previous refusal', async () => {
 
 test('an oversized image and a sixth image are both reported instead of vanishing', async () => {
   render(<Composer />);
-  await chooseFiles([png('huge.png', 5 * 1024 * 1024 + 1)]);
+  const oversized = png('huge.png', 1);
+  Object.defineProperty(oversized, 'size', { value: 500 * 1024 * 1024 + 1 });
+  await chooseFiles([oversized]);
   await waitFor(() => assert.match(notice() ?? '', /huge\.png/));
-  assert.match(notice() ?? '', /5 MB/);
+  assert.match(notice() ?? '', /500 MB/);
   assert.equal(attached(), '');
 
   await chooseFiles([1, 2, 3, 4, 5, 6].map((index) => png(`shot-${index}.png`)));

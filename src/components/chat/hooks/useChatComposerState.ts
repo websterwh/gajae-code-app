@@ -643,7 +643,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const named = (reason: ComposerAttachmentRejection['reason']) => rejected.filter((item) => item.reason === reason).map((item) => item.name);
     const parts: string[] = [];
     const tooLarge = named('too-large');
-    if (tooLarge.length) parts.push(t('input.attachment.tooLarge', { names: tooLarge.join(', '), defaultValue: '{{names}} is larger than 5 MB.' }));
+    if (tooLarge.length) parts.push(t('input.attachment.tooLarge', { names: tooLarge.join(', '), defaultValue: '{{names}} is larger than 500 MB.' }));
     const empty = named('empty');
     if (empty.length) parts.push(t('input.attachment.empty', { names: empty.join(', '), defaultValue: '{{names}} is empty.' }));
     const tooMany = named('too-many');

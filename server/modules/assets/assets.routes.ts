@@ -13,7 +13,7 @@ import {
 } from '@/modules/assets/services/image-assets.service.js';
 import { asyncHandler, routeParam } from '@/shared/utils.js';
 
-const assetsRouter = express.Router();
+export const MAX_ASSET_UPLOAD_BYTES = 500 * 1024 * 1024;
 
 const UNSAFE_EXTENSIONS = new Set(['.html', '.htm', '.xhtml', '.svg']);
 
@@ -32,7 +32,7 @@ function generatedFilename(mimeType: string, originalname?: string): string {
   return `${randomUUID()}.${safeMimeExt}`;
 }
 
-async function receiveImages(request: express.Request, response: express.Response): Promise<void> {
+async function receiveImages(request: express.Request, response: express.Response, maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): Promise<void> {
   const operations: Promise<unknown>[] = [];
   const writes = new Map<string, Promise<Partial<Express.Multer.File>>>();
   const created = new Set<string>();
@@ -76,7 +76,7 @@ async function receiveImages(request: express.Request, response: express.Respons
         }, (error: Error) => done(error)));
       },
     },
-    limits: { files: 5, fileSize: 5 * 1024 * 1024 },
+    limits: { files: 5, fileSize: maxFileSizeBytes },
   });
   const failure = await new Promise<unknown>((resolve) => upload.array('images', 5)(request, response, resolve)).catch((error: unknown) => error);
   const storageFailures: unknown[] = [];
@@ -99,24 +99,27 @@ async function receiveImages(request: express.Request, response: express.Respons
   }
 }
 
-assetsRouter.post('/images', asyncHandler(async (request, response) => {
-  try {
-    await receiveImages(request, response);
-  } catch (failure) {
-    const error = failure instanceof Error ? failure.message : 'Upload failed';
-    response.status(400).json({ error });
-    return;
-  }
+export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): express.Router {
+  const assetsRouter = express.Router();
 
-  const files = Array.isArray(request.files) ? request.files : [];
-  if (!files.length) {
-    response.status(400).json({ error: 'No image files provided' });
-    return;
-  }
-  response.json({ images: buildStoredImageRecords(files) });
-}));
+  assetsRouter.post('/images', asyncHandler(async (request, response) => {
+    try {
+      await receiveImages(request, response, maxFileSizeBytes);
+    } catch (failure) {
+      const error = failure instanceof Error ? failure.message : 'Upload failed';
+      response.status(400).json({ error });
+      return;
+    }
 
-assetsRouter.get('/images/:filename', asyncHandler(async (request, response) => {
+    const files = Array.isArray(request.files) ? request.files : [];
+    if (!files.length) {
+      response.status(400).json({ error: 'No image files provided' });
+      return;
+    }
+    response.json({ images: buildStoredImageRecords(files) });
+  }));
+
+  assetsRouter.get('/images/:filename', asyncHandler(async (request, response) => {
   const filename = resolveImageAssetFile(routeParam(request.params.filename));
   if (filename === null) {
     response.status(400).json({ error: 'Invalid asset filename' });
@@ -181,6 +184,9 @@ assetsRouter.get('/images/:filename', asyncHandler(async (request, response) => 
     // Source close, not response finish, establishes descriptor cleanup.
     await asset.close();
   }
-}));
+  }));
 
-export default assetsRouter;
+  return assetsRouter;
+}
+
+export default createAssetsRouter();

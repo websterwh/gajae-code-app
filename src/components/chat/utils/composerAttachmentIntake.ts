@@ -3,7 +3,7 @@ import type { DropEvent } from 'react-dropzone';
 import { beginComposerOperation } from '../../../shared/composerFreeze';
 
 export const MAX_COMPOSER_IMAGES = 5;
-export const MAX_COMPOSER_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_COMPOSER_IMAGE_BYTES = 500 * 1024 * 1024;
 
 export type ComposerAttachmentRejection = { name: string; reason: 'empty' | 'too-large' | 'too-many' };
 

@@ -10,9 +10,9 @@ import test, { type TestContext } from 'node:test';
 
 import express from 'express';
 
-import assetsRouter from '../assets.routes.js';
+import assetsRouter, { createAssetsRouter, MAX_ASSET_UPLOAD_BYTES } from '../assets.routes.js';
 
-async function serve(t: TestContext) {
+async function serve(t: TestContext, router: express.Router = assetsRouter) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'gajae-assets-http-'));
   t.mock.method(os, 'homedir', () => home);
   const assets = path.join(home, '.gajae-app', 'assets');
@@ -29,7 +29,7 @@ async function serve(t: TestContext) {
     };
   } };
   app.use((request, _response, next) => { requests.push(request); next(); });
-  app.use('/assets', assetsRouter);
+  app.use('/assets', router);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
@@ -201,9 +201,10 @@ test('aborted uploads wait for pending directory preparation and never start a l
 });
 
 test('image size-limit failure waits for removal and preserves the upload error contract', { timeout: 10_000 }, async (t) => {
+  assert.equal(MAX_ASSET_UPLOAD_BYTES, 500 * 1024 * 1024);
   const removing = deferred(t);
   const release = deferred(t);
-  const server = await serve(t);
+  const server = await serve(t, createAssetsRouter(5 * 1024 * 1024));
   const unlink = fileSystem.unlink;
   t.mock.method(fileSystem, 'unlink', async (filename: Parameters<typeof fileSystem.unlink>[0]) => {
     removing.resolve();

@@ -114,7 +114,7 @@
     "attachImages": "Aggiungi immagini",
     "attachment": {
       "onlyImages": "Si possono allegare solo immagini, quindi {{names}} non è stato aggiunto. Richiama un file di testo con @ oppure incollane il contenuto.",
-      "tooLarge": "{{names}} supera 5 MB.",
+      "tooLarge": "{{names}} supera 500 MB.",
       "empty": "{{names}} è vuoto.",
       "tooMany": "Si possono allegare al massimo {{count}} immagini, quindi {{names}} non è stato aggiunto.",
       "dropHere": "Trascina qui le immagini",

@@ -27,12 +27,12 @@ export const composerRouteKey = (route: ComposerRoute) => JSON.stringify([route.
 export const COMPOSER_STORAGE_LIMITS = {
   records: 128,
   tombstones: 128,
-  totalBytes: 128 * 1024 * 1024,
-  recordBytes: 64 * 1024 * 1024,
+  totalBytes: 4096 * 1024 * 1024,
+  recordBytes: 2600 * 1024 * 1024,
   textLength: 512 * 1024,
   queueLength: 100,
   filesPerIntent: 5,
-  fileBytes: 5 * 1024 * 1024,
+  fileBytes: 500 * 1024 * 1024,
   optionsLength: 16 * 1024,
   timeoutMs: 2000,
   settleGraceMs: 500,
@@ -84,7 +84,7 @@ function boundDraft<T extends FileMetadata>(value: DraftWithFiles<T>, validateFi
     if (!Array.isArray(items)) throw new ComposerStorageError('invalid');
     if (items.length > limits.filesPerIntent) throw new ComposerStorageError('limit');
     return items.map((file) => {
-      if (!file || typeof file !== 'object' || typeof file.type !== 'string' || !file.type.startsWith('image/')
+      if (!file || typeof file !== 'object' || typeof file.type !== 'string'
         || !Number.isSafeInteger(file.size) || file.size <= 0 || !Number.isSafeInteger(file.lastModified)) throw new ComposerStorageError('invalid');
       if (file.size > limits.fileBytes) throw new ComposerStorageError('limit');
       text(file.name, 1024);

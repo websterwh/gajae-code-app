@@ -115,7 +115,7 @@
     "attachImages": "Add images",
     "attachment": {
       "onlyImages": "Only images can be attached, so {{names}} was not added. Reference a text file with @ instead, or paste its contents.",
-      "tooLarge": "{{names}} is larger than 5 MB.",
+      "tooLarge": "{{names}} is larger than 500 MB.",
       "empty": "{{names}} is empty.",
       "tooMany": "At most {{count}} images can be attached, so {{names}} was not added.",
       "dropHere": "Drop images here",
