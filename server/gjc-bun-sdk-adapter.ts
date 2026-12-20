@@ -2181,6 +2181,17 @@ export async function createGjcBunSdkAdapter(agentDir: string = process.env.GJC_
     traceStartup('theme', () => ensureSdkThemeInitialized()),
     traceStartup('settings', () => Settings.init({ agentDir })),
   ]);
+  // The SDK fully retired the 'google-antigravity' OAuth provider: it is no
+  // longer listed by getOAuthProviders(), cannot sign in or discover models,
+  // and its quota is excluded from the app's display. A credential saved
+  // before that retirement has no remaining use and no UI path to remove it
+  // (the login/logout dialog only lists getOAuthProviders()), so drop it here,
+  // once, at worker startup. The native 'agy' ACP provider is unaffected.
+  if (authStorage.exportSnapshot().credentials.some((credential: { provider: string }) => credential.provider === 'google-antigravity')) {
+    await traceStartup('retire legacy Antigravity credential', () => authStorage.logout('google-antigravity')).catch((error) => {
+      console.warn('GJC worker startup: could not remove the retired google-antigravity credential:', error instanceof Error ? error.message : String(error));
+    });
+  }
   console.warn('GJC worker startup: constructing model registry');
   const modelRegistry = new ModelRegistry(authStorage, undefined, settings, { agentDir });
   await traceStartup('model discovery', () => modelRegistry.refresh());

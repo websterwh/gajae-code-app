@@ -3489,6 +3489,30 @@ test('the SDK runtime bootstrap initializes the theme before any session can ask
   // would leave every option-bearing ask crashing again with a passing suite.
   assert.match(bootstrap, /ensureSdkThemeInitialized\(\)/u);
 });
+
+test('startup retires a pre-existing legacy google-antigravity credential and leaves others untouched', async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), 'gjc-agent-legacy-antigravity-'));
+  try {
+    const seeded = await discoverAuthStorage(agentDir);
+    await seeded.set('google-antigravity', {
+      type: 'oauth', access: 'legacy-access', refresh: 'legacy-refresh',
+      expires: Date.now() + 86_400_000, projectId: 'legacy-project',
+    });
+    await seeded.set('agy', { type: 'api_key', key: 'agy-key' });
+    assert.ok(seeded.has('google-antigravity'));
+
+    const adapter = await createGjcBunSdkAdapter(agentDir);
+    try {
+      const reloaded = await discoverAuthStorage(agentDir);
+      assert.equal(reloaded.has('google-antigravity'), false, 'the retired credential must not survive worker startup');
+      assert.ok(reloaded.has('agy'), 'an unrelated provider credential must be untouched');
+    } finally {
+      await adapter.oauth.close();
+    }
+  } finally {
+    await rm(agentDir, { recursive: true, force: true });
+  }
+});
 test('production Bun worker verifies the manifest before accepting initialize and shuts down over stdio', { timeout: 30_000 }, async () => {
   const agentDirectory = await mkdtemp(join(tmpdir(), 'gjc-agent-'));
   try {
