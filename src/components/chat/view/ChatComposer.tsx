@@ -582,8 +582,8 @@ export default function ChatComposer({
             )}
             <div className={`relative flex min-h-0 flex-col ${largeEditor ? 'flex-1' : 'shrink'}`}>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
-              <div className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap ${voiceRange ? 'text-foreground' : 'text-transparent'} ${showEditorToggle ? 'pr-12' : ''}`}>
-                {voiceRange ? <VoiceDraftText text={input} range={voiceRange} renderText={text => <LinkedText text={text} overlay />} /> : <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={text => <LinkedText text={text} overlay renderText={renderInputWithMentions} />} />}
+              <div dir="auto" className={`chat-input-placeholder block w-full px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap ${voiceRange ? 'text-foreground' : 'text-transparent'} ${showEditorToggle ? 'pr-12' : ''}`}>
+                {voiceRange ? <VoiceDraftText text={input} range={voiceRange} renderText={text => <LinkedText text={text} overlay="text" />} /> : <CommandText text={input} commands={recognizedCommands ?? [...filteredCommands, ...skillCommands]} overlay renderRest={text => <LinkedText text={text} overlay renderText={renderInputWithMentions} />} />}
               </div>
             </div>
 

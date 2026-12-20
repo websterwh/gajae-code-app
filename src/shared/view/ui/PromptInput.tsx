@@ -69,7 +69,7 @@ export const PromptInputTextarea = React.forwardRef<HTMLTextAreaElement, React.T
         ref={ref}
         data-slot="prompt-input-textarea"
         className={cn(
-          'chat-input-placeholder block max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent px-4 py-2 text-sm leading-6 text-foreground placeholder-muted-foreground/50 focus:outline-hidden sm:max-h-75',
+          'chat-input-placeholder block max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent px-4 py-2 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-foreground placeholder-muted-foreground/50 focus:outline-hidden sm:max-h-75',
           className
         )}
         {...props}

@@ -33,3 +33,15 @@ test('every app/runtime command, alias and local notice highlights only its comm
   }
   assert.doesNotMatch(renderToStaticMarkup(createElement(CommandText, { text: '/tmp/file' })), /data-command-chip/u);
 });
+
+test('LinkedText overlay uses transparent text by default and primary text only in text-layer mode', () => {
+  const text = 'Check https://github.com/websterwh/gajae-code-app/actions/runs/50609903997';
+  const overlayHtml = renderToStaticMarkup(createElement(LinkedText, { text, overlay: true }));
+  assert.match(overlayHtml, /text-transparent/u);
+  assert.doesNotMatch(overlayHtml, /text-primary/u);
+  assert.match(overlayHtml, /underline/u);
+
+  const textLayerHtml = renderToStaticMarkup(createElement(LinkedText, { text, overlay: 'text' }));
+  assert.match(textLayerHtml, /text-primary/u);
+  assert.doesNotMatch(textLayerHtml, /text-transparent/u);
+});

@@ -35,13 +35,15 @@ export function ChatLink({ href, children }: { href: string; children?: ReactNod
   </a>;
 }
 
-export function LinkedText({ text, overlay = false, renderText = value => value }: { text: string; overlay?: boolean; renderText?: (text: string) => ReactNode }) {
+export function LinkedText({ text, overlay = false, renderText = value => value }: { text: string; overlay?: boolean | 'text'; renderText?: (text: string) => ReactNode }) {
   const parts: ReactNode[] = [];
   let end = 0;
   for (const link of textLinks(text)) {
     parts.push(<span key={`text-${end}`}>{renderText(text.slice(end, link.start))}</span>);
     parts.push(overlay
-      ? <span key={link.start} className="text-primary underline decoration-primary/40 underline-offset-2">{link.href}</span>
+      ? <span key={link.start} className={overlay === 'text'
+        ? 'text-primary underline decoration-primary/40 underline-offset-2'
+        : 'text-transparent underline decoration-primary/60 underline-offset-2'}>{link.href}</span>
       : <ChatLink key={link.start} href={link.href} />);
     end = link.start + link.href.length;
   }
