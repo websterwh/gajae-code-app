@@ -432,17 +432,23 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       const queuedRoute = { projectId: projectId ?? '', conversation: draftConversation };
       clearComposer();
       eraseDraft();
-      // A follow-up goes to the durable server queue, which sends it when
-      // this session's turn ends even if this tab or device is gone by then.
-      // Quick chats or offline/unsupported servers fall back to local.
-      try {
-        const uploadedImages = files.length > 0 ? await upload(files) : undefined;
-        if (await queueFollowUpOnServer({ sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text, images: uploadedImages })) return;
-      } catch {
-        // Fall back to local queued draft when upload/server queue is unavailable.
-      }
       if (latestOwner.current === composerOwner) setQueuedDrafts((q) => [...q, queuedDraft]);
       else updateQueue(queuedRoute, (q) => [...q, queuedDraft]);
+      // A follow-up goes to the durable server queue, which sends it when
+      // this session's turn ends even if this tab or device is gone by then.
+      void (async () => {
+        try {
+          const uploadedImages = files.length > 0 ? await upload(files) : undefined;
+          if (files.length > 0 && (!Array.isArray(uploadedImages) || uploadedImages.length !== files.length)) return;
+          if (await queueFollowUpOnServer({ sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text, images: uploadedImages })) {
+            if (!isComposerFrozen() && !isComposerSealed()) {
+              updateQueue(queuedRoute, (q) => q.filter((item) => item.id !== queuedDraft.id));
+            }
+          }
+        } catch {
+          // Keep the local queued draft when upload/server queue is unavailable.
+        }
+      })();
       return;
     }
     if (disposition.kind === 'command' && /^\/handoff\b/.test(text.trim())) {
