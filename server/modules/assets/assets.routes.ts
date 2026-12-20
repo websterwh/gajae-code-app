@@ -106,10 +106,65 @@ type PendingChunkUpload = {
   name: string;
   mimeType: string;
   expectedSize: number;
-  receivedBytes: number;
+  receivedRanges: Map<number, number>;
+  activeWriters: number;
+  aborted: boolean;
   createdAt: number;
-  writing: boolean;
 };
+
+function hasCompleteUploadCoverage(ranges: Map<number, number>, expectedSize: number): boolean {
+  const sorted = [...ranges.entries()].sort((a, b) => a[0] - b[0]);
+  let cursor = 0;
+  for (const [offset, length] of sorted) {
+    if (offset > cursor) return false;
+    cursor = Math.max(cursor, offset + length);
+  }
+  return cursor === expectedSize;
+}
+
+function sumReceivedBytes(ranges: Map<number, number>): number {
+  let total = 0;
+  for (const length of ranges.values()) total += length;
+  return total;
+}
+
+async function writeChunkStreamToFile(
+  stream: NodeJS.ReadableStream,
+  targetPath: string,
+  offset: number,
+  maxBytes: number,
+  request: express.Request,
+): Promise<number> {
+  let written = 0;
+  const output = fs.createWriteStream(targetPath, { flags: 'r+', start: offset, mode: 0o600 });
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      stream.unpipe(output);
+      output.destroy();
+      reject(err);
+    };
+    stream.on('data', (chunk: Buffer) => {
+      written += chunk.length;
+      if (written > maxBytes) {
+        fail(new Error('Uploaded data exceeds declared file size'));
+      }
+    });
+    request.on('aborted', () => fail(new Error('Request aborted')));
+    stream.on('error', fail);
+    output.on('error', fail);
+    output.on('close', () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    });
+    stream.pipe(output);
+  });
+  return written;
+}
 
 export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): express.Router {
   const assetsRouter = express.Router();
@@ -118,7 +173,7 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
   const sweepExpiredUploads = async (): Promise<void> => {
     const cutoff = Date.now() - CHUNK_UPLOAD_TTL_MS;
     for (const [id, entry] of pendingUploads) {
-      if (entry.writing || entry.createdAt >= cutoff) continue;
+      if (entry.activeWriters > 0 || entry.createdAt >= cutoff) continue;
       pendingUploads.delete(id);
       await fsPromises.unlink(entry.tempPath).catch(() => {});
     }
@@ -148,9 +203,10 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
       name,
       mimeType,
       expectedSize: size,
-      receivedBytes: 0,
+      receivedRanges: new Map(),
+      activeWriters: 0,
+      aborted: false,
       createdAt: Date.now(),
-      writing: false,
     });
     response.json({ uploadId });
   }));
@@ -158,61 +214,72 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
   assetsRouter.post('/uploads/:uploadId/chunk', asyncHandler(async (request, response) => {
     const uploadId = routeParam(request.params.uploadId);
     const entry = pendingUploads.get(uploadId);
-    if (!entry) {
+    if (!entry || entry.aborted) {
       response.status(404).json({ error: 'Upload session not found' });
       return;
     }
-    if (entry.writing) {
-      response.status(409).json({ error: 'Chunk upload already in progress' });
+    const rawOffset = request.query.offset;
+    const offset = rawOffset === undefined ? sumReceivedBytes(entry.receivedRanges) : Number(rawOffset);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= entry.expectedSize) {
+      response.status(400).json({ error: 'Invalid chunk offset' });
       return;
     }
-    entry.writing = true;
+    const remainingBudget = Math.min(entry.expectedSize - offset, maxFileSizeBytes - offset);
+    entry.activeWriters += 1;
     let written = 0;
-    const output = fs.createWriteStream(entry.tempPath, { flags: 'a', mode: 0o600 });
     try {
-      await new Promise<void>((resolve, reject) => {
-        const fail = (err: Error) => {
-          request.unpipe(output);
-          output.destroy();
-          reject(err);
-        };
-        request.on('data', (chunk: Buffer) => {
-          written += chunk.length;
-          if (entry.receivedBytes + written > entry.expectedSize || entry.receivedBytes + written > maxFileSizeBytes) {
-            fail(new Error('Uploaded data exceeds declared file size'));
-          }
+      const contentType = String(request.headers['content-type'] || '');
+      if (contentType.includes('multipart/form-data')) {
+        let receivedBytes = 0;
+        const chunkUpload = multer({
+          storage: {
+            _handleFile: (_req, file, done) => {
+              writeChunkStreamToFile(file.stream, entry.tempPath, offset, remainingBudget, request)
+                .then((bytes) => {
+                  receivedBytes = bytes;
+                  done(null, { size: bytes });
+                }, (error: Error) => done(error));
+            },
+            _removeFile: (_req, _file, done) => done(null),
+          },
+          limits: { files: 1, fileSize: remainingBudget },
         });
-        request.on('aborted', () => fail(new Error('Request aborted')));
-        request.on('error', fail);
-        output.on('error', fail);
-        output.on('close', resolve);
-        request.pipe(output);
-      });
-      entry.receivedBytes += written;
-      response.json({ receivedBytes: entry.receivedBytes });
+        const failure = await new Promise<unknown>((resolve) => chunkUpload.single('chunk')(request, response, resolve))
+          .catch((error: unknown) => error);
+        if (failure) throw failure;
+        if (!request.file || receivedBytes <= 0) throw new Error('No chunk provided');
+        written = receivedBytes;
+      } else {
+        written = await writeChunkStreamToFile(request, entry.tempPath, offset, remainingBudget, request);
+        if (written <= 0) throw new Error('No chunk provided');
+      }
+      if (entry.aborted) throw new Error('Upload aborted');
+      entry.receivedRanges.set(offset, written);
+      response.json({ receivedBytes: sumReceivedBytes(entry.receivedRanges) });
     } catch (failure) {
-      pendingUploads.delete(uploadId);
-      await fsPromises.unlink(entry.tempPath).catch(() => {});
       const error = failure instanceof Error ? failure.message : 'Chunk upload failed';
       response.status(400).json({ error });
     } finally {
-      entry.writing = false;
+      entry.activeWriters -= 1;
+      if (entry.aborted && entry.activeWriters === 0) {
+        await fsPromises.unlink(entry.tempPath).catch(() => {});
+      }
     }
   }));
 
   assetsRouter.post('/uploads/:uploadId/complete', asyncHandler(async (request, response) => {
     const uploadId = routeParam(request.params.uploadId);
     const entry = pendingUploads.get(uploadId);
-    if (!entry) {
+    if (!entry || entry.aborted) {
       response.status(404).json({ error: 'Upload session not found' });
       return;
     }
-    if (entry.writing) {
+    if (entry.activeWriters > 0) {
       response.status(409).json({ error: 'Chunk upload still in progress' });
       return;
     }
     pendingUploads.delete(uploadId);
-    if (entry.receivedBytes <= 0 || entry.receivedBytes !== entry.expectedSize) {
+    if (!hasCompleteUploadCoverage(entry.receivedRanges, entry.expectedSize)) {
       await fsPromises.unlink(entry.tempPath).catch(() => {});
       response.status(400).json({ error: 'Incomplete upload' });
       return;
@@ -224,7 +291,7 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
     const [image] = buildStoredImageRecords([{
       originalname: entry.name,
       filename,
-      size: entry.receivedBytes,
+      size: entry.expectedSize,
       mimetype: entry.mimeType,
     }]);
     response.json({ image });
@@ -233,9 +300,12 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
   assetsRouter.delete('/uploads/:uploadId', asyncHandler(async (request, response) => {
     const uploadId = routeParam(request.params.uploadId);
     const entry = pendingUploads.get(uploadId);
-    if (entry && !entry.writing) {
+    if (entry) {
+      entry.aborted = true;
       pendingUploads.delete(uploadId);
-      await fsPromises.unlink(entry.tempPath).catch(() => {});
+      if (entry.activeWriters === 0) {
+        await fsPromises.unlink(entry.tempPath).catch(() => {});
+      }
     }
     response.status(204).end();
   }));

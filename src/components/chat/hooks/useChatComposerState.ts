@@ -26,7 +26,7 @@ import { decideQueueFlush } from '../utils/queueFlush';
 import { orderedListContinuation } from '../utils/orderedListContinuation';
 import type { ComposerAttachmentRejection } from '../utils/composerAttachmentIntake';
 import { MAX_COMPOSER_IMAGES, MAX_COMPOSER_IMAGE_BYTES, chooseComposerAttachments, composerFilesFromEvent, partitionComposerAttachments } from '../utils/composerAttachmentIntake';
-import { uploadAttachmentFiles } from '../utils/uploadAttachments';
+import { uploadAttachmentFile } from '../utils/uploadAttachments';
 import { formatShellRun, type ShellRunOutput } from '../utils/shellRunFormat';
 import { decodePastedTextDraft, encodePastedTextDraft, fullPastedText, shouldCollapsePaste } from '../utils/pastedTextDraft';
 import { VoiceDraftInsertion, type VoiceRange } from '../utils/voiceDraft';
@@ -320,21 +320,80 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   // by the server when the run starts, so nothing the browser sends can widen it.
   const optionsFor = useCallback((text: string): QueuedSendOptions => ({ model: gjcModel, effort: reasoningEffort, sessionSummary: sessionLabel(selectedSession, text) }), [gjcModel, reasoningEffort, selectedSession]);
   const [attachmentUploadProgress, setAttachmentUploadProgress] = useState<Map<File, number> | null>(null);
-  const upload = useCallback(async (files: File[], trackProgress = false) => {
-    if (!files.length) return [];
-    if (!trackProgress) return uploadAttachmentFiles(files);
-    const progress = new Map<File, number>();
-    files.forEach((file) => progress.set(file, 0));
-    setAttachmentUploadProgress(new Map(progress));
-    try {
-      return await uploadAttachmentFiles(files, (file, percent) => {
-        progress.set(file, percent);
-        setAttachmentUploadProgress(new Map(progress));
-      });
-    } finally {
-      setAttachmentUploadProgress(null);
-    }
+  const eagerUploadsRef = useRef<Map<File, {
+    controller: AbortController;
+    promise: Promise<unknown>;
+    status: 'uploading' | 'done' | 'error';
+    record?: unknown;
+  }>>(new Map());
+  const setFileProgress = useCallback((file: File, percent: number | null) => {
+    setAttachmentUploadProgress((prev) => {
+      if (percent === null) {
+        if (!prev || !prev.has(file)) return prev;
+        const next = new Map(prev);
+        next.delete(file);
+        return next.size > 0 ? next : null;
+      }
+      const next = new Map(prev ?? []);
+      next.set(file, percent);
+      return next;
+    });
   }, []);
+  const startFileUpload = useCallback((file: File) => {
+    const controller = new AbortController();
+    const entry: {
+      controller: AbortController;
+      promise: Promise<unknown>;
+      status: 'uploading' | 'done' | 'error';
+      record?: unknown;
+    } = { controller, promise: Promise.resolve(), status: 'uploading' };
+    setFileProgress(file, 0);
+    entry.promise = uploadAttachmentFile(
+      file,
+      (_f, percent) => setFileProgress(file, percent),
+      controller.signal,
+    ).then((record) => {
+      entry.status = 'done';
+      entry.record = record;
+      setFileProgress(file, null);
+      return record;
+    }, (error) => {
+      entry.status = 'error';
+      setFileProgress(file, null);
+      throw error;
+    });
+    eagerUploadsRef.current.set(file, entry);
+    return entry;
+  }, [setFileProgress]);
+  useEffect(() => {
+    const currentFiles = new Set(attachedImages);
+    for (const [file, entry] of eagerUploadsRef.current) {
+      if (!currentFiles.has(file)) {
+        entry.controller.abort();
+        eagerUploadsRef.current.delete(file);
+        setFileProgress(file, null);
+      }
+    }
+    for (const file of attachedImages) {
+      if (!eagerUploadsRef.current.has(file)) {
+        const entry = startFileUpload(file);
+        void entry.promise.catch(() => {});
+      }
+    }
+  }, [attachedImages, setFileProgress, startFileUpload]);
+  useEffect(() => () => {
+    for (const entry of eagerUploadsRef.current.values()) entry.controller.abort();
+    eagerUploadsRef.current.clear();
+  }, []);
+  const upload = useCallback(async (files: File[], _trackProgress = false) => {
+    if (!files.length) return [];
+    return Promise.all(files.map((file) => {
+      const existing = eagerUploadsRef.current.get(file);
+      if (existing?.status === 'done') return Promise.resolve(existing.record);
+      if (existing?.status === 'uploading') return existing.promise;
+      return startFileUpload(file).promise;
+    }));
+  }, [startFileUpload]);
   const workspaceTarget = useWorkspaceTarget({ selectedProject, selectedSession, currentSessionId, input });
   const { resolveForSend } = workspaceTarget;
   // A workspace root (e.g. `~/Projects`) never hosts a session itself: the

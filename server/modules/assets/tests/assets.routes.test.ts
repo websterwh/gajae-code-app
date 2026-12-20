@@ -390,3 +390,39 @@ test('chunked uploads assemble multi-part non-image files and clean up aborted s
   });
   assert.equal(oversized.status, 400);
 });
+
+test('chunked uploads support parallel out-of-order multipart chunks with offsets', async (t) => {
+  const server = await serve(t);
+  const part1 = Buffer.from('first-');
+  const part2 = Buffer.from('second');
+  const total = part1.length + part2.length;
+
+  const init = await server.request('/uploads/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'parallel.mp4', mimeType: 'video/mp4', size: total }),
+  });
+  assert.equal(init.status, 200);
+  const { uploadId } = await init.json() as { uploadId: string };
+
+  const form1 = new FormData();
+  form1.append('chunk', new Blob([part1], { type: 'application/octet-stream' }), 'chunk.bin');
+  const form2 = new FormData();
+  form2.append('chunk', new Blob([part2], { type: 'application/octet-stream' }), 'chunk.bin');
+
+  const [res2, res1] = await Promise.all([
+    server.request(`/uploads/${uploadId}/chunk?offset=${part1.length}`, { method: 'POST', body: form2 }),
+    server.request(`/uploads/${uploadId}/chunk?offset=0`, { method: 'POST', body: form1 }),
+  ]);
+  assert.equal(res1.status, 200);
+  assert.equal(res2.status, 200);
+
+  const complete = await server.request(`/uploads/${uploadId}/complete`, { method: 'POST' });
+  assert.equal(complete.status, 200);
+  const { image } = await complete.json() as { image: { path: string; size: number } };
+  assert.equal(image.size, total);
+
+  const downloaded = await server.request(`/images/${path.basename(image.path)}`);
+  assert.equal(downloaded.status, 200);
+  assert.equal(await downloaded.text(), 'first-second');
+});

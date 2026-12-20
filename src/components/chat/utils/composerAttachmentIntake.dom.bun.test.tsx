@@ -145,11 +145,13 @@ test('the refusal can be dismissed', async () => {
   assert.equal(notice(), null);
 });
 
-test('attachment shows circular upload progress while uploading and reports server error cleanly', async () => {
-  let resolveUpload!: (response: Response) => void;
+test('attachment starts uploading immediately on attach, shows progress, and reports server error on send', async () => {
+  const resolvers: Array<(response: Response) => void> = [];
+  let uploadCalls = 0;
   globalThis.fetch = async (url) => {
     if (String(url).endsWith('/api/assets/images')) {
-      return new Promise<Response>((resolve) => { resolveUpload = resolve; });
+      uploadCalls += 1;
+      return new Promise<Response>((resolve) => { resolvers.push(resolve); });
     }
     return new Response('[]');
   };
@@ -181,17 +183,28 @@ test('attachment shows circular upload progress while uploading and reports serv
   await waitFor(() => assert.equal(ready, true));
   const video = new File(['video-bytes'], 'demo.mp4', { type: 'video/mp4' });
   await chooseFiles([video]);
+
+  // Upload starts immediately on attach without clicking Send.
+  const progress = await waitFor(() => screen.getByRole('progressbar', { name: 'Uploading demo.mp4' }));
+  assert.equal(progress.getAttribute('aria-valuenow'), '0');
+  assert.equal(uploadCalls, 1);
+
+  // If the background attempt fails, the progress ring clears and Send retries and surfaces the error.
+  await act(async () => {
+    resolvers[0](new Response(JSON.stringify({ error: 'Payload too large' }), { status: 413 }));
+    await Promise.resolve();
+  });
+  await waitFor(() => assert.equal(screen.queryByRole('progressbar'), null));
+  assert.equal(errors.length, 0);
+
   await act(async () => {
     fireEvent.change(screen.getByPlaceholderText('Upload fixture'), { target: { value: 'check this video' } });
   });
-
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: english.input.send })); });
-
-  const progress = await waitFor(() => screen.getByRole('progressbar', { name: 'Uploading demo.mp4' }));
-  assert.equal(progress.getAttribute('aria-valuenow'), '0');
+  await waitFor(() => assert.equal(uploadCalls, 2));
 
   await act(async () => {
-    resolveUpload(new Response(JSON.stringify({ error: 'Payload too large' }), { status: 413 }));
+    resolvers[1](new Response(JSON.stringify({ error: 'Payload too large' }), { status: 413 }));
     await Promise.resolve();
   });
 
