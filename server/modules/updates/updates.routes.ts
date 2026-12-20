@@ -13,8 +13,9 @@ function fail(response: Response, error: unknown): Response {
 export function createUpdatesRouter(service: UpdatesService = updatesService): Router {
   const router = Router();
 
-  // The popup's first read and its five-minute poll. `check()` answers from a
-  // short-lived cache, so a poll does not become a registry request per tab.
+  // `check()` answers from a short-lived cache, so a poll does not become a
+  // registry request per tab. There is no UI poller for this anymore; the
+  // server applies updates on its own automatic schedule.
   router.get('/', asyncHandler(async (_request, response) => {
     try {
       response.json({

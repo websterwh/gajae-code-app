@@ -15,6 +15,7 @@ import {
   type CommandRunner,
   type InstallManager,
 } from '../mcp/index.js';
+import { msSinceLastChatActivity } from '../../shared/chat-activity.js';
 
 import { isNewerRelease } from './update-version.js';
 
@@ -33,6 +34,12 @@ const GJC_STANDALONE = 'gjc-standalone';
 const CHECK_TTL_MS = 5 * 60_000;
 const APT_CHECK_TIMEOUT_MS = 20_000;
 const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+/**
+ * The CLI update drops every live chat socket when it restarts the server.
+ * Hold it until no one has sent or steered a chat message for this long; a
+ * normal package update (no restart) is never delayed by this.
+ */
+const GJC_RESTART_IDLE_MS = 60 * 60_000;
 
 const MANUAL_MANAGERS: readonly InstallManager[] = ['uv', 'pip', 'npm', 'aqua', 'apt'];
 
@@ -182,14 +189,43 @@ export class UpdatesService {
     if (this.job.status === 'running' || this.job.restartRequired) return null;
     const check = await this.check();
     if (check.busy || !check.candidates.length) return null;
-    const signature = check.candidates.map(item => `${item.key}@${item.latestVersion}`).sort().join('|');
+    // The CLI update restarts the server and drops every live chat socket.
+    // Hold it back until no one has sent/steered a chat message recently;
+    // package updates never need a restart and are never delayed by this.
+    const idleEnoughForRestart = msSinceLastChatActivity(this.now()) >= GJC_RESTART_IDLE_MS;
+    const applicable = check.candidates.filter((item) => item.kind !== 'gjc' || idleEnoughForRestart);
+    if (!applicable.length) return null;
+    const runnable: UpdateCheck = { ...check, candidates: applicable };
+    const signature = applicable.map(item => `${item.key}@${item.latestVersion}`).sort().join('|');
     if (signature === this.automaticSignature) return null;
     this.automaticSignature = signature;
-    try { return this.queueUpdates(check); }
+    try {
+      const job = this.queueUpdates(runnable);
+      if (applicable.some((item) => item.kind === 'gjc')) this.restartAfterAutomaticCliUpdate(job);
+      return job;
+    }
     catch (error) {
       if (error instanceof PackageLockBusyError) this.automaticSignature = '';
       throw error;
     }
+  }
+
+  /**
+   * No one is shown a restart prompt for the automatic path: the update was
+   * only started because chat had already been idle for the full window, so
+   * the restart happens on its own once the job settles, as long as nothing
+   * started chatting again in the meantime and nothing else requested a run.
+   */
+  private restartAfterAutomaticCliUpdate(job: UpdateJob): void {
+    const poll = setInterval(() => {
+      if (this.job.id !== job.id || this.job.status === 'running') return;
+      clearInterval(poll);
+      if (this.job.status !== 'done' || !this.job.restartRequired) return;
+      if (msSinceLastChatActivity(this.now()) < GJC_RESTART_IDLE_MS) return;
+      try { this.restart(); }
+      catch (error) { console.warn('[Updates] Automatic restart after CLI update failed:', messageOf(error)); }
+    }, 1_000);
+    poll.unref?.();
   }
 
   /** Container-owned polling also works when no web client is open. No restart is forced. */

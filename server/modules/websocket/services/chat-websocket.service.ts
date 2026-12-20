@@ -7,6 +7,7 @@ import { sessionsDb, sessionWorktreesDb } from '@/modules/database/index.js';
 import { automationService } from '@/modules/automation/index.js';
 import { admitsWithoutSession, oidcEnforcing, readOidcConfig, readSession } from '@/modules/oidc/index.js';
 import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules/projects/index.js';
+import { recordChatActivity } from '@/shared/chat-activity.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, detachSessionSubscriptions, subscribeSession, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { GjcJobProjectionService } from '@/modules/websocket/services/gjc-job-projection.service.js';
@@ -558,9 +559,9 @@ export function handleChatConnection(ws: WebSocket, request: AuthenticatedWebSoc
         sendFrame(ws, { kind: 'chat_goal', sessionId: data.sessionId, requestId: data.requestId, error: error instanceof Error ? error.message : 'Goal control failed.' });
       }
     },
-    'chat.send': (data) => { rememberDesktopOwner(data.sessionId); return sendChat(ws, userId, data, dependencies); },
+    'chat.send': (data) => { rememberDesktopOwner(data.sessionId); recordChatActivity(); return sendChat(ws, userId, data, dependencies); },
     'chat.abort': (data) => abortChat(ws, data, dependencies),
-    'chat.steer': (data) => steerChat(ws, data, dependencies),
+    'chat.steer': (data) => { recordChatActivity(); return steerChat(ws, data, dependencies); },
     'chat.subscribe': (data) => subscribeChat(ws, data, dependencies),
     'chat.permission-response': (data) => permissionResponse(data, dependencies),
   };

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { resetChatActivityForTests } from '../../shared/chat-activity.js';
 import { emptyLedger, recordInstalled, writeLedger, type CommandRunner } from '../mcp/index.js';
 
 import { UpdatesService, isNewerVersion } from './updates.service.js';
@@ -330,4 +331,41 @@ test('APT revision updates use apt ordering and Python releases use PEP 440', as
   }));
   assert.deepEqual((await service.check()).candidates.map(row => row.key).sort(), ['apt:jq', 'pip:fixture']);
   assert.equal(pythonComparison, true);
+});
+
+test('automatic GJC CLI updates wait for 1 hour of chat inactivity and restart automatically', async (t) => {
+  const root = await workspace(t);
+  await writeVersion(root, 'v0.16.4');
+  let clock = 10_000_000;
+  resetChatActivityForTests(clock);
+  t.after(() => resetChatActivityForTests(Date.now()));
+
+  let restarted = 0;
+  const service = new UpdatesService(baseOptions(root, {
+    now: () => clock,
+    fetchImpl: fetcher({
+      [GJC_RELEASE]: json({ tag_name: 'v0.17.0', assets: [{ name: 'gjc-linux-x64', browser_download_url: DOWNLOAD }] }),
+      [DOWNLOAD]: new Response(Uint8Array.from([1, 2, 3])),
+    }),
+    restart: () => { restarted += 1; },
+  }));
+
+  // 30 minutes idle: CLI update is deferred.
+  clock += 30 * 60_000;
+  assert.equal(await service.applyAutomatically(), null);
+  assert.equal(restarted, 0);
+
+  // 60 minutes idle: CLI update runs and restarts automatically once settled.
+  clock += 30 * 60_000;
+  const queued = await service.applyAutomatically();
+  assert.ok(queued);
+  for (let attempt = 0; attempt < 200 && service.jobView().status === 'running'; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  for (let attempt = 0; attempt < 40 && restarted === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(service.jobView().status, 'done');
+  assert.equal(service.jobView().restartRequired, true);
+  assert.equal(restarted, 1);
 });
