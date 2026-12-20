@@ -632,6 +632,7 @@ function ChatInterface({
       onUpdatePastedText={composer.updatePastedText}
       onRemovePastedText={composer.removePastedText}
       attachedImages={composer.attachedImages}
+      attachmentUploadProgress={composer.attachmentUploadProgress}
       onRemoveImage={(index) => composer.setAttachedImages((images) => images.filter((_, imageIndex) => imageIndex !== index))}
       attachmentNotice={composer.attachmentNotice}
       onDismissAttachmentNotice={composer.dismissAttachmentNotice}

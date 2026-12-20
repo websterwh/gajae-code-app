@@ -111,13 +111,13 @@
       "noMatches": "未找到匹配的配置.",
       "signInRequired": "要使用此预设，请在设置中登录 {{provider}}"
     },
-    "attachImages": "添加图片",
+    "attachImages": "添加文件",
     "attachment": {
       "onlyImages": "只能添加图片，因此未添加 {{names}}。文本文件请用 @ 引用，或直接粘贴内容。",
       "tooLarge": "{{names}} 超过 500MB。",
       "empty": "{{names}} 是空文件。",
-      "tooMany": "最多只能添加 {{count}} 张图片，因此未添加 {{names}}。",
-      "dropHere": "将图片拖放到此处",
+      "tooMany": "最多只能添加 {{count}} 个文件，因此未添加 {{names}}。",
+      "dropHere": "将文件拖放到此处",
       "dismiss": "关闭此提示"
     },
     "send": "发送",
@@ -142,8 +142,8 @@
       "moveDown": "在队列中下移",
       "showMore": "查看更多",
       "showLess": "收起",
-      "images_one": "添加{{count}}张图片",
-      "images_other": "{{count}}张图片已添加",
+      "images_one": "已添加 {{count}} 个文件",
+      "images_other": "已添加 {{count}} 个文件",
       "steerNow": "操控当前转弯"
     },
     "draftPersistence": {

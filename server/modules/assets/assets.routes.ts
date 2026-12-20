@@ -93,14 +93,152 @@ async function receiveImages(request: express.Request, response: express.Respons
     // remove late/partially written files before returning the upload failure.
     const cleanup = await Promise.allSettled([...created].map((filename) => remove(filename)));
     for (const result of cleanup) {
-      if (result.status === 'rejected') console.error('Failed to clean up image upload:', result.reason);
+      if (result.status === 'rejected') console.error('Failed to clean up upload:', result.reason);
     }
     throw failure || storageFailures[0] || new Error('Request aborted');
   }
 }
 
+const CHUNK_UPLOAD_TTL_MS = 30 * 60 * 1000;
+
+type PendingChunkUpload = {
+  tempPath: string;
+  name: string;
+  mimeType: string;
+  expectedSize: number;
+  receivedBytes: number;
+  createdAt: number;
+  writing: boolean;
+};
+
 export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): express.Router {
   const assetsRouter = express.Router();
+  const pendingUploads = new Map<string, PendingChunkUpload>();
+
+  const sweepExpiredUploads = async (): Promise<void> => {
+    const cutoff = Date.now() - CHUNK_UPLOAD_TTL_MS;
+    for (const [id, entry] of pendingUploads) {
+      if (entry.writing || entry.createdAt >= cutoff) continue;
+      pendingUploads.delete(id);
+      await fsPromises.unlink(entry.tempPath).catch(() => {});
+    }
+  };
+
+  assetsRouter.post('/uploads/init', asyncHandler(async (request, response) => {
+    await sweepExpiredUploads();
+    const body = (request.body ?? {}) as { name?: unknown; mimeType?: unknown; size?: unknown };
+    const name = typeof body.name === 'string' && body.name.trim() ? path.basename(body.name.trim()) : 'attachment';
+    const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'application/octet-stream';
+    const size = typeof body.size === 'number' ? body.size : Number(body.size);
+    if (!Number.isSafeInteger(size) || size <= 0) {
+      response.status(400).json({ error: 'Invalid file size' });
+      return;
+    }
+    if (size > maxFileSizeBytes) {
+      response.status(400).json({ error: `File exceeds ${Math.round(maxFileSizeBytes / (1024 * 1024))} MB limit` });
+      return;
+    }
+    const destination = await ensureImageAssetsDir();
+    const uploadId = randomUUID();
+    const tempPath = path.join(destination, `.upload-${uploadId}.part`);
+    const handle = await fsPromises.open(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    await handle.close();
+    pendingUploads.set(uploadId, {
+      tempPath,
+      name,
+      mimeType,
+      expectedSize: size,
+      receivedBytes: 0,
+      createdAt: Date.now(),
+      writing: false,
+    });
+    response.json({ uploadId });
+  }));
+
+  assetsRouter.post('/uploads/:uploadId/chunk', asyncHandler(async (request, response) => {
+    const uploadId = routeParam(request.params.uploadId);
+    const entry = pendingUploads.get(uploadId);
+    if (!entry) {
+      response.status(404).json({ error: 'Upload session not found' });
+      return;
+    }
+    if (entry.writing) {
+      response.status(409).json({ error: 'Chunk upload already in progress' });
+      return;
+    }
+    entry.writing = true;
+    let written = 0;
+    const output = fs.createWriteStream(entry.tempPath, { flags: 'a', mode: 0o600 });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const fail = (err: Error) => {
+          request.unpipe(output);
+          output.destroy();
+          reject(err);
+        };
+        request.on('data', (chunk: Buffer) => {
+          written += chunk.length;
+          if (entry.receivedBytes + written > entry.expectedSize || entry.receivedBytes + written > maxFileSizeBytes) {
+            fail(new Error('Uploaded data exceeds declared file size'));
+          }
+        });
+        request.on('aborted', () => fail(new Error('Request aborted')));
+        request.on('error', fail);
+        output.on('error', fail);
+        output.on('close', resolve);
+        request.pipe(output);
+      });
+      entry.receivedBytes += written;
+      response.json({ receivedBytes: entry.receivedBytes });
+    } catch (failure) {
+      pendingUploads.delete(uploadId);
+      await fsPromises.unlink(entry.tempPath).catch(() => {});
+      const error = failure instanceof Error ? failure.message : 'Chunk upload failed';
+      response.status(400).json({ error });
+    } finally {
+      entry.writing = false;
+    }
+  }));
+
+  assetsRouter.post('/uploads/:uploadId/complete', asyncHandler(async (request, response) => {
+    const uploadId = routeParam(request.params.uploadId);
+    const entry = pendingUploads.get(uploadId);
+    if (!entry) {
+      response.status(404).json({ error: 'Upload session not found' });
+      return;
+    }
+    if (entry.writing) {
+      response.status(409).json({ error: 'Chunk upload still in progress' });
+      return;
+    }
+    pendingUploads.delete(uploadId);
+    if (entry.receivedBytes <= 0 || entry.receivedBytes !== entry.expectedSize) {
+      await fsPromises.unlink(entry.tempPath).catch(() => {});
+      response.status(400).json({ error: 'Incomplete upload' });
+      return;
+    }
+    const destination = await ensureImageAssetsDir();
+    const filename = generatedFilename(entry.mimeType, entry.name);
+    const target = path.join(destination, filename);
+    await fsPromises.rename(entry.tempPath, target);
+    const [image] = buildStoredImageRecords([{
+      originalname: entry.name,
+      filename,
+      size: entry.receivedBytes,
+      mimetype: entry.mimeType,
+    }]);
+    response.json({ image });
+  }));
+
+  assetsRouter.delete('/uploads/:uploadId', asyncHandler(async (request, response) => {
+    const uploadId = routeParam(request.params.uploadId);
+    const entry = pendingUploads.get(uploadId);
+    if (entry && !entry.writing) {
+      pendingUploads.delete(uploadId);
+      await fsPromises.unlink(entry.tempPath).catch(() => {});
+    }
+    response.status(204).end();
+  }));
 
   assetsRouter.post('/images', asyncHandler(async (request, response) => {
     try {
@@ -113,7 +251,7 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
 
     const files = Array.isArray(request.files) ? request.files : [];
     if (!files.length) {
-      response.status(400).json({ error: 'No image files provided' });
+      response.status(400).json({ error: 'No files provided' });
       return;
     }
     response.json({ images: buildStoredImageRecords(files) });
@@ -159,7 +297,7 @@ export function createAssetsRouter(maxFileSizeBytes = MAX_ASSET_UPLOAD_BYTES): e
     const sourceClosed = new Promise<void>((resolve) => assetStream.once('close', resolve));
     const stopSource = () => { assetStream.destroy(); };
     const reportError = (failure: Error) => {
-      console.error('Error streaming image asset:', failure);
+      console.error('Error streaming asset:', failure);
       if (response.destroyed) return;
       if (!response.headersSent) response.status(500).json({ error: 'Error reading asset' });
       else response.destroy();

@@ -111,13 +111,13 @@
       "noMatches": "一致する設定がありません。",
       "signInRequired": "このプリセットを使うには、設定で {{provider}} にサインインしてください"
     },
-    "attachImages": "画像を添付",
+    "attachImages": "ファイルを添付",
     "attachment": {
       "onlyImages": "添付できるのは画像だけのため、{{names}} は追加されませんでした。テキストファイルは @ で参照するか、内容を貼り付けてください。",
       "tooLarge": "{{names}} は 500MB を超えています。",
       "empty": "{{names}} は空です。",
-      "tooMany": "画像は最大 {{count}} 件までのため、{{names}} は追加されませんでした。",
-      "dropHere": "ここに画像をドロップ",
+      "tooMany": "ファイルは最大 {{count}} 件までのため、{{names}} は追加されませんでした。",
+      "dropHere": "ここにファイルをドロップ",
       "dismiss": "この通知を閉じる"
     },
     "send": "送信",
@@ -142,8 +142,8 @@
       "moveDown": "キューの後ろへ移動",
       "showMore": "さらに表示",
       "showLess": "表示を減らす",
-      "images_one": "画像を {{count}} 件追加",
-      "images_other": "画像 {{count}} 件を添付",
+      "images_one": "ファイルを {{count}} 件追加",
+      "images_other": "ファイル {{count}} 件を添付",
       "steerNow": "実行中の処理にそのまま送信"
     },
     "draftPersistence": {

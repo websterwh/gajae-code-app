@@ -112,13 +112,13 @@
       "signInRequired": "Sign in to {{provider}} in Settings to use this preset"
     },
     "agentConfigurationCurrent": "Current",
-    "attachImages": "Add images",
+    "attachImages": "Add files",
     "attachment": {
       "onlyImages": "Only images can be attached, so {{names}} was not added. Reference a text file with @ instead, or paste its contents.",
       "tooLarge": "{{names}} is larger than 500 MB.",
       "empty": "{{names}} is empty.",
-      "tooMany": "At most {{count}} images can be attached, so {{names}} was not added.",
-      "dropHere": "Drop images here",
+      "tooMany": "At most {{count}} files can be attached, so {{names}} was not added.",
+      "dropHere": "Drop files here",
       "dismiss": "Dismiss this notice"
     },
     "send": "Send",
@@ -143,8 +143,8 @@
       "moveDown": "Move down in queue",
       "showMore": "See more",
       "showLess": "See less",
-      "images_one": "{{count}} image added",
-      "images_other": "{{count}} images added",
+      "images_one": "{{count}} file added",
+      "images_other": "{{count}} files added",
       "steerNow": "Steer the active turn"
     },
     "draftPersistence": {

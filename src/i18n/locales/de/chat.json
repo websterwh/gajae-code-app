@@ -112,13 +112,13 @@
       "signInRequired": "Melden Sie sich in den Einstellungen bei {{provider}} an, um diese Voreinstellung zu verwenden"
     },
     "agentConfigurationCurrent": "Aktuell",
-    "attachImages": "Bilder hinzufügen",
+    "attachImages": "Dateien hinzufügen",
     "attachment": {
       "onlyImages": "Es können nur Bilder hinzugefügt werden, daher wurde {{names}} nicht übernommen. Verweise stattdessen mit @ auf eine Textdatei oder füge ihren Inhalt ein.",
       "tooLarge": "{{names}} ist größer als 500 MB.",
       "empty": "{{names}} ist leer.",
-      "tooMany": "Es können höchstens {{count}} Bilder hinzugefügt werden, daher wurde {{names}} nicht übernommen.",
-      "dropHere": "Bilder hier ablegen",
+      "tooMany": "Es können höchstens {{count}} Dateien hinzugefügt werden, daher wurde {{names}} nicht übernommen.",
+      "dropHere": "Dateien hier ablegen",
       "dismiss": "Hinweis schließen"
     },
     "send": "Senden",
@@ -143,8 +143,8 @@
       "moveDown": "Gehen Sie in der Warteschlange nach unten",
       "showMore": "Mehr anzeigen",
       "showLess": "Weniger anzeigen",
-      "images_one": "{{count}}-Bild hinzugefügt",
-      "images_other": "{{count}}-Bilder hinzugefügt",
+      "images_one": "{{count}} Datei hinzugefügt",
+      "images_other": "{{count}} Dateien hinzugefügt",
       "steerNow": "Steuern Sie den aktuellen Durchlauf"
     },
     "draftPersistence": {

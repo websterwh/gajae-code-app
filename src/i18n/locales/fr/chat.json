@@ -111,13 +111,13 @@
       "noMatches": "Aucune configuration ne correspond.",
       "signInRequired": "Connectez-vous à {{provider}} dans les réglages pour utiliser ce préréglage"
     },
-    "attachImages": "Ajouter des images",
+    "attachImages": "Ajouter des fichiers",
     "attachment": {
       "onlyImages": "Seules les images peuvent être jointes, {{names}} n’a donc pas été ajouté. Référencez plutôt un fichier texte avec @ ou collez son contenu.",
-      "tooLarge": "{{names}} dépasse 5 Mo.",
+      "tooLarge": "{{names}} dépasse 500 Mo.",
       "empty": "{{names}} est vide.",
-      "tooMany": "Au plus {{count}} images peuvent être jointes, {{names}} n’a donc pas été ajouté.",
-      "dropHere": "Déposez les images ici",
+      "tooMany": "Au plus {{count}} fichiers peuvent être joints, {{names}} n’a donc pas été ajouté.",
+      "dropHere": "Déposez les fichiers ici",
       "dismiss": "Fermer cet avis"
     },
     "send": "Envoyer",
@@ -142,8 +142,8 @@
       "moveDown": "Descendre dans la file d'attente",
       "showMore": "Afficher plus",
       "showLess": "Afficher moins",
-      "images_one": "Image {{count}} ajoutée",
-      "images_other": "Images {{count}} ajoutées",
+      "images_one": "{{count}} fichier ajouté",
+      "images_other": "{{count}} fichiers ajoutés",
       "steerNow": "Piloter le virage actif"
     },
     "draftPersistence": {

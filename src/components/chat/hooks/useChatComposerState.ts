@@ -26,6 +26,7 @@ import { decideQueueFlush } from '../utils/queueFlush';
 import { orderedListContinuation } from '../utils/orderedListContinuation';
 import type { ComposerAttachmentRejection } from '../utils/composerAttachmentIntake';
 import { MAX_COMPOSER_IMAGES, MAX_COMPOSER_IMAGE_BYTES, chooseComposerAttachments, composerFilesFromEvent, partitionComposerAttachments } from '../utils/composerAttachmentIntake';
+import { uploadAttachmentFiles } from '../utils/uploadAttachments';
 import { formatShellRun, type ShellRunOutput } from '../utils/shellRunFormat';
 import { decodePastedTextDraft, encodePastedTextDraft, fullPastedText, shouldCollapsePaste } from '../utils/pastedTextDraft';
 import { VoiceDraftInsertion, type VoiceRange } from '../utils/voiceDraft';
@@ -318,7 +319,22 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   // Permissions are deliberately absent here: the policy is the project's, read
   // by the server when the run starts, so nothing the browser sends can widen it.
   const optionsFor = useCallback((text: string): QueuedSendOptions => ({ model: gjcModel, effort: reasoningEffort, sessionSummary: sessionLabel(selectedSession, text) }), [gjcModel, reasoningEffort, selectedSession]);
-  const upload = useCallback(async (files: File[]) => { if (!files.length) return []; const body = new FormData(); files.forEach((file) => body.append('images', file)); const response = await authenticatedFetch('/api/assets/images', { method: 'POST', headers: {}, body }); if (!response.ok) throw new Error('Failed to upload images'); return (await response.json()).images as unknown[]; }, []);
+  const [attachmentUploadProgress, setAttachmentUploadProgress] = useState<Map<File, number> | null>(null);
+  const upload = useCallback(async (files: File[], trackProgress = false) => {
+    if (!files.length) return [];
+    if (!trackProgress) return uploadAttachmentFiles(files);
+    const progress = new Map<File, number>();
+    files.forEach((file) => progress.set(file, 0));
+    setAttachmentUploadProgress(new Map(progress));
+    try {
+      return await uploadAttachmentFiles(files, (file, percent) => {
+        progress.set(file, percent);
+        setAttachmentUploadProgress(new Map(progress));
+      });
+    } finally {
+      setAttachmentUploadProgress(null);
+    }
+  }, []);
   const workspaceTarget = useWorkspaceTarget({ selectedProject, selectedSession, currentSessionId, input });
   const { resolveForSend } = workspaceTarget;
   // A workspace root (e.g. `~/Projects`) never hosts a session itself: the
@@ -466,10 +482,10 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     };
     try {
       let images: unknown[];
-      try { images = await upload(files); } catch (error) {
+      try { images = await upload(files, true); } catch (error) {
         if (!isCurrent()) return;
         const message = error instanceof Error ? error.message : 'Unknown error';
-        addMessage({ type: 'error', content: `Failed to upload images: ${message}`, timestamp: new Date() });
+        addMessage({ type: 'error', content: `Failed to upload files: ${message}`, timestamp: new Date() });
         pauseQueued();
         return;
       }
@@ -835,5 +851,5 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     }
   }, [allocate, composerOwner, conversation, draftReady, onSessionEstablished, selectedProject, selectedSession]);
   const handleInputFocusChange = useCallback((focused: boolean) => { setFocused(focused); onInputFocusChange?.(focused); }, [onInputFocusChange]);
-  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, editServerQueuedMessage, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, ensureSessionForSchedule, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
+  return { useWorktree, setUseWorktree, composerFrozen, draftPersistence, draftReady, retryDraftPersistence, input, setInput, pastedTextBlocks, updatePastedText, removePastedText, textareaRef, inputHighlightRef, isTextareaExpanded, slashCommands, slashCommandsCount, skillCommands: slashCommands.filter((command) => command.type === 'skill'), filteredCommands, frequentCommands, commandQuery, showCommandMenu, selectedCommandIndex, resetCommandMenuState, handleCommandSelect, handleToggleCommandMenu, showFileDropdown, fileMentionStatus, filteredFiles: filteredFiles as MentionableFile[], selectedFileIndex, renderInputWithMentions, selectFile, showMoveDropdown, moveSuggestions, selectedMoveIndex, selectMoveFolder, attachedImages, setAttachedImages, attachmentUploadProgress, attachmentNotice, dismissAttachmentNotice: () => setAttachmentNotice(null), getRootProps, getInputProps, isDragActive, openImagePicker: open, handleSubmit, handleSteer, modelPickerTrigger, queuedDrafts, editQueuedDraft, editServerQueuedMessage, deleteQueuedDraft, moveQueuedDraft, resolveSteerResult, handleVoiceTranscript, handleVoicePartial, handleVoicePartialReset, handleVoiceStart, voiceRange, insertAtEnd, handleInputChange, handleKeyDown, handlePaste, handleTextareaClick, handleTextareaInput, syncInputOverlayScroll, handleClearInput, handleAbortSession, handlePermissionDecision, handleInputFocusChange, isInputFocused, commandModalPayload, closeCommandModal: () => setModal(null), showCostModal, ensureSessionForSchedule, isWorkspace: workspaceTarget.isWorkspace, workspaceCandidates: workspaceTarget.candidates, workspaceTargetValue: workspaceTarget.target, pickWorkspaceTarget: workspaceTarget.pickTarget };
 }

@@ -28,6 +28,7 @@ async function serve(t: TestContext, router: express.Router = assetsRouter) {
       if (!active) idle.splice(0).forEach((resolve) => resolve());
     };
   } };
+  app.use(express.json());
   app.use((request, _response, next) => { requests.push(request); next(); });
   app.use('/assets', router);
   const server = app.listen(0, '127.0.0.1');
@@ -338,4 +339,54 @@ test('ordinary uploaded PNGs remain retrievable with their exact bytes', async (
   assert.equal(downloaded.status, 200);
   assert.equal(downloaded.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+});
+
+test('chunked uploads assemble multi-part non-image files and clean up aborted sessions', async (t) => {
+  const server = await serve(t);
+  const part1 = Buffer.from('hello ');
+  const part2 = Buffer.from('video!');
+  const total = part1.length + part2.length;
+
+  const init = await server.request('/uploads/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'clip.mp4', mimeType: 'video/mp4', size: total }),
+  });
+  assert.equal(init.status, 200);
+  const { uploadId } = await init.json() as { uploadId: string };
+
+  const chunk1 = await server.request(`/uploads/${uploadId}/chunk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: part1,
+  });
+  assert.equal(chunk1.status, 200);
+  assert.deepEqual(await chunk1.json(), { receivedBytes: part1.length });
+
+  const chunk2 = await server.request(`/uploads/${uploadId}/chunk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: part2,
+  });
+  assert.equal(chunk2.status, 200);
+  assert.deepEqual(await chunk2.json(), { receivedBytes: total });
+
+  const complete = await server.request(`/uploads/${uploadId}/complete`, { method: 'POST' });
+  assert.equal(complete.status, 200);
+  const { image } = await complete.json() as { image: { path: string; name: string; size: number; mimeType: string } };
+  assert.equal(image.name, 'clip.mp4');
+  assert.equal(image.size, total);
+  assert.equal(image.mimeType, 'video/mp4');
+  assert.match(image.path, /\.mp4$/);
+
+  const downloaded = await server.request(`/images/${path.basename(image.path)}`);
+  assert.equal(downloaded.status, 200);
+  assert.equal(await downloaded.text(), 'hello video!');
+
+  const oversized = await server.request('/uploads/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'huge.mp4', mimeType: 'video/mp4', size: MAX_ASSET_UPLOAD_BYTES + 1 }),
+  });
+  assert.equal(oversized.status, 400);
 });

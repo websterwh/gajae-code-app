@@ -119,6 +119,7 @@ interface ChatComposerProps {
   onUpdatePastedText?: (id: string, text: string) => void;
   onRemovePastedText?: (id: string) => void;
   attachedImages: File[];
+  attachmentUploadProgress?: ReadonlyMap<File, number> | null;
   onRemoveImage: (index: number) => void;
   attachmentNotice: string | null;
   onDismissAttachmentNotice: () => void;
@@ -217,6 +218,7 @@ export default function ChatComposer({
   onUpdatePastedText,
   onRemovePastedText,
   attachedImages,
+  attachmentUploadProgress,
   onRemoveImage,
   attachmentNotice,
   onDismissAttachmentNotice,
@@ -548,7 +550,12 @@ export default function ChatComposer({
               <div className="rounded-xl bg-muted/40 p-2">
                 <div className="flex flex-wrap gap-2">
                   {attachedImages.map((file, index) => (
-                    <ImageAttachment key={index} file={file} onRemove={() => onRemoveImage(index)} />
+                    <ImageAttachment
+                      key={index}
+                      file={file}
+                      progress={attachmentUploadProgress?.get(file) ?? null}
+                      onRemove={() => onRemoveImage(index)}
+                    />
                   ))}
                 </div>
               </div>

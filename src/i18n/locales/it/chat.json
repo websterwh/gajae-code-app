@@ -111,13 +111,13 @@
       "noMatches": "Nessuna configurazione corrisponde.",
       "signInRequired": "Accedi a {{provider}} nelle impostazioni per usare questa preimpostazione"
     },
-    "attachImages": "Aggiungi immagini",
+    "attachImages": "Aggiungi file",
     "attachment": {
       "onlyImages": "Si possono allegare solo immagini, quindi {{names}} non è stato aggiunto. Richiama un file di testo con @ oppure incollane il contenuto.",
       "tooLarge": "{{names}} supera 500 MB.",
       "empty": "{{names}} è vuoto.",
-      "tooMany": "Si possono allegare al massimo {{count}} immagini, quindi {{names}} non è stato aggiunto.",
-      "dropHere": "Trascina qui le immagini",
+      "tooMany": "Si possono allegare al massimo {{count}} file, quindi {{names}} non è stato aggiunto.",
+      "dropHere": "Trascina qui i file",
       "dismiss": "Chiudi questo avviso"
     },
     "send": "Spedisci",
@@ -142,8 +142,8 @@
       "moveDown": "Scendi in coda",
       "showMore": "Mostra di più",
       "showLess": "Mostra meno",
-      "images_one": "Aggiunta immagine {{count}}",
-      "images_other": "Aggiunte immagini {{count}}",
+      "images_one": "Aggiunto {{count}} file",
+      "images_other": "Aggiunti {{count}} file",
       "steerNow": "Orienta il turno attivo"
     },
     "draftPersistence": {

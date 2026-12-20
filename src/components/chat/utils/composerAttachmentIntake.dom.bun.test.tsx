@@ -144,3 +144,58 @@ test('the refusal can be dismissed', async () => {
 
   assert.equal(notice(), null);
 });
+
+test('attachment shows circular upload progress while uploading and reports server error cleanly', async () => {
+  let resolveUpload!: (response: Response) => void;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith('/api/assets/images')) {
+      return new Promise<Response>((resolve) => { resolveUpload = resolve; });
+    }
+    return new Response('[]');
+  };
+  const errors: Array<{ type: string; content: string }> = [];
+  let ready = false;
+  function UploadComposer() {
+    const c = useChatComposerState({
+      ...base,
+      addMessage: (m) => { errors.push(m as { type: string; content: string }); },
+    });
+    ready = c.draftReady;
+    return <I18nextProvider i18n={i18n}>
+      <ChatComposer
+        {...c} pendingPermissionRequests={[]} handlePermissionDecision={c.handlePermissionDecision}
+        isLoading={false} sessionState={null} onShowTokenUsage={() => {}} onAbortSession={c.handleAbortSession}
+        onSubmit={c.handleSubmit} onSteer={c.handleSteer}
+        onEditQueuedDraft={c.editQueuedDraft} onDeleteQueuedDraft={c.deleteQueuedDraft} onMoveQueuedDraft={c.moveQueuedDraft}
+        onRemoveImage={(index) => c.setAttachedImages((files) => files.filter((_, position) => position !== index))}
+        onDismissAttachmentNotice={c.dismissAttachmentNotice}
+        onSelectFile={c.selectFile} onCommandSelect={c.handleCommandSelect}
+        onCloseCommandMenu={c.resetCommandMenuState} isCommandMenuOpen={c.showCommandMenu}
+        onInputChange={c.handleInputChange} onTextareaClick={c.handleTextareaClick} onTextareaKeyDown={c.handleKeyDown}
+        onTextareaPaste={c.handlePaste} onTextareaScrollSync={c.syncInputOverlayScroll} onTextareaInput={c.handleTextareaInput}
+        placeholder="Upload fixture" onRetryDraftPersistence={c.retryDraftPersistence}
+      />
+    </I18nextProvider>;
+  }
+  render(<UploadComposer />);
+  await waitFor(() => assert.equal(ready, true));
+  const video = new File(['video-bytes'], 'demo.mp4', { type: 'video/mp4' });
+  await chooseFiles([video]);
+  await act(async () => {
+    fireEvent.change(screen.getByPlaceholderText('Upload fixture'), { target: { value: 'check this video' } });
+  });
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: english.input.send })); });
+
+  const progress = await waitFor(() => screen.getByRole('progressbar', { name: 'Uploading demo.mp4' }));
+  assert.equal(progress.getAttribute('aria-valuenow'), '0');
+
+  await act(async () => {
+    resolveUpload(new Response(JSON.stringify({ error: 'Payload too large' }), { status: 413 }));
+    await Promise.resolve();
+  });
+
+  await waitFor(() => assert.equal(errors.length, 1));
+  assert.equal(errors[0].content, 'Failed to upload files: Payload too large');
+  assert.equal(screen.queryByRole('progressbar'), null);
+});

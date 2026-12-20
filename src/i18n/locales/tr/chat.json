@@ -111,13 +111,13 @@
       "noMatches": "Hiçbir yapılandırma eşleşmiyor.",
       "signInRequired": "Bu ön ayarı kullanmak için Ayarlar’dan {{provider}} hesabına giriş yapın"
     },
-    "attachImages": "Resim ekle",
+    "attachImages": "Dosya ekle",
     "attachment": {
       "onlyImages": "Yalnızca görsel eklenebilir, bu yüzden {{names}} eklenmedi. Metin dosyasına @ ile başvurun veya içeriğini yapıştırın.",
       "tooLarge": "{{names}} 500 MB’tan büyük.",
       "empty": "{{names}} boş.",
-      "tooMany": "En fazla {{count}} görsel eklenebilir, bu yüzden {{names}} eklenmedi.",
-      "dropHere": "Görselleri buraya bırakın",
+      "tooMany": "En fazla {{count}} dosya eklenebilir, bu yüzden {{names}} eklenmedi.",
+      "dropHere": "Dosyaları buraya bırakın",
       "dismiss": "Bu bildirimi kapat"
     },
     "send": "Mesajı gönder",
@@ -142,8 +142,8 @@
       "moveDown": "Sırada aşağı git",
       "showMore": "Daha fazla göster",
       "showLess": "Daha az göster",
-      "images_one": "{{count}} resim eklendi",
-      "images_other": "{{count}} resim eklendi",
+      "images_one": "{{count}} dosya eklendi",
+      "images_other": "{{count}} dosya eklendi",
       "steerNow": "Aktif dönüşü yönlendirin"
     },
     "draftPersistence": {
