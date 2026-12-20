@@ -156,3 +156,23 @@ test('editing a server-queued idle message cancels it on the server and sends it
   assert.equal(screen.queryByText('Follow up with attachment'), null);
   assert.ok(requests.some(request => request.path.endsWith('/api/chat-schedules/idle-edit/cancel') && request.method === 'POST'));
 });
+
+test('idle queued follow-ups disappear once running while timed schedules still show Sending', async () => {
+  let idleState: 'scheduled' | 'running' = 'scheduled';
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    items: [
+      { ...quotaTask, id: 'idle-run', mode: 'idle', prompt: 'Queued follow-up', state: idleState },
+      { ...timeTask, id: 'timed-run', prompt: 'Timed schedule', state: 'running' },
+    ],
+    next: null,
+  }), { status: 200 })) as typeof fetch;
+  const view = render(<ScheduledMessageQueue sessionId="session-a" isLoading={false} />);
+  await waitFor(() => assert.ok(screen.getByText('Queued follow-up')));
+  assert.ok(screen.getByText('Timed schedule'));
+  assert.ok(screen.getByText('Sending'));
+  idleState = 'running';
+  view.rerender(<ScheduledMessageQueue sessionId="session-a" isLoading />);
+  await waitFor(() => assert.equal(screen.queryByText('Queued follow-up'), null));
+  assert.ok(screen.getByText('Timed schedule'));
+  assert.ok(screen.getByText('Sending'));
+});

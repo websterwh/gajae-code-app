@@ -334,3 +334,34 @@ test('external projection consumption is reconciled before fallback composer wri
   assert.deepEqual(view.result.current.queuedDrafts, []);
   assert.deepEqual(readQueuedMessages('session-a'), []);
 });
+
+test('saved attachments are detached so revoking the original browser File handle does not break later edits', async () => {
+  const repository = new Repository();
+  const view = composer(repository); await saved(view);
+  const original = image('detached payload');
+  act(() => { view.result.current.setInput('with image'); view.result.current.setAttachedImages([original]); });
+  await saved(view);
+  original.arrayBuffer = async () => { throw new DOMException('Revoked picker handle', 'NotFoundError'); };
+  act(() => view.result.current.setInput('with image and more text'));
+  await saved(view);
+  assert.equal(view.result.current.draftPersistence.phase, 'saved');
+  assert.equal(await view.result.current.attachedImages[0].text(), 'detached payload');
+});
+
+test('retry recovers an evicted browser File handle from matching stored draft bytes', async () => {
+  const repository = new Repository();
+  const savedFile = image('persisted bytes');
+  const record = { ...snapshot(), input: 'draft', images: [savedFile], revision: 1 };
+  repository.records.set(composerRouteKey(record), record);
+  const view = composer(repository); await saved(view);
+  repository.beforeSave = async () => { await Promise.all(view.result.current.attachedImages.map((file) => file.arrayBuffer())); };
+  const evicted = new File(['persisted bytes'], savedFile.name, { type: savedFile.type, lastModified: savedFile.lastModified });
+  evicted.arrayBuffer = async () => { throw new DOMException('Evicted cache handle', 'NotFoundError'); };
+  act(() => { view.result.current.setAttachedImages([evicted]); });
+  await waitFor(() => assert.deepEqual(view.result.current.draftPersistence, { phase: 'error', reason: 'storage' }));
+  let recovered = false;
+  await act(async () => { recovered = await view.result.current.retryDraftPersistence(); });
+  assert.equal(recovered, true);
+  assert.equal(view.result.current.draftPersistence.phase, 'saved');
+  assert.equal(await view.result.current.attachedImages[0].text(), 'persisted bytes');
+});

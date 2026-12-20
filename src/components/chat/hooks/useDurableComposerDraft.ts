@@ -8,7 +8,7 @@ import { composerQueueOwnerKey, readComposerQueueProjection } from '../utils/com
 import { verifyCommittedComposerDraft } from '../utils/composerDraftVerification';
 import {
   boundedComposerDraft, browserComposerDraftRepository, COMPOSER_STORAGE_LIMITS,
-  composerRouteKey, composerStorageReason, ComposerStorageError, normalizeComposerStorageError,
+  composerRouteKey, composerStorageReason, ComposerStorageError, normalizeComposerStorageError, readComposerFileBytes,
   type ComposerDraft, type ComposerDraftRepository, type ComposerRoute, type DurableQueuedDraft,
 } from '../utils/composerDraftStorage';
 
@@ -37,6 +37,45 @@ type Entry = {
 const nextValue = <T,>(action: SetStateAction<T>, value: T): T => typeof action === 'function' ? (action as (old: T) => T)(value) : action;
 export const newQueuedDraftId = () => `queued_${randomUUID()}`;
 const retainedControllers = new Set<ComposerDraftController>();
+const detachedFiles = new WeakSet<File>();
+
+async function detachComposerFile(file: File): Promise<File> {
+  if (detachedFiles.has(file)) return file;
+  const bytes = await readComposerFileBytes(file);
+  const copy = new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
+  detachedFiles.add(copy);
+  return copy;
+}
+
+async function detachDraftFiles(draft: ComposerDraft): Promise<{ images: File[]; queue: DurableQueuedDraft[]; changed: boolean }> {
+  let changed = false;
+  const detachList = async (files: File[]) => {
+    if (files.every((file) => detachedFiles.has(file))) return files;
+    changed = true;
+    return Promise.all(files.map(detachComposerFile));
+  };
+  const images = await detachList(draft.images);
+  const queue = await Promise.all(draft.queue.map(async (item) => ({ ...item, images: await detachList(item.images) })));
+  return { images, queue, changed };
+}
+
+async function recoverUnreadableFiles(liveFiles: File[], storedFiles: File[] | undefined): Promise<File[]> {
+  if (!liveFiles.length || !storedFiles?.length) return liveFiles;
+  const pool = [...storedFiles];
+  return Promise.all(liveFiles.map(async (file) => {
+    try {
+      return await detachComposerFile(file);
+    } catch {
+      const matchIndex = pool.findIndex((candidate) =>
+        candidate.name === file.name && candidate.size === file.size
+        && candidate.type === file.type && candidate.lastModified === file.lastModified);
+      if (matchIndex < 0) return file;
+      const [recovered] = pool.splice(matchIndex, 1);
+      detachedFiles.add(recovered);
+      return recovered;
+    }
+  }));
+}
 
 /** A steer reply may reach a replacement composer after its owner unmounted.
  * The retained draft, not the replacement viewer's project, supplies the route. */
@@ -297,6 +336,14 @@ class ComposerDraftController {
         const { draft } = boundedComposerDraft(entry.snapshot);
         entry.revision = await this.repository.save(draft, entry.revision);
       } while (savedGeneration !== entry.generation);
+      if (!isComposerSealed()) {
+        try {
+          const detached = await detachDraftFiles(entry.snapshot);
+          if (detached.changed && savedGeneration === entry.generation && !isComposerSealed()) {
+            entry.snapshot = { ...entry.snapshot, images: detached.images, queue: detached.queue };
+          }
+        } catch { /* save() already persisted the bytes; keep going if post-save detach fails */ }
+      }
       this.status(entry, { phase: 'saved', reason: null });
     }).catch((error: unknown) => {
       const reason = composerStorageReason(error);
@@ -374,11 +421,17 @@ class ComposerDraftController {
       const canonicalIds = new Set(canonical.map((item) => item.id));
       const additions = live.queue.filter((item) => !entry.baseQueueIds.has(item.id) && !canonicalIds.has(item.id));
       const queue = stored
-        ? [...canonical.filter((item) => !deleted.has(item.id)), ...additions].map((item) => ({ ...item, requiresReview: true }))
+        ? await Promise.all([...canonical.filter((item) => !deleted.has(item.id)), ...additions].map(async (item) => {
+          const storedMatch = canonical.find((c) => (item.id && c.id === item.id) || c.content === item.content);
+          return { ...item, images: await recoverUnreadableFiles(item.images, storedMatch?.images), requiresReview: true };
+        }))
         : live.queue;
+      const liveImages = entry.loaded || entry.imagesChanged
+        ? await recoverUnreadableFiles(live.images, stored?.images)
+        : stored?.images ?? live.images;
       entry.snapshot = { ...live,
         input: entry.loaded || entry.inputChanged ? live.input : stored?.input ?? live.input,
-        images: entry.loaded || entry.imagesChanged ? live.images : stored?.images ?? live.images,
+        images: liveImages,
         queue,
       };
       entry.revision = record?.revision ?? 0;

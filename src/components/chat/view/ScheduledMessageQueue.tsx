@@ -19,6 +19,7 @@ type Schedule = {
 };
 
 const visibleStates = new Set<Schedule['state']>(['scheduled', 'running', 'paused', 'failed', 'uncertain']);
+const isVisibleSchedule = (task: Schedule) => visibleStates.has(task.state) && !(task.mode === 'idle' && task.state === 'running');
 const editableStates = new Set<Schedule['state']>(['scheduled', 'paused', 'failed', 'uncertain']);
 /** Text longer than this is clamped until the user asks to see the rest. */
 const clampThreshold = 160;
@@ -64,11 +65,13 @@ export default function ScheduledMessageQueue({
   const wasLoading = useRef(isLoading);
 
   useEffect(() => {
-    if (wasLoading.current && !isLoading) {
+    if (wasLoading.current !== isLoading) {
       setRevision(value => value + 1);
     }
     wasLoading.current = isLoading;
   }, [isLoading]);
+
+  const hasRunning = items.some(task => task.state === 'running');
 
   useEffect(() => {
     if (!sessionId) { setItems([]); setError(''); return; }
@@ -88,7 +91,7 @@ export default function ScheduledMessageQueue({
           after = body.next;
         }
         if (active) {
-          setItems(tasks.filter(task => task.sessionId === sessionId && visibleStates.has(task.state)));
+          setItems(tasks.filter(task => task.sessionId === sessionId && isVisibleSchedule(task)));
           setError('');
         }
       } catch (reason) {
@@ -96,9 +99,10 @@ export default function ScheduledMessageQueue({
       }
     };
     void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 10_000);
+    const pollMs = hasRunning ? 2_000 : 10_000;
+    const timer = window.setInterval(() => { void refresh(); }, pollMs);
     return () => { active = false; window.clearInterval(timer); };
-  }, [sessionId, refreshKey, revision]);
+  }, [sessionId, refreshKey, revision, hasRunning]);
 
   useEffect(() => subscribeServerQueue(() => setRevision(value => value + 1)), []);
 
