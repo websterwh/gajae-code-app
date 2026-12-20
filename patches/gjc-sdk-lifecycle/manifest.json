@@ -355,7 +355,7 @@
       "package": "@gajae-code/ai",
       "path": "src/auth-storage.ts",
       "beforeSha256": "925c553d823c3768f378815db5a5ed43674756b3cd767b89534192e1783922cf",
-      "afterSha256": "36bd96a5e278af01d7111ee50adce32d6dec35f43452c0fd77e1dd852764f6a1",
+      "afterSha256": "522920b27c228dba5702691686ac07a5d8a14386ce4632dd7b17818e37c4ee15",
       "replacements": [
         {
           "before": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tthis.#configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n",
@@ -419,7 +419,7 @@
         },
         {
           "before": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n",
-          "after": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n\t{\n\t\t// Quota-only compatibility for pre-existing legacy OAuth accounts.\n\t\t// No model provider or new OAuth login is registered for this ID.\n\t\tid: \"google-antigravity\",\n\t\tsupports: (params: UsageFetchParams) => params.provider === \"google-antigravity\" && supportsOAuthUsage(params),\n\t\tload: async () => {\n\t\t\tconst legacy = await import(\"@gajae-code/legacy-antigravity-quota/usage/google-antigravity\");\n\t\t\treturn {\n\t\t\t\tid: \"google-antigravity\",\n\t\t\t\tfetchUsage: (params, ctx) => legacy.antigravityUsageProvider.fetchUsage(\n\t\t\t\t\t{ ...params, baseUrl: \"https://daily-cloudcode-pa.googleapis.com\" }, ctx,\n\t\t\t\t),\n\t\t\t};\n\t\t},\n\t},\n"
+          "after": "const DEFAULT_USAGE_PROVIDER_DESCRIPTORS: readonly UsageProviderDescriptor[] = [\n\t{\n\t\t// Quota-only compatibility for pre-existing legacy OAuth accounts.\n\t\t// No model provider or new OAuth login is registered for this ID.\n\t\tid: \"google-antigravity\",\n\t\tsupports: (params: UsageFetchParams) => params.provider === \"google-antigravity\" && supportsOAuthUsage(params),\n\t\tload: () => ({\n\t\t\tid: \"google-antigravity\",\n\t\t\tfetchUsage: async (params, ctx) => {\n\t\t\t\tconst legacy = await import(\"@gajae-code/legacy-antigravity-quota/usage/google-antigravity\");\n\t\t\t\treturn legacy.antigravityUsageProvider.fetchUsage(\n\t\t\t\t\t{ ...params, baseUrl: \"https://daily-cloudcode-pa.googleapis.com\" }, ctx,\n\t\t\t\t);\n\t\t\t},\n\t\t}),\n\t},\n"
         },
         {
           "before": "const USAGE_REPORT_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { \"openai-codex\": 2 };",
