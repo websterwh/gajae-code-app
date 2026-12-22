@@ -97,6 +97,8 @@
     "puppeteer-core": "25.17.0",
     "@puppeteer/browsers": "3.2.7",
     "basic-ftp": "6.2.6",
+    "domutils": "4.1.2",
+    "mammoth": "1.12.3",
     "@gajae-code/ai": {
       "zod": "4.6.7"
     },
