@@ -71,6 +71,23 @@ const clearedSessionCookies = (request: Request): string[] => [
 ];
 
 /**
+ * One hidden retry through the provider after a callback that failed only
+ * because the local sign-in attempt itself expired or never completed (a
+ * stale transaction cookie, a state mismatch, a missing code) - exactly what
+ * a slow MFA prompt or a laptop that slept mid-login produces. It is not an
+ * answer from the provider about the account, so there is nothing for a
+ * person to read or act on; retrying once, silently, is standard practice for
+ * an expired authorization request. A second failure in a row stops retrying
+ * and shows the real page instead: a provider that is actually misconfigured
+ * must not loop forever.
+ */
+const CALLBACK_RETRY_COOKIE = 'gajae_oidc_cb_retry';
+const wantsHtmlNavigation = (request: Request): boolean =>
+  request.method === 'GET' && String(request.headers.accept ?? '').includes('text/html');
+const hasRetryMarker = (request: Request): boolean =>
+  String(request.headers.cookie ?? '').split(';').some((part) => part.trim().startsWith(`${CALLBACK_RETRY_COOKIE}=`));
+
+/**
  * Local owner row for a provider identity. The email stays the login key, but
  * the provider's display name is what the app and git show, so an account created
  * before names were captured is filled in on the next sign-in.
@@ -203,16 +220,53 @@ export function createOidcRouter() {
 
   router.get('/callback', asyncHandler(async (request, response) => {
     const config = readOidcConfig();
+    const html = wantsHtmlNavigation(request);
+    const returnToHint = safeReturnTo(readTransaction(request.headers.cookie)?.returnTo ?? request.query.returnTo);
+    // Only a recoverable failure - the local half of the attempt expiring or
+    // never completing - gets the silent one-shot retry. The marker cookie
+    // (itself bounded to the same TTL as a transaction) is what stops a second
+    // consecutive failure from looping forever against a genuinely broken
+    // provider; it is cleared the moment a retry is actually taken.
+    const retryOnceThroughProvider = (): boolean => {
+      if (!html || hasRetryMarker(request)) return false;
+      response.setHeader('set-cookie', serializeCookie(CALLBACK_RETRY_COOKIE, '1', cookieAttributes(request.secure, 600)));
+      response.redirect(302, `/api/auth/oidc/start?returnTo=${encodeURIComponent(returnToHint)}`);
+      return true;
+    };
+    const clearRetryMarker = (): void => {
+      response.setHeader('set-cookie', clearedCookie(CALLBACK_RETRY_COOKIE, request.secure));
+    };
+    // The existing server-rendered sign-in page already reads `error`/`returnTo`
+    // query params with no app bundle or API call required, so a terminal
+    // failure here is reported there rather than as a bare JSON page a browser
+    // navigation would otherwise render raw.
+    const toLoginPage = (returnTo: string, message: string) =>
+      response.redirect(302, `/login?returnTo=${encodeURIComponent(returnTo)}&error=${encodeURIComponent(message.slice(0, 200))}`);
     if (!oidcEnforcing(config)) return fail(response, 404, 'OIDC_DISABLED', 'OIDC sign-in is not configured.');
     if (!allowAuthAttempt(clientAddress(request))) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
     const transaction = readTransaction(request.headers.cookie);
-    if (!transaction) return fail(response, 400, 'OIDC_STATE_INVALID', 'This sign-in attempt expired. Start again.');
+    if (!transaction) {
+      if (retryOnceThroughProvider()) return;
+      clearRetryMarker();
+      const message = 'This sign-in attempt expired. Start again.';
+      return html ? toLoginPage(returnToHint, message) : fail(response, 400, 'OIDC_STATE_INVALID', message);
+    }
     const error = text(request.query.error, 256);
-    if (error) return fail(response, 401, 'OIDC_PROVIDER_ERROR', text(request.query.error_description, 512) || error);
+    if (error) {
+      const message = text(request.query.error_description, 512) || error;
+      return html ? toLoginPage(safeReturnTo(transaction.returnTo), message) : fail(response, 401, 'OIDC_PROVIDER_ERROR', message);
+    }
     const state = text(request.query.state, 256);
     const code = text(request.query.code, 4096);
-    if (!state || state !== transaction.state) return fail(response, 400, 'OIDC_STATE_INVALID', 'The sign-in state did not match.');
-    if (!code) return fail(response, 400, 'OIDC_CODE_MISSING', 'The provider returned no authorization code.');
+    if (!state || state !== transaction.state || !code) {
+      if (retryOnceThroughProvider()) return;
+      clearRetryMarker();
+      const message = !code ? 'The provider returned no authorization code.' : 'The sign-in state did not match.';
+      return html
+        ? toLoginPage(safeReturnTo(transaction.returnTo), message)
+        : fail(response, 400, !code ? 'OIDC_CODE_MISSING' : 'OIDC_STATE_INVALID', message);
+    }
+    clearRetryMarker();
 
     const discovery = await discoverOidc(config.issuer);
     let identity: Awaited<ReturnType<typeof completeSignIn>>;
@@ -226,13 +280,16 @@ export function createOidcRouter() {
     } catch (error) {
       // A refused exchange is the operator's only lead - an unmatched client
       // secret, an unregistered redirect URI, an expired code - so it is
-      // reported here instead of surfacing as a bare 500 page.
+      // reported here instead of surfacing as a bare 500 page. Not retried: a
+      // provider that actually refuses the exchange will refuse it again.
       const detail = error instanceof Error ? error.message : 'The provider refused the exchange.';
-      return fail(response, 401, 'OIDC_SIGN_IN_FAILED', `The provider rejected this sign-in: ${detail}`);
+      const message = `The provider rejected this sign-in: ${detail}`;
+      return html ? toLoginPage(safeReturnTo(transaction.returnTo), message) : fail(response, 401, 'OIDC_SIGN_IN_FAILED', message);
     }
     const rejection = identityRejection(config, identity);
     if (rejection) {
-      return fail(response, 403, 'OIDC_IDENTITY_NOT_ALLOWED', `Sign-in is not allowed for ${identity.email}. ${rejection}`);
+      const message = `Sign-in is not allowed for ${identity.email}. ${rejection}`;
+      return html ? toLoginPage(safeReturnTo(transaction.returnTo), message) : fail(response, 403, 'OIDC_IDENTITY_NOT_ALLOWED', message);
     }
 
     const owner = ensureOwner(identity);
@@ -245,6 +302,7 @@ export function createOidcRouter() {
     response.setHeader('set-cookie', [
       serializeCookie(SESSION_COOKIE, session.token, cookieAttributes(request.secure, session.maxAgeSeconds)),
       clearedCookie(TRANSACTION_COOKIE, request.secure),
+      clearedCookie(CALLBACK_RETRY_COOKIE, request.secure),
     ]);
     // Only a same-app path is acceptable: a sealed cookie must never become an
     // open redirect into another origin.
