@@ -30,6 +30,7 @@ type Harness = {
   getState: () => HookState;
   emit: (event: ServerEvent) => void;
   loadingStates: boolean[];
+  queryClient: QueryClient;
 };
 
 const renderHarness = (): Harness => {
@@ -76,6 +77,7 @@ const renderHarness = (): Harness => {
       assert.ok(listener, 'websocket listener is registered');
       listener(event);
     },
+    queryClient,
     loadingStates,
   };
 };
@@ -133,6 +135,25 @@ test('silent refresh does not return to initial loading state', async () => {
 
     assert.equal(fetch.calls(), 2);
     assert.deepEqual(harness.loadingStates, [true, false]);
+  } finally {
+    fetch.restore();
+  }
+});
+
+test('a websocket reconnect or a page resume re-reads the list, so sessions written meanwhile appear', async () => {
+  const later = project([{ id: 'written-while-away', summary: 'Away' }]);
+  const fetch = installFetch([{ body: [project()] }, { body: [later] }, { body: [later] }]);
+  try {
+    const harness = renderHarness();
+    await waitFor(() => assert.equal(harness.getState().isLoadingProjects, false));
+
+    act(() => { harness.emit({ kind: 'websocket_reconnected', timestamp: Date.now() }); });
+    await waitFor(() => assert.deepEqual(harness.getState().projects[0]?.sessions?.map((s) => s.id), ['written-while-away']));
+    assert.equal(fetch.calls(), 2);
+
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => assert.equal(fetch.calls(), 3));
+    assert.deepEqual(harness.loadingStates, [true, false], 'a resync never flashes the loading state');
   } finally {
     fetch.restore();
   }

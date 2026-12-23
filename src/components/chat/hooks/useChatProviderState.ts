@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useResumeSignal } from '../../../hooks/useResumeSignal';
 import { authenticatedFetch } from '../../../utils/api';
 import type {
   LLMProvider,
@@ -53,6 +54,8 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   const sessionPinnedModel = sessionPin && sessionPin.sessionId === activeSessionId ? sessionPin.model : null;
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   const [providerModelCatalog, setProviderModelCatalog] = useState<Partial<Record<LLMProvider, ProviderModelsDefinition>>>({});
+  const catalogRef = useRef(providerModelCatalog);
+  catalogRef.current = providerModelCatalog;
   const [providerModelCacheCatalog, setProviderModelCacheCatalog] = useState<Partial<Record<LLMProvider, ProviderModelsCacheInfo>>>({});
   const [providerModelsLoading, setProviderModelsLoading] = useState(true);
   const [providerModelsRefreshing, setProviderModelsRefreshing] = useState(false);
@@ -107,6 +110,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
       const cache = result.data?.cache;
       if (latestModelsRequest.current !== requestNumber || !result.success || !definition || !cache) return;
 
+      // A catalog without MODELS is an unanswered runtime, not "no models".
+      // It must not replace a list this page already holds; the recovery
+      // effect below keeps retrying until a complete answer arrives.
+      if (definition.MODELS === undefined && catalogRef.current.gjc?.MODELS !== undefined) return;
       setProviderModelCatalog({ gjc: definition });
       setProviderModelCacheCatalog({ gjc: cache });
       // Catalog validation applies to the browser-wide default only. An
@@ -162,6 +169,11 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     window.addEventListener('gajae:models-reloaded', onReloaded);
     return () => window.removeEventListener('gajae:models-reloaded', onReloaded);
   }, [loadProviderModels]);
+
+  // A page left open for hours holds whatever the server knew when it loaded.
+  // The cached read is cheap (memory, no worker round trip), so coming back
+  // re-reads it and picks up a catalog the server refreshed meanwhile.
+  useResumeSignal(() => { void loadProviderModels(); });
 
   const hardRefreshProviderModels = useCallback(() => loadProviderModels(true), [loadProviderModels]);
   const selectProviderModel = useCallback(async (targetProvider: LLMProvider, model: string, sessionId?: string | null) => {

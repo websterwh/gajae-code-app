@@ -26,6 +26,7 @@ import {
   GJC_APP_BUILTIN_COMMAND_NAMES,
 } from './gjc-command-surface.generated.js';
 import {
+  AGY_CATALOG_REFRESH_MS,
   GjcBunSdkAdapter,
   createGjcBunSdkAdapter,
   ensureSdkThemeInitialized,
@@ -1279,6 +1280,29 @@ test('native AGY catalog replaces stale cached models using online provider disc
     };
     assert.deepEqual((await f.adapter.modelCatalog()).models.map(model => model.value), ['agy/gemini-4-hydrogen']);
   } finally {
+    await f.close();
+  }
+});
+
+test('a stalled native AGY discovery is bounded and never blocks the rest of the catalog', async (t) => {
+  const agy = { id: 'gemini-4-hydrogen', provider: 'agy' };
+  const f = await fixture('agy/gemini-4-hydrogen', undefined, agy);
+  try {
+    f.authStorage.credentials.push({ id: 11, provider: 'agy' });
+    let calls = 0;
+    f.modelRegistry.refreshProvider = () => { calls += 1; return new Promise<void>(() => {}); };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = f.adapter.modelCatalog();
+    for (let i = 0; i < 20 && calls === 0; i++) await Promise.resolve();
+    t.mock.timers.tick(AGY_CATALOG_REFRESH_MS);
+    assert.deepEqual((await first).models.map(model => model.value), ['agy/gemini-4-hydrogen']);
+    const second = f.adapter.modelCatalog();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    t.mock.timers.tick(AGY_CATALOG_REFRESH_MS);
+    await second;
+    assert.equal(calls, 1, 'a discovery still in flight is joined, not restarted');
+  } finally {
+    t.mock.timers.reset();
     await f.close();
   }
 });

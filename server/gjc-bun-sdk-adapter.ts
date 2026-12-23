@@ -306,6 +306,8 @@ async function disposeSdkSession(session: ActiveRun['session']): Promise<void> {
   await session.awaitDisposeCompletion?.();
 }
 const MODEL_ID_EFFORT = /-(off|minimal|low|medium|high|xhigh|max)(?:-fast)?$/;
+/** Well inside the worker's 30s request timeout, so a stalled AGY never blanks the catalog. */
+export const AGY_CATALOG_REFRESH_MS = 8_000;
 /**
  * How long a finished turn waits for its title before releasing the UI. The
  * title is a 30-token completion started with the turn, so it is normally
@@ -943,6 +945,23 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     return this.#withOperation(() => this.#modelCatalog());
   }
 
+  // The native AGY CLI can stall during online discovery. Waiting on it used to
+  // hold the whole catalog past the worker's 30s request timeout, and the
+  // picker then got no model list at all. Give it a bounded window, keep one
+  // discovery in flight, and let a slow one finish behind the answer.
+  #agyRefresh: Promise<void> | undefined;
+
+  async #refreshAgyCatalog(): Promise<void> {
+    this.#agyRefresh ??= this.modelRegistry.refreshProvider('agy', 'online')
+      .catch(() => undefined)
+      .finally(() => { this.#agyRefresh = undefined; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.#agyRefresh,
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, AGY_CATALOG_REFRESH_MS); }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   async #modelCatalog() {
     // OAuth-backed providers such as Google Antigravity discover their models
     // after credentials are loaded. Refresh before filtering so the picker
@@ -955,7 +974,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
     // Only AGY needs a forced online refresh here; leave other providers on
     // their usual cache policy.
     if (process.env.GJC_AGY_CLI_PATH || this.modelRegistry.getAll().some(model => model.provider === 'agy')) {
-      await this.modelRegistry.refreshProvider('agy', 'online');
+      await this.#refreshAgyCatalog();
     }
     const seen = new Set<string>();
     const models = [];

@@ -151,6 +151,14 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
   const retrieve = (provider: LLMProvider): Promise<ProviderModelsResult> => {
     const request = locateProvider(provider).models.getSupportedModels().then(async (models) => {
+      // A catalog without MODELS means the runtime did not answer (a cold or
+      // stalled worker), not that nothing is available. Replacing a complete
+      // catalog with it is how the picker lost most of its models until the
+      // next manual reload, so the last complete answer stays authoritative.
+      const previous = remembered.get(provider);
+      if (models.MODELS === undefined && previous?.models.MODELS !== undefined) {
+        return { models: previous.models, cache: cacheDetails(previous, origins.get(provider) ?? 'memory') };
+      }
       const updatedAt = clock();
       const entry = { updatedAt, expiresAt: updatedAt + PROVIDER_MODELS_CACHE_TTL_MS, models };
       remembered.set(provider, entry);
@@ -214,12 +222,11 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
      * fresh answer is what the cache is refilled with.
      */
     async reloadProviderModels(provider: LLMProvider): Promise<ProviderModelsResult> {
-      remembered.clear();
-      origins.clear();
-      fetching.clear();
-      diskRead = undefined;
-      diskWasRead = false;
-      return getProviderModels(provider, { bypassCache: true });
+      // The previous catalog stays in memory until a complete one replaces it:
+      // clearing first let a stalled runtime turn a reload into a catalog with
+      // no models at all.
+      fetching.delete(provider);
+      return retrieve(provider);
     },
     clearCache(): void {
       remembered.clear();

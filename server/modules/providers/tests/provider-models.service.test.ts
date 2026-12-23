@@ -364,6 +364,63 @@ test('bypassCache forces a fresh provider fetch and updates cache metadata', asy
   }
 });
 
+test('a degraded refresh without MODELS never replaces a complete catalog, including on reload', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'provider-model-cache-degraded-'));
+  const complete: ProviderModelsDefinition = {
+    ...createModels('default'),
+    MODELS: [{ value: 'anthropic/a', label: 'A' }, { value: 'nvidia/b', label: 'B' }],
+  };
+  const answers: ProviderModelsDefinition[] = [complete, createModels('default'), createModels('default')];
+
+  try {
+    const service = createProviderModelsService({
+      cachePath: path.join(tempRoot, 'models-cache.json'),
+      resolveProvider: (provider) => ({
+        models: {
+          getSupportedModels: async () => answers.shift() ?? complete,
+          getCurrentActiveModel: async () => createCurrentActiveModel('m'),
+          changeActiveModel: async (input) => createSessionActiveModelChange(provider, input),
+        },
+      }),
+    });
+
+    assert.equal((await service.getProviderModels('gjc')).models.MODELS?.length, 2);
+    const bypassed = await service.getProviderModels('gjc', { bypassCache: true });
+    assert.equal(bypassed.models.MODELS?.length, 2, 'a runtime that did not answer keeps the previous models');
+    const reloaded = await service.reloadProviderModels('gjc');
+    assert.equal(reloaded.models.MODELS?.length, 2, 'a stalled reload does not wipe the catalog');
+    assert.equal((await service.getProviderModels('gjc')).models.MODELS?.length, 2);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('reload replaces the catalog with a complete fresh answer', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'provider-model-cache-reload-'));
+  let loads = 0;
+  try {
+    const service = createProviderModelsService({
+      cachePath: path.join(tempRoot, 'models-cache.json'),
+      resolveProvider: (provider) => ({
+        models: {
+          getSupportedModels: async () => {
+            loads += 1;
+            return { ...createModels(`v${loads}`), MODELS: [{ value: `p/m${loads}`, label: 'm' }] };
+          },
+          getCurrentActiveModel: async () => createCurrentActiveModel('m'),
+          changeActiveModel: async (input) => createSessionActiveModelChange(provider, input),
+        },
+      }),
+    });
+    await service.getProviderModels('gjc');
+    const reloaded = await service.reloadProviderModels('gjc');
+    assert.equal(reloaded.models.DEFAULT, 'v2');
+    assert.equal(reloaded.cache.source, 'fresh');
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('provider models service delegates current active model lookups to the provider adapter', async () => {
   const calls: Array<{ provider: LLMProvider; sessionId?: string }> = [];
   const service = createProviderModelsService({

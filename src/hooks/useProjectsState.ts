@@ -14,6 +14,7 @@ import { useSessionAttentionStore } from '../stores/useSessionAttentionStore';
 import type { LLMProvider, LoadingProgress, Project, ProjectSession } from '../types/app';
 
 import { mergeExpandedSessionPages, PROJECTS_QUERY_KEY, projectsHaveChanges, useProjectsQuery } from './useProjectsQuery';
+import { useResumeSignal } from './useResumeSignal';
 import type { SessionActivityMap } from './useSessionProtection';
 
 export { projectsHaveChanges, readProjectsResponse } from './useProjectsQuery';
@@ -209,6 +210,12 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
 
   useEffect(() => {
     const receive = (event: ServerEvent) => {
+      // Upserts broadcast while the socket was down are gone; the list is
+      // re-read instead (see the resume signal below).
+      if (event.kind === 'websocket_reconnected') {
+        void client.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
+        return;
+      }
       if (event.kind === 'loading_progress') {
         if (timer.current) clearTimeout(timer.current);
         useAppShellStore.getState().setLoadingProgress(event as unknown as LoadingProgress);
@@ -274,6 +281,14 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   }, [client, navigate, sessionId, setSelectedProject, setSelectedSession, subscribe]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  // The first list comes from the session index as it stood when the page
+  // loaded. Transcripts written while the page was closed or asleep reach that
+  // index through the server's watcher, and its `session_upserted` pushes are
+  // lost to a socket that was not connected yet. Re-read the list whenever the
+  // page comes back or the socket reconnects, so it converges without the
+  // sidebar's refresh button.
+  useResumeSignal(() => { void client.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY }); });
 
   const restoredFromUrlRef = useRef<string | null>(null);
   useEffect(() => {

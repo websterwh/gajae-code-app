@@ -57,6 +57,21 @@ test('a model picked from the catalog survives the catalog load that follows it'
   assert.equal(localStorage.getItem('gjc-model'), 'anthropic/claude-opus-5');
 });
 
+test('a later catalog without MODELS (an unanswered runtime) keeps the complete list already shown', async () => {
+  catalog({ DEFAULT: 'default', OPTIONS: presets, MODELS: models });
+  const view = provider();
+  await waitFor(() => assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS?.length, 2));
+
+  catalog({ DEFAULT: 'default', OPTIONS: presets });
+  await act(async () => { await view.result.current.hardRefreshProviderModels(); });
+  assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS?.length, 2);
+
+  const fewer = [models![0]!];
+  catalog({ DEFAULT: 'default', OPTIONS: presets, MODELS: fewer });
+  await act(async () => { await view.result.current.hardRefreshProviderModels(); });
+  assert.equal(view.result.current.providerModelCatalog.gjc?.MODELS?.length, 1, 'a real answer still replaces it');
+});
+
 test('a preset selection is still accepted', async () => {
   localStorage.setItem('gjc-model', 'profile:review');
   catalog({ DEFAULT: 'default', OPTIONS: presets, MODELS: models });
