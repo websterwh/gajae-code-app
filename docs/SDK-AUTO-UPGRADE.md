@@ -23,13 +23,11 @@ checks the normal failure fields. Tests cover both directions and reject
 unrelated changes. Pull requests that edit the adapter or these compatibility
 checks also verify the actual upstream candidate before merging.
 
-When a scheduled run finds that a release does not replay, it opens one issue
-labelled `sdk-upgrade-blocked` with the conflicting files and finishes without
-failing. Later scheduled runs skip that release until the patch, its ports or the
-upgrade scripts change. The issue closes once the app reaches that release. Pushes,
-pull requests and manual runs always retry and fail visibly. Network, npm and
-application test failures are never recorded this way: they stay red and retry.
-The repository must have Issues enabled.
+When a scheduled run finds that a release does not replay, it lists the
+conflicting files in the Actions run summary with a warning and passes. The app
+stays on its current SDK, and each scheduled run tries again. Pushes, pull requests
+and manual runs fail visibly instead. Network, npm and application test failures
+always fail the run.
 
 A changed or missing patch anchor, unreviewed SDK event shape, manual command override,
 test failure, or permission error stops the upgrade. Review the failing run;
