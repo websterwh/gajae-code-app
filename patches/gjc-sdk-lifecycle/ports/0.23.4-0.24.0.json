@@ -1,0 +1,399 @@
+{
+  "schemaVersion": 1,
+  "from": "0.23.4",
+  "to": "0.24.0",
+  "files": [
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/sdk/session.ts",
+      "sourceBeforeSha256": "957ee6d2c4c9dd6e5325e5eefd79c30b70f7317a04322a8ed86ba58f8e937b22",
+      "sourceAfterSha256": "ad3fd1adb255226a10792f271c47178a8fdf4a77831b0312c6024285a955af7a",
+      "replacements": [
+        {
+          "before": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n",
+          "after": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise);\n\t\tvoid Promise.resolve().then(operation).finally(() => {\n\t\t\tstartupTasks.delete(owner.promise);\n\t\t\towner.resolve();\n\t\t}).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n"
+        },
+        {
+          "before": "\t\t\t// Keep the legacy startup trigger for the model-host preconnect. The\n\t\t\t// runtime service preserves the best-effort fetch.preconnect contract while\n\t\t\t// allowing startup.networkPrewarm=false to skip the call entirely.\n\t\t\tvoid runtimeServices.networkPrewarm\n\t\t\t\t.get(\"legacy-startup\")\n\t\t\t\t.then(prewarm => prewarm.preconnect(resolvedModel.baseUrl))\n\t\t\t\t.catch(error => {\n\t\t\t\t\tlogger.warn(\"Model-host prewarm service failed\", {\n\t\t\t\t\t\terror: error instanceof Error ? error.message : String(error),\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t}\n\n\t\tlet skills: Skill[];\n",
+          "after": "\t\t\t// Keep the legacy startup trigger for the model-host preconnect. The\n\t\t\t// runtime service preserves the best-effort fetch.preconnect contract while\n\t\t\t// allowing startup.networkPrewarm=false to skip the call entirely.\n\t\t\tstartOwnedStartupTask(async () => { await runtimeServices.networkPrewarm\n\t\t\t\t.get(\"legacy-startup\")\n\t\t\t\t.then(prewarm => prewarm.preconnect(resolvedModel.baseUrl))\n\t\t\t\t.catch(error => {\n\t\t\t\t\tlogger.warn(\"Model-host prewarm service failed\", {\n\t\t\t\t\t\terror: error instanceof Error ? error.message : String(error),\n\t\t\t\t\t});\n\t\t\t\t}); });\n\t\t}\n\n\t\tlet skills: Skill[];\n"
+        },
+        {
+          "before": "\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n",
+          "after": "\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\tflushBorrowedSettingsOnDispose: !ownsScopedSettings,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n"
+        },
+        {
+          "before": "\t\tconst cleanupOwnedManager = cleanupOwnedMcpManager;\n\t\tconst sessionOwnedMcpManager = ownsMcpManager ? mcpManager : undefined;",
+          "after": "\t\t// Drain startup before credential/provider resources are released. Do not\n\t\t// race this with finishCleanup's independent resource-close callbacks.\n\t\tsession.registerToolSessionTransitionCleanup(joinStartupTasks);\n\t\tconst cleanupOwnedManager = cleanupOwnedMcpManager;\n\t\tconst sessionOwnedMcpManager = ownsMcpManager ? mcpManager : undefined;"
+        },
+        {
+          "before": "\t\t\t\tproviderSessionState: session.providerSessionState,\n\t\t\t});\n\t\t\tif (codexTransport.websocketPreferred) {\n\t\t\t\tvoid (async () => {\n\t\t\t\t\ttry {\n\t\t\t\t\t\tconst codexPrewarmApiKey = await modelRegistry.getApiKey(codexModel, credentialSessionId);\n\t\t\t\t\t\tif (!codexPrewarmApiKey) return;\n",
+          "after": "\t\t\t\tproviderSessionState: session.providerSessionState,\n\t\t\t});\n\t\t\tif (codexTransport.websocketPreferred) {\n\t\t\t\tstartOwnedStartupTask(async () => {\n\t\t\t\t\ttry {\n\t\t\t\t\t\tconst codexPrewarmApiKey = await modelRegistry.getApiKey(codexModel, credentialSessionId);\n\t\t\t\t\t\tif (!codexPrewarmApiKey) return;\n"
+        },
+        {
+          "before": "\t\t\t\t\t\t\tmodel: codexModel.id,\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t})();\n\t\t\t}\n\t\t}\n\n",
+          "after": "\t\t\t\t\t\t\tmodel: codexModel.id,\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\t\t}\n\n"
+        },
+        {
+          "before": "\t\tif (!hasSession) preserveCredentialDisabledEventsForRetry();\n\t\tawait attemptCleanup(stopInheritedMcpToolsSubscription);",
+          "after": "\t\tawait joinStartupTasks();\n\t\tif (!hasSession) preserveCredentialDisabledEventsForRetry();\n\t\tawait attemptCleanup(stopInheritedMcpToolsSubscription);"
+        },
+        {
+          "before": "\t\t\t\tawait attemptCleanup(async () => {\n\t\t\t\t\tawait ownedAsyncJobManager.dispose({ timeoutMs: 100 });\n\t\t\t\t});",
+          "after": "\t\t\t\tawait attemptCleanup(async () => {\n\t\t\t\t\tif (!(await ownedAsyncJobManager.dispose({ timeoutMs: 100 })))\n\t\t\t\t\t\tawait ownedAsyncJobManager.awaitRetainedDisposalCompletion();\n\t\t\t\t});"
+        },
+        {
+          "before": "\tlet agent: Agent;\n\tlet sessionAgent: Agent | undefined;\n\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise);\n\t\tvoid Promise.resolve().then(operation).finally(() => {\n\t\t\tstartupTasks.delete(owner.promise);\n\t\t\towner.resolve();\n\t\t}).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet releaseExtensionResources: (() => Promise<void>) | undefined;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n",
+          "after": "\tlet agent: Agent;\n\tlet sessionAgent: Agent | undefined;\n\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n\tconst startupTasks = new Set<Promise<void>>();\n\tlet appFactoryRevision = 0;\n\tconst appFactoryUnknown = new Set<string>();\n\tconst appHostOwners = new Set<{\n\t\tgetAppLifecycleActivity(): { generation: string; complete: boolean; starting: number; queued: number; running: number; settling: number; unknown: string[] };\n\t\tawaitAppLifecycleSettlement(): Promise<void>;\n\t}>();\n\tconst joinAppHosts = async () => { for (const owner of appHostOwners) await owner.awaitAppLifecycleSettlement(); };\n\tconst ownFactoryTask = <T>(operation: () => Promise<T>): Promise<T> => {\n\t\tconst owner = Promise.withResolvers<void>();\n\t\tstartupTasks.add(owner.promise); appFactoryRevision++;\n\t\tconst finish = () => { startupTasks.delete(owner.promise); appFactoryRevision++; owner.resolve(); };\n\t\ttry { return Promise.resolve(operation()).finally(finish); }\n\t\tcatch (error) { finish(); return Promise.reject(error); }\n\t};\n\tconst startOwnedStartupTask = (operation: () => Promise<void>): void => {\n\t\tvoid ownFactoryTask(operation).catch(() => {}); // Existing startup probes remain best-effort.\n\t};\n\tconst joinStartupTasks = async (): Promise<void> => {\n\t\twhile (startupTasks.size > 0) await Promise.allSettled([...startupTasks]);\n\t};\n\tlet releaseExtensionResources: (() => Promise<void>) | undefined;\n\tlet processCwdClaimed = false;\n\tlet hasRegistered = false;\n\tlet asyncJobManager: AsyncJobManager | undefined;\n"
+        },
+        {
+          "before": "\t\tunsubscribeCredentialDisabled = authStorage.onCredentialDisabled(event => {\n\t\t\tif (credentialDisabledTarget) {\n\t\t\t\tvoid credentialDisabledTarget.emitCredentialDisabled(event);",
+          "after": "\t\tunsubscribeCredentialDisabled = authStorage.onCredentialDisabled(event => {\n\t\t\t// Runner.initialize() may defer buffered delivery to its own microtask.\n\t\t\t// Its returned promise does not yet represent that buffered dispatch.\n\t\t\tappFactoryUnknown.add(\"sdk_extension_credential_dispatch_unrepresented\"); appFactoryRevision++;\n\t\t\tif (credentialDisabledTarget) {\n\t\t\t\treturn ownFactoryTask(() => credentialDisabledTarget!.emitCredentialDisabled(event));"
+        },
+        {
+          "before": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t);\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\t// Explicit content is caller-owned; automatic providers are not pinned to\n\t\t// the confinement root and must not run for confined sessions.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: suppliedSessionManager?.isFilesystemConfined()\n\t\t\t\t? Promise.resolve({ contextFiles: [], warnings: [] })\n\t\t\t\t: logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority });\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: logger.time(\"discoverPromptTemplates\", loadPromptTemplatesInternal, {\n\t\t\t\t\tcwd,\n\t\t\t\t\tagentDir,\n\t\t\t\t\tincludeProject: !suppliedSessionManager?.isFilesystemConfined(),\n\t\t\t\t});\n",
+          "after": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: ownFactoryTask(() => logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t));\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\t// Explicit content is caller-owned; automatic providers are not pinned to\n\t\t// the confinement root and must not run for confined sessions.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: suppliedSessionManager?.isFilesystemConfined()\n\t\t\t\t? Promise.resolve({ contextFiles: [], warnings: [] })\n\t\t\t\t: ownFactoryTask(() => logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority }));\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverPromptTemplates\", loadPromptTemplatesInternal, {\n\t\t\t\t\tcwd,\n\t\t\t\t\tagentDir,\n\t\t\t\t\tincludeProject: !suppliedSessionManager?.isFilesystemConfined(),\n\t\t\t\t}));\n"
+        },
+        {
+          "before": "\t\tconst inlineExtensions: ExtensionFactory[] = [...(options.extensions ?? [])];\n",
+          "after": "\t\tconst inlineExtensions: ExtensionFactory[] = [...(options.extensions ?? [])];\n\t\tif (options.extensions?.length || options.preloadedExtensions?.extensions.length)\n\t\t\tappFactoryUnknown.add(\"sdk_extension_effects_unrepresented\");\n\t\tif (options.runtimeServices || options.eventBus || options.mcpManager || options.inheritedMcpManager)\n\t\t\tappFactoryUnknown.add(\"sdk_injected_services_unrepresented\");\n"
+        },
+        {
+          "before": "\t\t\t\tdiscoveredHookExtensions.push(...hookExtensions.factories);\n",
+          "after": "\t\t\t\tdiscoveredHookExtensions.push(...hookExtensions.factories);\n\t\t\t\tif (hookExtensions.factories.length) appFactoryUnknown.add(\"sdk_extension_effects_unrepresented\");\n"
+        },
+        {
+          "before": "\t\t\t\tinlineExtensions.push(createPluginHooksExtension(pluginHookResult.hooks));\n",
+          "after": "\t\t\t\tinlineExtensions.push(createPluginHooksExtension(pluginHookResult.hooks));\n\t\t\t\tappFactoryUnknown.add(\"sdk_extension_effects_unrepresented\");\n"
+        },
+        {
+          "before": "\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) &&\n\t\t\t(options.sdkHostModeSupported ?? true);\n",
+          "after": "\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) &&\n\t\t\t(options.sdkHostModeSupported ?? true);\n\t\t// These hosts have independent retry/delivery roots beyond their shutdown handler.\n\t\t// Do not certify them from the extension runner's returned callback alone.\n\t\tif (sdkHostEligible) appFactoryUnknown.add(\"sdk_host_effects_unrepresented\");\n\t\tif (notificationsExtensionEligible) appFactoryUnknown.add(\"sdk_notification_effects_unrepresented\");\n"
+        },
+        {
+          "before": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tonRuntimeReady,\n\t\t\t\t\t\t\tagentDir,",
+          "after": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tonRuntimeReady,\n\t\t\t\t\t\t\tregisterAppLifecycleOwner: owner => {\n\t\t\t\t\t\t\t\tappHostOwners.add(owner); appFactoryUnknown.delete(\"sdk_host_effects_unrepresented\"); appFactoryRevision++;\n\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\tagentDir,"
+        },
+        {
+          "before": "\t\t}\n\n\t\tif (extensionRunner) {\n\t\t\tcredentialDisabledTarget = extensionRunner;\n\t\t\tfor (const event of startupCredentialDisabledEvents.splice(0)) {\n\t\t\t\t// Discard return: any handler error is routed through runner.onError listeners.\n\t\t\t\tvoid extensionRunner.emitCredentialDisabled(event);\n\t\t\t}\n\t\t} else {\n\t\t\t// No runner to forward to; release our subscription. The embedder's own\n\t\t\t// onCredentialDisabled (if any) keeps firing through its own subscription.\n\t\t\tstartupCredentialDisabledEvents.length = 0;\n\t\t\treleaseCredentialDisabledSubscription();\n",
+          "after": "\t\t}\n\n\t\tif (extensionRunner) {\n\t\t\tcredentialDisabledTarget = extensionRunner;\n\t\t\tfor (const event of startupCredentialDisabledEvents.splice(0)) {\n\t\t\t\t// Discard return: any handler error is routed through runner.onError listeners.\n\t\t\t\tstartOwnedStartupTask(() => extensionRunner!.emitCredentialDisabled(event));\n\t\t\t}\n\t\t} else {\n\t\t\t// No runner to forward to; release our subscription. The embedder's own\n\t\t\t// onCredentialDisabled (if any) keeps firing through its own subscription.\n\t\t\tstartupCredentialDisabledEvents.length = 0;\n\t\t\treleaseCredentialDisabledSubscription();\n"
+        },
+        {
+          "before": "\t\t\t\tif (cleanupPromise) return cleanupPromise;\n\t\t\t\tconst cleanup = (async () => {\n\t\t\t\t\tconst failures: unknown[] = [];\n\t\t\t\t\ttry {\n\t\t\t\t\t\tagentRegistry.unregister(resolvedAgentId);\n\t\t\t\t\t\treleaseCredentialDisabledSubscription();\n\t\t\t\t\t\treleaseLocalProtocolOverride();\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\tfailures.push(error);\n\t\t\t\t\t} finally {\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tif (!options.parentTaskPrefix) {\n",
+          "after": "\t\t\t\tif (cleanupPromise) return cleanupPromise;\n\t\t\t\tconst cleanup = (async () => {\n\t\t\t\t\tconst failures: unknown[] = [];\n\t\t\t\t\ttry {\n\t\t\t\t\t\tagentRegistry.unregister(resolvedAgentId);\n\t\t\t\t\t\treleaseCredentialDisabledSubscription();\n\t\t\t\t\t\tawait joinStartupTasks();\n\t\t\t\t\t\tawait joinAppHosts();\n\t\t\t\t\t\treleaseLocalProtocolOverride();\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\tfailures.push(error);\n\t\t\t\t\t} finally {\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tif (!options.parentTaskPrefix) {\n"
+        },
+        {
+          "before": "\t\t\tmanager.setOnToolsChanged(tools => {\n\t\t\t\tvoid syncOwnedMcpTools(tools);\n\t\t\t});\n",
+          "after": "\t\t\tmanager.setOnToolsChanged(tools => {\n\t\t\t\tif (!session.isDisposed) startOwnedStartupTask(() => syncOwnedMcpTools(tools));\n\t\t\t});\n"
+        },
+        {
+          "before": "\t\t\t\tvoid syncOwnedMcpTools(currentTools);\n",
+          "after": "\t\t\t\tstartOwnedStartupTask(() => syncOwnedMcpTools(currentTools));\n"
+        },
+        {
+          "before": "\t\t\t\t\tvoid syncOwnedMcpTools(catalog.tools.map(tool => tool as CustomTool));\n",
+          "after": "\t\t\t\t\tstartOwnedStartupTask(() => syncOwnedMcpTools(catalog.tools.map(tool => tool as CustomTool)));\n"
+        },
+        {
+          "before": "\t\t\t\tvoid syncOwnedMcpTools(ownedMcpManagerTools);\n",
+          "after": "\t\t\t\tstartOwnedStartupTask(() => syncOwnedMcpTools(ownedMcpManagerTools));\n"
+        },
+        {
+          "before": "\t\t\tinheritedMcpToolsPublisher = tools => {\n\t\t\t\tvoid syncInheritedTools(tools);\n\t\t\t};\n",
+          "after": "\t\t\tinheritedMcpToolsPublisher = tools => {\n\t\t\t\tif (!session.isDisposed) startOwnedStartupTask(() => syncInheritedTools(tools));\n\t\t\t};\n"
+        },
+        {
+          "before": "\t\t\t\t\tvoid session.refreshMCPTools(tools.map(tool => tool as CustomTool));\n",
+          "after": "\t\t\t\t\tif (!session.isDisposed) startOwnedStartupTask(() => session.refreshMCPTools(tools.map(tool => tool as CustomTool)));\n"
+        },
+        {
+          "before": "\t\tsession.gjcRuntimeSnapshot = gjcRuntimeStore;\n\t\tsession.gjcActivationGeneration = gjcActivationGeneration;",
+          "after": "\t\tsession.gjcRuntimeSnapshot = gjcRuntimeStore;\n\t\tsession.gjcActivationGeneration = gjcActivationGeneration;\n\t\tsession.registerAppLifecycleFactoryOwner(() => {\n\t\t\tconst hosts = [...appHostOwners].map(owner => owner.getAppLifecycleActivity());\n\t\t\treturn { generation: `${appFactoryRevision}:${hosts.map(host => host.generation).join(\":\")}`,\n\t\t\t\tpending: startupTasks.size + hosts.reduce((n, host) => n + host.starting + host.queued + host.running + host.settling, 0),\n\t\t\t\tunknown: [...new Set([...appFactoryUnknown, ...hosts.flatMap(host => host.unknown)])] };\n\t\t});"
+        },
+        {
+          "before": "\t\t} else {\n\t\t\tif (hasRegistered)\n\t\t\t\tawait attemptCleanup(() => {\n\t\t\t\t\tagentRegistry.unregister(resolvedAgentId);\n\t\t\t\t});",
+          "after": "\t\t} else {\n\t\t\tawait joinAppHosts();\n\t\t\tif (hasRegistered)\n\t\t\t\tawait attemptCleanup(() => {\n\t\t\t\t\tagentRegistry.unregister(resolvedAgentId);\n\t\t\t\t});"
+        },
+        {
+          "before": "\t\tconst extensionsResult: LoadExtensionsResult = options.preloadedExtensions ?? (await loadStartupExtensions());\n",
+          "after": "\t\tconst extensionsResult: LoadExtensionsResult = options.preloadedExtensions ?? (await loadStartupExtensions());\n\t\tif (options.preloadedExtensions === undefined && extensionsResult.extensions.length)\n\t\t\tappFactoryUnknown.add(\"sdk_extension_effects_unrepresented\");\n"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/session/agent-session.ts",
+      "sourceBeforeSha256": "8ee7f703c55280bf106c0e21b544807e67720215bf57581944e2892b73d12893",
+      "sourceAfterSha256": "c3f01107ac4197778e08e6d7f21edd97fa7934b363c18e039ff8ab59bf450c94",
+      "replacements": [
+        {
+          "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
+          "after": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport * as appLifecycle from \"@gajae-code/agent-core/run-resource-ledger\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n"
+        },
+        {
+          "before": "\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n",
+          "after": "\t/** Caller-owned settings are flushed at terminal cleanup, never closed here. */\n\tflushBorrowedSettingsOnDispose?: boolean;\n\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n"
+        },
+        {
+          "before": "\treadonly settings: Settings;\n\t/** The confined shell's network reach;",
+          "after": "\treadonly settings: Settings;\n\treadonly #flushBorrowedSettingsOnDispose: boolean;\n\t/** The confined shell's network reach;"
+        },
+        {
+          "before": "\t/** Test-only abort outcome override for cancel-and-submit rollback coverage. */\n\t#cancelAndSubmitAbortOutcomeProviderForTests: (() => Promise<AbortOutcome>) | undefined = undefined;\n\t#postPromptTasks = new Set<Promise<void>>();\n\t#postPromptTaskSelectionFenceGenerations = new Map<Promise<void>, number>();\n\t#postPromptTaskRecoveryExcluded = new Set<Promise<void>>();\n\t#postPromptTasksPromise: Promise<void> | undefined = undefined;\n",
+          "after": "\t/** Test-only abort outcome override for cancel-and-submit rollback coverage. */\n\t#cancelAndSubmitAbortOutcomeProviderForTests: (() => Promise<AbortOutcome>) | undefined = undefined;\n\t#postPromptTasks = new Set<Promise<void>>();\n\t// Independent lifetime owners: force recovery may clear logical queues, not these.\n\treadonly #physicalPostPromptTasks = new Set<Promise<void>>();\n\treadonly #physicalPromptCompletions = new Map<symbol, { promise: Promise<void>; resolve(): void }>();\n\t#postPromptTaskSelectionFenceGenerations = new Map<Promise<void>, number>();\n\t#postPromptTaskRecoveryExcluded = new Set<Promise<void>>();\n\t#postPromptTasksPromise: Promise<void> | undefined = undefined;\n"
+        },
+        {
+          "before": "\t#beginInFlight(): symbol {\n\t\tthis.#assertSessionAdmissionOpen();\n\t\tconst token = Symbol(\"in-flight-prompt\");",
+          "after": "\t#beginInFlight(): symbol {\n\t\tthis.#assertSessionAdmissionOpen();\n\t\tconst token = Symbol(\"in-flight-prompt\");\n\t\tthis.#physicalPromptCompletions.set(token, Promise.withResolvers<void>());"
+        },
+        {
+          "before": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);",
+          "after": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\ttry { await this.#settleEndedInFlightLogical(token, promptWait, sdkPublication); }\n\t\tfinally {\n\t\t\tthis.#physicalPromptCompletions.get(token)?.resolve();\n\t\t\tthis.#physicalPromptCompletions.delete(token);\n\t\t}\n\t}\n\n\tasync #settleEndedInFlightLogical(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);"
+        },
+        {
+          "before": "\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir =",
+          "after": "\t\tthis.settings = config.settings;\n\t\tthis.#flushBorrowedSettingsOnDispose = config.flushBorrowedSettingsOnDispose === true;\n\t\tthis.#requestedAgentDir ="
+        },
+        {
+          "before": "\t\tthis.#postPromptTasks.add(task);\n\t\tthis.#postPromptWorkLeases.set(task, this.#sessionWorkLease.acquire());\n",
+          "after": "\t\tthis.#postPromptTasks.add(task);\n\t\tthis.#physicalPostPromptTasks.add(task);\n\t\tthis.#postPromptWorkLeases.set(task, this.#sessionWorkLease.acquire());\n"
+        },
+        {
+          "before": "\t\t\t\tthis.#postPromptWorkLeases.delete(task);\n\t\t\t\tthis.#postPromptTasks.delete(task);\n",
+          "after": "\t\t\t\tthis.#postPromptWorkLeases.delete(task);\n\t\t\t\tthis.#postPromptTasks.delete(task);\n\t\t\t\tthis.#physicalPostPromptTasks.delete(task);\n"
+        },
+        {
+          "before": "\tawaitDisposeCompletion(): Promise<void> {\n\t\tif (!this.#disposeRunPromise) void this.dispose().catch(() => {});\n\t\treturn this.#disposeRunPromise!;\n\t}",
+          "after": "\tawaitDisposeCompletion(): Promise<void> {\n\t\tif (!this.#disposeRunPromise) void this.dispose().catch(() => {});\n\t\treturn this.#disposeRunPromise!;\n\t}\n\n\tasync #joinPhysicalExecutions(): Promise<void> {\n\t\t// Runtime helper is additive; the app-facing public signature stays unchanged.\n\t\tconst lifecycle = appLifecycle as typeof appLifecycle & {\n\t\t\tawaitPhysicalRunResources?: (ledger: ReturnType<typeof appLifecycle.createRunResourceLedger>) => Promise<void>;\n\t\t};\n\t\tif (typeof lifecycle.awaitPhysicalRunResources !== \"function\")\n\t\t\tthrow new Error(\"GJC app lifecycle patch is incomplete\");\n\t\tdo {\n\t\t\tawait Promise.allSettled([\n\t\t\t\t...[...this.#physicalPromptCompletions.values()].map(owner => owner.promise),\n\t\t\t\t...this.#physicalPostPromptTasks,\n\t\t\t]);\n\t\t\tawait lifecycle.awaitPhysicalRunResources(this.agent.resourceLedger);\n\t\t} while (this.#physicalPromptCompletions.size > 0 || this.#physicalPostPromptTasks.size > 0);\n\t}"
+        },
+        {
+          "before": "await awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);",
+          "after": "await awaitDisposeStep(\"physical session executions\", this.#joinPhysicalExecutions(), true);\n\t\tawait awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);"
+        },
+        {
+          "before": "\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (criticalDisposeError !== undefined) {",
+          "after": "\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (this.#flushBorrowedSettingsOnDispose)\n\t\t\tawait awaitDisposeStep(\"borrowed settings persistence\", this.settings.flushOrThrow(), true);\n\t\tif (criticalDisposeError !== undefined) {"
+        },
+        {
+          "before": "\t#sessionShutdownReason: \"detached_idle\" | undefined;",
+          "after": "\t#sessionShutdownReason: \"detached_idle\" | undefined;\n\t#appFactoryOwner?: () => { generation: string; pending: number; unknown: string[] };\n\t/** The SDK factory supplies its real asynchronous owner, once, before returning. */\n\tregisterAppLifecycleFactoryOwner(owner: () => { generation: string; pending: number; unknown: string[] }): void {\n\t\tif (this.#appFactoryOwner) throw new Error(\"Factory lifecycle owner already registered\");\n\t\tthis.#appFactoryOwner = owner;\n\t}\n\tgetAppLifecycleActivity(): {\n\t\tgeneration: string; complete: boolean; starting: number; queued: number;\n\t\trunning: number; settling: number; unknown: string[];\n\t} {\n\t\tconst read = (appLifecycle as typeof appLifecycle & {\n\t\t\t\tgetPhysicalRunResourceActivity?: (ledger: ReturnType<typeof appLifecycle.createRunResourceLedger>) => {\n\t\t\t\tgeneration: string; complete: boolean; running: number; unknown: string[];\n\t\t\t};\n\t\t}).getPhysicalRunResourceActivity;\n\t\tconst physical = read?.(this.agent.resourceLedger);\n\t\tconst factory = this.#appFactoryOwner?.();\n\t\tconst unknown = [...(physical?.unknown ?? [\"sdk_physical_ledger_unrepresented\"]),\n\t\t\t...(factory?.unknown ?? [\"sdk_factory_ownership_unrepresented\"]),\n\t\t\t...(this.#disposeTerminalError === undefined ? [] : [\"sdk_session_cleanup_unconfirmed\"])];\n\t\treturn { generation: crypto.createHash(\"sha256\").update(`${physical?.generation ?? \"missing\"}:${factory?.generation ?? 0}:${Number(this.#isDisposed)}:${Number(this.#disposeCompleted)}`).digest(\"hex\"),\n\t\t\tcomplete: unknown.length === 0, starting: factory?.pending ?? 0, queued: 0,\n\t\t\trunning: (physical?.running ?? 0) + this.#physicalPromptCompletions.size + this.#physicalPostPromptTasks.size + Number(!this.#isDisposed),\n\t\t\tsettling: this.#isDisposed && !this.#disposeCompleted ? 1 : 0, unknown: [...new Set(unknown)] };\n\t}"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/config/model-preset-registry.ts",
+      "sourceBeforeSha256": "018af8c99c6d9e381921b419845527cd260a5c2fb8490ff5311abb4dcf59468a",
+      "sourceAfterSha256": "f89a86061a726f7248f613982418eb001eb3d030769f0353bb01a79b5d722608",
+      "replacements": [
+        {
+          "before": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void,\n): () => Promise<void> {\n\tif (dependencies.automaticRefresh === false) return async () => {};\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n",
+          "after": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport type ModelPresetRegistryBackgroundController = (() => Promise<void>) & {\n\tgetActivity(): { revision: number; pending: number; scheduled: boolean; deferred: boolean; fenced: boolean };\n\tsetAdmissionFence(closed: boolean): void;\n\tawaitSettlement(): Promise<void>;\n};\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void | Promise<void>,\n): ModelPresetRegistryBackgroundController {\n\tif (dependencies.automaticRefresh === false) {\n\t\tlet fenced = false; let revision = 0;\n\t\treturn Object.assign(async () => {}, {\n\t\t\tgetActivity: () => ({ revision, pending: 0, scheduled: false, deferred: false, fenced }),\n\t\t\tsetAdmissionFence: (closed: boolean) => { if (fenced !== closed) { fenced = closed; revision++; } },\n\t\t\tawaitSettlement: async () => {},\n\t\t});\n\t}\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n"
+        },
+        {
+          "before": "\tlet disposal: Promise<void> | undefined;\n\tconst consumer: RefreshFlightConsumer = { cancelled: false };\n\tconst pendingFlights = new Set<Promise<ModelPresetRegistryRefreshResult>>();\n\tlet knownManifestSha256 = dependencies.knownManifestSha256 ?? status.manifestSha256;\n\tconst publicationFingerprint = (current: ModelPresetRegistryStatus): string =>\n\t\tJSON.stringify({\n",
+          "after": "\tlet disposal: Promise<void> | undefined;\n\tconst consumer: RefreshFlightConsumer = { cancelled: false };\n\tconst pendingFlights = new Set<Promise<ModelPresetRegistryRefreshResult>>();\n\tconst pendingActivities = new Set<Promise<void>>();\n\tlet fenced = false;\n\tlet revision = 0;\n\tlet deferredPublication = false;\n\tlet nextRefreshAt: number | undefined;\n\tconst own = (operation: () => Promise<void>): Promise<void> => {\n\t\tconst task = Promise.resolve().then(operation).finally(() => {\n\t\t\tpendingActivities.delete(task); revision++;\n\t\t});\n\t\tpendingActivities.add(task); revision++;\n\t\tvoid task.catch(() => {});\n\t\treturn task;\n\t};\n\tlet knownManifestSha256 = dependencies.knownManifestSha256 ?? status.manifestSha256;\n\tconst publicationFingerprint = (current: ModelPresetRegistryStatus): string =>\n\t\tJSON.stringify({\n"
+        },
+        {
+          "before": "\t\t\tcacheHealth: current.cacheHealth,\n\t\t});\n\tlet publishedFingerprint = publicationFingerprint(status);\n\tconst publishCurrentStatus = (): void => {\n\t\tif (cancelled) return;\n\t\ttry {\n\t\t\tconst currentStatus = getModelPresetRegistryStatus({ ...dependencies, agentDir });\n",
+          "after": "\t\t\tcacheHealth: current.cacheHealth,\n\t\t});\n\tlet publishedFingerprint = publicationFingerprint(status);\n\tconst publishCurrentStatus = async (): Promise<void> => {\n\t\tif (cancelled) return;\n\t\ttry {\n\t\t\tconst currentStatus = getModelPresetRegistryStatus({ ...dependencies, agentDir });\n"
+        },
+        {
+          "before": "\t\t\tif (currentFingerprint !== publishedFingerprint) {\n\t\t\t\tpublishedFingerprint = currentFingerprint;\n\t\t\t\ttry {\n\t\t\t\t\tonAccepted?.();\n\t\t\t\t} catch {\n\t\t\t\t\t// Consumer publication must not make a durable local control mutation fail.\n\t\t\t\t}\n",
+          "after": "\t\t\tif (currentFingerprint !== publishedFingerprint) {\n\t\t\t\tpublishedFingerprint = currentFingerprint;\n\t\t\t\ttry {\n\t\t\t\t\tawait onAccepted?.();\n\t\t\t\t} catch {\n\t\t\t\t\t// Consumer publication must not make a durable local control mutation fail.\n\t\t\t\t}\n"
+        },
+        {
+          "before": "\t\t\t// The origin refresh below records bounded diagnostics; local publication remains best-effort.\n\t\t}\n\t};\n\tconst unsubscribe = subscribeRegistryChanges(agentDir, () => queueMicrotask(publishCurrentStatus));\n\tlet timer: Timer | undefined;\n\tconst schedule = (delayMs: number): void => {\n\t\tif (cancelled) return;\n\t\ttimer = setTimeout(() => {\n\t\t\tif (cancelled) return;\n\t\t\tconst releaseParsedStates = holdParsedStates();\n\t\t\tpublishCurrentStatus();\n\t\t\tconst flight = getRefreshFlight({ ...dependencies, agentDir, knownManifestSha256 }, consumer);\n\t\t\tpendingFlights.add(flight.promise);\n\t\t\tvoid flight.promise\n\t\t\t\t.then(result => {\n\t\t\t\t\tif (result.status === \"updated\") knownManifestSha256 = result.manifestSha256;\n\t\t\t\t\tif (!cancelled) {\n\t\t\t\t\t\tlet shouldPublish = false;\n",
+          "after": "\t\t\t// The origin refresh below records bounded diagnostics; local publication remains best-effort.\n\t\t}\n\t};\n\tconst queuePublication = (): void => {\n\t\tif (cancelled) return;\n\t\tif (fenced) {\n\t\t\tif (!deferredPublication) { deferredPublication = true; revision++; }\n\t\t\treturn;\n\t\t}\n\t\t// Reserve before the microtask: a later fence cannot disown this callback.\n\t\tvoid own(publishCurrentStatus);\n\t};\n\tconst unsubscribe = subscribeRegistryChanges(agentDir, queuePublication);\n\tlet timer: Timer | undefined;\n\tconst schedule = (delayMs: number): void => {\n\t\tif (cancelled) return;\n\t\tnextRefreshAt = Date.now() + delayMs;\n\t\trevision++;\n\t\tif (fenced) return;\n\t\ttimer = setTimeout(() => {\n\t\t\ttimer = undefined;\n\t\t\tif (cancelled || fenced) return;\n\t\t\tnextRefreshAt = undefined;\n\t\t\tvoid own(async () => {\n\t\t\t\tif (cancelled) return;\n\t\t\t\tconst releaseParsedStates = holdParsedStates();\n\t\t\t\tconst publication = own(publishCurrentStatus);\n\t\t\t\tconst flight = getRefreshFlight({ ...dependencies, agentDir, knownManifestSha256 }, consumer);\n\t\t\t\tpendingFlights.add(flight.promise);\n\t\t\t\ttry {\n\t\t\t\t\tconst [flightResult] = await Promise.allSettled([flight.promise, publication]);\n\t\t\t\t\tif (flightResult.status === \"rejected\") return;\n\t\t\t\t\tconst result = flightResult.value;\n\t\t\t\t\tif (result.status === \"updated\") knownManifestSha256 = result.manifestSha256;\n\t\t\t\t\tif (!cancelled) {\n\t\t\t\t\t\tlet shouldPublish = false;\n"
+        },
+        {
+          "before": "\t\t\t\t\t\t} catch {\n\t\t\t\t\t\t\tshouldPublish = result.status === \"updated\";\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (shouldPublish) onAccepted?.();\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(() => undefined)\n\t\t\t\t.finally(() => {\n\t\t\t\t\treleaseParsedStates();\n\t\t\t\t\tpendingFlights.delete(flight.promise);\n\t\t\t\t\tschedule(refreshIntervalMs);\n\t\t\t\t});\n\t\t}, delayMs);\n\t\ttimer.unref?.();\n\t};\n\tschedule(initialDelay);\n\treturn () => {\n\t\tif (disposal) return disposal;\n\t\tcancelled = true;\n\t\tconsumer.cancelled = true;\n\t\tunsubscribe();\n\t\tif (timer) clearTimeout(timer);\n\t\tdisposal = Promise.allSettled([...pendingFlights]).then(() => undefined);\n\t\treturn disposal;\n\t};\n}\n",
+          "after": "\t\t\t\t\t\t} catch {\n\t\t\t\t\t\t\tshouldPublish = result.status === \"updated\";\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (shouldPublish) await onAccepted?.();\n\t\t\t\t\t}\n\t\t\t\t} finally {\n\t\t\t\t\treleaseParsedStates();\n\t\t\t\t\tpendingFlights.delete(flight.promise);\n\t\t\t\t\tschedule(refreshIntervalMs);\n\t\t\t\t}\n\t\t\t});\n\t\t}, delayMs);\n\t\ttimer.unref?.();\n\t};\n\tschedule(initialDelay);\n\tconst awaitSettlement = async (): Promise<void> => {\n\t\twhile (pendingActivities.size > 0) await Promise.allSettled([...pendingActivities]);\n\t};\n\tconst cancel = () => {\n\t\tif (disposal) return disposal;\n\t\tcancelled = true;\n\t\tfenced = true; revision++;\n\t\tconsumer.cancelled = true;\n\t\tunsubscribe();\n\t\tif (timer) clearTimeout(timer);\n\t\ttimer = undefined; nextRefreshAt = undefined; deferredPublication = false;\n\t\tdisposal = awaitSettlement();\n\t\treturn disposal;\n\t};\n\treturn Object.assign(cancel, {\n\t\tgetActivity: () => ({ revision, pending: pendingActivities.size,\n\t\t\tscheduled: timer !== undefined, deferred: deferredPublication || (fenced && nextRefreshAt !== undefined), fenced }),\n\t\tsetAdmissionFence: (closed: boolean) => {\n\t\t\tif (cancelled || fenced === closed) return;\n\t\t\tfenced = closed; revision++;\n\t\t\tif (closed) {\n\t\t\t\tif (timer) clearTimeout(timer);\n\t\t\t\ttimer = undefined;\n\t\t\t} else {\n\t\t\t\tif (deferredPublication) { deferredPublication = false; queuePublication(); }\n\t\t\t\tif (nextRefreshAt !== undefined) schedule(Math.max(0, nextRefreshAt - Date.now()));\n\t\t\t}\n\t\t},\n\t\tawaitSettlement,\n\t});\n}\n"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/ai",
+      "path": "src/providers/gitlab-duo.ts",
+      "sourceBeforeSha256": "10915e09b45f0f0be0de14842851da975319514623245d12ab0ed154bf12a64a",
+      "sourceAfterSha256": "a22d6bc7dc2ed170f72885cc36f49677568f29fc7fe1922a2bbf4a2319e593a1",
+      "replacements": [
+        {
+          "before": "import { copyProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\n",
+          "after": "import { runAppStreamProducer, adoptAppStreamProducer } from \"../utils/event-stream\";\nimport { copyProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\n"
+        },
+        {
+          "before": "\tmodel: Model<Api>,\n\tcontext: Context,\n\toptions?: SimpleStreamOptions,\n): AssistantMessageEventStream {\n\tconst stream = new AssistantMessageEventStream();\n\n\t(async () => {\n\t\ttry {\n\t\t\tif (!options?.apiKey) {\n\t\t\t\tthrow new Error(\"Missing GitLab access token. Run /login gitlab-duo or set GITLAB_TOKEN.\");\n\t\t\t}\n\n\t\t\tconst mapping = getModelMapping(model.id);\n",
+          "after": "\tmodel: Model<Api>,\n\tcontext: Context,\n\toptions?: SimpleStreamOptions,\n): AssistantMessageEventStream {\n\tconst stream = new AssistantMessageEventStream();\n\n\trunAppStreamProducer(stream, async () => {\n\t\ttry {\n\t\t\tif (!options?.apiKey) {\n\t\t\t\tthrow new Error(\"Missing GitLab access token. Run /login gitlab-duo or set GITLAB_TOKEN.\");\n\t\t\t}\n\n\t\t\tconst mapping = getModelMapping(model.id);\n"
+        },
+        {
+          "before": "\t\t\tfor await (const event of inner) {\n\t\t\t\tstream.push(event);\n\t\t\t}\n\t\t} catch (err) {\n\t\t\tconst reason = options?.signal?.aborted ? \"aborted\" : \"error\";\n\t\t\tstream.push({\n\t\t\t\ttype: \"error\",\n\t\t\t\treason,\n\t\t\t\terror: { ...createProviderErrorMessage(model, err), stopReason: reason },\n\t\t\t});\n\t\t}\n\t})();",
+          "after": "\t\t\tadoptAppStreamProducer(stream, inner);\n\t\t\tfor await (const event of inner) {\n\t\t\t\tstream.push(event);\n\t\t\t}\n\t\t} catch (err) {\n\t\t\tconst reason = options?.signal?.aborted ? \"aborted\" : \"error\";\n\t\t\tstream.push({\n\t\t\t\ttype: \"error\",\n\t\t\t\treason,\n\t\t\t\terror: { ...createProviderErrorMessage(model, err), stopReason: reason },\n\t\t\t});\n\t\t}\n\t});"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/sdk/host/host.ts",
+      "sourceBeforeSha256": "c098f350c528bcd23828571e1650c3203d80ee5c022673f93a9b6b0c4ca9bea0",
+      "sourceAfterSha256": "d58cc8abbaeafac385ea46b60a1f244dc075050c62ff9a61103cf2b121256113",
+      "replacements": [
+        {
+          "before": "import { logger } from \"@gajae-code/utils\";",
+          "after": "import { AsyncLocalStorage } from \"node:async_hooks\";\nimport { logger } from \"@gajae-code/utils\";"
+        },
+        {
+          "before": "export type SdkRequestObserver = (kind: \"control\" | \"query\", connectionId: string, frame: SdkFrame) => void;",
+          "after": "export type SdkRequestObserver = (kind: \"control\" | \"query\", connectionId: string, frame: SdkFrame) => void;\n\nconst appHostContext = new AsyncLocalStorage<{ owner: AppSdkHostOwner; token: object }>();\n/** Session-local physical ownership, independent of bounded/logical SDK shutdown. */\nexport class AppSdkHostOwner {\n\treadonly #epoch = crypto.randomUUID();\n\t#revision = 0;\n\treadonly #tasks = new Set<Promise<void>>();\n\treadonly #active = new Set<object>();\n\treadonly #timers = new Map<ReturnType<typeof setTimeout>, () => void>();\n\treadonly #unknown = new Set<string>();\n\tmarkUnknown(reason: string): void { if (!this.#unknown.has(reason)) { this.#unknown.add(reason); this.#revision++; } }\n\tgetAppLifecycleActivity() {\n\t\treturn { generation: `${this.#epoch}:${this.#revision}`, complete: this.#unknown.size === 0,\n\t\t\tstarting: 0, queued: this.#timers.size, running: this.#tasks.size, settling: 0, unknown: [...this.#unknown] };\n\t}\n\town<T>(operation: () => T | PromiseLike<T>): Promise<T> {\n\t\tconst reservation = Promise.withResolvers<void>(); const token = {};\n\t\tthis.#tasks.add(reservation.promise); this.#active.add(token); this.#revision++;\n\t\tconst finish = () => { this.#tasks.delete(reservation.promise); this.#active.delete(token); this.#revision++; reservation.resolve(); };\n\t\ttry { return Promise.resolve(appHostContext.run({ owner: this, token }, operation)).finally(finish); }\n\t\tcatch (error) { finish(); return Promise.reject(error); }\n\t}\n\tretain<T>(task: PromiseLike<T>): Promise<T> { return this.own(() => task); }\n\tschedule(operation: () => void | Promise<void>, delay: number): ReturnType<typeof setTimeout> {\n\t\tconst due = Promise.withResolvers<void>();\n\t\tvoid this.own(() => due.promise);\n\t\tconst timer = setTimeout(() => {\n\t\t\tthis.#timers.delete(timer); this.#revision++;\n\t\t\tvoid this.own(async () => {\n\t\t\t\ttry { await operation(); }\n\t\t\t\tcatch { this.markUnknown(\"sdk_host_callback_failed\"); }\n\t\t\t\tfinally { due.resolve(); }\n\t\t\t});\n\t\t}, delay);\n\t\tthis.#timers.set(timer, due.resolve); this.#revision++;\n\t\treturn timer;\n\t}\n\tcancelTimer(timer: ReturnType<typeof setTimeout>): void {\n\t\tclearTimeout(timer); const release = this.#timers.get(timer);\n\t\tif (release) { this.#timers.delete(timer); this.#revision++; release(); }\n\t}\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\tconst context = appHostContext.getStore();\n\t\tif (context?.owner === this && this.#active.has(context.token)) {\n\t\t\tthis.markUnknown(\"sdk_host_reentrant_settlement\");\n\t\t\tthrow new Error(\"Cannot join SDK host ownership from its own callback\");\n\t\t}\n\t\twhile (this.#tasks.size) await Promise.allSettled([...this.#tasks]);\n\t}\n}\n\n/** Capture the initiating host across detached continuations, without process-global ownership. */\nexport function ownAppSdkHostTask<T>(operation: () => T | PromiseLike<T>): Promise<T> {\n\tconst owner = appHostContext.getStore()?.owner;\n\tif (owner) return owner.own(operation);\n\ttry { return Promise.resolve(operation()); } catch (error) { return Promise.reject(error); }\n}\nexport function currentAppSdkHostOwner(): AppSdkHostOwner | undefined { return appHostContext.getStore()?.owner; }"
+        },
+        {
+          "before": "export interface SessionSdkHostOptions extends HostEndpointAdapters {",
+          "after": "export interface SessionSdkHostOptions extends HostEndpointAdapters {\n\tappLifecycleOwner?: AppSdkHostOwner;"
+        },
+        {
+          "before": "export class SessionSdkHost {",
+          "after": "export class SessionSdkHost {\n\treadonly appLifecycleOwner: AppSdkHostOwner;"
+        },
+        {
+          "before": "\t\tthis.#options = options;\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: options.sendFrame,\n\t\t\tinstallDefinitions: options.installProviderDefinitions,\n\t\t\tonDefinitionsRemoved: options.onProviderDefinitionsRemoved,",
+          "after": "\t\tthis.appLifecycleOwner = options.appLifecycleOwner ?? new AppSdkHostOwner();\n\t\tthis.#options = { ...options, sendFrame: (connectionId, frame) =>\n\t\t\tthis.appLifecycleOwner.own(() => options.sendFrame(connectionId, frame)) };\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: this.#options.sendFrame,\n\t\t\t// Lease expiry, reconciliation and disconnect drop these promises upstream.\n\t\t\t// Retain them here, where every asynchronous install/removal originates.\n\t\t\tinstallDefinitions: (capability, definitions, registration) => {\n\t\t\t\tconst installed = options.installProviderDefinitions?.(capability, definitions, registration);\n\t\t\t\treturn installed ? this.appLifecycleOwner.retain(installed) : undefined;\n\t\t\t},\n\t\t\tonDefinitionsRemoved: capability => {\n\t\t\t\tconst removed = options.onProviderDefinitionsRemoved?.(capability);\n\t\t\t\treturn removed ? this.appLifecycleOwner.retain(removed) : undefined;\n\t\t\t},"
+        },
+        {
+          "before": "\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tvoid this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t});\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n",
+          "after": "\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tif (this.#stopping || !this.#started) return;\n\t\tvoid this.appLifecycleOwner.own(() => this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t}));\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n"
+        },
+        {
+          "before": "\t\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\t\tif (!this.#started || this.#stopping) return;\n\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\tthis.#dispatches++;\n\t\t\t\tvoid this.#onFrame(connectionId, frame).finally(() => {\n\t\t\t\t\tthis.#dispatches--;\n\t\t\t\t});\n\t\t\t});",
+          "after": "\t\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\t\tif (!this.#started || this.#stopping) return;\n\t\t\t\tthis.#dispatches++;\n\t\t\t\tvoid this.appLifecycleOwner.own(() => {\n\t\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\t\treturn this.#onFrame(connectionId, frame);\n\t\t\t\t}).finally(() => {\n\t\t\t\t\tthis.#dispatches--;\n\t\t\t\t});\n\t\t\t});"
+        },
+        {
+          "before": "\t * at that same generation. Authority is re-proved after the gate resolves,\n\t * because a stop or an endpoint roll can land while it is in flight, and an\n\t * exact retry after a successful activation is answered `already` instead of\n\t * publishing a second readiness signal.\n\t */\n\tactivate(expectedGeneration?: number): Promise<SessionActivationOutcome> {\n\t\tconst attempt = this.#activation.then(\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t);\n\t\tthis.#activation = attempt.then(\n\t\t\toutcome => outcome,\n\t\t\t() => \"authority_unavailable\" as const,\n\t\t);\n\t\treturn attempt;\n\t}\n",
+          "after": "\t * at that same generation. Authority is re-proved after the gate resolves,\n\t * because a stop or an endpoint roll can land while it is in flight, and an\n\t * exact retry after a successful activation is answered `already` instead of\n\t * publishing a second readiness signal.\n\t */\n\tactivate(expectedGeneration?: number): Promise<SessionActivationOutcome> {\n\t\tconst attempt = this.appLifecycleOwner.own(() => this.#activation.then(\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t\t() => this.#activateOnce(expectedGeneration),\n\t\t));\n\t\tthis.#activation = attempt.then(\n\t\t\toutcome => outcome,\n\t\t\t() => \"authority_unavailable\" as const,\n\t\t);\n\t\treturn attempt;\n\t}\n"
+        },
+        {
+          "before": "\t\tconst report = this.#activityReportTail.then(write, write);\n",
+          "after": "\t\tconst report = this.appLifecycleOwner.own(() => this.#activityReportTail.then(write, write));\n"
+        }
+      ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/sdk/host/session-runtime.ts",
+      "sourceBeforeSha256": "6dccecca6891803e302c80e026a7e294dec41f3d62955231833f339843e4184a",
+      "sourceAfterSha256": "d41dd29d588e27246405e8095ae701f8ab94c4b9e9b44a2afd5805e60bec3d65",
+      "replacements": [
+        {
+          "before": "import {\n\tEXECUTION_APPROVAL_RESPONDER_CAPABILITY,\n\tGATE_RESPONDER_CAPABILITY,\n",
+          "after": "import {\n\tAppSdkHostOwner,\n\townAppSdkHostTask,\n\tEXECUTION_APPROVAL_RESPONDER_CAPABILITY,\n\tGATE_RESPONDER_CAPABILITY,\n"
+        },
+        {
+          "before": "export class SessionSdkSessionRuntime {\n\treadonly host: SessionSdkHost;\n",
+          "after": "export class SessionSdkSessionRuntime {\n\treadonly appLifecycleOwner: AppSdkHostOwner;\n\treadonly host: SessionSdkHost;\n"
+        },
+        {
+          "before": "\tconstructor(options: SessionSdkRuntimeOptions) {\n\t\tthis.transport = options.transport;\n",
+          "after": "\tconstructor(options: SessionSdkRuntimeOptions) {\n\t\tthis.appLifecycleOwner = options.appLifecycleOwner ?? new AppSdkHostOwner();\n\t\tthis.transport = options.transport;\n"
+        },
+        {
+          "before": "\t\t\tconnectionCapabilities: this.#connectionCapabilitiesProvider,\n",
+          "after": "\t\t\tappLifecycleOwner: this.appLifecycleOwner,\n\t\t\tconnectionCapabilities: this.#connectionCapabilitiesProvider,\n"
+        },
+        {
+          "before": "\tsendFrameTo(connectionId: string, frame: SdkFrame): void {\n\t\ttry {\n\t\t\tconst result = this.transport.sendFrame(connectionId, frame);\n\t\t\tif (result instanceof Promise) result.catch(() => undefined);\n\t\t} catch {\n",
+          "after": "\tsendFrameTo(connectionId: string, frame: SdkFrame): void {\n\t\ttry {\n\t\t\tvoid this.appLifecycleOwner.own(() => this.transport.sendFrame(connectionId, frame)).catch(() => undefined);\n\t\t} catch {\n"
+        },
+        {
+          "before": "\t}\n}\n\n/** Narrow extension-facing factory for the SDK-only session path. */\nexport interface CreateSdkSessionRuntimeOptions {",
+          "after": "\t}\n\n\tasync awaitAppLifecycleSettlement(): Promise<void> {\n\t\tawait this.appLifecycleOwner.awaitAppLifecycleSettlement();\n\t\tconst transport = this.transport as SessionSdkTransport & { awaitAppLifecycleSettlement?: () => Promise<void> };\n\t\tif (transport.awaitAppLifecycleSettlement) await transport.awaitAppLifecycleSettlement();\n\t\telse this.appLifecycleOwner.markUnknown(\"sdk_host_transport_unrepresented\");\n\t}\n}\n\n/** Narrow extension-facing factory for the SDK-only session path. */\nexport interface CreateSdkSessionRuntimeOptions {\n\tregisterAppLifecycleOwner?: (owner: AppSdkHostOwner) => void;"
+        },
+        {
+          "before": "\t\t\tsubmission = Promise.resolve(\n\t\t\t\trun({\n\t\t\t\t\tonPreflightAccepted: () => void accept().catch(() => undefined),",
+          "after": "\t\t\tsubmission = ownAppSdkHostTask(() =>\n\t\t\t\trun({\n\t\t\t\t\tonPreflightAccepted: () => void ownAppSdkHostTask(accept).catch(() => undefined),"
+        },
+        {
+          "before": "\t\t\t);\n\t\t\tvoid submission.then(",
+          "after": "\t\t\t);\n\t\t\tvoid ownAppSdkHostTask(() => submission.then("
+        },
+        {
+          "before": "\t\t\t\t\t\t\t\t\t\treturn attemptTerminalization(remaining);\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tawait Bun.sleep(1_000);\n\t\t\t\t\t\t\t\t\treturn attemptTerminalization(remaining - 1);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tvoid attemptTerminalization(3);\n\t\t\t\t\t\t}\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tif (allowCompletionFallback) {\n\t\t\t\t\t\tvoid accept().catch(() => undefined);\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tsettled = true;\n\t\t\t\t\tpreflight.reject(\n\t\t\t\t\t\tObject.assign(new Error(\"Prompt submission completed without preflight acceptance.\"), {\n\t\t\t\t\t\t\tcode: \"busy\",\n",
+          "after": "\t\t\t\t\t\t\t\t\t\treturn attemptTerminalization(remaining);\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tawait Bun.sleep(1_000);\n\t\t\t\t\t\t\t\t\treturn attemptTerminalization(remaining - 1);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tvoid ownAppSdkHostTask(() => attemptTerminalization(3));\n\t\t\t\t\t\t}\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tif (allowCompletionFallback) {\n\t\t\t\t\t\tvoid ownAppSdkHostTask(accept).catch(() => undefined);\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tsettled = true;\n\t\t\t\t\tpreflight.reject(\n\t\t\t\t\t\tObject.assign(new Error(\"Prompt submission completed without preflight acceptance.\"), {\n\t\t\t\t\t\t\tcode: \"busy\",\n"
+        },
+        {
+          "before": "\t\t\t\t\t\tretirePendingOwner?.(kind, correlation);\n\t\t\t\t\t\t// agent_failed alone is diagnostic-only (agent_end is the\n\t\t\t\t\t\t// terminal boundary), so the failure reason is recorded first\n\t\t\t\t\t\t// and the same submission is then terminalized as failed.\n\t\t\t\t\t\t// Terminalizing only with agent_failed would leave the record\n\t\t\t\t\t\t// accepted forever — exactly the #4668 zero-activity strand.\n\t\t\t\t\t\tvoid (async () => {\n\t\t\t\t\t\t\t// Compound failure+terminal recovery, kind-aware (exact-head review P1):\n\t\t\t\t\t\t\t// the reason must be durable BEFORE the boundary or the rejection reads\n\t\t\t\t\t\t\t// terminal_ok. Prompts hand the compound intent to the deadline manager\n\t\t\t\t\t\t\t// (which also retires pending ownership at expiry). Skills have NO lease,\n\t\t\t\t\t\t\t// so their recovery owner is this bounded in-place retry loop: the same\n\t\t\t\t\t\t\t// order, retried, until both writes land or the budget is spent.\n",
+          "after": "\t\t\t\t\t\tretirePendingOwner?.(kind, correlation);\n\t\t\t\t\t\t// agent_failed alone is diagnostic-only (agent_end is the\n\t\t\t\t\t\t// terminal boundary), so the failure reason is recorded first\n\t\t\t\t\t\t// and the same submission is then terminalized as failed.\n\t\t\t\t\t\t// Terminalizing only with agent_failed would leave the record\n\t\t\t\t\t\t// accepted forever — exactly the #4668 zero-activity strand.\n\t\t\t\t\t\tvoid ownAppSdkHostTask(async () => {\n\t\t\t\t\t\t\t// Compound failure+terminal recovery, kind-aware (exact-head review P1):\n\t\t\t\t\t\t\t// the reason must be durable BEFORE the boundary or the rejection reads\n\t\t\t\t\t\t\t// terminal_ok. Prompts hand the compound intent to the deadline manager\n\t\t\t\t\t\t\t// (which also retires pending ownership at expiry). Skills have NO lease,\n\t\t\t\t\t\t\t// so their recovery owner is this bounded in-place retry loop: the same\n\t\t\t\t\t\t\t// order, retried, until both writes land or the budget is spent.\n"
+        },
+        {
+          "before": "\t\t\t\t\t\t\t\t\t\t// Sanitized representation only: the raw transition error may\n\t\t\t\t\t\t\t\t\t\t// carry transport or filesystem detail (exact-head review P2).\n\t\t\t\t\t\t\t\t\t\terror: sanitizePromptFailure(transitionError),\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tvoid attemptRejectionTerminalization(3);\n\t\t\t\t\t\t})();\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tsettled = true;\n\t\t\t\t\tpreflight.reject(error);\n\t\t\t\t},\n\t\t\t);\n\t\t\tawait preflight.promise;\n\t\t\treturn {\n\t\t\t\taccepted: true,\n\t\t\t\t...correlation,\n\t\t\t\t...(retainedClientRef === undefined ? {} : { clientRef: retainedClientRef }),\n\t\t\t\t...(acceptedFields?.() ?? {}),\n",
+          "after": "\t\t\t\t\t\t\t\t\t\t// Sanitized representation only: the raw transition error may\n\t\t\t\t\t\t\t\t\t\t// carry transport or filesystem detail (exact-head review P2).\n\t\t\t\t\t\t\t\t\t\terror: sanitizePromptFailure(transitionError),\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tawait attemptRejectionTerminalization(3);\n\t\t\t\t\t\t});\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\tsettled = true;\n\t\t\t\t\tpreflight.reject(error);\n\t\t\t\t},\n\t\t\t));\n\t\t\tawait preflight.promise;\n\t\t\treturn {\n\t\t\t\taccepted: true,\n\t\t\t\t...correlation,\n\t\t\t\t...(retainedClientRef === undefined ? {} : { clientRef: retainedClientRef }),\n\t\t\t\t...(acceptedFields?.() ?? {}),\n"
+        },
+        {
+          "before": "export function createSdkSessionRuntimeExtension(api: ExtensionAPI, options: CreateSdkSessionRuntimeOptions): void {",
+          "after": "export function createSdkSessionRuntimeExtension(api: ExtensionAPI, options: CreateSdkSessionRuntimeOptions): void {\n\tconst appHost = new AppSdkHostOwner();\n\toptions.registerAppLifecycleOwner?.(appHost);\n\tconst appRuntimes = new Set<SessionSdkSessionRuntime>();\n\tconst appJoin = appHost.awaitAppLifecycleSettlement.bind(appHost);\n\tappHost.awaitAppLifecycleSettlement = async () => {\n\t\tawait appJoin();\n\t\tfor (const runtime of appRuntimes) {\n\t\t\tconst transport = runtime.transport as SessionSdkTransport & { awaitAppLifecycleSettlement?: () => Promise<void> };\n\t\t\tif (transport.awaitAppLifecycleSettlement) await transport.awaitAppLifecycleSettlement();\n\t\t\telse appHost.markUnknown(\"sdk_host_transport_unrepresented\");\n\t\t}\n\t\tawait appJoin();\n\t};"
+        },
+        {
+          "before": "\t\ttypeof sdkRunToken === \"string\" && sdkRunToken.length > 0\n\t\t\t? lifecycleRunOwners.get(sdkRunToken)?.state\n\t\t\t: lifecycleStateForContext(ctx, type);\n\tconst removeRetiredLifecycleOwner = (owner: RuntimeState): void => {\n\t\tconst timer = retiredLifecycleOwnerTimers.get(owner);\n\t\tif (timer !== undefined) {\n\t\t\tclearTimeout(timer);\n\t\t\tretiredLifecycleOwnerTimers.delete(owner);\n\t\t}\n\t\tconst owners = retiredLifecycleOwners.get(owner.sessionId);\n\t\tif (!owners) {\n\t\t\tambiguousLifecycleIdentities.delete(owner.sessionIdentity);\n\t\t\treturn;\n",
+          "after": "\t\ttypeof sdkRunToken === \"string\" && sdkRunToken.length > 0\n\t\t\t? lifecycleRunOwners.get(sdkRunToken)?.state\n\t\t\t: lifecycleStateForContext(ctx, type);\n\tconst removeRetiredLifecycleOwner = (owner: RuntimeState): void => {\n\t\tconst timer = retiredLifecycleOwnerTimers.get(owner);\n\t\tif (timer !== undefined) {\n\t\t\tappHost.cancelTimer(timer);\n\t\t\tretiredLifecycleOwnerTimers.delete(owner);\n\t\t}\n\t\tconst owners = retiredLifecycleOwners.get(owner.sessionId);\n\t\tif (!owners) {\n\t\t\tambiguousLifecycleIdentities.delete(owner.sessionIdentity);\n\t\t\treturn;\n"
+        },
+        {
+          "before": "\tconst trackLifecycle = (handler: () => Promise<void>, owner: RuntimeState | undefined): Promise<void> => {\n\t\tif (!owner) return Promise.resolve();\n\t\tlet task: Promise<void>;\n\t\ttask = handler().finally(() => {\n\t\t\towner.lifecycleTasks.delete(task);\n\t\t\tmaybeRetireLifecycleOwner(owner);\n\t\t});\n",
+          "after": "\tconst trackLifecycle = (handler: () => Promise<void>, owner: RuntimeState | undefined): Promise<void> => {\n\t\tif (!owner) return Promise.resolve();\n\t\tlet task: Promise<void>;\n\t\ttask = appHost.own(async () => {\n\t\t\ttry { await handler(); }\n\t\t\tfinally { owner.lifecycleTasks.delete(task); maybeRetireLifecycleOwner(owner); }\n\t\t});\n"
+        },
+        {
+          "before": "\t\t\t\t\t\tskillTerminalRecoveryKeys.delete(recoveryKey);\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\treturn attempt();\n\t\t\t\t}\n\t\t\t};\n\t\t\tvoid attempt().finally(() => skillTerminalRecoveryControllers.delete(recoveryKey));\n\t\t};\n\t\tif (type === \"agent_end\" && isContinuingMidRunMaintenanceOutcome(maintenanceOutcome)) {\n\t\t\ttry {\n\t\t\t\tcurrent.runtime.emitEvent({ type, sessionId: ctx.sessionManager.getSessionId() });\n\t\t\t} catch {\n\t\t\t\t// Maintenance checkpoints are non-terminal lifecycle observations.\n",
+          "after": "\t\t\t\t\t\tskillTerminalRecoveryKeys.delete(recoveryKey);\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}\n\t\t\t\t\treturn attempt();\n\t\t\t\t}\n\t\t\t};\n\t\t\tvoid appHost.own(async () => {\n\t\t\t\ttry { await attempt(); } finally { skillTerminalRecoveryControllers.delete(recoveryKey); }\n\t\t\t});\n\t\t};\n\t\tif (type === \"agent_end\" && isContinuingMidRunMaintenanceOutcome(maintenanceOutcome)) {\n\t\t\ttry {\n\t\t\t\tcurrent.runtime.emitEvent({ type, sessionId: ctx.sessionManager.getSessionId() });\n\t\t\t} catch {\n\t\t\t\t// Maintenance checkpoints are non-terminal lifecycle observations.\n"
+        },
+        {
+          "before": "\t\tconst deadlineManager = new PromptDeadlineManager({\n\t\t\treconciliation,\n",
+          "after": "\t\tconst deadlineManager = new PromptDeadlineManager({\n\t\t\tappLifecycleOwner: appHost,\n\t\t\treconciliation,\n"
+        },
+        {
+          "before": "\t\t\tconst tracked = resolution.finally(() => inFlightGateResolutions.delete(tracked));",
+          "after": "\t\t\tconst tracked = appHost.own(async () => {\n\t\t\t\ttry { return await resolution; } finally { inFlightGateResolutions.delete(tracked); }\n\t\t\t});"
+        },
+        {
+          "before": "\t\t\tconst timeout = Bun.sleep(GATE_RESOLUTION_QUIESCENCE_MS).then(() => \"timed_out\" as const);\n\t\t\tif ((await Promise.race([settled, timeout])) === \"timed_out\") {\n\t\t\t\tlogger.warn(\"SDK workflow gate resolution drain timed out; proceeding with uncertain outcomes.\");\n\t\t\t}",
+          "after": "\t\t\tlet timer: ReturnType<typeof setTimeout> | undefined;\n\t\t\tconst timeout = new Promise<\"timed_out\">(resolve => { timer = setTimeout(() => resolve(\"timed_out\"), GATE_RESOLUTION_QUIESCENCE_MS); });\n\t\t\ttry {\n\t\t\t\tif ((await Promise.race([settled, timeout])) === \"timed_out\") {\n\t\t\t\t\tlogger.warn(\"SDK workflow gate resolution drain timed out; proceeding with uncertain outcomes.\");\n\t\t\t\t}\n\t\t\t} finally { clearTimeout(timer); }"
+        },
+        {
+          "before": "\t\t): void => {\n\t\t\tconst key = lifecycleCorrelationKey(correlation);\n\t\t\tif (skillRecoveryTasks.has(key)) return;\n\t\t\tconst controller = new AbortController();\n\t\t\tskillRecoveryControllers.set(key, controller);\n\t\t\tconst intent = failureIntent;\n\t\t\tconst task = (async (): Promise<void> => {\n\t\t\t\tlet failureRecorded = intent === undefined;\n\t\t\t\tfor (;;) {\n\t\t\t\t\tif (controller.signal.aborted) return;\n\t\t\t\t\ttry {\n\t\t\t\t\t\tif (!failureRecorded) {\n\t\t\t\t\t\t\tawait reconciliation.noteTransition(\"skill\", correlation, {\n",
+          "after": "\t\t): void => {\n\t\t\tconst key = lifecycleCorrelationKey(correlation);\n\t\t\tif (skillRecoveryTasks.has(key)) return;\n\t\t\tconst controller = new AbortController();\n\t\t\tskillRecoveryControllers.set(key, controller);\n\t\t\tconst intent = failureIntent;\n\t\t\tconst task = appHost.own(async (): Promise<void> => {\n\t\t\t\tlet failureRecorded = intent === undefined;\n\t\t\t\tfor (;;) {\n\t\t\t\t\tif (controller.signal.aborted) return;\n\t\t\t\t\ttry {\n\t\t\t\t\t\tif (!failureRecorded) {\n\t\t\t\t\t\t\tawait reconciliation.noteTransition(\"skill\", correlation, {\n"
+        },
+        {
+          "before": "\t\t\t\t\t\t};\n\t\t\t\t\t\tcontroller.signal.addEventListener(\"abort\", onAbort, { once: true });\n\t\t\t\t\t\tawait wait.promise;\n\t\t\t\t\t\tcontroller.signal.removeEventListener(\"abort\", onAbort);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t})();\n\t\t\tskillRecoveryTasks.set(key, task);\n\t\t\tvoid task.finally(() => {\n\t\t\t\tskillRecoveryTasks.delete(key);\n\t\t\t\tskillRecoveryControllers.delete(key);\n\t\t\t});\n\t\t};\n\t\t// Durable-first bounded terminalization for accepted submissions that leave\n\t\t// their queue or race a run WITHOUT consumption (exact-head review: clearing\n\t\t// the lease before the durable writes strands the row accepted with no\n\t\t// recovery owner when persistence fails, and an agent_failed write that\n\t\t// silently fails lets the following agent_end terminalize the cancellation\n",
+          "after": "\t\t\t\t\t\t};\n\t\t\t\t\t\tcontroller.signal.addEventListener(\"abort\", onAbort, { once: true });\n\t\t\t\t\t\tawait wait.promise;\n\t\t\t\t\t\tcontroller.signal.removeEventListener(\"abort\", onAbort);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t});\n\t\t\tskillRecoveryTasks.set(key, task);\n\t\t\tvoid appHost.retain(task.finally(() => {\n\t\t\t\tskillRecoveryTasks.delete(key);\n\t\t\t\tskillRecoveryControllers.delete(key);\n\t\t\t}));\n\t\t};\n\t\t// Durable-first bounded terminalization for accepted submissions that leave\n\t\t// their queue or race a run WITHOUT consumption (exact-head review: clearing\n\t\t// the lease before the durable writes strands the row accepted with no\n\t\t// recovery owner when persistence fails, and an agent_failed write that\n\t\t// silently fails lets the following agent_end terminalize the cancellation\n"
+        },
+        {
+          "before": "\t\t\treturn attempt(3);",
+          "after": "\t\t\treturn appHost.own(() => attempt(3));"
+        },
+        {
+          "before": "\t\truntime = new SessionSdkSessionRuntime({",
+          "after": "\t\truntime = new SessionSdkSessionRuntime({\n\t\t\tappLifecycleOwner: appHost,"
+        },
+        {
+          "before": "\t\t\tlifecycleTasks: new Set(),\n\t\t};\n\t\t// Capture the SDK turn that owns a headless workflow gate before it is\n",
+          "after": "\t\t\tlifecycleTasks: new Set(),\n\t\t};\n\t\tappRuntimes.add(runtime);\n\t\t// Capture the SDK turn that owns a headless workflow gate before it is\n"
+        },
+        {
+          "before": "\t\t\t\t\t\tconst retry = setTimeout(retryCleanup, LIFECYCLE_QUIESCENCE_MS);\n",
+          "after": "\t\t\t\t\t\tconst retry = appHost.schedule(retryCleanup, LIFECYCLE_QUIESCENCE_MS);\n"
+        },
+        {
+          "before": "\t\t\t\tconst timer = setTimeout(retryCleanup, LIFECYCLE_QUIESCENCE_MS);\n",
+          "after": "\t\t\t\tconst timer = appHost.schedule(retryCleanup, LIFECYCLE_QUIESCENCE_MS);\n"
+        },
+        {
+          "before": "\t\t\tif (active === undefined) active = current;\n\t\t\tlogger.error(\"sdk runtime stop failed\", { code: errorCode(error), error: String(error) });\n",
+          "after": "\t\t\tif (active === undefined) active = current;\n\t\t\tappHost.markUnknown(\"sdk_host_cleanup_unconfirmed\");\n\t\t\tlogger.error(\"sdk runtime stop failed\", { code: errorCode(error), error: String(error) });\n"
+        },
+        {
+          "before": "\tapi.on(\"session_start\", async (_event, ctx) => {\n\t\tawait startRuntime(ctx);\n\t});\n\tapi.on(\"session_switch\", async (_event, ctx) => {\n\t\tawait stopActive();\n\t\tawait startRuntime(ctx);\n\t});\n\tapi.on(\"session_branch\", async (_event, ctx) => {\n\t\tawait stopActive();\n\t\tawait startRuntime(ctx);\n\t});\n\tapi.on(\"session_shutdown\", async (event, ctx) => {\n\t\tclosePendingAsks(ctx.sessionManager.getSessionId());\n\t\tawait stopActive(true, event.reason);\n\t});",
+          "after": "\tapi.on(\"session_start\", (_event, ctx) => appHost.own(async () => {\n\t\tawait startRuntime(ctx);\n\t}));\n\tapi.on(\"session_switch\", (_event, ctx) => appHost.own(async () => {\n\t\tawait stopActive();\n\t\tawait startRuntime(ctx);\n\t}));\n\tapi.on(\"session_branch\", (_event, ctx) => appHost.own(async () => {\n\t\tawait stopActive();\n\t\tawait startRuntime(ctx);\n\t}));\n\tapi.on(\"session_shutdown\", (event, ctx) => appHost.own(async () => {\n\t\tclosePendingAsks(ctx.sessionManager.getSessionId());\n\t\tawait stopActive(true, event.reason);\n\t}));"
+        },
+        {
+          "before": "\t\t\t\t() => void runBrokerRecovery(),\n",
+          "after": "\t\t\t\t() => void appHost.own(() => runBrokerRecovery()),\n"
+        }
+      ]
+    }
+  ]
+}

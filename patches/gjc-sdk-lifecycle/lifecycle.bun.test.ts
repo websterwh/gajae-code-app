@@ -11,6 +11,8 @@ const candidate = process.env.GJC_SDK_LIFECYCLE_CANDIDATE;
 if (!candidate || !isAbsolute(candidate)) throw new Error('Set GJC_SDK_LIFECYCLE_CANDIDATE to the isolated candidate root.');
 const load = (pkg: string, file: string) => import(pathToFileURL(join(candidate, 'node_modules', pkg, file)).href);
 const { Agent } = await load('@gajae-code/agent-core', 'src/agent.ts');
+// The SDK snapshots this at import; a signed-in developer `agy` must not answer usage queries.
+process.env.GJC_AGY_CLI_PATH = '/nonexistent/agy';
 const { agentLoop } = await load('@gajae-code/agent-core', 'src/agent-loop.ts');
 const lifecycle = await load('@gajae-code/agent-core', 'src/run-resource-ledger.ts');
 const { createAgentSession, discoverAuthStorage } = await load('@gajae-code/coding-agent', 'src/sdk/session.ts');
@@ -561,6 +563,27 @@ test('host physical owner keeps dispatched control, response delivery and its ca
     publication.resolve(); await joined;
     assert.equal(runtime.appLifecycleOwner.getAppLifecycleActivity().running, 0);
   } finally { work.resolve(); write.resolve(); publication.resolve(); await runtime.stop(); await runtime.awaitAppLifecycleSettlement(); }
+});
+
+test('host physical owner keeps asynchronous provider definition install and removal after disconnect', async () => {
+  const install = deferred(); const installing = deferred(); const removal = deferred(); const removing = deferred();
+  const runtime = new SessionSdkSessionRuntime({ transport: memorySdkTransport(),
+    installProviderDefinitions: async () => { installing.resolve(); await install.promise; },
+    onProviderDefinitionsRemoved: async () => { removing.resolve(); await removal.promise; },
+  });
+  try {
+    await runtime.start();
+    const lease = runtime.host.reverse.registerProvider('fixture', 'host_tools', []);
+    await installing.promise;
+    const installed = runtime.appLifecycleOwner.awaitAppLifecycleSettlement(); await stillPending(installed);
+    install.resolve(); await lease; await installed;
+    // The transport's disconnect callback discards the host's returned promise.
+    void runtime.host.handleDisconnect('fixture');
+    await removing.promise;
+    const removed = runtime.appLifecycleOwner.awaitAppLifecycleSettlement(); await stillPending(removed);
+    removal.resolve(); await removed;
+    assert.equal(runtime.appLifecycleOwner.getAppLifecycleActivity().running, 0);
+  } finally { install.resolve(); removal.resolve(); await runtime.stop(); await runtime.awaitAppLifecycleSettlement(); }
 });
 
 test('host directed deliveries are session-local and cannot escape through sendFrameTo', async () => {
