@@ -167,6 +167,20 @@ These APIs are additions to the Bun source runtime, not changes to npm declarati
 files. The async-local iterator retention is qualified for the pinned Bun runtime;
 it does not constitute browser or other JavaScript-runtime qualification.
 
+## 0.24.0 port
+
+30 of 36 files replayed unchanged; six were re-anchored in
+`ports/0.23.4-0.24.0.json`. No edit was dropped. New behaviour that needed a decision:
+
+- Provider definitions install and uninstall asynchronously. The host's
+  `handleDisconnect` caller, lease expiry and reconciliation discard those
+  promises, so `host.ts` retains them where they originate. A contract test holds
+  both through a real disconnect.
+- The preset registry holds parsed states during a refresh. The owned refresh
+  releases that hold in its `finally`, after publication.
+- Filesystem-confined sessions skip context, prompt and endpoint discovery. The
+  owned discovery wrappers keep those conditions.
+
 ## 0.20.0 port
 
 Replay of the 0.17.6 manifest against pristine 0.20.0: 13 of 32 files applied

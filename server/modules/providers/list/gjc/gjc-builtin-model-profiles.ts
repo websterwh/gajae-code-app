@@ -7,7 +7,7 @@ export type GjcBuiltinModelProfile = {
   roles: Partial<Record<GjcPresetRole, string>>;
 };
 
-// Generated from the installed SDK (0.23.4) by scripts/generate-builtin-model-profiles.mjs.
+// Generated from the installed SDK (0.24.0) by scripts/generate-builtin-model-profiles.mjs.
 // Labels and groups remain app-authored; new presets default to OTHER.
 export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
   {
@@ -327,11 +327,11 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Claude Opus",
     "group": "CLAUDE",
     "roles": {
-      "default": "anthropic/claude-opus-5-5:medium",
-      "planner": "anthropic/claude-opus-5-5:medium",
-      "executor": "anthropic/claude-sonnet-5-5",
-      "architect": "anthropic/claude-opus-5-5:high",
-      "critic": "anthropic/claude-opus-5-5:high"
+      "default": "anthropic/claude-opus-5-6:medium",
+      "planner": "anthropic/claude-opus-5-6:medium",
+      "executor": "anthropic/claude-sonnet-5-6",
+      "architect": "anthropic/claude-opus-5-6:high",
+      "critic": "anthropic/claude-opus-5-6:high"
     }
   },
   {
@@ -341,7 +341,7 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "roles": {
       "default": "anthropic/claude-fable-5-2:xhigh",
       "planner": "anthropic/claude-fable-5-2:low",
-      "executor": "anthropic/claude-sonnet-5-5",
+      "executor": "anthropic/claude-sonnet-5-6",
       "architect": "anthropic/claude-fable-5-2:xhigh",
       "critic": "anthropic/claude-fable-5-2:high"
     }
@@ -711,8 +711,8 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "label": "Opus + Codex",
     "group": "COMBOS",
     "roles": {
-      "default": "anthropic/claude-opus-5-5:medium",
-      "planner": "anthropic/claude-sonnet-5-5",
+      "default": "anthropic/claude-opus-5-6:medium",
+      "planner": "anthropic/claude-sonnet-5-6",
       "executor": "openai-codex/gpt-6.2-sol:low",
       "architect": "openai-codex/gpt-6.2-sol:high",
       "critic": "openai-codex/gpt-6.2-sol:xhigh"
@@ -736,10 +736,10 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "group": "COMBOS",
     "roles": {
       "default": "anthropic/claude-fable-5-2:high",
-      "planner": "anthropic/claude-opus-5-5:medium",
+      "planner": "anthropic/claude-opus-5-6:medium",
       "executor": "openai-codex/gpt-6.2-sol:medium",
       "architect": "openai-codex/gpt-6.2-sol:xhigh",
-      "critic": "anthropic/claude-opus-5-5:high"
+      "critic": "anthropic/claude-opus-5-6:high"
     }
   },
   {
@@ -760,7 +760,7 @@ export const GJC_BUILTIN_MODEL_PROFILES: readonly GjcBuiltinModelProfile[] = [
     "group": "COMBOS",
     "roles": {
       "default": "openai-codex/gpt-6.3-astra:medium",
-      "planner": "anthropic/claude-opus-5-5:medium",
+      "planner": "anthropic/claude-opus-5-6:medium",
       "executor": "openai-codex/gpt-6-luna:max",
       "architect": "anthropic/claude-fable-5-2:xhigh",
       "critic": "anthropic/claude-fable-5-2:xhigh"

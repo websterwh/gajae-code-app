@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "id": "gjc-sdk-lifecycle-v1",
   "packages": {
-    "@gajae-code/coding-agent": "0.23.4",
-    "@gajae-code/agent-core": "0.23.4",
-    "@gajae-code/ai": "0.23.4"
+    "@gajae-code/coding-agent": "0.24.0",
+    "@gajae-code/agent-core": "0.24.0",
+    "@gajae-code/ai": "0.24.0"
   },
   "files": [
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/session.ts",
-      "beforeSha256": "957ee6d2c4c9dd6e5325e5eefd79c30b70f7317a04322a8ed86ba58f8e937b22",
-      "afterSha256": "ad3fd1adb255226a10792f271c47178a8fdf4a77831b0312c6024285a955af7a",
+      "beforeSha256": "8b6fe3a049cfe278be04218e7bd33df4aa8dd3b158ce93c9241762c4316baca0",
+      "afterSha256": "ee58b908227356b554fd0f447323ccf2ed253ff919393d6a1884bed3c4d9f14b",
       "replacements": [
         {
           "before": "\tlet session!: AgentSession;\n\tlet sessionManager!: SessionManager;\n\tlet hasSession = false;\n",
@@ -22,8 +22,8 @@
           "after": "\t\t\t// Keep the legacy startup trigger for the model-host preconnect. The\n\t\t\t// runtime service preserves the best-effort fetch.preconnect contract while\n\t\t\t// allowing startup.networkPrewarm=false to skip the call entirely.\n\t\t\tstartOwnedStartupTask(async () => { await runtimeServices.networkPrewarm\n\t\t\t\t.get(\"legacy-startup\")\n\t\t\t\t.then(prewarm => prewarm.preconnect(resolvedModel.baseUrl))\n\t\t\t\t.catch(error => {\n\t\t\t\t\tlogger.warn(\"Model-host prewarm service failed\", {\n\t\t\t\t\t\terror: error instanceof Error ? error.message : String(error),\n\t\t\t\t\t});\n\t\t\t\t}); });\n\t\t}\n\n\t\tlet skills: Skill[];\n"
         },
         {
-          "before": "\t\t\tsessionManager,\n\t\t\tsettings,\n\t\t\ttrustedPromptOnly,\n\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n",
-          "after": "\t\t\tsessionManager,\n\t\t\tsettings,\n\t\t\ttrustedPromptOnly,\n\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\tflushBorrowedSettingsOnDispose: !ownsScopedSettings,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n"
+          "before": "\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n",
+          "after": "\t\t\trequiredMaintenanceModel: options.requiredMaintenanceModel,\n\t\t\tflushBorrowedSettingsOnDispose: !ownsScopedSettings,\n\t\t\t// The session's REQUESTED agent directory when the caller explicitly\n"
         },
         {
           "before": "\t\tconst cleanupOwnedManager = cleanupOwnedMcpManager;\n\t\tconst sessionOwnedMcpManager = ownsMcpManager ? mcpManager : undefined;",
@@ -54,8 +54,8 @@
           "after": "\t\tunsubscribeCredentialDisabled = authStorage.onCredentialDisabled(event => {\n\t\t\t// Runner.initialize() may defer buffered delivery to its own microtask.\n\t\t\t// Its returned promise does not yet represent that buffered dispatch.\n\t\t\tappFactoryUnknown.add(\"sdk_extension_credential_dispatch_unrepresented\"); appFactoryRevision++;\n\t\t\tif (credentialDisabledTarget) {\n\t\t\t\treturn ownFactoryTask(() => credentialDisabledTarget!.emitCredentialDisabled(event));"
         },
         {
-          "before": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t);\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority });\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: logger.time(\"discoverPromptTemplates\", discoverPromptTemplates, cwd, agentDir);\n\t\tpromptTemplatesPromise.catch(() => {});",
-          "after": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: ownFactoryTask(() => logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t));\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority }));\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverPromptTemplates\", discoverPromptTemplates, cwd, agentDir));\n\t\tpromptTemplatesPromise.catch(() => {});"
+          "before": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t);\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\t// Explicit content is caller-owned; automatic providers are not pinned to\n\t\t// the confinement root and must not run for confined sessions.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: suppliedSessionManager?.isFilesystemConfined()\n\t\t\t\t? Promise.resolve({ contextFiles: [], warnings: [] })\n\t\t\t\t: logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority });\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: logger.time(\"discoverPromptTemplates\", loadPromptTemplatesInternal, {\n\t\t\t\t\tcwd,\n\t\t\t\t\tagentDir,\n\t\t\t\t\tincludeProject: !suppliedSessionManager?.isFilesystemConfined(),\n\t\t\t\t});\n",
+          "after": "\t\tlet workspaceTreePromise: Promise<WorkspaceTree> = options.workspaceTree\n\t\t\t? Promise.resolve(options.workspaceTree)\n\t\t\t: workspaceTreeMode === \"lazy\" || noWorkspaceScan\n\t\t\t\t? Promise.resolve(emptyWorkspaceTree)\n\t\t\t\t: ownFactoryTask(() => logger.time(\"buildWorkspaceTree\", () =>\n\t\t\t\t\t\truntimeServices.workspaceTree.get(\"legacy-startup\").then(runtime => runtime.snapshot),\n\t\t\t\t\t));\n\t\tworkspaceTreePromise.catch(() => {});\n\n\t\t// Independent discoveries that depend only on cwd/agentDir — kicked off in parallel and awaited\n\t\t// at their respective consumer sites. Their work can overlap with model resolution, secret loading,\n\t\t// session-context build, tool creation, MCP discovery, and extension discovery.\n\t\t// Explicit content is caller-owned; automatic providers are not pinned to\n\t\t// the confinement root and must not run for confined sessions.\n\t\tconst contextFilesResultPromise = options.contextFiles\n\t\t\t? Promise.resolve({ contextFiles: options.contextFiles, warnings: [] })\n\t\t\t: suppliedSessionManager?.isFilesystemConfined()\n\t\t\t\t? Promise.resolve({ contextFiles: [], warnings: [] })\n\t\t\t\t: ownFactoryTask(() => logger.time(\"discoverContextFiles\", loadContextFilesResultInternal, { cwd, agentDir, profileAuthority }));\n\t\tcontextFilesResultPromise.catch(() => {});\n\t\tconst promptTemplatesPromise = options.promptTemplates\n\t\t\t? Promise.resolve(options.promptTemplates)\n\t\t\t: ownFactoryTask(() => logger.time(\"discoverPromptTemplates\", loadPromptTemplatesInternal, {\n\t\t\t\t\tcwd,\n\t\t\t\t\tagentDir,\n\t\t\t\t\tincludeProject: !suppliedSessionManager?.isFilesystemConfined(),\n\t\t\t\t}));\n"
         },
         {
           "before": "\t\tconst inlineExtensions: ExtensionFactory[] = [...(options.extensions ?? [])];\n",
@@ -70,8 +70,8 @@
           "after": "\t\t\t\tinlineExtensions.push(createPluginHooksExtension(pluginHookResult.hooks));\n\t\t\t\tappFactoryUnknown.add(\"sdk_extension_effects_unrepresented\");\n"
         },
         {
-          "before": "\t\tconst sdkHostEligible =\n\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) && (options.sdkHostModeSupported ?? true);",
-          "after": "\t\tconst sdkHostEligible =\n\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) && (options.sdkHostModeSupported ?? true);\n\t\t// These hosts have independent retry/delivery roots beyond their shutdown handler.\n\t\t// Do not certify them from the extension runner's returned callback alone.\n\t\tif (sdkHostEligible) appFactoryUnknown.add(\"sdk_host_effects_unrepresented\");\n\t\tif (notificationsExtensionEligible) appFactoryUnknown.add(\"sdk_notification_effects_unrepresented\");"
+          "before": "\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) &&\n\t\t\t(options.sdkHostModeSupported ?? true);\n",
+          "after": "\t\t\tshouldHostSdk(notificationCfg, isTopLevelSdkSession) &&\n\t\t\t(options.sdkHostModeSupported ?? true);\n\t\t// These hosts have independent retry/delivery roots beyond their shutdown handler.\n\t\t// Do not certify them from the extension runner's returned callback alone.\n\t\tif (sdkHostEligible) appFactoryUnknown.add(\"sdk_host_effects_unrepresented\");\n\t\tif (notificationsExtensionEligible) appFactoryUnknown.add(\"sdk_notification_effects_unrepresented\");\n"
         },
         {
           "before": "\t\t\t\t\t\tcreateSdkSessionRuntimeExtension(api, {\n\t\t\t\t\t\t\tonRuntimeReady,\n\t\t\t\t\t\t\tagentDir,",
@@ -126,8 +126,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/agent-session.ts",
-      "beforeSha256": "8ee7f703c55280bf106c0e21b544807e67720215bf57581944e2892b73d12893",
-      "afterSha256": "c3f01107ac4197778e08e6d7f21edd97fa7934b363c18e039ff8ab59bf450c94",
+      "beforeSha256": "7a1e417c021d7e8b117a5d942c444204e625418c82e586bb5df6bde5fe2600dd",
+      "afterSha256": "fad22899d2579d0572e533380674df776d79ccd8eda3cb2811ce1ea68e0a95eb",
       "replacements": [
         {
           "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport { ESCAPED_NONASCII_RECOVERY_PROMPT, normalizeMessagesForProvider } from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
@@ -138,8 +138,8 @@
           "after": "\t/** Caller-owned settings are flushed at terminal cleanup, never closed here. */\n\tflushBorrowedSettingsOnDispose?: boolean;\n\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n"
         },
         {
-          "before": "\treadonly agent: Agent;\n\tsessionManager: SessionManager;\n\treadonly settings: Settings;\n\treadonly #requestedAgentDir: string | undefined;\n\n\t/**\n",
-          "after": "\treadonly agent: Agent;\n\tsessionManager: SessionManager;\n\treadonly settings: Settings;\n\treadonly #flushBorrowedSettingsOnDispose: boolean;\n\treadonly #requestedAgentDir: string | undefined;\n\n\t/**\n"
+          "before": "\treadonly settings: Settings;\n\t/** The confined shell's network reach;",
+          "after": "\treadonly settings: Settings;\n\treadonly #flushBorrowedSettingsOnDispose: boolean;\n\t/** The confined shell's network reach;"
         },
         {
           "before": "\t/** Test-only abort outcome override for cancel-and-submit rollback coverage. */\n\t#cancelAndSubmitAbortOutcomeProviderForTests: (() => Promise<AbortOutcome>) | undefined = undefined;\n\t#postPromptTasks = new Set<Promise<void>>();\n\t#postPromptTaskSelectionFenceGenerations = new Map<Promise<void>, number>();\n\t#postPromptTaskRecoveryExcluded = new Set<Promise<void>>();\n\t#postPromptTasksPromise: Promise<void> | undefined = undefined;\n",
@@ -154,8 +154,8 @@
           "after": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\ttry { await this.#settleEndedInFlightLogical(token, promptWait, sdkPublication); }\n\t\tfinally {\n\t\t\tthis.#physicalPromptCompletions.get(token)?.resolve();\n\t\t\tthis.#physicalPromptCompletions.delete(token);\n\t\t}\n\t}\n\n\tasync #settleEndedInFlightLogical(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);"
         },
         {
-          "before": "this.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;",
-          "after": "this.sessionManager = config.sessionManager;\n\t\tthis.settings = config.settings;\n\t\tthis.#flushBorrowedSettingsOnDispose = config.flushBorrowedSettingsOnDispose === true;\n\t\tthis.#requestedAgentDir = config.agentDir ? path.resolve(config.agentDir) : undefined;"
+          "before": "\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir =",
+          "after": "\t\tthis.settings = config.settings;\n\t\tthis.#flushBorrowedSettingsOnDispose = config.flushBorrowedSettingsOnDispose === true;\n\t\tthis.#requestedAgentDir ="
         },
         {
           "before": "\t\tthis.#postPromptTasks.add(task);\n\t\tthis.#postPromptWorkLeases.set(task, this.#sessionWorkLease.acquire());\n",
@@ -234,8 +234,8 @@
     {
       "package": "@gajae-code/agent-core",
       "path": "src/agent-loop.ts",
-      "beforeSha256": "4e4bddf0cea8b44fc36a7ae0f4159a78bf153861eb814206a67c657f625f26dc",
-      "afterSha256": "37554d3a826d1a6d82bdc11d7a24a325e004ca85c313461f97a42f958066dcfd",
+      "beforeSha256": "add4e74c0b67e26673c86a50651d3a66dbe77acd57862cef8d4858f605af1f05",
+      "afterSha256": "de81224b49a9a6690207ea0a1c744816e4a744326bf53743d6bfee43e6c3bb2c",
       "replacements": [
         {
           "before": "import type { AttemptScope } from \"./attempt-scope\";",
@@ -270,8 +270,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-registry.ts",
-      "beforeSha256": "feb7d9ba00b9f0c774aff2afe79a809e140ed9178ae5526ed8378033d0492422",
-      "afterSha256": "5e9dc49a5c35357f82e741e3163553d1b84f7e968a1534f4b95b19065acead7f",
+      "beforeSha256": "87ede1ee75b58138d27ff18107546b19dc256136a210f88c03ac320814cfcee2",
+      "afterSha256": "1ce82ab9229574147cb5fe2ffccd6becc95971025a3562351daf1abe256cabd1",
       "replacements": [
         {
           "before": "\ttype ProviderSelectionPolicy,\n\tprojectCatalogProviderOrder,\n} from \"./provider-selection-policy\";\nimport { type Settings, settings } from \"./settings\";\n\nexport type { BillingPath, BillingPathKind } from \"./billing-path\";\nexport type { EffectiveProviderAuth, ProviderSelectionPolicy } from \"./provider-selection-policy\";\n",
@@ -322,8 +322,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/model-preset-registry.ts",
-      "beforeSha256": "018af8c99c6d9e381921b419845527cd260a5c2fb8490ff5311abb4dcf59468a",
-      "afterSha256": "f89a86061a726f7248f613982418eb001eb3d030769f0353bb01a79b5d722608",
+      "beforeSha256": "e566fe6fa09fb1ffd255fe644c438996041f7fc1cd96f94f73aa5e8e98fcbdc1",
+      "afterSha256": "ed3669781caf10d83a76237e9790903dbcef6b06525856dc7c95ae3a9c9e1e64",
       "replacements": [
         {
           "before": "\t\tpresetCount: valid ? valid.presets.presets.length + valid.retainedPresets.length : 0,\n\t};\n}\n\nexport function refreshModelPresetRegistryInBackground(\n\tdependencies: ModelPresetRegistryDependencies = {},\n\tonAccepted?: () => void,\n): () => Promise<void> {\n\tif (dependencies.automaticRefresh === false) return async () => {};\n\tconst agentDir = effectiveAgentDir(dependencies);\n\tlet status: ModelPresetRegistryStatus;\n\ttry {\n",
@@ -342,20 +342,20 @@
           "after": "\t\t\tif (currentFingerprint !== publishedFingerprint) {\n\t\t\t\tpublishedFingerprint = currentFingerprint;\n\t\t\t\ttry {\n\t\t\t\t\tawait onAccepted?.();\n\t\t\t\t} catch {\n\t\t\t\t\t// Consumer publication must not make a durable local control mutation fail.\n\t\t\t\t}\n"
         },
         {
-          "before": "\t\t\t// The origin refresh below records bounded diagnostics; local publication remains best-effort.\n\t\t}\n\t};\n\tconst unsubscribe = subscribeRegistryChanges(agentDir, () => queueMicrotask(publishCurrentStatus));\n\tlet timer: Timer | undefined;\n\tconst schedule = (delayMs: number): void => {\n\t\tif (cancelled) return;\n\t\ttimer = setTimeout(() => {\n\t\t\tif (cancelled) return;\n\t\t\tpublishCurrentStatus();\n\t\t\tconst flight = getRefreshFlight({ ...dependencies, agentDir, knownManifestSha256 }, consumer);\n\t\t\tpendingFlights.add(flight.promise);\n\t\t\tvoid flight.promise\n\t\t\t\t.then(result => {\n\t\t\t\t\tif (result.status === \"updated\") knownManifestSha256 = result.manifestSha256;\n\t\t\t\t\tif (!cancelled) {\n\t\t\t\t\t\tlet shouldPublish = false;\n",
-          "after": "\t\t\t// The origin refresh below records bounded diagnostics; local publication remains best-effort.\n\t\t}\n\t};\n\tconst queuePublication = (): void => {\n\t\tif (cancelled) return;\n\t\tif (fenced) {\n\t\t\tif (!deferredPublication) { deferredPublication = true; revision++; }\n\t\t\treturn;\n\t\t}\n\t\t// Reserve before the microtask: a later fence cannot disown this callback.\n\t\tvoid own(publishCurrentStatus);\n\t};\n\tconst unsubscribe = subscribeRegistryChanges(agentDir, queuePublication);\n\tlet timer: Timer | undefined;\n\tconst schedule = (delayMs: number): void => {\n\t\tif (cancelled) return;\n\t\tnextRefreshAt = Date.now() + delayMs;\n\t\trevision++;\n\t\tif (fenced) return;\n\t\ttimer = setTimeout(() => {\n\t\t\ttimer = undefined;\n\t\t\tif (cancelled || fenced) return;\n\t\t\tnextRefreshAt = undefined;\n\t\t\tvoid own(async () => {\n\t\t\t\tif (cancelled) return;\n\t\t\t\tconst publication = own(publishCurrentStatus);\n\t\t\t\tconst flight = getRefreshFlight({ ...dependencies, agentDir, knownManifestSha256 }, consumer);\n\t\t\t\tpendingFlights.add(flight.promise);\n\t\t\t\ttry {\n\t\t\t\t\tconst [flightResult] = await Promise.allSettled([flight.promise, publication]);\n\t\t\t\t\tif (flightResult.status === \"rejected\") return;\n\t\t\t\t\tconst result = flightResult.value;\n\t\t\t\t\tif (result.status === \"updated\") knownManifestSha256 = result.manifestSha256;\n\t\t\t\t\tif (!cancelled) {\n\t\t\t\t\t\tlet shouldPublish = false;\n"
+          "before": "\t\t\t// The origin refresh below records bounded diagnostics; local publication remains best-effort.\n\t\t}\n\t};\n\tconst unsubscribe = subscribeRegistryChanges(agentDir, () => queueMicrotask(publishCurrentStatus));\n\tlet timer: Timer | undefined;\n\tconst schedule = (delayMs: number): void => {\n\t\tif (cancelled) return;\n\t\ttimer = setTimeout(() => {\n\t\t\tif (cancelled) return;\n\t\t\tconst releaseParsedStates = holdParsedStates();\n\t\t\tpublishCurrentStatus();\n\t\t\tconst flight = getRefreshFlight({ ...dependencies, agentDir, knownManifestSha256 }, consumer);\n\t\t\tpendingFlights.add(flight.promise);\n\t\t\tvoid flight.promise\n\t\t\t\t.then(result => {\n\t\t\t\t\tif (result.status === \"updated\") knownManifestSha256 = result.manifestSha256;\n\t\t\t\t\tif (!cancelled) {\n\t\t\t\t\t\tlet shouldPublish = false;\n",
+          "after": "\t\t\t// The origin refresh below records bounded diagnostics; local publication remains best-effort.\n\t\t}\n\t};\n\tconst queuePublication = (): void => {\n\t\tif (cancelled) return;\n\t\tif (fenced) {\n\t\t\tif (!deferredPublication) { deferredPublication = true; revision++; }\n\t\t\treturn;\n\t\t}\n\t\t// Reserve before the microtask: a later fence cannot disown this callback.\n\t\tvoid own(publishCurrentStatus);\n\t};\n\tconst unsubscribe = subscribeRegistryChanges(agentDir, queuePublication);\n\tlet timer: Timer | undefined;\n\tconst schedule = (delayMs: number): void => {\n\t\tif (cancelled) return;\n\t\tnextRefreshAt = Date.now() + delayMs;\n\t\trevision++;\n\t\tif (fenced) return;\n\t\ttimer = setTimeout(() => {\n\t\t\ttimer = undefined;\n\t\t\tif (cancelled || fenced) return;\n\t\t\tnextRefreshAt = undefined;\n\t\t\tvoid own(async () => {\n\t\t\t\tif (cancelled) return;\n\t\t\t\tconst releaseParsedStates = holdParsedStates();\n\t\t\t\tconst publication = own(publishCurrentStatus);\n\t\t\t\tconst flight = getRefreshFlight({ ...dependencies, agentDir, knownManifestSha256 }, consumer);\n\t\t\t\tpendingFlights.add(flight.promise);\n\t\t\t\ttry {\n\t\t\t\t\tconst [flightResult] = await Promise.allSettled([flight.promise, publication]);\n\t\t\t\t\tif (flightResult.status === \"rejected\") return;\n\t\t\t\t\tconst result = flightResult.value;\n\t\t\t\t\tif (result.status === \"updated\") knownManifestSha256 = result.manifestSha256;\n\t\t\t\t\tif (!cancelled) {\n\t\t\t\t\t\tlet shouldPublish = false;\n"
         },
         {
-          "before": "\t\t\t\t\t\t} catch {\n\t\t\t\t\t\t\tshouldPublish = result.status === \"updated\";\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (shouldPublish) onAccepted?.();\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(() => undefined)\n\t\t\t\t.finally(() => {\n\t\t\t\t\tpendingFlights.delete(flight.promise);\n\t\t\t\t\tschedule(refreshIntervalMs);\n\t\t\t\t});\n\t\t}, delayMs);\n\t\ttimer.unref?.();\n\t};\n\tschedule(initialDelay);\n\treturn () => {\n\t\tif (disposal) return disposal;\n\t\tcancelled = true;\n\t\tconsumer.cancelled = true;\n\t\tunsubscribe();\n\t\tif (timer) clearTimeout(timer);\n\t\tdisposal = Promise.allSettled([...pendingFlights]).then(() => undefined);\n\t\treturn disposal;\n\t};\n}\n",
-          "after": "\t\t\t\t\t\t} catch {\n\t\t\t\t\t\t\tshouldPublish = result.status === \"updated\";\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (shouldPublish) await onAccepted?.();\n\t\t\t\t\t}\n\t\t\t\t} finally {\n\t\t\t\t\tpendingFlights.delete(flight.promise);\n\t\t\t\t\tschedule(refreshIntervalMs);\n\t\t\t\t}\n\t\t\t});\n\t\t}, delayMs);\n\t\ttimer.unref?.();\n\t};\n\tschedule(initialDelay);\n\tconst awaitSettlement = async (): Promise<void> => {\n\t\twhile (pendingActivities.size > 0) await Promise.allSettled([...pendingActivities]);\n\t};\n\tconst cancel = () => {\n\t\tif (disposal) return disposal;\n\t\tcancelled = true;\n\t\tfenced = true; revision++;\n\t\tconsumer.cancelled = true;\n\t\tunsubscribe();\n\t\tif (timer) clearTimeout(timer);\n\t\ttimer = undefined; nextRefreshAt = undefined; deferredPublication = false;\n\t\tdisposal = awaitSettlement();\n\t\treturn disposal;\n\t};\n\treturn Object.assign(cancel, {\n\t\tgetActivity: () => ({ revision, pending: pendingActivities.size,\n\t\t\tscheduled: timer !== undefined, deferred: deferredPublication || (fenced && nextRefreshAt !== undefined), fenced }),\n\t\tsetAdmissionFence: (closed: boolean) => {\n\t\t\tif (cancelled || fenced === closed) return;\n\t\t\tfenced = closed; revision++;\n\t\t\tif (closed) {\n\t\t\t\tif (timer) clearTimeout(timer);\n\t\t\t\ttimer = undefined;\n\t\t\t} else {\n\t\t\t\tif (deferredPublication) { deferredPublication = false; queuePublication(); }\n\t\t\t\tif (nextRefreshAt !== undefined) schedule(Math.max(0, nextRefreshAt - Date.now()));\n\t\t\t}\n\t\t},\n\t\tawaitSettlement,\n\t});\n}\n"
+          "before": "\t\t\t\t\t\t} catch {\n\t\t\t\t\t\t\tshouldPublish = result.status === \"updated\";\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (shouldPublish) onAccepted?.();\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(() => undefined)\n\t\t\t\t.finally(() => {\n\t\t\t\t\treleaseParsedStates();\n\t\t\t\t\tpendingFlights.delete(flight.promise);\n\t\t\t\t\tschedule(refreshIntervalMs);\n\t\t\t\t});\n\t\t}, delayMs);\n\t\ttimer.unref?.();\n\t};\n\tschedule(initialDelay);\n\treturn () => {\n\t\tif (disposal) return disposal;\n\t\tcancelled = true;\n\t\tconsumer.cancelled = true;\n\t\tunsubscribe();\n\t\tif (timer) clearTimeout(timer);\n\t\tdisposal = Promise.allSettled([...pendingFlights]).then(() => undefined);\n\t\treturn disposal;\n\t};\n}\n",
+          "after": "\t\t\t\t\t\t} catch {\n\t\t\t\t\t\t\tshouldPublish = result.status === \"updated\";\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (shouldPublish) await onAccepted?.();\n\t\t\t\t\t}\n\t\t\t\t} finally {\n\t\t\t\t\treleaseParsedStates();\n\t\t\t\t\tpendingFlights.delete(flight.promise);\n\t\t\t\t\tschedule(refreshIntervalMs);\n\t\t\t\t}\n\t\t\t});\n\t\t}, delayMs);\n\t\ttimer.unref?.();\n\t};\n\tschedule(initialDelay);\n\tconst awaitSettlement = async (): Promise<void> => {\n\t\twhile (pendingActivities.size > 0) await Promise.allSettled([...pendingActivities]);\n\t};\n\tconst cancel = () => {\n\t\tif (disposal) return disposal;\n\t\tcancelled = true;\n\t\tfenced = true; revision++;\n\t\tconsumer.cancelled = true;\n\t\tunsubscribe();\n\t\tif (timer) clearTimeout(timer);\n\t\ttimer = undefined; nextRefreshAt = undefined; deferredPublication = false;\n\t\tdisposal = awaitSettlement();\n\t\treturn disposal;\n\t};\n\treturn Object.assign(cancel, {\n\t\tgetActivity: () => ({ revision, pending: pendingActivities.size,\n\t\t\tscheduled: timer !== undefined, deferred: deferredPublication || (fenced && nextRefreshAt !== undefined), fenced }),\n\t\tsetAdmissionFence: (closed: boolean) => {\n\t\t\tif (cancelled || fenced === closed) return;\n\t\t\tfenced = closed; revision++;\n\t\t\tif (closed) {\n\t\t\t\tif (timer) clearTimeout(timer);\n\t\t\t\ttimer = undefined;\n\t\t\t} else {\n\t\t\t\tif (deferredPublication) { deferredPublication = false; queuePublication(); }\n\t\t\t\tif (nextRefreshAt !== undefined) schedule(Math.max(0, nextRefreshAt - Date.now()));\n\t\t\t}\n\t\t},\n\t\tawaitSettlement,\n\t});\n}\n"
         }
       ]
     },
     {
       "package": "@gajae-code/ai",
       "path": "src/auth-storage.ts",
-      "beforeSha256": "925c553d823c3768f378815db5a5ed43674756b3cd767b89534192e1783922cf",
-      "afterSha256": "522920b27c228dba5702691686ac07a5d8a14386ce4632dd7b17818e37c4ee15",
+      "beforeSha256": "846255c5d4adf3da8f8b46666504046e2fe1395c90e65bc7c11d2e76d05d945b",
+      "afterSha256": "6dc80b19b03eb987087d85b702d286e63283d98245f46146343138b9e1ea2dea",
       "replacements": [
         {
           "before": "\t#oauthRefreshLeaseOwner = crypto.randomUUID();\n\n\t#closed = false;\n\n\tconstructor(store: AuthCredentialStore, options: AuthStorageOptions = {}) {\n\t\tthis.#store = store;\n\t\tstore.onSnapshotChanged?.(() => {\n\t\t\tthis.#reloadCredentialRowsFromStore();\n\t\t\tvoid this.reload();\n\t\t});\n\t\tthis.#configValueResolver = options.configValueResolver ?? defaultConfigValueResolver;\n\t\tthis.#usageProviderResolver = options.usageProviderResolver ?? resolveDefaultUsageProvider;\n\t\tthis.#rankingStrategyResolver = options.rankingStrategyResolver ?? resolveDefaultRankingStrategy;\n\t\tthis.#usageCache = new AuthStorageUsageCache(this.#store);\n",
@@ -434,8 +434,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/config/settings.ts",
-      "beforeSha256": "74cccdc9d94f125b039756f7bbc114d112d7fdffdca7116c78f898e025b65d99",
-      "afterSha256": "1c9bc3f557db30de2be6978dabc4baef8d671e704c2687604bb39ac9e6d611ca",
+      "beforeSha256": "aee2516e3d0aaa355a6de6cbabd9c90a50c12224596ff950fa1ea40aebab8314",
+      "afterSha256": "eb406a4a83ab1ff8937260e6ab295f0fafbb3482b97fbe437f3d08a8f0bc1534",
       "replacements": [
         {
           "before": "\t#pendingSaveSlot?: PendingSaveSlot;",
@@ -478,8 +478,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/utils/idle-iterator.ts",
-      "beforeSha256": "a4fdfd6200e43354d9d56d8faa6c8c734be23bad4f9bc3ae5da6b113f8025048",
-      "afterSha256": "5618b80f27c0ec9bf4e6a9a7e4348ad1b76f39e0a264d73b3d001de685e2e14b",
+      "beforeSha256": "fc44ecd7cdbd1f6d766ea44f4c3d4fbda0be9adbb6df0f94da12233a865f2b6b",
+      "afterSha256": "668184051234b65593651202dae666c49ebdf0cddee6aad840c7ca997b439afa",
       "replacements": [
         {
           "before": "import { $env } from \"@gajae-code/utils\";",
@@ -498,8 +498,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/stream.ts",
-      "beforeSha256": "15a98d22ac3c840d52c1c9ad1e2c9abb4bdeda24e3c94715a14ee0034caddabf",
-      "afterSha256": "1decc088f9c26b18bb2dc32678ba424d951d4729571cff136d41fd6fe83e8357",
+      "beforeSha256": "3fa541daa280b5a1bebf0f861f85b46e272fe87019e14d801009037100b046e2",
+      "afterSha256": "b159d9eab3b51762be3c9e6559c68665d45b75e4c4f6cb30c639378c25317396",
       "replacements": [
         {
           "before": "} from \"./types\";\nimport { AssistantMessageEventStream } from \"./utils/event-stream\";",
@@ -578,8 +578,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/amazon-bedrock.ts",
-      "beforeSha256": "4ee3cb68fa857dd4fd53104753889278e2e48c9c4e87f079ad9cc935eb4ea643",
-      "afterSha256": "f311e5adf7d6e40b8fdba188fea17bac3dfbefcba4ed62d8b7a3e789917d7803",
+      "beforeSha256": "6ea669ea996980b7c25003e4957ff869c507d0765523bb3e3794ab1897e9db49",
+      "afterSha256": "83340d5a9fccabe27f9ea7d5b69dde5ef94c4c948852f6cf1c05cfefe4f72c30",
       "replacements": [
         {
           "before": "/**\n * Amazon Bedrock Converse Stream provider.\n *\n * Talks directly to `bedrock-runtime.{region}.amazonaws.com` over HTTPS with\n * SigV4 signing and decodes the `application/vnd.amazon.eventstream` response.\n * No `@aws-sdk/*`, no `@smithy/*`, no `proxy-agent`. Proxies are honored via\n",
@@ -598,8 +598,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/anthropic.ts",
-      "beforeSha256": "343f4c5fc02253f0d64e025ce1422f17c0b359022f7be22d879c9b341f6269a4",
-      "afterSha256": "1c86287839d59c594395e54754bccb41679f975fded12c5dd4cea6566aa91fe4",
+      "beforeSha256": "479d28f50e33f32f8784d8c26e3f397ac515a6ec3073e6c74872b5d8953b5704",
+      "afterSha256": "1368cd40918f88ba6e46ff701ee800234f3e6276754a0a7daf31cfed08cb6329",
       "replacements": [
         {
           "before": "import * as nodeCrypto from \"node:crypto\";",
@@ -618,8 +618,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/azure-openai-responses.ts",
-      "beforeSha256": "09b83254c34b3b20a1f4b9007bb62d787fb2e4695f248817fde980260f1cf88d",
-      "afterSha256": "5c053ae850b9477c0dd9ba591c905fe708f45669ca7625752abe512134f6037e",
+      "beforeSha256": "e77eb5cdb181adfaa84977627f749ebdc48bed075015369b12217591b3e71cc1",
+      "afterSha256": "5edcfe743ba220d5b9e43d38df3aaabe4b014adfb94a184ee53409c2dcea8c72",
       "replacements": [
         {
           "before": "import { getEnvApiKey } from \"../stream\";",
@@ -638,8 +638,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/cursor.ts",
-      "beforeSha256": "1ef943a40570dbfe840dbaa74fa21f1796e3f6ff4098fb725c5b60ba5f21c8f5",
-      "afterSha256": "c5d5da9144ce925ccd1de6202a84de2314ec9a8e76130430b2f6d8b5b067cd04",
+      "beforeSha256": "0731b521f2a2ff3ecd9a7aa8db862141aec44d68011d7f79b03bc36358afbef6",
+      "afterSha256": "eec0ed69b7e7ef359b60c24ac5f06f5df87d1ed1557133f054c84b7a1e427b80",
       "replacements": [
         {
           "before": "import { createHash } from \"node:crypto\";\nimport * as fs from \"node:fs/promises\";\nimport http2 from \"node:http2\";\nimport type * as tls from \"node:tls\";\n",
@@ -658,8 +658,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/antigravity-acp.ts",
-      "beforeSha256": "31a48a1d9a73807eb492b42663e08657450da5148e21630e5f6501434fb9f008",
-      "afterSha256": "c2da5e2c68bcfe23d87892d6ebc97097c09812a6e8e9ac72a482e2d90b049ac2",
+      "beforeSha256": "768f41b01328c60800c5deeeb21380c1a8ae0702d2f6f7ccc0ae947c37a35361",
+      "afterSha256": "8c6b0624d3930760fda6b860c4be4a27c4d7f3e9e37987bad6ea668053a725c1",
       "replacements": [
         {
           "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
@@ -686,8 +686,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/google-shared.ts",
-      "beforeSha256": "ed4b08515e46674f21f78ddd05044c43f37b75a773c876e83ede9f5efb800d0e",
-      "afterSha256": "a42cd76572e2b5215d11759412057f4d5806eff155d760057bdf7861a683b43a",
+      "beforeSha256": "abac1f2f3377ccc57c146bf37e52b1e8829bed4c7c6bd1a3c79f1fd049632a22",
+      "afterSha256": "ce640d2e20c6eb119915171f4f34a624003406112216e5847f35c763c7863034",
       "replacements": [
         {
           "before": "import { AssistantMessageEventStream } from \"../utils/event-stream\";",
@@ -718,8 +718,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/kiro-api-key.ts",
-      "beforeSha256": "fe1de7ce6251f51619087dfb50d8abf417d3015c03a017a80719a7fdbc880cf6",
-      "afterSha256": "d5a57eae80c20fdb35610ef45a08ca795237a42ba257ea03079e6f6a4f8d9591",
+      "beforeSha256": "61013de878223ea9887c4b0b2c1646d37cc735268318be823f6b3d34f3b4b1fb",
+      "afterSha256": "62e4537c97859fb3b77f443fe4cd8c6c41ed684ea99c2cea4d5c2c581b3673a0",
       "replacements": [
         {
           "before": "/**\n * Kiro API-key (ksk_) transport.\n *\n * Headless Kiro Pro keys authenticate against the Kiro service root with\n * `tokentype: API_KEY` and `origin: AI_EDITOR`. This is distinct from the\n * AWS SSO OIDC / CodeWhisperer streaming path used by `gjc auth-broker login kiro`.\n",
@@ -738,8 +738,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/kiro-codewhisperer.ts",
-      "beforeSha256": "97bc4071ba619b14f71a844871c297cf9b5bbf6323cd2beac887af4443af0078",
-      "afterSha256": "0eed4e0526d1da011c3c57da3c6dff227eb44dbf5330396ecf8f6c8eaeb42c74",
+      "beforeSha256": "3d4685867f255c91e1bfa5d450690503aff78e500cd248d54e9cebb40d90e94d",
+      "afterSha256": "0892ef6f2786ae213670d6e57d7374896ef614efc328d1d8093836ffdd0695a6",
       "replacements": [
         {
           "before": "/**\n * Kiro / Amazon Q Developer / CodeWhisperer streaming transport.",
@@ -758,8 +758,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/ollama.ts",
-      "beforeSha256": "80d488a4f5827a7c20f15b6865a4639f79d75587fd5b6ecb0e5acefd5519398b",
-      "afterSha256": "c8e20337063c8591300a827d76ec6aeccfc841364b0209caebe2b3a9603e3b8d",
+      "beforeSha256": "15432aeb78a6b3303e8ea8a1d663b8fc57b528dd39903d40f504f18e1c96b2d9",
+      "afterSha256": "f5b6acd33bd6c4ea883fa614fca455d5b50884702605cb43cd7974c33905e825",
       "replacements": [
         {
           "before": "import { extractHttpStatusFromError, fetchWithRetry } from \"@gajae-code/utils\";\nimport { getEnvApiKey } from \"../stream\";\nimport type {\n\tApi,\n\tAssistantMessage,\n\tContext,\n",
@@ -778,8 +778,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-completions.ts",
-      "beforeSha256": "32800930b6f117979c3f9e6145fb2ed667d01b1ad68e4abba3ddd6a35a9f7e7d",
-      "afterSha256": "10f43a873aa023b652c155b0911c26f4e85561a480d2ef18e987245e8e03b621",
+      "beforeSha256": "52f7e5de49e2ee53436b6d5362ee311ddb91b4bbe5b3502b1fa5fdfabce819a0",
+      "afterSha256": "b59b513432155e586d7047660a5963b6976daa1acf5eefa17719258c1fa1fd4c",
       "replacements": [
         {
           "before": "import { scheduler } from \"node:timers/promises\";",
@@ -798,8 +798,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-responses.ts",
-      "beforeSha256": "47368a8ffb0de3a51ad5246ef0c647ac1c846955381d8326f222a9ad227d0b0a",
-      "afterSha256": "ed581464ff38a0ec9053483acf03e5628ba72b39072ec42809f3f92c4fc4ac9f",
+      "beforeSha256": "c8fe5d90f7fb4223163027f2c6e89529ecece74c0f72f8fc4fc65e4066d3e2bb",
+      "afterSha256": "2dcddde186c6ebdeab23a8924c1b57b260ab98b2d279c6d757f07f2b07a7c0e8",
       "replacements": [
         {
           "before": "import packageJson from \"../../package.json\" with { type: \"json\" };",
@@ -818,8 +818,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-codex-responses.ts",
-      "beforeSha256": "7aaec40ccd047ec91dd317efdc33d64a4452f744979a69ffa646a22d4814ddbc",
-      "afterSha256": "633cd21b620f0cc0e144375d283da8cdbcde0917034e2aeebb4cc988e2fea228",
+      "beforeSha256": "fe986b162679e5d308c69059026d3557af1763f5bb1fcf8c45263b8a062f912f",
+      "afterSha256": "425959e8dce1a7b7428be97b6738e53469433bb5460475c55ed5417af233b05f",
       "replacements": [
         {
           "before": "import * as os from \"node:os\";\nimport { scheduler } from \"node:timers/promises\";\nimport {\n\t$env,\n\t$pickflag,\n\tasRecord,\n",
@@ -838,8 +838,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/openai-anthropic-shim.ts",
-      "beforeSha256": "27774efdd2e035e8b886e5b20a48e7bfa570b53d3fa3ea45b0a78dbc8d05d424",
-      "afterSha256": "704b4e7a39ed7518155bdaaccea3b5698fbb531dba760be1e3774021c2ea54d1",
+      "beforeSha256": "9901f7e21d1f52f3092d12b8992fc05479c19049603725f4049c5f6983c433a6",
+      "afterSha256": "2931a383cfa6db83ccde392eff73472396a82c922e2c7964816e1cbdf83aba41",
       "replacements": [
         {
           "before": "/**\n * Shared implementation for providers that expose BOTH an OpenAI-compatible\n * and an Anthropic-compatible API surface against the same model catalog\n * (currently Kimi Code and Synthetic).\n *\n * Each call site supplies the provider-specific bits (base URLs, default\n",
@@ -862,12 +862,12 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/gitlab-duo.ts",
-      "beforeSha256": "10915e09b45f0f0be0de14842851da975319514623245d12ab0ed154bf12a64a",
-      "afterSha256": "a22d6bc7dc2ed170f72885cc36f49677568f29fc7fe1922a2bbf4a2319e593a1",
+      "beforeSha256": "9962595bbac19b7fa019a0f081a81ab3dd560b1653e2109747291de68459c53f",
+      "afterSha256": "c64e70fcaf3e5cdc8fc5893cd7f1fe0325bd66a1e62bf7a29a9768d21e79468c",
       "replacements": [
         {
-          "before": "import { copyProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\nimport { ANTHROPIC_THINKING, mapAnthropicToolChoice } from \"../stream\";\nimport type { Api, Context, FetchImpl, Model, SimpleStreamOptions } from \"../types\";\nimport { AssistantMessageEventStream } from \"../utils/event-stream\";\nimport { createProviderErrorMessage } from \"./error-message\";\nimport type { OpenAICompletionsOptions } from \"./openai-completions\";\n",
-          "after": "import { runAppStreamProducer, adoptAppStreamProducer } from \"../utils/event-stream\";\nimport { copyProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\nimport { ANTHROPIC_THINKING, mapAnthropicToolChoice } from \"../stream\";\nimport type { Api, Context, FetchImpl, Model, SimpleStreamOptions } from \"../types\";\nimport { AssistantMessageEventStream } from \"../utils/event-stream\";\nimport { createProviderErrorMessage } from \"./error-message\";\nimport type { OpenAICompletionsOptions } from \"./openai-completions\";\n"
+          "before": "import { copyProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\n",
+          "after": "import { runAppStreamProducer, adoptAppStreamProducer } from \"../utils/event-stream\";\nimport { copyProviderSafetyStopAdapterInvocation } from \"../adapter-internals/provider-safety-stop\";\n"
         },
         {
           "before": "\tmodel: Model<Api>,\n\tcontext: Context,\n\toptions?: SimpleStreamOptions,\n): AssistantMessageEventStream {\n\tconst stream = new AssistantMessageEventStream();\n\n\t(async () => {\n\t\ttry {\n\t\t\tif (!options?.apiKey) {\n\t\t\t\tthrow new Error(\"Missing GitLab access token. Run /login gitlab-duo or set GITLAB_TOKEN.\");\n\t\t\t}\n\n\t\t\tconst mapping = getModelMapping(model.id);\n",
@@ -882,8 +882,8 @@
     {
       "package": "@gajae-code/ai",
       "path": "src/providers/pi-native-client.ts",
-      "beforeSha256": "296105f13976fdad77401abaebb356b44799571fcec4e87fc20ab1f195dc4480",
-      "afterSha256": "1649b51e57186b422b8bb98e8e25e7cb6bd6caa2cd2146db7dcd8afd46b304de",
+      "beforeSha256": "84754a3e36261ce1ce22e636812d48aa229d64180e64edbf5f99e9063e9f13bb",
+      "afterSha256": "1258e1c076bed30151023204404fc59a34f63afb29c1579efb5af676b60f5951",
       "replacements": [
         {
           "before": "/**\n * Client half of the pi-native auth-gateway protocol.\n *\n * Dispatches a {@link streamSimple}-shaped request to an `gjc auth-gateway`\n * via `POST /v1/pi/stream`, reads the SSE event stream back, and pushes the\n * parsed events into a local {@link AssistantMessageEventStream} — the same\n",
@@ -902,8 +902,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/host.ts",
-      "beforeSha256": "c098f350c528bcd23828571e1650c3203d80ee5c022673f93a9b6b0c4ca9bea0",
-      "afterSha256": "d58cc8abbaeafac385ea46b60a1f244dc075050c62ff9a61103cf2b121256113",
+      "beforeSha256": "43f4cdd330db689565a0b5b6233161f2ee20332a56d3d2685598a47e27c28982",
+      "afterSha256": "e3f3fab122b8565b2d57584faba4b3e87c51c96bfc50e0147b2fd6ddeedb12d6",
       "replacements": [
         {
           "before": "import { logger } from \"@gajae-code/utils\";",
@@ -922,12 +922,12 @@
           "after": "export class SessionSdkHost {\n\treadonly appLifecycleOwner: AppSdkHostOwner;"
         },
         {
-          "before": "\t\tthis.#options = options;\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: options.sendFrame,\n\t\t\tinstallDefinitions: options.installProviderDefinitions,",
-          "after": "\t\tthis.appLifecycleOwner = options.appLifecycleOwner ?? new AppSdkHostOwner();\n\t\tthis.#options = { ...options, sendFrame: (connectionId, frame) =>\n\t\t\tthis.appLifecycleOwner.own(() => options.sendFrame(connectionId, frame)) };\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: this.#options.sendFrame,\n\t\t\tinstallDefinitions: options.installProviderDefinitions,"
+          "before": "\t\tthis.#options = options;\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: options.sendFrame,\n\t\t\tinstallDefinitions: options.installProviderDefinitions,\n\t\t\tonDefinitionsRemoved: options.onProviderDefinitionsRemoved,",
+          "after": "\t\tthis.appLifecycleOwner = options.appLifecycleOwner ?? new AppSdkHostOwner();\n\t\tthis.#options = { ...options, sendFrame: (connectionId, frame) =>\n\t\t\tthis.appLifecycleOwner.own(() => options.sendFrame(connectionId, frame)) };\n\t\tthis.events = new SessionEventStream({ revisionProvider: options.eventRevision });\n\t\tthis.reverse = new ReverseLeaseRuntime({\n\t\t\tsendFrame: this.#options.sendFrame,\n\t\t\t// Lease expiry, reconciliation and disconnect drop these promises upstream.\n\t\t\t// Retain them here, where every asynchronous install/removal originates.\n\t\t\tinstallDefinitions: (capability, definitions, registration) => {\n\t\t\t\tconst installed = options.installProviderDefinitions?.(capability, definitions, registration);\n\t\t\t\treturn installed ? this.appLifecycleOwner.retain(installed) : undefined;\n\t\t\t},\n\t\t\tonDefinitionsRemoved: capability => {\n\t\t\t\tconst removed = options.onProviderDefinitionsRemoved?.(capability);\n\t\t\t\treturn removed ? this.appLifecycleOwner.retain(removed) : undefined;\n\t\t\t},"
         },
         {
-          "before": "\t/** Release reverse leases after the transport reports a WebSocket disconnect. */\n\thandleDisconnect(connectionId: string): void {\n\t\tthis.reverse.disconnect(connectionId);\n\t}\n\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tvoid this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t});\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n",
-          "after": "\t/** Release reverse leases after the transport reports a WebSocket disconnect. */\n\thandleDisconnect(connectionId: string): void {\n\t\tthis.reverse.disconnect(connectionId);\n\t}\n\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tif (this.#stopping || !this.#started) return;\n\t\tvoid this.appLifecycleOwner.own(() => this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t}));\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n"
+          "before": "\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tvoid this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t});\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n",
+          "after": "\t/** Route malformed transport bytes through the host's structured protocol-error seam. */\n\thandleMalformedFrame(connectionId: string, message: string): void {\n\t\tif (this.#stopping || !this.#started) return;\n\t\tvoid this.appLifecycleOwner.own(() => this.#sendBestEffort(connectionId, {\n\t\t\ttype: \"protocol_error\",\n\t\t\tok: false,\n\t\t\terror: { code: \"invalid_frame\", message },\n\t\t}));\n\t}\n\n\t/** Adds an event to the resumable event ring. Transport delivery is owned by bus wiring. */\n\temitEvent(frame: SdkFrame): EventFrame {\n\t\treturn this.events.emit(frame);\n\t}\n"
         },
         {
           "before": "\t\t\tconst disposer = this.#options.onFrame((connectionId, frame) => {\n\t\t\t\tif (!this.#started || this.#stopping) return;\n\t\t\t\tif (!secureLocalFrameOperation(frame)) this.#options.onFrameAdmitted?.(connectionId, frame);\n\t\t\t\tthis.#dispatches++;\n\t\t\t\tvoid this.#onFrame(connectionId, frame).finally(() => {\n\t\t\t\t\tthis.#dispatches--;\n\t\t\t\t});\n\t\t\t});",
@@ -946,12 +946,12 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/sdk/host/session-runtime.ts",
-      "beforeSha256": "6dccecca6891803e302c80e026a7e294dec41f3d62955231833f339843e4184a",
-      "afterSha256": "d41dd29d588e27246405e8095ae701f8ab94c4b9e9b44a2afd5805e60bec3d65",
+      "beforeSha256": "7ccfa0bc104ecca64175a08bab6d3cee01d440433965db80efb9cf3a81409f2d",
+      "afterSha256": "dd15af18584f6d2028c93ce20c9195a165923966b15546299296a8bb9322cf2c",
       "replacements": [
         {
-          "before": "import {\n\tSessionSdkHost,\n\ttype SessionSdkHostOptions,\n\tTURN_STREAM_CAPABILITY,\n\tTURN_STREAM_COMPACT_CAPABILITY,\n} from \"./host\";",
-          "after": "import {\n\tAppSdkHostOwner,\n\townAppSdkHostTask,\n\tSessionSdkHost,\n\ttype SessionSdkHostOptions,\n\tTURN_STREAM_CAPABILITY,\n\tTURN_STREAM_COMPACT_CAPABILITY,\n} from \"./host\";"
+          "before": "import {\n\tEXECUTION_APPROVAL_RESPONDER_CAPABILITY,\n\tGATE_RESPONDER_CAPABILITY,\n",
+          "after": "import {\n\tAppSdkHostOwner,\n\townAppSdkHostTask,\n\tEXECUTION_APPROVAL_RESPONDER_CAPABILITY,\n\tGATE_RESPONDER_CAPABILITY,\n"
         },
         {
           "before": "export class SessionSdkSessionRuntime {\n\treadonly host: SessionSdkHost;\n",
@@ -1162,8 +1162,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/session/session-manager.ts",
-      "beforeSha256": "d126e48afc31196409f7000503f59dfee155baaa9b31d29e488dead151b05c74",
-      "afterSha256": "1b4782de008dd51aae144971f71274370057ae5fe20a5bbad35bbf4efbcdbfc8",
+      "beforeSha256": "cb86a19e7b74b6af75f5758e7d31531d10fb7432a920d816cb84b0bb4d21724c",
+      "afterSha256": "34e4fc43246b1be03068fea45ba2bb72e4c4d83506d57c1ed6c418740bf3f3cb",
       "replacements": [
         {
           "before": "\t\treturn this.destination.kind === \"managed\"\n\t\t\t? await SessionManager.listManagedForResumePickerReadOnly(\n\t\t\t\t\tthis.cwd,\n\t\t\t\t\tthis.destination.securityContext.agentDir,\n\t\t\t\t\tthis.#storage,\n\t\t\t\t)\n\t\t\t: await SessionManager.listForResumePickerReadOnly(this.cwd, this.destination.directory, this.#storage);\n\t}",
@@ -1194,8 +1194,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/modes/controllers/selector-controller.ts",
-      "beforeSha256": "c0d9f8d018d33e7fa9de7ab78354785ce081374e67518ffdb91adc260a5f6d9d",
-      "afterSha256": "892ddc14a1b49a75f148f9a020d2df7c215bbaadfdd83ef551e9d12f95c0b326",
+      "beforeSha256": "3899660ffeccaecc182aa03add775c32f9c4c8dd89a49f5b114aa8f9d9111690",
+      "afterSha256": "fa8b7891d0f3267d9c525ba59037c9e3e4265d4e6f1f637cd519a3685eaf9668",
       "replacements": [
         {
           "before": "\t\t\t\t\tdone();\n\t\t\t\t\tvoid this.handleResumeSession(sessionPath).catch(error => {",
@@ -1206,8 +1206,8 @@
     {
       "package": "@gajae-code/coding-agent",
       "path": "src/main.ts",
-      "beforeSha256": "c43037d83662f59405c8b92ad845986bc51f6e672186e1942e3af8fb36e1aa56",
-      "afterSha256": "f223f12f573e30b6a47571759a9261186788daa854407f840aed6390ebe1f4ba",
+      "beforeSha256": "3487db4390735b78ccb85dc1515bb5d6f723bdfab9304240d7f1c49244414848",
+      "afterSha256": "f88ed96e0141173ecc8dfdc2968f18665ee848c75639beeee31727e85847ea37",
       "replacements": [
         {
           "before": "deps.listManagedForResumePickerReadOnly ?? SessionManager.listManagedForResumePickerReadOnly",
