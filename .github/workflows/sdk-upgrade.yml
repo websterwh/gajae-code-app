@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/sdk-upgrade.yml'
       - 'scripts/rebase-sdk-lifecycle.mjs'
+      - 'scripts/sdk-upgrade-tracker.mjs'
       - 'scripts/sdk-event-surface.mjs'
       - 'scripts/sdk-event-compat.mjs'
       - 'server/gjc-bun-sdk-events.ts'
@@ -27,6 +28,7 @@ on:
       - 'patches/gjc-sdk-lifecycle/ports/**'
       - 'scripts/rebase-sdk-lifecycle.mjs'
       - 'scripts/rebase-sdk-lifecycle.test.mjs'
+      - 'scripts/sdk-upgrade-tracker*.mjs'
       - 'scripts/sdk-event-surface.mjs'
       - 'scripts/sdk-event-compat*.mjs'
       - 'server/gjc-bun-sdk-events*.ts'
@@ -50,11 +52,17 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
     env:
       CARGO_INCREMENTAL: '0'
     outputs:
       version: ${{ steps.release.outputs.version }}
       base: ${{ steps.release.outputs.base }}
+      blocked: ${{ steps.replay.outputs.blocked }}
+      report: ${{ steps.replay.outputs.report }}
+      verified: ${{ steps.export.outcome == 'success' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -85,8 +93,19 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "SDK candidate: $current -> $version" >> "$GITHUB_STEP_SUMMARY"
+      # A release already known not to replay is tried again only after a replay
+      # input changes. Pushes, pull requests and manual runs always try it.
+      - name: Check for a tracked blocked release
+        id: tracked
+        if: steps.release.outputs.version != '' && (github.event_name == 'schedule' || github.event_name == 'repository_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -o pipefail
+          node scripts/sdk-upgrade-tracker.mjs check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Restore Rust core cache
-        if: steps.release.outputs.version != ''
+        if: steps.release.outputs.version != '' && steps.tracked.outputs.known != 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
@@ -99,12 +118,12 @@ jobs:
             core-ubuntu22-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'native/gajae-core/Cargo.toml', 'native/gajae-core/Cargo.lock') }}-full-
 
       - name: Capture existing SDK event contract
-        if: steps.release.outputs.version != ''
+        if: steps.release.outputs.version != '' && steps.tracked.outputs.known != 'true'
         run: |
           npm ci --ignore-scripts
           node scripts/sdk-event-surface.mjs --snapshot "$RUNNER_TEMP/sdk-events.json"
-      - name: Resolve candidate and replay exact lifecycle edits
-        if: steps.release.outputs.version != ''
+      - name: Resolve candidate
+        if: steps.release.outputs.version != '' && steps.tracked.outputs.known != 'true'
         env:
           SDK_VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -120,10 +139,33 @@ jobs:
             npm install --package-lock-only --ignore-scripts --save-exact "@gajae-code/coding-agent@$SDK_VERSION"
           fi
           npm ci --ignore-scripts
-          node scripts/rebase-sdk-lifecycle.mjs "$SDK_VERSION"
-          node scripts/sdk-event-surface.mjs --compare "$RUNNER_TEMP/sdk-events.json"
+      # Only this step is deterministic for a given release and checkout, so only
+      # its failure is recorded instead of retried. A person's run still fails.
+      - name: Replay exact lifecycle edits and compare event contract
+        id: replay
+        if: steps.release.outputs.version != '' && steps.tracked.outputs.known != 'true'
+        env:
+          SDK_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/replay.txt"
+          if node scripts/rebase-sdk-lifecycle.mjs "$SDK_VERSION" 2>&1 | tee "$report" \
+            && node scripts/sdk-event-surface.mjs --compare "$RUNNER_TEMP/sdk-events.json" 2>&1 | tee -a "$report"; then
+            echo "blocked=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          delimiter="report_$(openssl rand -hex 16)"
+          {
+            echo "blocked=true"
+            echo "report<<$delimiter"
+            sed '/^PASS /d' "$report" | cut -c1-500 | sed -n '1,120p'
+            echo
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          echo "::warning::SDK $SDK_VERSION needs a reviewed patch port; the app stays on its current SDK."
+          if [[ "$GITHUB_EVENT_NAME" != schedule && "$GITHUB_EVENT_NAME" != repository_dispatch ]]; then exit 1; fi
       - name: Generate candidate manifests and command inventory
-        if: steps.release.outputs.version != ''
+        if: steps.replay.outputs.blocked == 'false'
         run: |
           node scripts/release/prime-ripgrep-cache.mjs
           npm ci
@@ -133,28 +175,50 @@ jobs:
           node scripts/generate-builtin-model-profiles.mjs --update
           npm run generate:notices
       - name: Verify live quota compatibility before full application tests
-        if: steps.release.outputs.version != ''
+        if: steps.replay.outputs.blocked == 'false'
         run: |
           GJC_SDK_LIFECYCLE_CANDIDATE="$PWD" ./dist-native/bun test patches/gjc-sdk-lifecycle/lifecycle.bun.test.ts --test-name-pattern 'the actual SDK keeps legacy Antigravity'
       - name: Full application verification
-        if: steps.release.outputs.version != ''
+        if: steps.replay.outputs.blocked == 'false'
         run: npm run verify
       - name: Export verified candidate diff
-        if: steps.release.outputs.version != ''
+        id: export
+        if: steps.replay.outputs.blocked == 'false'
         run: |
           git diff --check
           git diff --binary HEAD > "$RUNNER_TEMP/sdk-upgrade.patch"
           test -s "$RUNNER_TEMP/sdk-upgrade.patch"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.release.outputs.version != ''
+        if: steps.replay.outputs.blocked == 'false'
         with:
           name: verified-sdk-upgrade
           path: ${{ runner.temp }}/sdk-upgrade.patch
           retention-days: 3
 
+  track:
+    needs: candidate
+    # Runs after a failed manual replay too, but never for a pull request.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Update the blocked release issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOCKED_VERSION: ${{ needs.candidate.outputs.blocked == 'true' && needs.candidate.outputs.version || '' }}
+          REPLAY_REPORT: ${{ needs.candidate.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/sdk-upgrade-tracker.mjs sync
+
   publish:
     needs: candidate
-    if: github.ref == 'refs/heads/main' && needs.candidate.outputs.version != ''
+    if: github.ref == 'refs/heads/main' && needs.candidate.outputs.verified == 'true'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
