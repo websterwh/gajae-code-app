@@ -23,6 +23,14 @@ checks the normal failure fields. Tests cover both directions and reject
 unrelated changes. Pull requests that edit the adapter or these compatibility
 checks also verify the actual upstream candidate before merging.
 
+When a scheduled run finds that a release does not replay, it opens one issue
+labelled `sdk-upgrade-blocked` with the conflicting files and finishes without
+failing. Later scheduled runs skip that release until the patch, its ports or the
+upgrade scripts change. The issue closes once the app reaches that release. Pushes,
+pull requests and manual runs always retry and fail visibly. Network, npm and
+application test failures are never recorded this way: they stay red and retry.
+The repository must have Issues enabled.
+
 A changed or missing patch anchor, unreviewed SDK event shape, manual command override,
 test failure, or permission error stops the upgrade. Review the failing run;
 do not weaken the hash contract or infer new event semantics from a rename.
@@ -38,6 +46,12 @@ upstream tag. The port preserves the new asynchronous transcript publication,
 stream consumer-close and credential attribution paths, secure-local frame
 admission, gate-drain semantics, and snapshot unlink tracking. The candidate
 must still pass the pristine npm replay and full compatibility checks.
+
+For 0.23.4 to 0.24.0, six files were re-anchored. Provider definitions can now
+install and be removed asynchronously, and upstream drops those promises on
+disconnect and lease expiry, so the host owner retains them. The preset registry
+keeps upstream's parsed-state hold until its owned refresh finishes, and the
+filesystem-confined discovery paths are preserved.
 
 Manual porting remains necessary for genuinely changed lifecycle behavior.
 Run the rebase script on a pristine npm ci --ignore-scripts candidate, examine
