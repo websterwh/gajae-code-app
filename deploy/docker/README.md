@@ -64,6 +64,10 @@ compose files and pulls keep working.
 
 4. Access the Web UI:
    Navigate to **`http://localhost:3001`** in your browser.
+   When OIDC is required and the app session has expired, opening the homepage
+   or a deep link goes directly to the provider. An active SSO session can
+   return you to the requested page without a prompt. Open `/login` directly
+   to use a configured local password. Signing out also lands on `/login`.
 
 5. (Optional) Connect via SSH directly to GJC CLI:
    If `SSH_ENABLE=true` and `SSH_PORT=2222`:

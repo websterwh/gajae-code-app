@@ -173,7 +173,7 @@
       {
         "package": "@gajae-code/ai",
         "path": "src/providers/anthropic.ts",
-        "sha256": "1368cd40918f88ba6e46ff701ee800234f3e6276754a0a7daf31cfed08cb6329"
+        "sha256": "26835c1d3609345963cefcaacdaa62b16b82a1ba9c19d24928b5003d353fda6e"
       },
       {
         "package": "@gajae-code/ai",

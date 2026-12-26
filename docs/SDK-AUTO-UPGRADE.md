@@ -56,3 +56,9 @@ Run the rebase script on a pristine npm ci --ignore-scripts candidate, examine
 the reported conflicts, then use the existing exact-hash patch tests and the
 SDK event contract tests before accepting an adapted patch. The workflow does
 not automatically remove a patch merely because an upstream snippet changed.
+
+For Claude OAuth, keep the `anthropic.ts` admission edit until upstream
+decodes both submitted `proxy_` names and named tool choices exactly once.
+To retire it, use a reviewed port retaining the other Anthropic edits and run
+`bun test server/gjc-sdk-anthropic-admission.bun.test.ts` on that candidate.
+Keep this test in the upgrade gate even after retirement.

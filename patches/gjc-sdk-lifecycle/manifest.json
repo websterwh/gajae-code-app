@@ -599,8 +599,12 @@
       "package": "@gajae-code/ai",
       "path": "src/providers/anthropic.ts",
       "beforeSha256": "479d28f50e33f32f8784d8c26e3f397ac515a6ec3073e6c74872b5d8953b5704",
-      "afterSha256": "1368cd40918f88ba6e46ff701ee800234f3e6276754a0a7daf31cfed08cb6329",
+      "afterSha256": "26835c1d3609345963cefcaacdaa62b16b82a1ba9c19d24928b5003d353fda6e",
       "replacements": [
+        {
+          "before": "\t\t\t\toptions?.onPayloadObserved?.(nextParams, model, options?.attemptScope, options?.signal);",
+          "after": "\t\t\t\t// SDK upgrade: remove this projection only when upstream admits OAuth tools and named choices in decoded response space.\n\t\t\t\tif (options?.onPayloadObserved && isOAuthToken) {\n\t\t\t\t\tconst choice = nextParams.tool_choice;\n\t\t\t\t\toptions.onPayloadObserved({\n\t\t\t\t\t\t...nextParams,\n\t\t\t\t\t\ttools: (nextParams.tools ?? []).map(tool => ({ ...tool, name: stripClaudeToolPrefix(tool.name) })),\n\t\t\t\t\t\ttool_choice: choice?.type === \"tool\" ? { ...choice, name: stripClaudeToolPrefix(choice.name) } : choice,\n\t\t\t\t\t}, model, options.attemptScope, options.signal);\n\t\t\t\t} else {\n\t\t\t\t\toptions?.onPayloadObserved?.(nextParams, model, options?.attemptScope, options?.signal);\n\t\t\t\t}"
+        },
         {
           "before": "import * as nodeCrypto from \"node:crypto\";",
           "after": "import { runAppStreamProducer } from \"../utils/event-stream\";\nimport * as nodeCrypto from \"node:crypto\";"

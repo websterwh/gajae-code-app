@@ -11,7 +11,7 @@ import express from 'express';
 import { closeConnection } from '@/modules/database/index.js';
 
 import { mergeOidcConfig, writeOidcConfig } from './oidc.config.js';
-import { createOidcRouter } from './oidc.routes.js';
+import { createOidcGate, createOidcRouter } from './oidc.routes.js';
 import { TRANSACTION_COOKIE } from './oidc.sessions.js';
 
 const HTML_ACCEPT = { Accept: 'text/html' };
@@ -48,13 +48,14 @@ async function serveCallbackHarness(t: { after: (fn: () => Promise<void> | void)
   const { issuer, server: issuerServer } = await startIssuer();
   const app = express();
   app.use('/api/auth/oidc', createOidcRouter());
+  app.use(createOidcGate());
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const origin = `http://127.0.0.1:${address.port}`;
   writeOidcConfig(mergeOidcConfig({
-    enabled: true, issuer, clientId: 'test-client',
+    enabled: true, allowLocal: false, issuer, clientId: 'test-client',
     clientSecret: 'test-secret', allowedGroups: ['everyone'],
   }));
   t.after(async () => {
@@ -65,8 +66,26 @@ async function serveCallbackHarness(t: { after: (fn: () => Promise<void> | void)
     else process.env.DATABASE_PATH = previousDb;
     await rm(directory, { recursive: true, force: true });
   });
-  return { origin };
+  return { origin, issuer };
 }
+
+test('signed-out browser visits go directly through SSO, but API requests still get 401', async (t) => {
+  const { origin, issuer } = await serveCallbackHarness(t);
+  for (const path of ['/', '/?project=a%26b&view=chat', '/session/123']) {
+    const visit = await fetch(origin + path, { headers: HTML_ACCEPT, redirect: 'manual' });
+    assert.equal(visit.status, 302);
+    const start = visit.headers.get('location');
+    assert.equal(start, `/api/auth/oidc/start?returnTo=${encodeURIComponent(path)}`);
+    const redirect = await fetch(origin + start, { headers: HTML_ACCEPT, redirect: 'manual' });
+    assert.equal(redirect.status, 302);
+    const authorize = new URL(redirect.headers.get('location')!);
+    assert.equal(authorize.origin + authorize.pathname, `${issuer}/authorize`);
+    assert.equal(authorize.searchParams.has('prompt'), false);
+  }
+  const api = await fetch(`${origin}/api/projects`, { redirect: 'manual' });
+  assert.equal(api.status, 401);
+  assert.equal(api.headers.get('location'), null);
+});
 
 test('a stale callback (no transaction cookie) silently retries once through the provider for a browser navigation', async (t) => {
   const { origin } = await serveCallbackHarness(t);
