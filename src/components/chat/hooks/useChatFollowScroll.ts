@@ -25,6 +25,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
   const isFollowingRef = useRef(true);
   const enabledRef = useRef(enabled);
   const lastScrollTop = useRef(0);
+  const hasLeftTail = useRef(false);
   const lastViewport = useRef<{ width: number; height: number } | null>(null);
   const onUserScrollAwayRef = useRef(onUserScrollAway);
   onUserScrollAwayRef.current = onUserScrollAway;
@@ -33,6 +34,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
   const setFollowing = useCallback((value: SetStateAction<boolean>) => {
     const following = typeof value === 'function' ? value(isFollowingRef.current) : value;
     isFollowingRef.current = following;
+    if (following) hasLeftTail.current = false;
     setIsFollowing(following);
   }, []);
   const follow = useCallback(() => setFollowing(true), [setFollowing]);
@@ -53,7 +55,10 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     // A wheel-up stops following before the browser applies its scroll delta.
     // Its first scroll event (or a late event from our previous bottom pin)
     // can still be near the tail. Neither is a deliberate return to it.
-    if (!isFollowingRef.current && movedDown && enabledRef.current && document.visibilityState !== 'hidden' && isNearBottom(container)) follow();
+    if (!isFollowingRef.current) {
+      if (!isNearBottom(container)) hasLeftTail.current = true;
+      else if (hasLeftTail.current && movedDown && enabledRef.current && document.visibilityState !== 'hidden') follow();
+    }
   }, [container, follow]);
 
   // Reconciliation may replace a running work block with its final result,
@@ -72,6 +77,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     lastViewport.current = { width: node.clientWidth, height: node.clientHeight };
     const stopFollowing = () => {
       lastScrollTop.current = node.scrollTop;
+      hasLeftTail.current = !isNearBottom(node);
       setFollowing(false);
       onUserScrollAwayRef.current?.();
     };
@@ -80,6 +86,7 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
       // bounce, an overscroll or a short transcript reports the same negative
       // delta, and stopping there parked the pane on content it never left.
       if (event.deltaY < 0 && node.scrollTop > 0) stopFollowing();
+      else if (event.deltaY > 0 && !isFollowingRef.current) hasLeftTail.current = true;
     };
     let touchStartY: number | null = null;
     const onTouchStart = (event: TouchEvent) => {
@@ -87,7 +94,9 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     };
     const onTouchMove = (event: TouchEvent) => {
       const touchY = event.touches[0]?.clientY;
-      if (touchStartY !== null && touchY !== undefined && touchY > touchStartY && node.scrollTop > 0) stopFollowing();
+      if (touchStartY === null || touchY === undefined) return;
+      if (touchY > touchStartY && node.scrollTop > 0) stopFollowing();
+      else if (touchY < touchStartY && !isFollowingRef.current) hasLeftTail.current = true;
     };
     const onPointerDown = (event: PointerEvent) => {
       // Only a grab of the vertical scrollbar track (past the client box) is a
@@ -97,7 +106,9 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
       const editing = target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
-      if (!editing && node.scrollTop > 0 && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) stopFollowing();
+      if (editing) return;
+      if (node.scrollTop > 0 && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) stopFollowing();
+      else if (!isFollowingRef.current && ['ArrowDown', 'PageDown', 'End'].includes(event.key)) hasLeftTail.current = true;
     };
 
     // Explicit history navigation must also cancel follow ownership: a

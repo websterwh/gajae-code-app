@@ -302,3 +302,28 @@ test('explicit message navigation cancels rearmed following before queued scroll
   grow();
   assert.equal(node.scrollTop, 30);
 });
+
+test('a tiny upward scroll still near the tail does not re-arm following on downward jitter', () => {
+  const { container, getByTestId, grow } = setup({ commitSync: true });
+  const node = container();
+  node.scrollTop = node.scrollHeight - node.clientHeight;
+  fireEvent.scroll(node);
+
+  // Scroll up by 1px (still inside BOTTOM_THRESHOLD = 2) and jitter down 0.5px.
+  fireEvent.wheel(node, { deltaY: -1 });
+  node.scrollTop -= 1;
+  fireEvent.scroll(node);
+  node.scrollTop += 0.5;
+  fireEvent.scroll(node);
+  assert.equal(getByTestId('following').textContent, 'false');
+
+  const top = node.scrollTop;
+  grow();
+  assert.equal(node.scrollTop, top);
+
+  // An explicit downward wheel gesture back to the tail resumes following.
+  fireEvent.wheel(node, { deltaY: 2 });
+  node.scrollTop = node.scrollHeight - node.clientHeight;
+  fireEvent.scroll(node);
+  assert.equal(getByTestId('following').textContent, 'true');
+});
