@@ -13,6 +13,7 @@ import {
   readSession,
   revokeAllSessions,
   serializeCookie,
+  wantsPersistentSession,
 } from '@/modules/oidc/index.js';
 import { secureEqual } from '@/middleware/desktop-auth.js';
 import { createAuthAttemptLimiter } from '@/shared/auth-attempt-limiter.js';
@@ -153,6 +154,7 @@ export function createLocalAuthRouter() {
       sub: `local:${identity}`,
       email: identity,
       name: identity,
+      ...(wantsPersistentSession(request.get('user-agent')) ? { persistent: true } : {}),
     });
     response.setHeader('set-cookie', serializeCookie(
       SESSION_COOKIE,

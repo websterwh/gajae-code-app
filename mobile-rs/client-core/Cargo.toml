@@ -9,3 +9,11 @@ description = "Platform-independent logic for the Gajae mobile client"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

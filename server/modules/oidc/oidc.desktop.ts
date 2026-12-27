@@ -16,7 +16,7 @@ import type { AutomationService } from '../automation/index.js';
 
 import { oidcEnforcing, readOidcConfig } from './oidc.config.js';
 import { clientAddress } from './oidc.middleware.js';
-import { createSession, readSession, revokeDesktopSessions, SESSION_COOKIE, cookieAttributes, serializeCookie } from './oidc.sessions.js';
+import { createSession, readSession, revokeDesktopSessions, SESSION_COOKIE, cookieAttributes, serializeCookie, wantsPersistentSession } from './oidc.sessions.js';
 
 const PENDING_KEY = 'oidc.desktop.pending.v1';
 const TICKETS_KEY = 'oidc.desktop.tickets.v1';
@@ -279,7 +279,8 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     if (current.policyHash !== currentPolicyHash()) return response.status(401).send('Desktop sign-in is no longer authorized.');
     if (current.identity) {
       const { sub, email, name } = current.identity;
-      const session = createSession({ sub, email, ...(name ? { name } : {}) });
+      const session = createSession({ sub, email, ...(name ? { name } : {}),
+        ...(wantsPersistentSession(request.get('user-agent')) ? { persistent: true } : {}) });
       response.set('Set-Cookie', serializeCookie(SESSION_COOKIE, session.token, cookieAttributes(request.secure, session.maxAgeSeconds)));
       return response.redirect(303, '/');
     }
