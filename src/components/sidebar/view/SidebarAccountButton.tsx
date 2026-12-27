@@ -3,6 +3,7 @@ import { CircleUser, LogIn, LogOut, ShieldCheck } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { signInHref } from '../../../utils/remoteDesktopBrowser';
 
 type OidcStatus = { configured: boolean; localAccess: boolean; loginUrl: string };
 type OidcSession = { email: string; name: string };
@@ -123,7 +124,7 @@ export default function SidebarAccountButton({ t }: SidebarAccountButtonProps) {
     return (
       <a
         className="flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-        href="/login"
+        href={signInHref()}
         aria-label={label}
         title={label}
       >

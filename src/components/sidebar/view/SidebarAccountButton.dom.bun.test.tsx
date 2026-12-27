@@ -7,12 +7,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createInstance, type TFunction } from 'i18next';
 import { createElement } from 'react';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 
+import settings from '../../../i18n/locales/en/settings.json';
 import english from '../../../i18n/locales/en/sidebar.json';
+import AuthenticationSettingsTab from '../../settings/view/tabs/AuthenticationSettingsTab';
 
 import SidebarAccountButton from './SidebarAccountButton';
 
@@ -22,15 +24,16 @@ const i18n = createInstance();
 void i18n.use(initReactI18next).init({
   lng: 'en',
   fallbackLng: 'en',
-  ns: ['sidebar'],
+  ns: ['sidebar', 'settings'],
   defaultNS: 'sidebar',
-  resources: { en: { sidebar: english } },
+  resources: { en: { sidebar: english, settings } },
   interpolation: { escapeValue: false },
 });
 const t = i18n.getFixedT(null, 'sidebar') as unknown as TFunction;
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(window, '__GAJAE_REMOTE_NATIVE__');
   globalThis.fetch = originalFetch;
 });
 
@@ -73,7 +76,7 @@ test('the signed-in control names the account and offers sign-out', async () => 
   assert.equal(signOut.hasAttribute('disabled'), false);
 });
 
-test('a signed-out deployment offers sign-in instead of a menu', async () => {
+function stubSignedOut() {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/api/auth/oidc/status')) {
@@ -81,13 +84,22 @@ test('a signed-out deployment offers sign-in instead of a menu', async () => {
         data: { configured: true, localAccess: false, loginUrl: '/api/auth/oidc/start' },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    return new Response('{}', { status: 401 });
+    return new Response('{}', { status: url.includes('/api/auth/oidc/session') ? 401 : 200 });
   }) as typeof globalThis.fetch;
+}
 
-  renderButton();
+for (const [platform, href] of [['web', '/login'], ['remote desktop', '/api/auth/oidc/start']] as const) {
+  test(`sidebar and settings link to ${href} on ${platform}`, async () => {
+    stubSignedOut();
+    if (platform === 'remote desktop') Object.assign(window, { __GAJAE_REMOTE_NATIVE__: true });
 
-  const signIn = await waitFor(() => screen.getByRole('link', { name: 'Sign in' }));
-  // The sign-in page offers the provider and, when configured, a password form.
-  assert.equal(signIn.getAttribute('href'), '/login');
-  assert.equal(screen.queryByRole('menu'), null);
-});
+    renderButton();
+    const signIn = await screen.findByRole('link', { name: 'Sign in' });
+    assert.equal(signIn.getAttribute('href'), href);
+    assert.equal(screen.queryByRole('menu'), null);
+
+    const tab = render(createElement(I18nextProvider, { i18n }, createElement(AuthenticationSettingsTab)));
+    const settingsLink = await within(tab.container).findByRole('link', { name: 'Sign in' });
+    assert.equal(settingsLink.getAttribute('href'), href);
+  });
+}

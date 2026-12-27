@@ -63,12 +63,33 @@ const server = createServer((req, res) => {
     return res.end(bundle.outputFiles[0].contents);
   }
   res.setHeader('Content-Type', 'text/html');
+  if (req.url === '/api/auth/oidc/start?returnTo=%2F') {
+    events.push('oidc start');
+    res.writeHead(302, { Location: `http://localhost:${server.address().port}/authorize` });
+    return res.end();
+  }
+  if (req.url === '/authorize') {
+    return res.end(`<script>
+      if (!window.__GAJAE_NATIVE_BROWSER_TOKEN__ && !window.__GAJAE_REMOTE_NATIVE__) {
+        location.replace('http://127.0.0.1:${server.address().port}/api/auth/oidc/callback');
+      }
+    </script>`);
+  }
+  if (req.url === '/api/auth/oidc/callback') {
+    events.push('oidc callback');
+    res.writeHead(302, { Location: '/', 'Set-Cookie': cookie + '; Path=/; HttpOnly' });
+    return res.end();
+  }
   if (notifications && req.url === '/logout') {
     res.setHeader('Set-Cookie', 'gajae_oidc_session=; Path=/; HttpOnly; Max-Age=0');
     events.push('logout');
     return res.end();
   }
   if (req.url === '/') {
+    if (!notifications && req.headers.cookie !== cookie) {
+      res.writeHead(302, { Location: '/api/auth/oidc/start?returnTo=%2F' });
+      return res.end();
+    }
     if (notifications) res.setHeader('Set-Cookie', cookie + '; Path=/; HttpOnly');
     return res.end('<style>section>div:last-child{height:340px}form{display:inline}</style><main ' + (notifications ? 'data-notifications' : '') + '></main><script src="/app.js"></script>');
   }
@@ -117,6 +138,9 @@ try {
       ['registered', 'logout', 'disconnected']);
   }
   console.log(events);
+  if (!notifications) {
+    assert.deepEqual(events.filter(s => s.startsWith('oidc ')), ['oidc start', 'oidc callback']);
+  }
   for (const event of ['tabs 2', 'loaded /popup', 'token false', 'IPC denied', 'width 410', 'remaining 1']) {
     assert.ok(events.includes(event), event);
   }

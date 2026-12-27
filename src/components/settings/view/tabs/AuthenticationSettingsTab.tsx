@@ -3,6 +3,7 @@ import { CheckCircle2, KeyRound, Loader2, LogOut, RefreshCw, ShieldAlert } from 
 import { useTranslation } from 'react-i18next';
 
 import { authenticatedFetch } from '../../../../utils/api';
+import { signInHref } from '../../../../utils/remoteDesktopBrowser';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -392,7 +393,7 @@ export default function AuthenticationSettingsTab() {
                 className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
                 <LogOut className="h-4 w-4" aria-hidden />{t('authentication.signOut')}
               </button>
-              : <a href="/login" className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
+              : <a href={signInHref()} className="inline-flex items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm font-medium">
                 <KeyRound className="h-4 w-4" aria-hidden />{t('authentication.signIn')}
               </a>}
           </SettingsRow>
