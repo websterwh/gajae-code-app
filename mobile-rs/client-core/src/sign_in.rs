@@ -159,38 +159,7 @@ impl PendingSignIn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        thread,
-    };
-
-    /// Answers one connection per scripted reply; `None` drops the connection.
-    fn serve(replies: Vec<Option<(u16, &'static str)>>) -> Url {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-        thread::spawn(move || {
-            for reply in replies {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 4096];
-                while !request.ends_with(b"}") {
-                    let read = stream.read(&mut buffer).unwrap();
-                    assert!(read > 0, "request ended early");
-                    request.extend_from_slice(&buffer[..read]);
-                }
-                if let Some((status, body)) = reply {
-                    write!(
-                        stream,
-                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .unwrap();
-                }
-            }
-        });
-        url
-    }
+    use crate::testing::serve;
 
     const STARTED: &str =
         r#"{"requestId":"r1","authorizeUrl":"/api/auth/oidc/desktop/authorize?id=r1"}"#;

@@ -1,60 +1,142 @@
 //! Gajae mobile: a client for an existing Gajae server. It never bundles or
 //! starts a server; without an address it can only show the connect screen.
-use gajae_client_core::config;
-use std::{path::PathBuf, sync::Mutex};
-use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#![cfg(target_os = "android")]
+
+mod shell;
+
+use gajae_client_core::{
+    config, server,
+    sign_in::{starts_sso, PendingSignIn},
+};
+use serde::Serialize;
+use std::{path::PathBuf, sync::Mutex, time::Duration};
+use tauri::{
+    async_runtime::JoinHandle, AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder,
+};
 
 struct AppState {
     path: PathBuf,
     settings: Mutex<config::Settings>,
+    sign_in: Mutex<Option<JoinHandle<()>>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Startup {
+    server: Option<String>,
+    auto_connect: bool,
+}
+
+fn current_server(app: &AppHandle) -> Option<Url> {
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().ok()?;
+    config::server_url(settings.server_url.as_deref()?).ok()
+}
+
+fn navigate(app: &AppHandle, url: Url) -> Result<(), String> {
+    app.get_webview_window("main")
+        .ok_or("The app window is unavailable.")?
+        .navigate(url)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn saved_server(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    Ok(state
-        .settings
-        .lock()
-        .map_err(|e| e.to_string())?
-        .server_url
-        .clone())
+async fn startup(app: AppHandle) -> Result<Startup, String> {
+    let server = current_server(&app).map(|url| url.to_string());
+    let auto_connect = server.is_some() && !shell::take_change_server(&app)?;
+    Ok(Startup {
+        server,
+        auto_connect,
+    })
 }
 
 #[tauri::command]
-fn connect(
-    window: WebviewWindow,
+async fn connect(
+    app: AppHandle,
     state: State<'_, AppState>,
     address: String,
 ) -> Result<(), String> {
     let url = config::server_url(&address)?;
+    server::check(&url).await?;
+    if current_server(&app).is_some_and(|previous| previous != url) {
+        shell::forget_push(&app)?;
+    }
     let next = config::Settings {
         server_url: Some(url.to_string()),
     };
     config::save(&state.path, &next)?;
     *state.settings.lock().map_err(|e| e.to_string())? = next;
-    window.navigate(url).map_err(|e| e.to_string())
+    shell::attach(&app, &url.origin().ascii_serialization())?;
+    navigate(&app, url)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// The server prefers single sign-on, so its password form needs its own entry.
+#[tauri::command]
+async fn password_sign_in(app: AppHandle) -> Result<(), String> {
+    let server = current_server(&app).ok_or("Connect to a server first.")?;
+    navigate(&app, server.join("/login").map_err(|e| e.to_string())?)
+}
+
+async fn sign_in(app: &AppHandle, server: &Url) -> Result<(), String> {
+    let pending = PendingSignIn::start(server, "Gajae for Android").await?;
+    shell::open_external(app, pending.authorize_url.as_str())?;
+    let ticket = pending.wait(Duration::from_secs(2)).await?;
+    navigate(app, ticket)
+}
+
+fn begin_sign_in(app: &AppHandle, server: Url) {
+    let handle = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        if let Err(error) = sign_in(&handle, &server).await {
+            shell::show_message(&handle, &error);
+        }
+    });
+    if let Ok(mut current) = app.state::<AppState>().sign_in.lock() {
+        if let Some(previous) = current.replace(task) {
+            previous.abort();
+        }
+    }
+}
+
+/// Runs on the UI thread: decide here, do the work elsewhere.
+fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
+    if url.host_str() == Some("tauri.localhost") {
+        return true;
+    }
+    if let Some(server) = current_server(app) {
+        if starts_sso(&server, url) {
+            begin_sign_in(app, server);
+            return false;
+        }
+        if url.origin() == server.origin() {
+            return true;
+        }
+    }
+    let (handle, target) = (app.clone(), url.to_string());
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = shell::open_external(&handle, &target) {
+            shell::show_message(&handle, &error);
+        }
+    });
+    false
+}
+
+#[tauri::mobile_entry_point]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![saved_server, connect])
+        .plugin(shell::init())
+        .invoke_handler(tauri::generate_handler![startup, connect, password_sign_in])
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("settings.json");
-            let settings = config::load(&path);
-            // A stored address is re-validated: the file is not a trust boundary.
-            let start = settings
-                .server_url
-                .as_deref()
-                .and_then(|saved| config::server_url(saved).ok())
-                .map_or_else(
-                    || WebviewUrl::App("index.html".into()),
-                    WebviewUrl::External,
-                );
             app.manage(AppState {
+                settings: Mutex::new(config::load(&path)),
                 path,
-                settings: Mutex::new(settings),
+                sign_in: Mutex::new(None),
             });
-            WebviewWindowBuilder::new(app, "main", start).build()?;
+            let handle = app.handle().clone();
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .on_navigation(move |url| allow_navigation(&handle, url))
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

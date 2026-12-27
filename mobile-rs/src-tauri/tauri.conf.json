@@ -20,7 +20,7 @@
     "category": "DeveloperTool",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/512x512.png"],
     "android": {
-      "minSdkVersion": 26
+      "minSdkVersion": 29
     }
   }
 }

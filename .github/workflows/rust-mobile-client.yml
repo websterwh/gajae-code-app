@@ -1,0 +1,71 @@
+name: Rust mobile client
+
+on:
+  pull_request:
+    paths:
+      - 'mobile-rs/**'
+      - 'src/utils/mobileShell*'
+      - '.github/workflows/rust-mobile-client.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: mobile-rs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: mobile-rs/package-lock.json
+
+      - name: Setup Rust, JDK and Android packages
+        run: |
+          set -euo pipefail
+          # The version and Android targets come from mobile-rs/rust-toolchain.toml.
+          rustup toolchain install
+          ndk=28.2.13676358
+          # sdkmanager closes the pipe once every licence is answered.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;$ndk"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+
+      - name: Check Rust
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path client-core/Cargo.toml -- --check
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --manifest-path client-core/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path client-core/Cargo.toml
+
+      - name: Build the unsigned release APK
+        run: |
+          npm ci --include=dev
+          npm run build:android
+
+      - name: Upload the unsigned APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: gajae-mobile-android-arm64-unsigned
+          path: mobile-rs/src-tauri/gen/android/app/build/outputs/apk/**/*release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14

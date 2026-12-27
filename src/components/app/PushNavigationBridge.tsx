@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { isMobileShell, listenForMobileNavigation } from '../../utils/mobileShell';
 import { playPushNotificationSound } from '../../utils/notificationSound';
 
 const SESSION_PATH = /^\/session\/[A-Za-z0-9._:-]{1,128}$/u;
@@ -18,6 +19,13 @@ export function pushNavigationPath(message: unknown): string | null {
 
 export default function PushNavigationBridge() {
   const navigate = useNavigate();
+  useEffect(() => {
+    if (!isMobileShell()) return undefined;
+    return listenForMobileNavigation((sessionId) => {
+      const path = pushNavigationPath({ type: 'notification:navigate', urlPath: `/session/${String(sessionId)}` });
+      if (path) navigate(path);
+    });
+  }, [navigate]);
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
     const receive = (event: MessageEvent) => {

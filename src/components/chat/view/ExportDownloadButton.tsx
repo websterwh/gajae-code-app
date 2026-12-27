@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Download, Loader2 } from 'lucide-react';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { downloadBlob } from '../../../utils/download';
 
 const fileNameOf = (value: string): string => value.split(/[\\/]/u).pop() || 'export.html';
 
@@ -23,15 +24,7 @@ export async function downloadProjectFile(options: {
   );
   if (!response.ok) throw new Error(`Download failed (${response.status}).`);
 
-  const url = URL.createObjectURL(await response.blob());
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileNameOf(options.path);
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // Revoking during the click can cancel the save in some browsers.
-  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  await downloadBlob(await response.blob(), fileNameOf(options.path));
 }
 
 type ExportDownloadButtonProps = {

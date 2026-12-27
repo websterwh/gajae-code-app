@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { authenticatedFetch } from '../utils/api';
+import { isMobileShell, mobileRequest } from '../utils/mobileShell';
 import { prepareNotificationSound } from '../utils/notificationSound';
 
 import { useDeviceSettings } from './useDeviceSettings';
@@ -23,8 +24,10 @@ export type WebPushState = {
 const iOS = () => typeof navigator !== 'undefined'
   && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
-const pushSupported = () => typeof window !== 'undefined'
+const browserPushSupported = () => typeof window !== 'undefined'
   && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+const pushSupported = () => isMobileShell() || browserPushSupported();
 
 /** The VAPID key travels base64url; PushManager wants the raw 65 bytes. */
 export function applicationServerKey(base64url: string): Uint8Array<ArrayBuffer> {
@@ -40,9 +43,31 @@ async function registration(): Promise<ServiceWorkerRegistration> {
   return navigator.serviceWorker.ready;
 }
 
-async function currentSubscription(): Promise<PushSubscription | null> {
+type StoredSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
+type Subscription = { endpoint: string; toJSON: () => unknown; unsubscribe: () => Promise<unknown> };
+
+/** The Android app holds the subscription natively, so pushes arrive while it is closed. */
+const phoneSubscription = (stored: StoredSubscription): Subscription => ({
+  endpoint: stored.endpoint,
+  toJSON: () => stored,
+  unsubscribe: () => mobileRequest('push.unsubscribe'),
+});
+
+async function currentSubscription(): Promise<Subscription | null> {
+  if (isMobileShell()) {
+    const stored = await mobileRequest<StoredSubscription | null>('push.current');
+    return stored ? phoneSubscription(stored) : null;
+  }
   const existing = await navigator.serviceWorker.getRegistration(SERVICE_WORKER_URL);
   return existing ? existing.pushManager.getSubscription() : null;
+}
+
+async function createSubscription(publicKey: string): Promise<Subscription> {
+  // Android asks for the notification permission as part of subscribing.
+  if (isMobileShell()) return phoneSubscription(await mobileRequest<StoredSubscription>('push.subscribe', { publicKey }));
+  const worker = await registration();
+  return await worker.pushManager.getSubscription()
+    ?? await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationServerKey(publicKey) });
 }
 
 function deviceLabel(): string {
@@ -64,7 +89,7 @@ function messageOf(error: unknown): string {
 export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
   const { isPWA } = useDeviceSettings({ trackMobile: false });
   const supported = pushSupported();
-  const [permission, setPermission] = useState<WebPushState['permission']>(() => (supported ? Notification.permission : 'unsupported'));
+  const [permission, setPermission] = useState<WebPushState['permission']>(() => (browserPushSupported() ? Notification.permission : supported ? 'default' : 'unsupported'));
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,15 +110,15 @@ export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
     setBusy(true);
     setError(null);
     try {
-      const granted = await Notification.requestPermission();
-      setPermission(granted);
-      if (granted !== 'granted') throw new Error('notifications-denied');
+      if (!isMobileShell()) {
+        const granted = await Notification.requestPermission();
+        setPermission(granted);
+        if (granted !== 'granted') throw new Error('notifications-denied');
+      }
       const keyResponse = await authenticatedFetch('/api/notifications/web-push/public-key');
       if (!keyResponse.ok) throw new Error(`public key ${keyResponse.status}`);
       const { publicKey } = await keyResponse.json() as { publicKey: string };
-      const worker = await registration();
-      const subscription = await worker.pushManager.getSubscription()
-        ?? await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationServerKey(publicKey) });
+      const subscription = await createSubscription(publicKey);
       const stored = await authenticatedFetch('/api/notifications/web-push/subscriptions', {
         method: 'POST',
         body: JSON.stringify({ subscription: subscription.toJSON(), label: deviceLabel() }),
@@ -102,6 +127,7 @@ export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
       setSubscribed(true);
       onChannelChange?.(true);
     } catch (caught) {
+      if (isMobileShell() && messageOf(caught) === 'notifications-denied') setPermission('denied');
       setError(messageOf(caught));
     } finally {
       setBusy(false);
