@@ -51,6 +51,12 @@ disconnect and lease expiry, so the host owner retains them. The preset registry
 keeps upstream's parsed-state hold until its owned refresh finishes, and the
 filesystem-confined discovery paths are preserved.
 
+For 0.24.0 to 0.24.1, one edit in `agent-session.ts` was re-anchored because
+upstream reformatted the import it follows to add `normalizeTools`. The other
+twelve edits in that file are unchanged. Upstream's new transcript persistence
+observer is synchronous and is detached after the session manager closes, which
+follows the patch's join of physical session work, so it needs no new owner.
+
 Manual porting remains necessary for genuinely changed lifecycle behavior.
 Run the rebase script on a pristine npm ci --ignore-scripts candidate, examine
 the reported conflicts, then use the existing exact-hash patch tests and the
