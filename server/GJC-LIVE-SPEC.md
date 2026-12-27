@@ -291,7 +291,17 @@ adapter drops both the app transport and the SDK builtin name, and
 `AutomationService.callComputer` refuses every unreviewed computer call from
 its bridge or HTTP callers.
 
-The app-owned browser and computer tool wrappers receive the same validated
+The `phone` tool controls the user's own Android phone. Every ordinary app
+session gets it (Chat mode and delegated children do not), whichever device the
+user is typing on and whether or not a phone is connected. The runtime's
+`automationTools` option accepts only `browser` and `computer`, so the adapter
+registers it through `customTools`; its calls use the same authenticated
+automation bridge (`surface: 'phone'`, `authorize` or `command`) and the server
+relays them to the connected phone. Outside `bypass` the first action asks for
+access, stored as the `phone:android` application grant; `status` never asks.
+Aborting the run cancels the phone action in flight.
+
+The app-owned browser, computer and phone tool wrappers receive the same validated
 run permission mode as the SDK gate. In `bypass`, target/origin resolution still
 runs, but the extra access question is omitted without adding grants to either
 allow-list. Ask and auto-edits retain their existing access prompts. This does
