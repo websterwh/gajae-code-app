@@ -1,0 +1,354 @@
+package com.gajae.mobile
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Path
+import android.graphics.Point
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.hypot
+import org.json.JSONObject
+
+/** A run ends, and needs a new approval, after this long without requests. */
+private const val RUN_IDLE_MS = 2 * 60_000L
+/** Shorter than the server's 90 second action timeout, so the user's answer still arrives. */
+private const val PROMPT_MS = 75_000L
+private const val TAP_MS = 60L
+private const val SWIPE_MS = 350L
+/** Time for the app below to react before the agent reads the screen again. */
+private const val SETTLE_MS = 500L
+private const val OPEN_SETTLE_MS = 1_200L
+/** A shorter swipe is a tap to the app that receives it. */
+private const val MIN_SWIPE_DP = 32
+private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "type")
+
+/**
+ * Performs the agent's actions on this phone and shows them in [PhoneOverlay].
+ * Android starts it when the user turns it on in accessibility settings; it
+ * acts only between [startControl] and a stop. Everything runs on the main thread.
+ */
+class PhoneControlService : AccessibilityService() {
+  private class Request(val reply: (JSONObject) -> Unit) {
+    val deadline = SystemClock.elapsedRealtime() + PROMPT_MS
+  }
+
+  private val main = Handler(Looper.getMainLooper())
+  private val endRun = Runnable {
+    approved = false
+    overlay.hide()
+  }
+  private lateinit var screen: PhoneScreen
+  private lateinit var overlay: PhoneOverlay
+  private var onStop: (() -> Unit)? = null
+  private var current: Request? = null
+  private var approved = false
+  private var steps = 0
+
+  override fun onServiceConnected() {
+    screen = PhoneScreen(this)
+    overlay = PhoneOverlay(this, screen) { end("The user stopped phone control.", notify = true) }
+    service = this
+  }
+
+  override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
+
+  override fun onInterrupt() = Unit
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    if (service === this) overlay.keepOnScreen()
+  }
+
+  override fun onUnbind(intent: Intent?): Boolean {
+    disconnect()
+    return super.onUnbind(intent)
+  }
+
+  override fun onDestroy() {
+    disconnect()
+    super.onDestroy()
+  }
+
+  private fun disconnect() {
+    if (service !== this) return
+    service = null
+    end("Phone control was turned off in accessibility settings.", notify = true)
+  }
+
+  private fun begin(onStop: () -> Unit) {
+    end("Phone control was restarted.", notify = false)
+    this.onStop = onStop
+  }
+
+  private fun end(reason: String, notify: Boolean) {
+    val stopped = onStop
+    onStop = null
+    approved = false
+    current?.let { finish(it, failure(reason)) }
+    main.removeCallbacks(endRun)
+    overlay.hide()
+    if (notify) stopped?.invoke()
+  }
+
+  private fun handle(action: JSONObject, reply: (JSONObject) -> Unit) {
+    val name = action.optString("action")
+    if (name == "status") {
+      return reply(success(JSONObject().put("active", onStop != null).put("running", approved)))
+    }
+    if (onStop == null) return reply(failure("Phone control is off. Ask the user to turn it on in the Gajae app."))
+    if (name !in ACTIONS) return reply(failure("Unknown phone action."))
+    if (current != null) return reply(failure("Another phone action is still running."))
+    val request = Request(reply)
+    current = request
+    main.removeCallbacks(endRun)
+    attempt(request) {
+      requireAllowed(name)
+      if (approved) {
+        perform(request, name, action)
+      } else {
+        steps = 0
+        ask(request, getString(R.string.phone_allow_run)) {
+          approved = true
+          requireAllowed(name)
+          perform(request, name, action)
+        }
+      }
+    }
+  }
+
+  private fun requireAllowed(name: String) {
+    screen.requireUnlocked()
+    // Leaving a guarded screen is always fine.
+    if (name != "back" && name != "home" && name != "open") screen.requireOpenToAgent()
+  }
+
+  private fun perform(request: Request, name: String, action: JSONObject) {
+    steps++
+    when (name) {
+      "screen" -> {
+        overlay.working(getString(R.string.phone_reading), steps)
+        finish(request, success(screen.describe()))
+      }
+      "open" -> open(request, action.optString("app").trim())
+      "tap" -> tap(request, point(action, "x", "y"))
+      "swipe" -> swipe(request, point(action, "x", "y"), point(action, "endX", "endY"))
+      "back" -> global(request, GLOBAL_ACTION_BACK, R.string.phone_back)
+      "home" -> global(request, GLOBAL_ACTION_HOME, R.string.phone_home)
+      "type" -> type(request, action)
+    }
+  }
+
+  private fun open(request: Request, query: String) {
+    if (query.isEmpty()) throw PhoneRefusal("open needs the name or package of an app.")
+    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val apps = packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
+      .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+    val matches = apps.filter { it.first == query }
+      .ifEmpty { apps.filter { it.second.equals(query, ignoreCase = true) } }
+      .ifEmpty { apps.filter { it.second.contains(query, ignoreCase = true) } }
+      .distinctBy { it.first }
+    if (matches.isEmpty()) throw PhoneRefusal("No installed app matches \"$query\".")
+    if (matches.size > 1) {
+      val names = matches.take(10).joinToString { "${it.second} (${it.first})" }
+      throw PhoneRefusal("Several apps match \"$query\": $names. Use the package name.")
+    }
+    val (app, label) = matches.single()
+    val intent = packageManager.getLaunchIntentForPackage(app)
+      ?: throw PhoneRefusal("$label cannot be opened.")
+    overlay.working(getString(R.string.phone_opening, label), steps)
+    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    settle(request, OPEN_SETTLE_MS)
+  }
+
+  /** [confirmed] is the sensitive control the user has just allowed. */
+  private fun tap(request: Request, at: Point, confirmed: PhoneScreen.Target? = null) {
+    reach(request, at) {
+      val target = screen.target(at.x, at.y)
+      if (confirmed != null && !confirmed.sameAs(target)) {
+        throw PhoneRefusal("The screen changed while the user was deciding. Read it again.")
+      }
+      if (target.sensitive && confirmed == null) {
+        ask(request, getString(R.string.phone_allow_tap, target.label.ifEmpty { getString(R.string.phone_unnamed) }, appName(target.app))) {
+          tap(request, at, target)
+        }
+      } else {
+        overlay.working(
+          if (target.label.isEmpty()) getString(R.string.phone_tapping)
+          else getString(R.string.phone_tapping_label, target.label),
+          steps
+        )
+        gesture(request, Path().apply { moveTo(at.x.toFloat(), at.y.toFloat()) }, TAP_MS)
+      }
+    }
+  }
+
+  private fun swipe(request: Request, from: Point, to: Point) {
+    val distance = hypot((to.x - from.x).toFloat(), (to.y - from.y).toFloat())
+    if (distance < MIN_SWIPE_DP * resources.displayMetrics.density) {
+      throw PhoneRefusal("The swipe is too short. Use tap to press something.")
+    }
+    reach(request, from) {
+      overlay.working(getString(R.string.phone_swiping), steps)
+      gesture(request, Path().apply {
+        moveTo(from.x.toFloat(), from.y.toFloat())
+        lineTo(to.x.toFloat(), to.y.toFloat())
+      }, SWIPE_MS)
+    }
+  }
+
+  /** Moves the overlay off the start of a gesture, so the gesture cannot press our own buttons. */
+  private fun reach(request: Request, at: Point, then: () -> Unit) {
+    overlay.clear(at.x, at.y) {
+      attempt(request) {
+        requireAllowed("tap")
+        if (overlay.covers(at.x, at.y)) throw PhoneRefusal("The Gajae control card covers that position.")
+        screen.requireKeyboardAllowed(at.x, at.y)
+        then()
+      }
+    }
+  }
+
+  private fun gesture(request: Request, path: Path, duration: Long) {
+    val description = GestureDescription.Builder()
+      .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
+      .build()
+    val started = dispatchGesture(description, object : GestureResultCallback() {
+      override fun onCompleted(gestureDescription: GestureDescription) = settle(request, SETTLE_MS)
+      override fun onCancelled(gestureDescription: GestureDescription) =
+        finish(request, failure("The gesture was interrupted, possibly because the user touched the screen."))
+    }, main)
+    if (!started) throw PhoneRefusal("Android did not accept the gesture.")
+  }
+
+  private fun global(request: Request, id: Int, label: Int) {
+    overlay.working(getString(label), steps)
+    if (!performGlobalAction(id)) throw PhoneRefusal("Android did not accept the action.")
+    settle(request, SETTLE_MS)
+  }
+
+  /** Replaces the content of the field, so a repeated request does not type twice. */
+  private fun type(request: Request, action: JSONObject) {
+    if (action.isNull("text")) throw PhoneRefusal("type needs text.")
+    val at = if (action.isNull("x") && action.isNull("y")) null else point(action, "x", "y")
+    val field = screen.textField(at)
+    overlay.working(getString(R.string.phone_typing), steps)
+    if (at != null) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    val text = Bundle().apply {
+      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.getString("text"))
+    }
+    if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text)) {
+      throw PhoneRefusal("This field does not accept text.")
+    }
+    settle(request, SETTLE_MS)
+  }
+
+  private fun point(action: JSONObject, xName: String, yName: String): Point {
+    val x = action.optDouble(xName)
+    val y = action.optDouble(yName)
+    val size = screen.size
+    if (x.isNaN() || y.isNaN()) throw PhoneRefusal("This action needs $xName and $yName.")
+    if (x < 0 || y < 0 || x >= size.x || y >= size.y) {
+      throw PhoneRefusal("$xName and $yName must be inside the ${size.x} x ${size.y} screen.")
+    }
+    return Point(x.toInt(), y.toInt())
+  }
+
+  private fun appName(app: String): String = try {
+    packageManager.getApplicationLabel(packageManager.getApplicationInfo(app, 0)).toString()
+  } catch (_: PackageManager.NameNotFoundException) {
+    app
+  }
+
+  private fun ask(request: Request, question: String, onAllowed: () -> Unit) {
+    val expire = Runnable {
+      if (current === request) finish(request, failure("The user did not answer the approval on the phone, so it was denied."))
+    }
+    main.postDelayed(expire, (request.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    overlay.ask(question) { allowed ->
+      main.removeCallbacks(expire)
+      if (allowed) {
+        // The card shrinks first, so its new size is known before a gesture.
+        main.postDelayed({ attempt(request, onAllowed) }, SETTLE_MS)
+      } else {
+        finish(request, failure("The user denied this on the phone. Do not retry without asking them."))
+      }
+    }
+  }
+
+  private fun settle(request: Request, delay: Long) {
+    main.postDelayed({
+      attempt(request) {
+        finish(request, success(JSONObject().put("package", screen.foreground ?: JSONObject.NULL)))
+      }
+    }, delay)
+  }
+
+  /** Runs a step of a request unless it was stopped or cancelled in the meantime. */
+  private fun attempt(request: Request, step: () -> Unit) {
+    if (current !== request) return
+    try {
+      step()
+    } catch (refusal: PhoneRefusal) {
+      finish(request, failure(refusal.message!!))
+    } catch (error: Exception) {
+      Log.e("PhoneControl", "Phone action failed", error)
+      finish(request, failure("The phone could not do this: ${error.message ?: error.javaClass.simpleName}"))
+    }
+  }
+
+  private fun finish(request: Request, result: JSONObject) {
+    if (current !== request) return
+    current = null
+    overlay.dismissPrompt()
+    if (approved) {
+      overlay.waiting()
+      main.postDelayed(endRun, RUN_IDLE_MS)
+    } else {
+      overlay.hide()
+    }
+    request.reply(result)
+  }
+
+  companion object {
+    private var service: PhoneControlService? = null
+
+    /** Whether the user has turned the service on in accessibility settings. */
+    fun available(): Boolean = service != null
+
+    /** [onStop] runs when the user stops control or turns the service off, not after [stopControl]. */
+    fun startControl(onStop: () -> Unit): Boolean {
+      val target = service ?: return false
+      target.begin(onStop)
+      return true
+    }
+
+    fun stopControl() {
+      service?.end("Phone control was turned off.", notify = false)
+    }
+
+    /** [reply] is called exactly once. */
+    fun request(action: JSONObject, reply: (JSONObject) -> Unit) {
+      val target = service
+        ?: return reply(failure("Phone control is off. Ask the user to turn it on in Android's accessibility settings."))
+      target.handle(action, reply)
+    }
+
+    /** Drops the running request, for example when the agent's turn was cancelled. */
+    fun cancelRequest() {
+      val target = service ?: return
+      target.current?.let { target.finish(it, failure("The action was cancelled.")) }
+    }
+
+    private fun success(result: JSONObject) = JSONObject().put("ok", true).put("result", result)
+
+    private fun failure(error: String) = JSONObject().put("ok", false).put("error", error)
+  }
+}

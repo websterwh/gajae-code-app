@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.URLUtil
@@ -156,6 +157,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       }
       origin = next
       dropHistory = true
+      PhoneLink.resume(activity, next, view.settings.userAgentString)
       invoke.resolve()
     }
   }
@@ -206,6 +208,29 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
           succeed(JSONObject().put("sessionId", pendingSession ?: JSONObject.NULL))
           pendingSession = null
         }
+        "server.change" -> {
+          changeServer = true
+          succeed(null)
+          webView?.loadUrl(CONNECT_SCREEN)
+        }
+        "phone.status" -> succeed(phoneStatus())
+        "phone.start" -> {
+          val view = webView
+          val server = origin
+          if (view != null && server != null && PhoneLink.start(activity, server, view.settings.userAgentString)) {
+            succeed(phoneStatus())
+          } else {
+            fail("Turn on Gajae in Android's accessibility settings first.")
+          }
+        }
+        "phone.stop" -> {
+          PhoneLink.stop()
+          succeed(phoneStatus())
+        }
+        "phone.accessibility" -> {
+          activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+          succeed(null)
+        }
         "push.current" -> succeed(PushStore.read(activity))
         "push.subscribe" -> subscribe(request.getString("publicKey"), succeed, fail)
         "push.unsubscribe" -> {
@@ -229,6 +254,10 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       fail(error.message ?: error.javaClass.simpleName)
     }
   }
+
+  private fun phoneStatus() = JSONObject()
+    .put("active", PhoneLink.active)
+    .put("available", PhoneControlService.available())
 
   private fun subscribe(publicKey: String, succeed: (Any?) -> Unit, fail: (String) -> Unit) {
     val register = {

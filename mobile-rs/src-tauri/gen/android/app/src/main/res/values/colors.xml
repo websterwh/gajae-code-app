@@ -8,4 +8,9 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="ic_launcher_background">#04112B</color>
+    <color name="phone_card">#FF141414</color>
+    <color name="phone_control">#FF333230</color>
+    <color name="phone_text">#FFF0EEEA</color>
+    <color name="phone_muted">#FFA8A49C</color>
+    <color name="phone_accent">#FFF4662F</color>
 </resources>
