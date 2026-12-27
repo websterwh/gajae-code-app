@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "from": "0.24.0",
+  "to": "0.24.1",
+  "files": [
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/session/agent-session.ts",
+      "sourceBeforeSha256": "7a1e417c021d7e8b117a5d942c444204e625418c82e586bb5df6bde5fe2600dd",
+      "sourceAfterSha256": "fad22899d2579d0572e533380674df776d79ccd8eda3cb2811ce1ea68e0a95eb",
+      "replacements": [
+        {
+          "before": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport {\n\tESCAPED_NONASCII_RECOVERY_PROMPT,\n\tnormalizeMessagesForProvider,\n\tnormalizeTools,\n} from \"@gajae-code/agent-core/agent-loop\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n",
+          "after": "\tThinkingLevel,\n} from \"@gajae-code/agent-core\";\nimport {\n\tESCAPED_NONASCII_RECOVERY_PROMPT,\n\tnormalizeMessagesForProvider,\n\tnormalizeTools,\n} from \"@gajae-code/agent-core/agent-loop\";\nimport * as appLifecycle from \"@gajae-code/agent-core/run-resource-ledger\";\nimport type { AttemptRunHandle, AttemptScope, AttemptScopeAuthority } from \"@gajae-code/agent-core/attempt-scope\";\nimport {\n\tAUTO_HANDOFF_THRESHOLD_FOCUS,\n"
+        },
+        {
+          "before": "\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n",
+          "after": "\t/** Caller-owned settings are flushed at terminal cleanup, never closed here. */\n\tflushBorrowedSettingsOnDispose?: boolean;\n\t/** The session's REQUESTED effective agent directory, independent of the\n\t * global Settings singleton (which may be reused across sessions). */\n\tagentDir?: string;\n"
+        },
+        {
+          "before": "\treadonly settings: Settings;\n\t/** The confined shell's network reach;",
+          "after": "\treadonly settings: Settings;\n\treadonly #flushBorrowedSettingsOnDispose: boolean;\n\t/** The confined shell's network reach;"
+        },
+        {
+          "before": "\t/** Test-only abort outcome override for cancel-and-submit rollback coverage. */\n\t#cancelAndSubmitAbortOutcomeProviderForTests: (() => Promise<AbortOutcome>) | undefined = undefined;\n\t#postPromptTasks = new Set<Promise<void>>();\n\t#postPromptTaskSelectionFenceGenerations = new Map<Promise<void>, number>();\n\t#postPromptTaskRecoveryExcluded = new Set<Promise<void>>();\n\t#postPromptTasksPromise: Promise<void> | undefined = undefined;\n",
+          "after": "\t/** Test-only abort outcome override for cancel-and-submit rollback coverage. */\n\t#cancelAndSubmitAbortOutcomeProviderForTests: (() => Promise<AbortOutcome>) | undefined = undefined;\n\t#postPromptTasks = new Set<Promise<void>>();\n\t// Independent lifetime owners: force recovery may clear logical queues, not these.\n\treadonly #physicalPostPromptTasks = new Set<Promise<void>>();\n\treadonly #physicalPromptCompletions = new Map<symbol, { promise: Promise<void>; resolve(): void }>();\n\t#postPromptTaskSelectionFenceGenerations = new Map<Promise<void>, number>();\n\t#postPromptTaskRecoveryExcluded = new Set<Promise<void>>();\n\t#postPromptTasksPromise: Promise<void> | undefined = undefined;\n"
+        },
+        {
+          "before": "\t#beginInFlight(): symbol {\n\t\tthis.#assertSessionAdmissionOpen();\n\t\tconst token = Symbol(\"in-flight-prompt\");",
+          "after": "\t#beginInFlight(): symbol {\n\t\tthis.#assertSessionAdmissionOpen();\n\t\tconst token = Symbol(\"in-flight-prompt\");\n\t\tthis.#physicalPromptCompletions.set(token, Promise.withResolvers<void>());"
+        },
+        {
+          "before": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);",
+          "after": "\tasync #settleEndedInFlight(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\ttry { await this.#settleEndedInFlightLogical(token, promptWait, sdkPublication); }\n\t\tfinally {\n\t\t\tthis.#physicalPromptCompletions.get(token)?.resolve();\n\t\t\tthis.#physicalPromptCompletions.delete(token);\n\t\t}\n\t}\n\n\tasync #settleEndedInFlightLogical(\n\t\ttoken: symbol,\n\t\tpromptWait?: \"publication\" | \"full\",\n\t\tsdkPublication?: Promise<void>,\n\t): Promise<void> {\n\t\tconst flushError = await this.#endInFlight(token);"
+        },
+        {
+          "before": "\t\tthis.settings = config.settings;\n\t\tthis.#requestedAgentDir =",
+          "after": "\t\tthis.settings = config.settings;\n\t\tthis.#flushBorrowedSettingsOnDispose = config.flushBorrowedSettingsOnDispose === true;\n\t\tthis.#requestedAgentDir ="
+        },
+        {
+          "before": "\t\tthis.#postPromptTasks.add(task);\n\t\tthis.#postPromptWorkLeases.set(task, this.#sessionWorkLease.acquire());\n",
+          "after": "\t\tthis.#postPromptTasks.add(task);\n\t\tthis.#physicalPostPromptTasks.add(task);\n\t\tthis.#postPromptWorkLeases.set(task, this.#sessionWorkLease.acquire());\n"
+        },
+        {
+          "before": "\t\t\t\tthis.#postPromptWorkLeases.delete(task);\n\t\t\t\tthis.#postPromptTasks.delete(task);\n",
+          "after": "\t\t\t\tthis.#postPromptWorkLeases.delete(task);\n\t\t\t\tthis.#postPromptTasks.delete(task);\n\t\t\t\tthis.#physicalPostPromptTasks.delete(task);\n"
+        },
+        {
+          "before": "\tawaitDisposeCompletion(): Promise<void> {\n\t\tif (!this.#disposeRunPromise) void this.dispose().catch(() => {});\n\t\treturn this.#disposeRunPromise!;\n\t}",
+          "after": "\tawaitDisposeCompletion(): Promise<void> {\n\t\tif (!this.#disposeRunPromise) void this.dispose().catch(() => {});\n\t\treturn this.#disposeRunPromise!;\n\t}\n\n\tasync #joinPhysicalExecutions(): Promise<void> {\n\t\t// Runtime helper is additive; the app-facing public signature stays unchanged.\n\t\tconst lifecycle = appLifecycle as typeof appLifecycle & {\n\t\t\tawaitPhysicalRunResources?: (ledger: ReturnType<typeof appLifecycle.createRunResourceLedger>) => Promise<void>;\n\t\t};\n\t\tif (typeof lifecycle.awaitPhysicalRunResources !== \"function\")\n\t\t\tthrow new Error(\"GJC app lifecycle patch is incomplete\");\n\t\tdo {\n\t\t\tawait Promise.allSettled([\n\t\t\t\t...[...this.#physicalPromptCompletions.values()].map(owner => owner.promise),\n\t\t\t\t...this.#physicalPostPromptTasks,\n\t\t\t]);\n\t\t\tawait lifecycle.awaitPhysicalRunResources(this.agent.resourceLedger);\n\t\t} while (this.#physicalPromptCompletions.size > 0 || this.#physicalPostPromptTasks.size > 0);\n\t}"
+        },
+        {
+          "before": "await awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);",
+          "after": "await awaitDisposeStep(\"physical session executions\", this.#joinPhysicalExecutions(), true);\n\t\tawait awaitDisposeStep(\"tool session transition cleanups\", this.#runToolSessionTransitionCleanups(), true);\n\t\tawait awaitDisposeStep(\"tool session cleanups\", this.#runToolSessionCleanups(), true);"
+        },
+        {
+          "before": "\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (criticalDisposeError !== undefined) {",
+          "after": "\t\tthis.#eventListeners = [];\n\t\tthis.#rebuildEventListenerSnapshot();\n\t\tif (this.#flushBorrowedSettingsOnDispose)\n\t\t\tawait awaitDisposeStep(\"borrowed settings persistence\", this.settings.flushOrThrow(), true);\n\t\tif (criticalDisposeError !== undefined) {"
+        },
+        {
+          "before": "\t#sessionShutdownReason: \"detached_idle\" | undefined;",
+          "after": "\t#sessionShutdownReason: \"detached_idle\" | undefined;\n\t#appFactoryOwner?: () => { generation: string; pending: number; unknown: string[] };\n\t/** The SDK factory supplies its real asynchronous owner, once, before returning. */\n\tregisterAppLifecycleFactoryOwner(owner: () => { generation: string; pending: number; unknown: string[] }): void {\n\t\tif (this.#appFactoryOwner) throw new Error(\"Factory lifecycle owner already registered\");\n\t\tthis.#appFactoryOwner = owner;\n\t}\n\tgetAppLifecycleActivity(): {\n\t\tgeneration: string; complete: boolean; starting: number; queued: number;\n\t\trunning: number; settling: number; unknown: string[];\n\t} {\n\t\tconst read = (appLifecycle as typeof appLifecycle & {\n\t\t\t\tgetPhysicalRunResourceActivity?: (ledger: ReturnType<typeof appLifecycle.createRunResourceLedger>) => {\n\t\t\t\tgeneration: string; complete: boolean; running: number; unknown: string[];\n\t\t\t};\n\t\t}).getPhysicalRunResourceActivity;\n\t\tconst physical = read?.(this.agent.resourceLedger);\n\t\tconst factory = this.#appFactoryOwner?.();\n\t\tconst unknown = [...(physical?.unknown ?? [\"sdk_physical_ledger_unrepresented\"]),\n\t\t\t...(factory?.unknown ?? [\"sdk_factory_ownership_unrepresented\"]),\n\t\t\t...(this.#disposeTerminalError === undefined ? [] : [\"sdk_session_cleanup_unconfirmed\"])];\n\t\treturn { generation: crypto.createHash(\"sha256\").update(`${physical?.generation ?? \"missing\"}:${factory?.generation ?? 0}:${Number(this.#isDisposed)}:${Number(this.#disposeCompleted)}`).digest(\"hex\"),\n\t\t\tcomplete: unknown.length === 0, starting: factory?.pending ?? 0, queued: 0,\n\t\t\trunning: (physical?.running ?? 0) + this.#physicalPromptCompletions.size + this.#physicalPostPromptTasks.size + Number(!this.#isDisposed),\n\t\t\tsettling: this.#isDisposed && !this.#disposeCompleted ? 1 : 0, unknown: [...new Set(unknown)] };\n\t}"
+        }
+      ]
+    }
+  ]
+}
