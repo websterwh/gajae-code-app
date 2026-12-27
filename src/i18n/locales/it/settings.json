@@ -708,7 +708,7 @@
     "toggleHint": "Consente all’agente di aprire app, leggere lo schermo, toccare, scorrere e digitare su questo telefono.",
     "sessions": "L’agente può agire su questo telefono da qualsiasi tua sessione, anche da un computer.",
     "privacy": "Il testo visibile sullo schermo viene inviato al modello di IA.",
-    "approval": "Il telefono chiede conferma all’inizio di ogni esecuzione e prima dei tocchi sensibili.",
+    "approval": "Decide la modalità di autorizzazione della sessione: “Chiedi” chiede qui, “Approva le modifiche” legge solo lo schermo, “Ignora” non chiede mai.",
     "stop": "Per fermare tutto in qualsiasi momento, usa Interrompi nel riquadro mobile.",
     "accessibility": "Accesso all’accessibilità necessario",
     "accessibilityHint": "Attiva Gajae nelle impostazioni di accessibilità di Android, poi torna qui.",

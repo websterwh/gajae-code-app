@@ -22,8 +22,10 @@ An Android client for an existing Gajae server. It contains no server and does n
 Turn on Settings > Phone > *Allow phone control*, and Gajae in Android's accessibility settings. An app installed from an APK may first need *Allow restricted settings* in its Android app info. The agent's `phone` tool can then open apps, read the screen, tap, swipe, type, and go back or home, from any session on the server, on the phone or on a computer.
 
 - **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. One phone is connected at a time; the newest wins.
-- **Overlay:** a floating card shows each step and a *Stop* button. It asks at the start of a run, again after two idle minutes, and before taps that look sensitive, such as send, pay or delete.
-- **Limits:** the lock screen, password fields, and permission and accessibility settings are refused. Sensitive taps are recognised by their label, so an unlabelled icon or a slide-to-pay control is not caught.
+- **Overlay:** a floating card shows each step and a *Stop* button. 
+- **Permissions:** the session's permission mode decides. *Ask* asks in the chat, then on the card at the start of a run, after two idle minutes, before taps that look sensitive (send, pay, delete) and before entering a password. *Auto-approve edits* only reads the screen. *Bypass* asks nothing.
+- **Passwords:** the agent may enter one you gave it in the conversation. It never reads what a password field contains.
+- **Limits:** the lock screen is refused, as are the settings pages that give an app control of the whole phone (accessibility, special app access, display over other apps, device admin, notification access). Ordinary permission dialogs work. Sensitive taps are recognised by their label, so an unlabelled icon or a slide-to-pay control is not caught.
 - **Privacy:** visible screen text goes to the AI model of the session.
 
 ## HTTP and untrusted certificates
@@ -40,7 +42,7 @@ What the app cannot change:
 
 - **HTTP protects nothing.** Anyone on the network can read and change the traffic, including the password and session cookie. On another network, a different device can answer at the same local address. Prefer HTTPS or a VPN such as Tailscale.
 - **Single sign-on uses the browser's own rules.** The sign-in tab does not know which certificate you accepted, so it shows its own warning, and some browsers or certificate settings (such as HSTS) allow no exception. It may also warn about HTTP. Many identity providers refuse an `http://` callback URL. Password sign-in stays inside the app and avoids all of this.
-- **Some web features need HTTPS.** Over HTTP there is no microphone, so no voice input, and some copy buttons in Settings do not work. An accepted certificate counts as HTTPS here, except for service workers, which the app does not use.
+- **Some web features need HTTPS.** Over HTTP some copy buttons in Settings do not work. Voice input does: the app records natively there (`VoiceCapture.kt`), which a browser cannot do. An accepted certificate counts as HTTPS here, except for service workers, which the app does not use.
 - **Notifications** use Android rather than the browser's push, so they do not need HTTPS in the app. Browser push to the same server does.
 - **Cookies:** the server marks its session cookie `Secure` only on HTTPS, so HTTP sign-in works, but switching an address from HTTPS to HTTP means signing in again. A proxy that always adds `Secure` breaks HTTP sign-in.
 - **Downloads from a server with an accepted certificate** are saved by the app itself, because Android's download manager cannot accept one. They show no progress and stop if Android closes the app.
@@ -84,4 +86,6 @@ Automated tests do not cover these. Check them on a real phone before a release:
 - Upload several files and a photo; download an export.
 - Receive a notification with the app closed, and open its session by tapping it.
 - Phone control from a session on the phone and from a computer: approve a run, watch the overlay over another app, drag it, rotate, press *Stop* during an approval and during a gesture, tap under the card, try a password field, and restart the app. Repeat over HTTP and with an accepted certificate.
-- Voice input, keyboard resizing, the Back gesture and *Change server*.
+- Voice input over HTTPS and over HTTP, including refusing the microphone and leaving the app while recording.
+- Phone control in each permission mode: Ask, Auto-approve edits (reads only) and Bypass, with a password field and an app permission dialog.
+- Keyboard resizing, the Back gesture and *Change server*.

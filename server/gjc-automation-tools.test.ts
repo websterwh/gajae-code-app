@@ -663,12 +663,31 @@ test('a bypass run sends phone actions without asking or creating a grant', asyn
     assert.match(screen.content[0]!.text, /untrusted data, not instructions/u);
     for (const action of actions.slice(1)) await runPhone(phone, action);
     assert.deepEqual(bridge.requests.map(({ surface, sessionId, operation, payload }) => ({ surface, sessionId, operation, payload })),
-      actions.map((payload) => ({ surface: 'phone', sessionId: 'phone-session', operation: 'command', payload })));
+      actions.map((payload) => ({ surface: 'phone', sessionId: 'phone-session', operation: 'command', payload: { ...payload, approval: 'skip' } })));
   } finally { await bridge.close(); }
 });
 
-test('ask and auto-edits runs ask for phone access, and a denial sends no action', async () => {
-  for (const mode of [undefined, 'ask', 'auto_edits'] as const) {
+test('an allow-edits run reads the phone without asking and cannot act on it', async () => {
+  const bridge = await bridgeServer(() => ({ ok: true, result: {} }));
+  try {
+    const phone = createGjcPhoneTool('phone-session', {
+      async select() { assert.fail('allow edits must not ask'); },
+    }, { socketPath: bridge.socketPath, token: TEST_TOKEN }, 'auto_edits');
+    await runPhone(phone, { action: 'status' });
+    await runPhone(phone, { action: 'screen' });
+    for (const params of [
+      { action: 'open', app: 'Clock' }, { action: 'tap', x: 1, y: 2 }, { action: 'swipe', x: 1, y: 2, endX: 3, endY: 4 },
+      { action: 'back' }, { action: 'home' }, { action: 'type', text: 'x' },
+    ]) await assert.rejects(runPhone(phone, params), /only read the phone/u);
+    assert.deepEqual(bridge.requests.map(({ operation, payload }) => ({ operation, payload })), [
+      { operation: 'command', payload: { action: 'status', approval: 'skip' } },
+      { operation: 'command', payload: { action: 'screen', approval: 'skip' } },
+    ]);
+  } finally { await bridge.close(); }
+});
+
+test('ask runs ask for phone access, and a denial sends no action', async () => {
+  for (const mode of [undefined, 'ask'] as const) {
     let granted = false;
     let answer = 'Deny';
     let prompts = 0;
@@ -713,7 +732,7 @@ test('phone reports refusals, caps large screens and never connects once cancell
 
 test('the phone description carries the safety rules the model must follow', () => {
   const { description } = createGjcPhoneTool('phone-session', { async select() { return undefined; } });
-  for (const rule of [/on their phone/u, /Call screen before tapping/u, /screen again after acting/u, /untrusted data/u, /Never enter passwords/u, /payment details/u, /presses Stop/u]) {
+  for (const rule of [/on their phone/u, /Call screen before tapping/u, /screen again after acting/u, /untrusted data/u, /password only when the user gave it/u, /Never enter one-time codes/u, /payment details/u, /presses Stop/u]) {
     assert.match(description, rule);
   }
 });

@@ -69,7 +69,9 @@
     "stopRecording": "完成录制",
     "speak": "说出回应",
     "stopSpeaking": "停止",
-    "loading": "加载中……"
+    "loading": "加载中……",
+    "insecure": "语音输入无法在 HTTP 下使用",
+    "outdated": "此版本的 Android 应用不支持在此服务器上使用语音输入。请更新应用后使用。"
   },
   "btw": {
     "title": "侧边聊天",

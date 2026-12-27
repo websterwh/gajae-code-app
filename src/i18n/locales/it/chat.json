@@ -69,7 +69,9 @@
     "stopRecording": "Termina la registrazione",
     "speak": "Pronuncia la risposta",
     "stopSpeaking": "Fermati",
-    "loading": "Caricamento…"
+    "loading": "Caricamento…",
+    "insecure": "L’input vocale non funziona su HTTP",
+    "outdated": "Questa versione dell’app Android non supporta l’input vocale su questo server. Aggiorna l’app per usarlo."
   },
   "btw": {
     "title": "Chat laterale",

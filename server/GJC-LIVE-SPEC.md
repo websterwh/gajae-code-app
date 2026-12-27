@@ -297,14 +297,18 @@ user is typing on and whether or not a phone is connected. The runtime's
 `automationTools` option accepts only `browser` and `computer`, so the adapter
 registers it through `customTools`; its calls use the same authenticated
 automation bridge (`surface: 'phone'`, `authorize` or `command`) and the server
-relays them to the connected phone. Outside `bypass` the first action asks for
-access, stored as the `phone:android` application grant; `status` never asks.
+relays them to the connected phone. The run's permission mode decides what it
+may do. `ask` asks for access before the first action, stored as the
+`phone:android` application grant, and the phone asks on its own card.
+`auto_edits` is read-only: `status` and `screen` run without asking and every
+other action is refused. `bypass` asks nothing in either place. The last two send
+`approval: 'skip'` with each action. `status` never asks.
 Aborting the run cancels the phone action in flight.
 
 The app-owned browser, computer and phone tool wrappers receive the same validated
 run permission mode as the SDK gate. In `bypass`, target/origin resolution still
 runs, but the extra access question is omitted without adding grants to either
-allow-list. Ask and auto-edits retain their existing access prompts. This does
+allow-list. Ask and auto-edits retain their existing browser and computer prompts. This does
 not auto-answer `ask` questions or override native readiness, OS permissions,
 or companion restrictions. The mode is captured for the run; no
 implicit grant survives into a later Ask run.

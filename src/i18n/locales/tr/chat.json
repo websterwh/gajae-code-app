@@ -69,7 +69,9 @@
     "stopRecording": "Kaydı bitir",
     "speak": "Yanıtı söyle",
     "stopSpeaking": "Durmak",
-    "loading": "Yükleniyor…"
+    "loading": "Yükleniyor…",
+    "insecure": "Sesle giriş HTTP üzerinden çalışmaz",
+    "outdated": "Android uygulamasının bu sürümü bu sunucuda sesle girişi desteklemiyor. Kullanmak için uygulamayı güncelleyin."
   },
   "btw": {
     "title": "Yan sohbet",
