@@ -903,3 +903,66 @@ test('keyboard send can wait for dictation finalization without submitting the u
   assert.equal(sent.length, 0);
   assert.equal(view.result.current.input, 'unfinished spoken draft');
 });
+
+test('a pending steer whose acknowledgement was missed leaves the queue once it appears in the transcript', async () => {
+  const older = new Date(Date.now() - 60_000);
+  const view = composer({
+    selectedSession: session('a'),
+    isLoading: true,
+    chatMessages: [{ type: 'user', content: 'Ok I was able to download the map I think', timestamp: older }],
+  });
+  typeText(view, 'Ok I was able to download the map I think');
+  act(() => { view.result.current.handleSteer(submit()); });
+  assert.equal(view.result.current.queuedDrafts.length, 1);
+  assert.equal(view.result.current.queuedDrafts[0]?.pendingSteer, true);
+
+  // An older identical user message before steeredAt must not prematurely settle the new steer.
+  view.rerender({
+    selectedSession: session('a'),
+    isLoading: false,
+    chatMessages: [{ type: 'user', content: 'Ok I was able to download the map I think', timestamp: older }],
+  });
+  assert.equal(view.result.current.queuedDrafts.length, 1);
+
+  // Once the steered message itself appears in the transcript, the stuck card is retired.
+  view.rerender({
+    selectedSession: session('a'),
+    isLoading: false,
+    chatMessages: [
+      { type: 'user', content: 'Ok I was able to download the map I think', timestamp: older },
+      { type: 'user', content: 'Ok I was able to download the map I think', timestamp: new Date() },
+    ],
+  });
+  await waitFor(() => assert.equal(view.result.current.queuedDrafts.length, 0));
+  assert.deepEqual(readQueuedMessages('a'), []);
+});
+
+test('a follow-up syncing to the server is not double-sent locally if the turn finishes mid-request', async () => {
+  const originalFetch = globalThis.fetch;
+  let resolveSchedule!: (response: Response) => void;
+  const sent: unknown[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    if (String(input).includes('/api/chat-schedules')) {
+      return new Promise<Response>((resolve) => { resolveSchedule = resolve; });
+    }
+    return Promise.resolve(new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }));
+  }) as typeof fetch;
+  try {
+    const view = composer({ selectedSession: session('a'), isLoading: true, sendMessage: (message) => { sent.push(message); } });
+    typeText(view, 'wait for server sync');
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+    assert.equal(view.result.current.queuedDrafts.length, 1);
+
+    view.rerender({ selectedSession: session('a'), isLoading: false, sendMessage: (message) => { sent.push(message); } });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.equal(sent.length, 0, 'local flush waits while server queue sync is in flight');
+
+    await act(async () => {
+      resolveSchedule(new Response(JSON.stringify({ id: 'sched-1' }), { status: 201 }));
+    });
+    await waitFor(() => assert.equal(view.result.current.queuedDrafts.length, 0));
+    assert.equal(sent.length, 0, 'accepted server schedule is not duplicated by local chat.send');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -7,6 +7,7 @@ export type DurableQueuedDraft = {
   images: File[];
   options?: QueuedSendOptions;
   pendingSteer?: boolean;
+  steeredAt?: number;
   /** Recovered intents are not evidence that the previous process did not send. */
   requiresReview?: boolean;
 };
@@ -118,6 +119,7 @@ function boundDraft<T extends FileMetadata>(value: DraftWithFiles<T>, validateFi
         ...(id ? { id } : {}), content: text(item.content), images: files(item.images),
         ...(options === undefined ? {} : { options: options as QueuedSendOptions }),
         ...(item.pendingSteer ? { pendingSteer: true } : {}),
+        ...(typeof item.steeredAt === 'number' && Number.isFinite(item.steeredAt) ? { steeredAt: item.steeredAt } : {}),
         ...(item.requiresReview ? { requiresReview: true } : {}),
       };
     }),

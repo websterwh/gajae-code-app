@@ -52,7 +52,7 @@ interface UseChatComposerStateArgs { ws?: WebSocket | null; draftTabId?: string 
    * The global preference is used only without a remembered workspace choice.
    * The caller separately determines eligibility from the server.
    */
-  defaultUseWorktree?: boolean; worktreeAvailable?: boolean; scrollToBottom: () => void; addMessage: (msg: ChatMessage) => void; setIsUserScrolledUp: (isScrolledUp: boolean) => void; setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>; }
+  defaultUseWorktree?: boolean; worktreeAvailable?: boolean; chatMessages?: readonly ChatMessage[]; scrollToBottom: () => void; addMessage: (msg: ChatMessage) => void; setIsUserScrolledUp: (isScrolledUp: boolean) => void; setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>; }
 interface MentionableFile { name: string; path: string; }
 export type ModelCommandData = { current?: { provider?: string; providerLabel?: string; model?: string }; available?: Partial<Record<LLMProvider, string[]>>; availableModels?: string[]; availableOptions?: Array<{ value: string; label?: string; description?: string }>; defaultModel?: string; cache?: ProviderModelsCacheInfo; };
 export type CostCommandData = { tokenUsage?: { used?: number; total?: number }; tokenBreakdown?: { input?: number; output?: number }; provider?: string; model?: string; };
@@ -72,7 +72,7 @@ const resetBox = (setInput: (value: string) => void, value: MutableRefObject<str
 export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
   const { ws } = args;
-  const { executionCwd, selectedProject, projects, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, onGoalCommand, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false, worktreeAvailable = true } = args;
+  const { executionCwd, selectedProject, projects, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, onGoalCommand, chatMessages, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false, worktreeAvailable = true } = args;
   const projectId = selectedProject?.projectId;
   const conversation = selectedSession?.id || currentSessionId || null;
   const draftConversation = conversation ?? args.draftTabId ?? null;
@@ -155,6 +155,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [ws]);
   const priorConversation = useRef(composerOwner);
   const steerWaiting = useRef(new Map<string, Array<{ draft: QueuedDraft; route: ComposerRoute }>>());
+  const serverSyncingIds = useRef(new Set<string>());
   const submissionOwner = useRef<object | null>({});
   const submissionInFlight = useRef<object | null>(null);
   const recoveryNotice = useRef('');
@@ -511,6 +512,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       else updateQueue(queuedRoute, (q) => [...q, queuedDraft]);
       // A follow-up goes to the durable server queue, which sends it when
       // this session's turn ends even if this tab or device is gone by then.
+      if (queuedDraft.id) serverSyncingIds.current.add(queuedDraft.id);
       void (async () => {
         try {
           const uploadedImages = files.length > 0 ? await upload(files) : undefined;
@@ -522,6 +524,11 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
           }
         } catch {
           // Keep the local queued draft when upload/server queue is unavailable.
+        } finally {
+          if (queuedDraft.id) {
+            serverSyncingIds.current.delete(queuedDraft.id);
+            setQueuePulse((value) => value + 1);
+          }
         }
       })();
       return;
@@ -606,7 +613,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     const text = fullPastedText({ ...decodePastedTextDraft(storedInputRef.current), input: inputRef.current });
     const id = selectedSession?.id || currentSessionId || null;
     if (!draftReady || !isLoading || !text.trim() || !selectedProject || !id || attachedImages.length || !isAutoSendable(classifyCommandInput(text))) return;
-    const draft: QueuedDraft = { id: `steer_${randomUUID()}`, content: text, images: [], options: optionsFor(text), pendingSteer: true };
+    const draft: QueuedDraft = { id: `steer_${randomUUID()}`, content: text, images: [], options: optionsFor(text), pendingSteer: true, steeredAt: Date.now() };
     const finishOperation = beginComposerOperation('steer', draft.id);
     if (!finishOperation) return;
     let sent: boolean | void;
@@ -669,6 +676,45 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [addMessage, conversation, projectId, restoreQueue, scrollToBottom, setQueuedDrafts, t, updateQueue]);
 
   useEffect(() => {
+    if (!draftReady || !conversation || !chatMessages?.length || isComposerFrozen() || isComposerSealed()) return;
+    const pending = queuedDrafts.filter((item) => item.pendingSteer);
+    if (!pending.length) return;
+    let lastUser: ChatMessage | undefined;
+    for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+      if (chatMessages[i]?.type === 'user') { lastUser = chatMessages[i]; break; }
+    }
+    const delivered = pending.filter((item) => {
+      if (typeof item.steeredAt === 'number') {
+        const minTime = item.steeredAt - 5_000;
+        return chatMessages.some((message) => {
+          if (message.type !== 'user') return false;
+          const text = message.content ?? message.displayText;
+          if (text !== item.content) return false;
+          const time = message.timestamp instanceof Date ? message.timestamp.getTime()
+            : typeof message.timestamp === 'number' ? message.timestamp
+            : Date.parse(String(message.timestamp));
+          return Number.isFinite(time) && time >= minTime;
+        });
+      }
+      return !isLoading && lastUser !== undefined && (lastUser.content ?? lastUser.displayText) === item.content;
+    });
+    if (!delivered.length) return;
+    const deliveredIds = new Set(delivered.map((item) => item.id).filter((id): id is string => Boolean(id)));
+    const deliveredSet = new Set(delivered);
+    for (const item of delivered) {
+      const key = steerKey(conversation, item.content);
+      const list = steerWaiting.current.get(key);
+      if (list) {
+        const remaining = list.filter((entry) => (item.id ? entry.draft.id !== item.id : entry.draft !== item));
+        if (remaining.length) steerWaiting.current.set(key, remaining);
+        else steerWaiting.current.delete(key);
+      }
+      if (item.id) finishComposerOperation(item.id);
+    }
+    setQueuedDrafts((queue) => queue.filter((item) => !(item.pendingSteer && (item.id ? deliveredIds.has(item.id) : deliveredSet.has(item)))));
+  }, [chatMessages, conversation, draftReady, isLoading, queuedDrafts, setQueuedDrafts]);
+
+  useEffect(() => {
     const switched = priorConversation.current !== composerOwner;
     priorConversation.current = composerOwner;
     queueOwner.current = composerOwner;
@@ -676,7 +722,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     priorLoading.current = isLoading;
     if (isLoading || switched) { queueInFlight.current = false; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }
     const head = queuedDrafts[0];
-    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
+    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview || (head?.id && serverSyncingIds.current.has(head.id))), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
     // The first render after a route change must not inherit another run's
     // activity. Re-evaluate the actual route after the subscription grace.
     if (switched && head && !isLoading) {

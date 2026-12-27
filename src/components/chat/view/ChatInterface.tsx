@@ -292,6 +292,7 @@ function ChatInterface({
     onLogin: oauthLogin.openLogin,
     onLogout: oauthLogin.openLogout,
     addMessage: session.addMessage,
+    chatMessages: session.chatMessages,
     setIsUserScrolledUp: session.setIsUserScrolledUp,
     setPendingPermissionRequests,
     onRetryLastTurn: retryFailedTurn,

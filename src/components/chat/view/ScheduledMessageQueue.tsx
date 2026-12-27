@@ -2,6 +2,7 @@ import { CalendarClock, Paperclip, Pencil, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { useResumeSignal } from '../../../hooks/useResumeSignal';
 import { subscribeServerQueue } from '../utils/queuedMessageSync';
 
 export type ScheduledAttachment = { name?: string; path: string; size?: number; mimeType?: string };
@@ -105,6 +106,7 @@ export default function ScheduledMessageQueue({
   }, [sessionId, refreshKey, revision, hasRunning]);
 
   useEffect(() => subscribeServerQueue(() => setRevision(value => value + 1)), []);
+  useResumeSignal(() => setRevision(value => value + 1));
 
   async function control(task: Schedule, action: 'cancel' | 'resume') {
     setBusyId(task.id);

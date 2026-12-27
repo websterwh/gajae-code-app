@@ -44,7 +44,7 @@ export const safeLocalStorage = {
 };
 
 export type QueuedSendOptions = Record<string, unknown>;
-export type StoredQueuedMessage = { id?: string; content: string; options?: QueuedSendOptions; pendingSteer?: boolean; composerRoute?: string; attachmentCount?: number; requiresReview?: boolean };
+export type StoredQueuedMessage = { id?: string; content: string; options?: QueuedSendOptions; pendingSteer?: boolean; steeredAt?: number; composerRoute?: string; attachmentCount?: number; requiresReview?: boolean };
 
 const sessionDraftKey = (sessionId: string) => `${DRAFT_KEY_PREFIX}session_${sessionId}`;
 export const queuedMessageKey = (sessionId: string) => `${QUEUE_KEY_PREFIX}${sessionId}`;
@@ -58,9 +58,9 @@ export function draftKeysToClear(projectId: string, sessionId?: string | null, s
 
 function validQueuedMessage(value: unknown): StoredQueuedMessage | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, content, options, pendingSteer, composerRoute, attachmentCount, requiresReview } = value as StoredQueuedMessage;
+  const { id, content, options, pendingSteer, steeredAt, composerRoute, attachmentCount, requiresReview } = value as StoredQueuedMessage;
   if (typeof content !== 'string' || (!content.trim() && !attachmentCount)) return null;
-  return { ...(typeof id === 'string' && id ? { id } : {}), content, ...(options === undefined ? {} : { options }), ...(pendingSteer === true ? { pendingSteer: true } : {}), ...(typeof composerRoute === 'string' ? { composerRoute } : {}), ...(typeof attachmentCount === 'number' && attachmentCount > 0 ? { attachmentCount } : {}), ...(requiresReview === true ? { requiresReview: true } : {}) };
+  return { ...(typeof id === 'string' && id ? { id } : {}), content, ...(options === undefined ? {} : { options }), ...(pendingSteer === true ? { pendingSteer: true } : {}), ...(typeof steeredAt === 'number' && Number.isFinite(steeredAt) ? { steeredAt } : {}), ...(typeof composerRoute === 'string' ? { composerRoute } : {}), ...(typeof attachmentCount === 'number' && attachmentCount > 0 ? { attachmentCount } : {}), ...(requiresReview === true ? { requiresReview: true } : {}) };
 }
 
 export function readQueuedMessages(sessionId: string): StoredQueuedMessage[] {
