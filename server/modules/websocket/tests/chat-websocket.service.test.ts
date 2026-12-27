@@ -1341,3 +1341,49 @@ test('Stop during model resolution never dispatches the cancelled prompt and kee
     assert.deepEqual(calls, ['cancel before model resolves']);
   });
 });
+
+test('a steer answer lost with its socket is repeated to the client that reconnects', async () => {
+  const sockets: FakeWebSocket[] = [];
+  let admit!: (accepted: boolean) => void;
+  const connect = () => {
+    const socket = new FakeWebSocket();
+    sockets.push(socket);
+    handleChatConnection(socket as unknown as WebSocket, { user: { id: 'steer-owner' } } as never, {
+      spawnFns: { gjc: async () => {} }, abortFns: { gjc: () => false },
+      steerFns: { gjc: () => new Promise<boolean>((resolve) => { admit = resolve; }) },
+      resolveToolApproval() {}, getPendingApprovalsForSession: () => [],
+    });
+    return socket;
+  };
+  const dispatch = async (socket: FakeWebSocket, frame: unknown) => { socket.emit('message', JSON.stringify(frame)); await flushMessages(); };
+  const answers = (socket: FakeWebSocket) => socket.sent.filter((frame) => frame.kind === 'chat_steered');
+  const subscribe = (pendingSteers?: unknown) => ({ type: 'chat.subscribe', sessions: [{ sessionId: 'steer-session', lastSeq: 0, pendingSteers }] });
+  try {
+    const original = connect();
+    chatRunRegistry.startRun({ appSessionId: 'steer-session', provider: 'gjc', providerSessionId: 'steer-native', connection: original as never, userId: null });
+    await dispatch(original, { type: 'chat.steer', sessionId: 'steer-session', content: 'I got the map', requestId: 'steer-1' });
+
+    // The phone suspends while compaction holds the admission, then returns.
+    original.readyState = 3;
+    original.emit('close');
+    const early = connect();
+    await dispatch(early, subscribe(['steer-1']));
+    assert.deepEqual(answers(early), [], 'an undecided steer has no answer to repeat');
+    admit(true);
+    await flushMessages();
+    assert.deepEqual(answers(original), []);
+    assert.deepEqual(answers(early).map((frame) => [frame.requestId, frame.steered]), [['steer-1', true]], 'the replacement socket hears the decision live');
+
+    const late = connect();
+    await dispatch(late, subscribe(['steer-1', 'unknown', 7]));
+    assert.deepEqual(answers(late).map((frame) => [frame.requestId, frame.steered, frame.content]), [['steer-1', true, 'I got the map']]);
+
+    const uninterested = connect();
+    await dispatch(uninterested, subscribe());
+    await dispatch(uninterested, { type: 'chat.subscribe', sessions: [{ sessionId: 'other-session', lastSeq: 0, pendingSteers: ['steer-1'] }] });
+    assert.deepEqual(answers(uninterested), [], 'an answer belongs to its own session and request');
+  } finally {
+    for (const socket of sockets) socket.emit('close');
+    chatRunRegistry.clearAll();
+  }
+});

@@ -7,6 +7,7 @@ import type { LLMProvider, Project, ProjectSession } from '../../../types/app';
 import type { NormalizedMessage, SessionStore } from '../../../stores/useSessionStore';
 import type { ChatMessage } from '../types/types';
 import { createCachedDiffCalculator, type DiffCalculator } from '../utils/messageTransforms';
+import { pendingSteerRequest } from '../utils/chatStorage';
 import { getIntrinsicMessageKey } from '../utils/messageKeys';
 import { cacheContextFacts, readCachedContextFacts } from '../utils/contextSnapshotCache';
 import { DEFAULT_TOOL_OUTPUT_DENSITY, toolOutputDensityRules } from '../utils/toolOutputDensity';
@@ -603,7 +604,7 @@ export function useChatSessionState({
     const subscribe = () => {
       if (!ws) return;
       statusCheckSentAtRef.current.set(sessionId, Date.now());
-      sendMessage({ type: 'chat.subscribe', sessions: [{ sessionId, ...sessionStore.getReplayCursor(sessionId) }] });
+      sendMessage({ type: 'chat.subscribe', sessions: [{ sessionId, ...sessionStore.getReplayCursor(sessionId), ...pendingSteerRequest(sessionId) }] });
     };
     if (loadedKeyRef.current === key && openingFetchRef.current === requestViewRef.current) {
       subscribe();

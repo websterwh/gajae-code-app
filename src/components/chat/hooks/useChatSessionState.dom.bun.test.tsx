@@ -7,6 +7,7 @@ import { createElement } from 'react';
 
 import { useSessionStore, type FetchMoreResult, type NormalizedMessage, type SessionSlot, type SessionStore } from '../../../stores/useSessionStore';
 import type { Project, ProjectSession } from '../../../types/app';
+import { writeQueuedMessages } from '../utils/chatStorage';
 import { cacheContextFacts, readCachedContextFacts } from '../utils/contextSnapshotCache';
 
 import { LOAD_ALL_LIMIT, useChatSessionState } from './useChatSessionState';
@@ -207,6 +208,14 @@ test('subscription cursors survive A → B → A, reconnect, and remount with th
   await act(async () => {});
   expectCursor('a', 'a-next', 1);
   assert.deepEqual(store.getReplayCursor('b'), { replayGeneration: 'b-first', lastSeq: 3 });
+  // Only a steer still waiting for its answer is asked about again.
+  writeQueuedMessages('b', [{ id: 'steer-b', content: 'change course', pendingSteer: true }, { id: 'next-b', content: 'next turn' }]);
+  view.unmount();
+  const asking = mountSubscriber();
+  asking.rerender({ id: 'b', socket: {} as WebSocket });
+  await act(async () => {});
+  assert.deepEqual(sent.at(-1), { type: 'chat.subscribe', sessions: [{ sessionId: 'b', replayGeneration: 'b-first', lastSeq: 3, pendingSteers: ['steer-b'] }] });
+  writeQueuedMessages('b', []);
 });
 
 test('opening a conversation restores the context facts it last reported', async () => {

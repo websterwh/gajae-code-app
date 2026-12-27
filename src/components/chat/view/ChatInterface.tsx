@@ -12,7 +12,7 @@ import PermissionContext from '../../../contexts/PermissionContext';
 import { showErrorToast } from '../../../stores/useToastStore';
 import { flashTreeMessageBubble, revealMessageAnchor } from '../utils/revealMessageAnchor';
 import { usePaletteOps } from '../../../stores/usePaletteOpsStore';
-import { draftInputKey } from '../utils/chatStorage';
+import { draftInputKey, pendingSteerRequest } from '../utils/chatStorage';
 import { authenticatedFetch } from '../../../utils/api';
 import type { NormalizedMessage } from '../../../stores/useSessionStore';
 import { normalizedToChatMessages } from '../hooks/useChatMessages';
@@ -462,7 +462,7 @@ function ChatInterface({
     statusCheckSentAtRef.current.set(selectedSession.id, Date.now());
     sendMessage({
       type: 'chat.subscribe',
-      sessions: [{ sessionId: selectedSession.id, ...sessionStore.getReplayCursor(selectedSession.id) }],
+      sessions: [{ sessionId: selectedSession.id, ...sessionStore.getReplayCursor(selectedSession.id), ...pendingSteerRequest(selectedSession.id) }],
     });
   }, [selectedProject, selectedSession, sendMessage, sessionStore]);
 

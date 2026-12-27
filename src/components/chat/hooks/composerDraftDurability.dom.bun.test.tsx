@@ -7,7 +7,7 @@ import type { Project, ProjectSession } from '../../../types/app';
 import { resetComposerFreezeForTests } from '../../../shared/composerFreeze';
 import { decideQueuedDispatch, useQueuedMessageAutoSend } from '../../../hooks/useQueuedMessageAutoSend';
 import type { SessionActivityMap } from '../../../hooks/useSessionProtection';
-import { draftInputKey, queuedMessageKey, readQueuedMessages, writeQueuedMessages } from '../utils/chatStorage';
+import { draftInputKey, pendingSteerRequest, queuedMessageKey, readQueuedMessages, writeQueuedMessages } from '../utils/chatStorage';
 import { boundedComposerDraft, COMPOSER_STORAGE_LIMITS, composerRouteKey, ComposerStorageError, type ComposerDraftRepository, type ComposerDraft, type StoredComposerDraft } from '../utils/composerDraftStorage';
 import { ComposerDraftPersistenceHarness } from '../tests/fixtures/ComposerDraftPersistenceHarness';
 
@@ -364,4 +364,45 @@ test('retry recovers an evicted browser File handle from matching stored draft b
   assert.equal(recovered, true);
   assert.equal(view.result.current.draftPersistence.phase, 'saved');
   assert.equal(await view.result.current.attachedImages[0].text(), 'persisted bytes');
+});
+
+test('a steer answered while the page was gone leaves the queue after reload', async () => {
+  const repository = new Repository();
+  const view = composer(repository); await saved(view);
+  act(() => view.result.current.setInput('I got the map'));
+  act(() => view.result.current.handleSteer(submit())); await saved(view);
+  const id = view.result.current.queuedDrafts[0].id!;
+  view.unmount();
+
+  const echoed: Array<{ type?: string; content?: string; timestamp?: unknown }> = [];
+  const reopened = composer(repository, { isLoading: false, addMessage: (message) => { echoed.push(message); } });
+  await saved(reopened);
+  assert.equal(reopened.result.current.queuedDrafts[0].requiresReview, true);
+  assert.deepEqual(pendingSteerRequest('session-a'), { pendingSteers: [id] });
+
+  const steeredAt = '2026-01-01T00:00:00.000Z';
+  act(() => reopened.result.current.resolveSteerResult('I got the map', true, 'session-a', id, steeredAt));
+  await saved(reopened);
+  assert.deepEqual(reopened.result.current.queuedDrafts, []);
+  assert.deepEqual(repository.records.get(composerRouteKey(snapshot()))?.queue, []);
+  assert.deepEqual(pendingSteerRequest('session-a'), {});
+  assert.deepEqual(echoed.filter((message) => message.type === 'user').map((message) => message.timestamp), [new Date(steeredAt)],
+    'the echo keeps the admission time so the persisted row replaces it');
+});
+
+test('a steer answer that beats draft recovery is not undone by the stored copy', async () => {
+  const repository = new Repository();
+  const view = composer(repository); await saved(view);
+  act(() => view.result.current.setInput('I got the map'));
+  act(() => view.result.current.handleSteer(submit())); await saved(view);
+  const id = view.result.current.queuedDrafts[0].id!;
+  view.unmount();
+
+  const gate = deferred();
+  repository.beforeLoad = () => gate.promise;
+  const reopened = composer(repository, { isLoading: false });
+  act(() => reopened.result.current.resolveSteerResult('I got the map', true, 'session-a', id));
+  gate.resolve(); await saved(reopened);
+  assert.deepEqual(reopened.result.current.queuedDrafts, []);
+  assert.deepEqual(repository.records.get(composerRouteKey(snapshot()))?.queue, []);
 });

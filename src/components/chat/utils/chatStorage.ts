@@ -92,6 +92,13 @@ export function writeQueuedMessages(sessionId: string, messages: StoredQueuedMes
   return true;
 }
 
+/** Steers this browser never saw answered. A subscription carries their IDs so
+ * the server can repeat an answer that was lost with the previous socket. */
+export function pendingSteerRequest(sessionId: string): { pendingSteers?: string[] } {
+  const ids = readQueuedMessages(sessionId).flatMap((item) => item.pendingSteer && item.id ? [item.id] : []);
+  return ids.length ? { pendingSteers: ids } : {};
+}
+
 export function clearQueuedMessages(sessionId: string): void { writeQueuedMessages(sessionId, []); }
 export function forgetSessionStorage(sessionId: string): void { safeLocalStorage.removeItem(sessionDraftKey(sessionId)); clearQueuedMessages(sessionId); }
 

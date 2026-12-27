@@ -9,7 +9,7 @@ import { admitsWithoutSession, oidcEnforcing, readOidcConfig, readSession } from
 import { grantProjectAlwaysAllow, resolveProjectRunPermissions } from '@/modules/projects/index.js';
 import { recordChatActivity } from '@/shared/chat-activity.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { connectedClients, detachSessionSubscriptions, subscribeSession, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import { connectedClients, detachSessionSubscriptions, sessionSubscribers, subscribeSession, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import type { GjcJobProjectionService } from '@/modules/websocket/services/gjc-job-projection.service.js';
 import { isChatWorkspace } from '@/shared/chat-workspace.js';
 import { getGlobalImageAssetsDir, normalizeImageDescriptors } from '@/shared/image-attachments.js';
@@ -273,6 +273,21 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   }
 }
 
+// A steer is answered once, but the socket that asked may be gone by then: a
+// phone suspends its tab, or auto-compaction holds the admission for a while.
+// Keep recent answers so a returning client can settle its own request instead
+// of showing a delivered message as still queued.
+const MAX_STEER_RESULTS = 200;
+const steerResults = new Map<string, AnyRecord>();
+const steerResultKey = (sessionId: string, requestId: string): string => JSON.stringify([sessionId, requestId]);
+
+function rememberSteerResult(sessionId: string, requestId: string, frame: AnyRecord): void {
+  steerResults.set(steerResultKey(sessionId, requestId), frame);
+  if (steerResults.size <= MAX_STEER_RESULTS) return;
+  const oldest = steerResults.keys().next().value;
+  if (oldest !== undefined) steerResults.delete(oldest);
+}
+
 async function steerChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSocketDependencies): Promise<void> {
   const sessionId = requiredSessionId(data);
   if (!sessionId) {
@@ -301,7 +316,14 @@ async function steerChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSo
     reason = 'failed';
   }
   const requestId = typeof data.requestId === 'string' && data.requestId.length > 0 && data.requestId.length <= 128 ? data.requestId : undefined;
-  sendFrame(ws, { kind: 'chat_steered', sessionId, steered, reason, content, ...(requestId ? { requestId } : {}) });
+  const frame = { kind: 'chat_steered', sessionId, steered, reason, content, timestamp: new Date().toISOString(), ...(requestId ? { requestId } : {}) };
+  sendFrame(ws, frame);
+  if (!requestId) return;
+  rememberSteerResult(sessionId, requestId, frame);
+  // The client may already have reconnected while the runtime was deciding.
+  for (const connection of sessionSubscribers.get(sessionId) ?? []) {
+    if (connection !== ws && connection.readyState === WS_OPEN_STATE) connection.send(JSON.stringify(frame));
+  }
 }
 
 async function abortChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSocketDependencies): Promise<void> {
@@ -374,6 +396,11 @@ function subscribeChat(ws: WebSocket, data: AnyRecord, dependencies: ChatWebSock
     sendFrame(ws, { kind: 'chat_subscribed', sessionId, isProcessing, replayGeneration: run?.replayGeneration ?? null, lastSeq: run?.lastSeq ?? 0, pendingPermissions, timestamp: new Date().toISOString() });
     if (replayable) {
       for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq, request.replayGeneration)) sendFrame(ws, event);
+    }
+    const pendingSteers: unknown[] = Array.isArray(request.pendingSteers) ? request.pendingSteers.slice(0, MAX_STEER_RESULTS) : [];
+    for (const requestId of pendingSteers) {
+      const result = typeof requestId === 'string' ? steerResults.get(steerResultKey(sessionId, requestId)) : undefined;
+      if (result) sendFrame(ws, result);
     }
   }
 }

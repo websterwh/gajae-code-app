@@ -158,6 +158,9 @@ test('steering replies retain the session that originated the request', () => {
   const { calls, send } = mount();
   send({ kind: 'chat_steered', sessionId: 'background', content: 'next step', steered: true } as ServerEvent);
   assert.deepEqual(calls, [['onSteerResult', 'next step', true, 'background']]);
+  calls.length = 0;
+  send({ kind: 'chat_steered', sessionId: 'background', content: 'next step', steered: true, requestId: 'steer-1', timestamp: '2026-01-01T00:00:00Z' } as ServerEvent);
+  assert.deepEqual(calls, [['onSteerResult', 'next step', true, 'background', 'steer-1', '2026-01-01T00:00:00Z']]);
 });
 
 test('a background final answer is reconciled with persisted history exactly once', async () => {

@@ -36,7 +36,7 @@ interface UseChatRealtimeHandlersArgs {
   onSessionProcessing?: MarkSessionProcessing;
   onSessionIdle?: MarkSessionIdle;
   onWebSocketReconnect?: () => void;
-  onSteerResult?: (content: string, steered: boolean, sessionId: string | null, requestId?: string) => void;
+  onSteerResult?: (content: string, steered: boolean, sessionId: string | null, requestId?: string, steeredAt?: string) => void;
   sessionStore: SessionStore;
 }
 
@@ -181,7 +181,7 @@ export function useChatRealtimeHandlers({
       if (event.kind === 'chat_steered') {
         const content = typeof event.content === 'string' ? event.content : '';
         if (content) {
-          if (typeof event.requestId === 'string' && event.requestId) onSteerResult?.(content, event.steered === true, sessionId, event.requestId);
+          if (typeof event.requestId === 'string' && event.requestId) onSteerResult?.(content, event.steered === true, sessionId, event.requestId, typeof event.timestamp === 'string' ? event.timestamp : undefined);
           else onSteerResult?.(content, event.steered === true, sessionId);
         }
         return;

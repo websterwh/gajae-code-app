@@ -627,7 +627,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     clearComposer();
     eraseDraft(id);
   }, [addMessage, attachedImages.length, clearComposer, composerOwner, currentSessionId, draftReady, eraseDraft, isLoading, optionsFor, selectedProject, selectedSession?.id, sendMessage, setQueuedDrafts]);
-  const resolveSteerResult = useCallback((content: string, accepted: boolean, sessionId: string | null = conversation, requestId?: string) => {
+  const resolveSteerResult = useCallback((content: string, accepted: boolean, sessionId: string | null = conversation, requestId?: string, steeredAt?: string) => {
     if (!sessionId) return;
     const key = steerKey(sessionId, content);
     const list = steerWaiting.current.get(key);
@@ -651,7 +651,9 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     if (sessionId === conversation && pending.route.projectId === projectId) {
       setQueuedDrafts(settle);
       if (accepted) {
-        addMessage({ type: 'user', content: pending.draft.content, timestamp: new Date() });
+        // A recovered answer can arrive long after the message was persisted;
+        // its own time is what lets the transcript row replace this echo.
+        addMessage({ type: 'user', content: pending.draft.content, timestamp: steeredAt ? new Date(steeredAt) : new Date() });
         scrollToBottom();
       } else {
         addMessage({ type: 'system', isSystemNotice: true, noticeLevel: 'info',
