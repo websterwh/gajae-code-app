@@ -9,6 +9,10 @@ export function hasRemoteDesktopNativeBrowser(): boolean {
   return typeof window !== 'undefined' && (window as NativeDesktopWindow).__GAJAE_REMOTE_NATIVE__ === true;
 }
 
+export function signInHref(): string {
+  return hasRemoteDesktopNativeBrowser() ? '/api/auth/oidc/start' : '/login';
+}
+
 export function nativeDesktopBrowserHref(input = ''): string {
   const trimmed = input.trim();
   let address = 'https://www.google.com/';

@@ -88,14 +88,20 @@ fn flush_pending_browser_opens(app: &tauri::AppHandle, origin: &str) -> Result<(
     Ok(())
 }
 
+enum WorkspaceTarget {
+    Open(Option<url::Url>),
+    SignIn,
+}
+
 fn open_workspace_at(
     app: &tauri::AppHandle,
     origin: &str,
-    bootstrap: Option<url::Url>,
+    target: WorkspaceTarget,
 ) -> Result<(), String> {
     let url = config::server_url(origin)?;
-    let destination = match bootstrap {
-        Some(ticket) => {
+    let destination = match target {
+        WorkspaceTarget::SignIn => format!("{url}api/auth/oidc/start"),
+        WorkspaceTarget::Open(Some(ticket)) => {
             // A native renewal ticket is single-use, origin-bound and must never
             // become a general-purpose workspace navigation capability.
             let expected = url::Url::parse(&url).map_err(|e| e.to_string())?;
@@ -115,7 +121,7 @@ fn open_workspace_at(
             }
             ticket.to_string()
         }
-        None => url.clone(),
+        WorkspaceTarget::Open(None) => url.clone(),
     };
     let window = app
         .get_window("workspace")
@@ -170,17 +176,30 @@ fn open_workspace_at(
         }
     })
     .on_navigation(move |navigation| {
-        // Keep passkeys in the system browser. Never pass a navigation-supplied
-        // URL to the OS or begin enrollment from a webview event.
+        // Follow OIDC in this webview. Logout and terminal errors must not
+        // silently start another SSO session or show the web password form.
         if navigation.origin().ascii_serialization() == browser_origin
-            && navigation.path() == "/api/auth/oidc/start"
+            && navigation
+                .path()
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case("/login")
         {
+            let failed = navigation.query_pairs().any(|(key, _)| key == "error");
             let app = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 show_settings(&app);
-                if let Some(settings) = app.get_webview("settings") {
-                    let _ =
-                        settings.eval("window.dispatchEvent(new Event('gajae-sign-in-required'))");
+                app.state::<browser::Controller>().reset(&app);
+                if let Ok(mut pending) = app.state::<AppState>().pending_browser_opens.lock() {
+                    pending.clear();
+                }
+                if let Some(view) = app.get_webview("workspace") {
+                    let _ = view.close();
+                }
+                if failed {
+                    if let Some(settings) = app.get_webview("settings") {
+                        let _ = settings
+                            .eval("window.dispatchEvent(new Event('gajae-sign-in-failed'))");
+                    }
                 }
             });
             return false;
@@ -241,7 +260,7 @@ fn present_workspace(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn open_workspace(app: &tauri::AppHandle, origin: &str) -> Result<(), String> {
-    open_workspace_at(app, origin, None)
+    open_workspace_at(app, origin, WorkspaceTarget::Open(None))
 }
 
 fn erase_companion_access_state(state: &AppState) -> Result<(), String> {
@@ -481,7 +500,7 @@ async fn toggle_remote_control(
     let restored_workspace = remote::workspace_bootstrap_url(&origin, &secret_path).await?;
     // A system-browser approval lands directly in this same native window.
     // Validate one-shot ticket origin and format even on the first connection.
-    open_workspace_at(&app, &origin, restored_workspace)?;
+    open_workspace_at(&app, &origin, WorkspaceTarget::Open(restored_workspace))?;
     let driver_warning = ensure_desktop_driver(&app).await.err();
     // The gate only covers synchronous local state mutation and sidecar
     // creation. No std::sync guard may cross a network/driver await.
@@ -521,7 +540,7 @@ async fn connect_server(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     url: String,
-    configure_only: Option<bool>,
+    configure_only: bool,
 ) -> Result<(), String> {
     let _authorization = state
         .authorization
@@ -550,44 +569,14 @@ async fn connect_server(
             .map_err(|e| e.to_string())?
             .clear();
     }
-    if !configure_only.unwrap_or(false) {
-        open_workspace(&app, &origin)?;
-    }
     let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
-    settings.server_url = Some(origin);
+    settings.server_url = Some(origin.clone());
     config::save(&state.path, &settings)?;
-
-    Ok(())
-}
-
-#[tauri::command]
-async fn sign_in_workspace(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    url: String,
-) -> Result<(), String> {
-    let _authorization = state
-        .authorization
-        .try_lock()
-        .map_err(|_| "A sign-in is already pending.")?;
-    let origin = config::server_url(&url)?;
-    if state
-        .settings
-        .lock()
-        .map_err(|e| e.to_string())?
-        .server_url
-        .as_deref()
-        != Some(&origin)
-    {
-        return Err("The configured server changed. Try signing in again.".into());
+    drop(settings);
+    if configure_only {
+        return Ok(());
     }
-    let ticket = remote::sign_in_with_opener(&origin, |authorize| {
-        app.shell()
-            .open(authorize.to_string(), None)
-            .map_err(|_| "Could not open your system browser.".to_owned())
-    })
-    .await?;
-    open_workspace_at(&app, &origin, Some(ticket))
+    open_workspace_at(&app, &origin, WorkspaceTarget::SignIn)
 }
 
 #[tauri::command]
@@ -745,7 +734,6 @@ fn main() {
             let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 get_settings,
                 connect_server,
-                sign_in_workspace,
                 toggle_remote_control,
                 pick_shared_directory,
                 remove_shared_directory,
@@ -841,7 +829,11 @@ fn main() {
                             return;
                         }
                         let bootstrap = bootstrap.filter(|_| latest.remote_control_enabled);
-                        if let Err(error) = open_workspace_at(&for_window, &server, bootstrap) {
+                        if let Err(error) = open_workspace_at(
+                            &for_window,
+                            &server,
+                            WorkspaceTarget::Open(bootstrap),
+                        ) {
                             eprintln!("Desktop connection error: {error}");
                             show_settings(&for_window);
                         }
