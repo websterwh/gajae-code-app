@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, SetStateAction } from 'react';
 
+import { isChatProject } from '../../../../shared/conversationMode';
+import type { Project } from '../../../types/app';
 import { api } from '../../../utils/api';
 
 export type MoveFolderSuggestion = { name: string; path: string };
@@ -10,6 +12,8 @@ type UseMoveFolderSuggestionsOptions = {
   setInput: Dispatch<SetStateAction<string>>;
   /** Where a bare folder name is resolved when the session has no location yet. */
   basePath: string | null;
+  /** Existing sidebar workspaces to include when `/move` has no explicit path. */
+  workspaces?: Project[];
 };
 
 const MOVE_INPUT = /^\/move(?:\s+([^\n]*))?$/u;
@@ -56,13 +60,83 @@ export const moveFolderListing = (
   return { directory: basePath, prefix: query };
 };
 
+const isExplicitPathQuery = (query: string): boolean =>
+  query === '~' || query === '/' || query === '.' || query === '..' || query.includes('/');
+
+/**
+ * Merges matching sidebar workspaces with directory entries from `basePath`
+ * when `/move` has an empty or bare-name query, deduplicated by path.
+ */
+export const mergeMoveSuggestions = (
+  query: string | null,
+  basePath: string | null,
+  directoryEntries: MoveFolderSuggestion[],
+  workspaces: Project[] = [],
+): MoveFolderSuggestion[] => {
+  if (query === null) return [];
+  const explicitPath = isExplicitPathQuery(query);
+  const prefix = (explicitPath ? basenameOf(query) : query).toLowerCase();
+  const normalizedBase = basePath ? trimSlashes(basePath) : null;
+
+  const matchingDirs = directoryEntries
+    .filter((entry) => entry.name === '..' || !entry.name.startsWith('.') || prefix.startsWith('.'))
+    .filter((entry) => !prefix || entry.name.toLowerCase().startsWith(prefix));
+
+  if (explicitPath) {
+    return matchingDirs;
+  }
+
+  const matchingWorkspaces = workspaces
+    .filter((project) => !isChatProject(project) && Boolean(project.fullPath))
+    .filter((project) => !normalizedBase || trimSlashes(project.fullPath) !== normalizedBase)
+    .map((project) => ({
+      name: project.displayName || basenameOf(project.fullPath),
+      path: project.fullPath,
+    }))
+    .filter((workspace) => {
+      if (!prefix) return true;
+      return (
+        workspace.name.toLowerCase().includes(prefix)
+        || basenameOf(workspace.path).toLowerCase().includes(prefix)
+        || workspace.path.toLowerCase().includes(prefix)
+      );
+    })
+    .sort((left, right) => {
+      if (!prefix) return left.name.localeCompare(right.name);
+      const leftStarts = left.name.toLowerCase().startsWith(prefix) || basenameOf(left.path).toLowerCase().startsWith(prefix);
+      const rightStarts = right.name.toLowerCase().startsWith(prefix) || basenameOf(right.path).toLowerCase().startsWith(prefix);
+      if (leftStarts !== rightStarts) return leftStarts ? -1 : 1;
+      return left.name.localeCompare(right.name);
+    });
+
+  const seen = new Set<string>();
+  const result: MoveFolderSuggestion[] = [];
+  const pushUnique = (entry: MoveFolderSuggestion) => {
+    const key = trimSlashes(entry.path) || '/';
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(entry);
+  };
+
+  for (const entry of matchingDirs) {
+    if (entry.name === '..') pushUnique(entry);
+  }
+  for (const workspace of matchingWorkspaces) {
+    pushUnique(workspace);
+  }
+  for (const entry of matchingDirs) {
+    if (entry.name !== '..') pushUnique(entry);
+  }
+  return result;
+};
+
 /**
  * Folder suggestions for `/move`. Directories only, read from the same browse
  * endpoint the project picker uses, so the argument can be chosen instead of
- * remembered. A bare name is looked for under the session's current folder; a
- * path lists the directory its last segment names.
+ * remembered. A bare name is looked for under the session's current folder and
+ * across existing workspaces; a path lists the directory its last segment names.
  */
-export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveFolderSuggestionsOptions) {
+export function useMoveFolderSuggestions({ input, setInput, basePath, workspaces = [] }: UseMoveFolderSuggestionsOptions) {
   const query = moveArgument(input);
   const [loaded, setLoaded] = useState<{ directory: string; entries: MoveFolderSuggestion[] } | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -72,14 +146,11 @@ export function useMoveFolderSuggestions({ input, setInput, basePath }: UseMoveF
   const listing = useMemo(() => (query === null ? null : moveFolderListing(query, basePath)), [basePath, query]);
 
   const directory = listing?.directory ?? null;
-  const prefix = listing?.prefix.toLowerCase() ?? '';
   const suggestions = useMemo(() => {
-    if (!directory || loaded?.directory !== directory || dismissed === input) return [];
-    return loaded.entries
-      .filter((entry) => entry.name === '..' || !entry.name.startsWith('.') || prefix.startsWith('.'))
-      .filter((entry) => !prefix || entry.name.toLowerCase().startsWith(prefix))
-      .slice(0, 12);
-  }, [directory, loaded, prefix, dismissed, input]);
+    if (query === null || dismissed === input) return [];
+    const directoryEntries = directory && loaded?.directory === directory ? loaded.entries : [];
+    return mergeMoveSuggestions(query, basePath, directoryEntries, workspaces);
+  }, [basePath, directory, dismissed, input, loaded, query, workspaces]);
 
   useEffect(() => { setSelectedIndex(-1); }, [input, loaded]);
 

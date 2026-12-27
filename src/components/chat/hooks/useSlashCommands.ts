@@ -245,6 +245,12 @@ export function useSlashCommands({ selectedProject, sessionId, executionCwd, pro
       resetCommandMenuState();
       return;
     }
+    // Once a slash command has its whitespace separator, trailing /tokens are
+    // arguments (e.g. `/move /path`), not a new slash command.
+    if (/^\s*\/\S+\s/u.test(prefix)) {
+      resetCommandMenuState();
+      return;
+    }
     const match = /(?:^|\s)(\/\S*)$/.exec(prefix);
     if (!match) {
       resetCommandMenuState();
