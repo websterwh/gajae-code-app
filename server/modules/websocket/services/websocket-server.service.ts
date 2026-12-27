@@ -3,7 +3,7 @@ import type { Server as HttpServer } from 'node:http';
 import { WebSocketServer, type VerifyClientCallbackSync, type WebSocket } from 'ws';
 
 import { handleDesktopNotificationsConnection } from '@/modules/notifications/index.js';
-import { automationService } from '@/modules/automation/index.js';
+import { automationService, handlePhoneConnection } from '@/modules/automation/index.js';
 import { isTrustedProxy } from '@/modules/oidc/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
@@ -123,6 +123,11 @@ export function createWebSocketServer(server: HttpServer, dependencies: GatewayD
       },
       '/desktop-notifications': () => {
         handleDesktopNotificationsConnection(socket, request);
+        return true;
+      },
+      // The Android app's own socket, behind the same sign-in as the page.
+      '/phone': () => {
+        handlePhoneConnection(socket);
         return true;
       },
       '/api/voice/stream': () => {

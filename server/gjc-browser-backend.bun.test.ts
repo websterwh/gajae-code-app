@@ -30,7 +30,7 @@ import { SessionManager } from '@gajae-code/coding-agent/session/session-manager
 import type { Skill } from '@gajae-code/coding-agent/extensibility/skills';
 
 import { GJC_AGENT_TOOL_NAMES } from './gjc-agent-tools.js';
-import { createGjcAutomationTools } from './gjc-automation-tools.js';
+import { createGjcAutomationTools, createGjcPhoneTool } from './gjc-automation-tools.js';
 import {
   GJC_ASIDE_UNAVAILABLE_CODE,
   GJC_ASIDE_UNAVAILABLE_MESSAGE,
@@ -112,6 +112,7 @@ async function appRun(
         sessionManager: SessionManager.create(cwd, join(root, 'sessions')),
         toolNames: [...GJC_AGENT_TOOL_NAMES, 'ask'].filter((name) => !GJC_APP_DELEGATION_TOOL_NAMES.includes(name as 'task' | 'subagent')),
         automationTools,
+        customTools: [createGjcPhoneTool('app-session', { select: async () => undefined })],
         spawns: 'deny', enableMcpAutoload: false, enableLsp: false,
         skipPythonPreflight: true, disableExtensionDiscovery: true,
         rules: [], contextFiles: [], promptTemplates: [], slashCommands: [],
@@ -133,6 +134,7 @@ test('an app session with Built-in selected overrides an inherited Aside setting
     assert.equal(run.settings.get('browser.backend'), 'native');
     assert.ok(s.automationTools.browser, 'the app substitutes its WebView transport for the built-in browser tool');
     assert.ok(s.session.getActiveToolNames().includes('browser'));
+    assert.ok(s.session.getActiveToolNames().includes('phone'), 'the real runtime activates the app phone tool');
     assert.equal(s.prompt.includes('<browser-backend>'), false);
     assert.equal(s.prompt.includes('aside repl'), false);
     assert.ok((s.session.skills as readonly Skill[]).some((skill) => skill.name === 'aside'), 'user-scope skills in <agentDir>/skills are discovered');

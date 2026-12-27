@@ -142,5 +142,5 @@ jobs:
         run: |
           gh release create "$TAG" --verify-tag --prerelease --latest=false \
             --title "Gajae for Android ${TAG#mobile-v} (preview)" \
-            --notes "Android client for an existing Gajae server. Requires a 64-bit ARM phone with Android 10 or later and a server with an HTTPS address. Persistent login, notifications and exports need a server built from this version or later. Preview: automated checks passed, but device testing is not complete. Check SHA256SUMS before installing." \
+            --notes "Android client for an existing Gajae server. Requires a 64-bit ARM phone with Android 10 or later. HTTPS is recommended; HTTP and self-signed certificates work after a confirmation. Persistent login, notifications, exports and phone control need a server built from this version or later. Preview: automated checks passed, but device testing is not complete. Check SHA256SUMS before installing." \
             release/*

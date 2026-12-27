@@ -17,7 +17,9 @@ android {
     compileSdk = 36
     namespace = "com.gajae.mobile"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        // The user picks the server, so Android cannot know the HTTP hosts. The app
+        // opens HTTP only after the user agrees to it for that address.
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "com.gajae.mobile"
         minSdk = 29
         targetSdk = 36
@@ -26,7 +28,6 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -60,6 +61,16 @@ rust {
     rootDirRel = "../../../"
 }
 
+// Without this hook, the WebView refuses certificates that the user accepted.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    val client = file("src/main/java/com/gajae/mobile/generated/RustWebViewClient.kt")
+    doFirst {
+        check("AcceptedCertificate.review" in client.readText()) {
+            "RustWebViewClient.kt lacks the hook from mobile-rs/.cargo/config.toml."
+        }
+    }
+}
+
 // UnifiedPush needs the Android build of tink; the JVM build duplicates its classes.
 configurations.configureEach {
     val tink = "com.google.crypto.tink:tink-android:1.20.0"
@@ -78,6 +89,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.unifiedpush.android:connector:3.3.6")
     implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
     testImplementation("junit:junit:4.13.2")

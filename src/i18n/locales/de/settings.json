@@ -136,7 +136,8 @@
     "authentication": "Anmeldung",
     "mcp": "MCP",
     "packages": "Pakete",
-    "skills": "Skills"
+    "skills": "Skills",
+    "phone": "Telefon"
   },
   "automation": {
     "computerUse": {
@@ -696,5 +697,24 @@
     "searching": "Suche läuft…",
     "noMatches": "Keine Treffer für „{{query}}“.",
     "searchFailed": "Suche fehlgeschlagen."
+  },
+  "phone": {
+    "description": "Einstellungen für dieses Telefon und den verbundenen Server.",
+    "change": "Serveradressen",
+    "changeHint": "Öffnet den Verbindungsbildschirm, um beide gespeicherten Adressen zu bearbeiten.",
+    "changeAction": "Serveradressen ändern",
+    "control": "Telefonsteuerung",
+    "toggle": "Telefonsteuerung erlauben",
+    "toggleHint": "Der Agent darf auf diesem Telefon Apps öffnen, den Bildschirm lesen, tippen, wischen und Text eingeben.",
+    "sessions": "Der Agent kann dieses Telefon aus jeder deiner Sitzungen bedienen, auch von einem Computer aus.",
+    "privacy": "Auf dem Bildschirm sichtbarer Text wird an das KI-Modell gesendet.",
+    "approval": "Das Telefon fragt zu Beginn jedes Laufs und vor sensiblen Eingaben nach.",
+    "stop": "Mit „Stopp“ im schwebenden Overlay kannst du jederzeit abbrechen.",
+    "accessibility": "Bedienungshilfen-Zugriff erforderlich",
+    "accessibilityHint": "Aktiviere Gajae in den Android-Bedienungshilfen und kehre dann hierher zurück.",
+    "accessibilityAction": "Bedienungshilfen öffnen",
+    "http": "Dieser Server verwendet HTTP. Bildschirminhalte und Befehle werden unverschlüsselt übertragen und können auf dem Netzwerkweg gelesen oder verändert werden.",
+    "outdated": "Diese Version der Android-App unterstützt diese Einstellungen nicht. Aktualisiere die App, um sie zu verwenden.",
+    "failed": "Das Telefon konnte die Anfrage nicht ausführen: {{reason}}"
   }
 }

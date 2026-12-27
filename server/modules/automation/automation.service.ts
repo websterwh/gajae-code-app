@@ -25,6 +25,7 @@ import { browserBackendStore } from './browser-backend.js';
 import { computerUseStore } from './computer-use.js';
 import { egoActivityReader, egoActivityStore, type EgoActivityResponse } from './ego-activity.js';
 import { ChromiumBrowser } from './chromium-browser.js';
+import { runPhoneAction } from './phone-control.js';
 import { TauriBrowserClient } from './tauri-browser-client.js';
 import { automationOrigin } from './automation-url.js';
 import {
@@ -50,7 +51,7 @@ import {
 type BridgeRequest = {
   id: string;
   token: string;
-  surface: 'browser' | 'computer';
+  surface: 'browser' | 'computer' | 'phone';
   sessionId: string;
   operation?: 'open' | 'close' | 'command' | 'authorize' | 'devices';
   payload?: Record<string, unknown>;
@@ -76,6 +77,8 @@ type AgentDesktopApplicationAuthorization = {
   label: string | null;
 };
 
+/** The phone's entry in the application grants, listed and revoked in Settings like any other. */
+const PHONE_GRANT = 'phone:android';
 const MAX_BRIDGE_LINE = 2 * 1024 * 1024;
 /** Upper bound on remembered snapshot -> application links (oldest evicted first). */
 const MAX_TRACKED_SNAPSHOTS = 256;
@@ -320,7 +323,10 @@ export class AutomationService {
   get supported(): boolean { return this.browser.isReady(); }
   private readonly bridgeToken = randomBytes(32).toString('hex');
   private readonly bridgePath = process.env.GAJAE_AUTOMATION_SOCKET
-    ?? join(tmpdir(), `gajae-automation-${process.pid}.sock`);
+    ?? (process.platform === 'win32'
+      // Node listens on a named pipe there; a file path is refused.
+      ? `\\\\.\\pipe\\gajae-automation-${process.pid}`
+      : join(tmpdir(), `gajae-automation-${process.pid}.sock`));
   private bridge?: NetServer;
   private readonly bridgeConnections = new Set<Socket>();
   private bridgeStarting?: Promise<void>;
@@ -500,6 +506,16 @@ export class AutomationService {
       }
       return { granted: this.grants.has('origin', origin, sessionId), origin, binding: state.binding };
     } finally { release(); }
+  }
+
+  authorizePhone(sessionId: string, payload: { scope?: unknown }): { granted: boolean } {
+    if (payload.scope === 'session' || payload.scope === 'always') {
+      this.grant({
+        kind: 'application', value: PHONE_GRANT, scope: payload.scope,
+        ...(payload.scope === 'session' ? { sessionId } : {}),
+      });
+    }
+    return { granted: this.grants.has('application', PHONE_GRANT, sessionId) };
   }
 
   async authorizeComputer(
@@ -779,8 +795,8 @@ export class AutomationService {
     }
   }
 
+  /** Runs on every host: a phone can connect to any server, even one without a browser or computer. */
   async startBridge(): Promise<void> {
-    if (!this.capabilities.browser && !this.chromium.available() && !this.computerCapable()) return;
     if (this.bridgeStarting) return this.bridgeStarting;
     if (this.bridge) return;
     const release = this.enter('bridge.start');
@@ -906,6 +922,10 @@ export class AutomationService {
         result = await this.callComputer(
           request.sessionId, request.tool, object(request.arguments), controller.signal, request.deviceId,
         );
+      } else if (request.surface === 'phone' && request.operation === 'authorize') {
+        result = this.authorizePhone(request.sessionId, object(request.payload));
+      } else if (request.surface === 'phone' && request.operation === 'command') {
+        result = await runPhoneAction(request.sessionId, object(request.payload), controller.signal);
       } else {
         throw new Error('Unsupported automation bridge request.');
       }

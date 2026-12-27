@@ -25,8 +25,9 @@ fn random_secret() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn digest(value: &str) -> String {
-    Sha256::digest(value.as_bytes())
+/// SHA-256 as lowercase hex.
+pub(crate) fn digest(value: impl AsRef<[u8]>) -> String {
+    Sha256::digest(value)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
@@ -90,7 +91,7 @@ mod tests {
         assert_eq!(finish.origin(), server.origin());
         assert_eq!(finish.path(), FINISH_PATH);
         assert_eq!(parameter(&finish, "code").as_deref(), Some("abc"));
-        assert_eq!(digest(&parameter(&finish, "verifier").unwrap()), challenge);
+        assert_eq!(digest(parameter(&finish, "verifier").unwrap()), challenge);
     }
 
     #[test]

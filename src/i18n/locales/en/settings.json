@@ -136,7 +136,8 @@
     "authentication": "Authentication",
     "mcp": "MCP",
     "packages": "Packages",
-    "skills": "Skills"
+    "skills": "Skills",
+    "phone": "Phone"
   },
   "automation": {
     "computerUse": {
@@ -696,5 +697,24 @@
     "searching": "Searching…",
     "noMatches": "No matches for “{{query}}”.",
     "searchFailed": "Search failed."
+  },
+  "phone": {
+    "description": "Settings for this phone and the server it connects to.",
+    "change": "Server addresses",
+    "changeHint": "Open the connect screen to edit both saved addresses.",
+    "changeAction": "Change server addresses",
+    "control": "Phone control",
+    "toggle": "Allow phone control",
+    "toggleHint": "Lets the agent open apps, read the screen, tap, swipe and type on this phone.",
+    "sessions": "The agent can act on this phone from any of your sessions, including ones on a computer.",
+    "privacy": "Text visible on the screen is sent to the AI model.",
+    "approval": "The phone asks you at the start of each run and before sensitive taps.",
+    "stop": "To stop at any time, use Stop in the floating overlay.",
+    "accessibility": "Accessibility access needed",
+    "accessibilityHint": "Turn on Gajae in Android’s accessibility settings, then come back here.",
+    "accessibilityAction": "Open accessibility settings",
+    "http": "This server uses HTTP. Screen content and commands travel unencrypted, so anyone on the network path can read or change them.",
+    "outdated": "This version of the Android app does not support these settings. Update the app to use them.",
+    "failed": "The phone could not complete the request: {{reason}}"
   }
 }

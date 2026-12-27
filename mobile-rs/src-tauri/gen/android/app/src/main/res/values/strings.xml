@@ -3,5 +3,27 @@
     <string name="main_activity_title">Gajae</string>
     <string name="push_channel">Runs and approvals</string>
     <string name="download_saved">Saved to Downloads</string>
+    <string name="download_failed">Download failed</string>
+    <string name="certificate_rejected">This server\'s certificate is not accepted. Tap Connect to review it.</string>
     <string name="change_server">Change server</string>
+    <string name="phone_control_label">Gajae phone control</string>
+    <string name="phone_control_summary">Lets your Gajae agent use this phone when you ask it to</string>
+    <string name="phone_control_description">Lets your Gajae agent read the screen, open apps, tap, swipe and type on this phone. It works only after you allow phone control in the Gajae app, asks before each run and before sensitive taps, and shows a card with a Stop button while it works. What it reads is sent to your Gajae server and its AI model. Password fields are never read.</string>
+    <string name="phone_allow_run">Let your Gajae agent read the screen and control this phone for this task?</string>
+    <string name="phone_allow_tap">Let the agent tap “%1$s” in %2$s?</string>
+    <string name="phone_unnamed">an unnamed control</string>
+    <string name="phone_allow">Allow</string>
+    <string name="phone_deny">Don’t allow</string>
+    <string name="phone_stop">Stop</string>
+    <string name="phone_step">Gajae · step %1$d</string>
+    <string name="phone_waiting">Waiting for the agent</string>
+    <string name="phone_needs_approval">Needs your approval</string>
+    <string name="phone_reading">Reading the screen</string>
+    <string name="phone_opening">Opening %1$s</string>
+    <string name="phone_tapping">Tapping</string>
+    <string name="phone_tapping_label">Tapping “%1$s”</string>
+    <string name="phone_swiping">Swiping</string>
+    <string name="phone_typing">Typing</string>
+    <string name="phone_back">Going back</string>
+    <string name="phone_home">Going to the home screen</string>
 </resources>

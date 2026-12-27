@@ -68,6 +68,7 @@ import { installGjcCliShim } from './gjc-cli-shim.js';
 import {
   closeGjcAutomationSession,
   createGjcAutomationTools,
+  createGjcPhoneTool,
   takeGjcAutomationBridgeTransport,
   type GjcAutomationBridgeTransport,
 } from './gjc-automation-tools.js';
@@ -1632,6 +1633,14 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
       const hostTools = !config.chatMode && config.hostControl
         ? [createHostControlTool(config.hostControl, { ui: askController.uiContext })]
         : [];
+      // The user's phone is reached through the server, so every ordinary app
+      // session has the tool no matter which device the user is typing on.
+      const phoneTools = !config.chatMode && config.appSessionId
+        ? [createGjcPhoneTool(
+          config.appSessionId, askController.uiContext, this.options.automationBridge, config.permissions?.mode,
+        )]
+        : [];
+      const appTools = [...hostTools, ...phoneTools];
       const model = configuredModelId === GJC_COPILOT_AUTO_MODEL_ID
         ? await resolveCopilotAutoModel(
           this.authStorage,
@@ -1719,8 +1728,8 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
           // CustomTool is the public SDK replacement API. Never construct the
           // built-in executor: it does not inherit the app permission boundary.
           toolNames: sessionOptions.toolNames!.filter((name) => !GJC_APP_DELEGATION_TOOL_NAMES.includes(name as 'task' | 'subagent')),
-          ...(delegation || hostTools.length > 0
-            ? { customTools: [...(delegation?.tools() ?? []), ...hostTools] }
+          ...(delegation || appTools.length > 0
+            ? { customTools: [...(delegation?.tools() ?? []), ...appTools] }
             : {}),
           // The app executor above receives the configured role policy. Only
           // native SDK spawning is denied for goal/delegation-capable sessions.

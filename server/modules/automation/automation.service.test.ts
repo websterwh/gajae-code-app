@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { AutomationGrantStore } from './automation-grants.js';
 import { AutomationService, automationSupport } from './automation.service.js';
+import { handlePhoneConnection } from './phone-control.js';
 import { RemoteComputerDeviceRegistry } from './remote-computer-devices.js';
 
 function memoryStorage() {
@@ -346,4 +347,67 @@ test('a server with no paired companion refuses computer calls', async () => {
     /No computer automation transport is available/u,
   );
   assert.equal((await service.status()).computerSupported, false);
+});
+
+test('phone requests cross the bridge to the connected phone, and a disconnect cancels the action', async () => {
+  const previousSocket = process.env.GJC_AUTOMATION_SOCKET;
+  const previousToken = process.env.GJC_AUTOMATION_TOKEN;
+  const service = new AutomationService();
+  Object.defineProperty(service, 'grants', { value: new AutomationGrantStore(memoryStorage()) });
+  const frames: Array<Record<string, unknown>> = [];
+  const sent = new EventEmitter();
+  const phone = Object.assign(new EventEmitter(), {
+    readyState: 1,
+    send(raw: string) {
+      const frame = JSON.parse(raw) as Record<string, unknown>;
+      frames.push(frame);
+      sent.emit(String(frame.type), frame);
+    },
+    close() {},
+    terminate() {},
+  });
+  const ask = async (request: Record<string, unknown>, token = process.env.GJC_AUTOMATION_TOKEN) => {
+    const socket = net.createConnection(process.env.GJC_AUTOMATION_SOCKET!);
+    socket.write(`${JSON.stringify({ id: 'phone-request', token, surface: 'phone', sessionId: 'session-a', ...request })}\n`);
+    const [data] = await once(socket, 'data');
+    socket.destroy();
+    return JSON.parse(String(data)) as { ok: boolean; result?: unknown; error?: string };
+  };
+  try {
+    await service.startBridge();
+    handlePhoneConnection(phone as never);
+
+    assert.equal((await ask({ operation: 'command', payload: { action: 'home' } }, 'f'.repeat(64))).ok, false);
+    assert.equal((await ask({ operation: 'open' })).ok, false);
+    assert.equal(frames.length, 0, 'unauthorized and unknown requests never reach the phone');
+
+    assert.deepEqual((await ask({ operation: 'authorize', payload: {} })).result, { granted: false });
+    assert.deepEqual((await ask({ operation: 'authorize', payload: { scope: 'session' } })).result, { granted: true });
+    assert.deepEqual((await ask({ operation: 'authorize', payload: {}, sessionId: 'session-b' })).result, { granted: false });
+
+    sent.once('action', (frame) => phone.emit('message', JSON.stringify({ id: frame.id, ok: true, result: { done: true } })));
+    assert.deepEqual(await ask({ operation: 'command', payload: { action: 'tap', x: 1, y: 2 } }),
+      { id: 'phone-request', ok: true, result: { done: true } });
+    assert.equal(frames[0]!.sessionId, 'session-a');
+    assert.deepEqual(frames[0]!.action, { action: 'tap', x: 1, y: 2 });
+
+    const started = once(sent, 'action');
+    const cancelled = once(sent, 'cancel');
+    const socket = net.createConnection(process.env.GJC_AUTOMATION_SOCKET!);
+    socket.write(`${JSON.stringify({
+      id: 'stopped', token: process.env.GJC_AUTOMATION_TOKEN, surface: 'phone', sessionId: 'session-a',
+      operation: 'command', payload: { action: 'screen' },
+    })}\n`);
+    const [action] = await started;
+    socket.destroy();
+    const [cancel] = await cancelled;
+    assert.equal(cancel.id, action.id);
+  } finally {
+    phone.emit('close');
+    await service.shutdown();
+    if (previousSocket === undefined) delete process.env.GJC_AUTOMATION_SOCKET;
+    else process.env.GJC_AUTOMATION_SOCKET = previousSocket;
+    if (previousToken === undefined) delete process.env.GJC_AUTOMATION_TOKEN;
+    else process.env.GJC_AUTOMATION_TOKEN = previousToken;
+  }
 });

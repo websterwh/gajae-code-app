@@ -2781,12 +2781,29 @@ test('app automation is injected through the SDK built-in automationTools contra
     await session.promptStarted.promise;
     const factoryInput = f.factoryOptions[0]!;
     const automationTools = factoryInput.automationTools as Record<string, { name: string }>;
-    assert.equal(factoryInput.customTools, undefined);
+    assert.deepEqual((factoryInput.customTools as Array<{ name: string }>).map((tool) => tool.name), ['phone']);
     assert.deepEqual(Object.keys(automationTools).sort(), ['browser']);
     assert.equal(automationTools.browser?.name, 'browser');
     session.complete();
     await run;
   } finally { await f.close(); }
+});
+test('every ordinary app session gets the phone tool, and Chat mode does not', async () => {
+  for (const chatMode of [false, true]) {
+    const f = await fixture();
+    try {
+      const run = f.host.handle(request('session.start', `phone-${chatMode}`, {
+        message: 'hello', options: { ...f.options, toolNames: ['ask'], chatMode },
+      }, `app-session-phone-${chatMode}`));
+      const session = await firstSession(f.sessions);
+      // The fake session has no active-tool list, so a Chat run ends at that check.
+      if (!chatMode) await session.promptStarted.promise;
+      const tools = (f.factoryOptions[0]!.customTools ?? []) as Array<{ name: string }>;
+      assert.deepEqual(tools.map((tool) => tool.name), chatMode ? [] : ['phone']);
+      session.complete();
+      await run;
+    } finally { await f.close(); }
+  }
 });
 test('computer control stays out of a run the server did not resolve as available', async () => {
   const f = await fixture();
@@ -2885,7 +2902,7 @@ test('selecting Aside hands browser.backend=aside to the runtime and withholds t
     // stops substituting its WebView transport for a tool the runtime hides.
     assert.deepEqual(Object.keys(automationTools), []);
     // No app-side Aside tool, prompt, or MCP server is introduced.
-    assert.equal(factoryInput.customTools, undefined);
+    assert.deepEqual((factoryInput.customTools as Array<{ name: string }>).map((tool) => tool.name), ['phone']);
     const appended = (factoryInput.systemPrompt as (defaults: string[]) => string[])([]);
     assert.equal(appended.join('\n').toLowerCase().includes('aside'), false);
     assert.equal(probes, 1);
@@ -2939,7 +2956,7 @@ test('selecting ego keeps the runtime on native, disables its browser tool, with
     assert.equal((factoryInput.toolNames as string[]).includes('bash'), true);
     assert.equal((factoryInput.toolNames as string[]).includes('skill'), true);
     // No app-side ego tool or MCP server; the routing block is the one app addition.
-    assert.equal(factoryInput.customTools, undefined);
+    assert.deepEqual((factoryInput.customTools as Array<{ name: string }>).map((tool) => tool.name), ['phone']);
     const appended = (factoryInput.systemPrompt as (defaults: string[]) => string[])(['runtime-default']);
     assert.equal(appended[0], 'runtime-default');
     assert.match(appended.at(-1) ?? '', /'\/fake\/\.local\/bin\/ego-browser' nodejs/);

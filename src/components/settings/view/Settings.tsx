@@ -20,6 +20,7 @@ import PackagesSettingsTab from './tabs/PackagesSettingsTab';
 import SkillsSettingsTab from './tabs/SkillsSettingsTab';
 import NotificationsSettingsTab from './tabs/NotificationsSettingsTab';
 import PermissionsSettingsTab from './tabs/PermissionsSettingsTab';
+import PhoneSettingsTab from './tabs/PhoneSettingsTab';
 import VoiceSettingsTab from './tabs/VoiceSettingsTab';
 
 type DesktopNotificationState = {
@@ -155,6 +156,7 @@ function Settings({ isOpen, onClose, initialTab = 'appearance' }: SettingsProps)
               )}
               {activeTab === 'voice' && <VoiceSettingsTab />}
               {activeTab === 'automation' && <AutomationSettingsTab />}
+              {activeTab === 'phone' && <PhoneSettingsTab />}
               {activeTab === 'memory' && <MemorySettingsTab />}
               {activeTab === 'mcp' && <McpSettingsTab />}
               {activeTab === 'skills' && <SkillsSettingsTab />}

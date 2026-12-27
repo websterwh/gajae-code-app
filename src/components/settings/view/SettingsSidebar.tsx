@@ -1,8 +1,9 @@
-import { Bell, Blocks, Brain, Download, ExternalLink, GitBranch, Info, KeyRound, Mic, MonitorCog, Package, Palette, ShieldCheck, Sparkles } from 'lucide-react';
+import { Bell, Blocks, Brain, Download, ExternalLink, GitBranch, Info, KeyRound, Mic, MonitorCog, Package, Palette, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { DESKTOP_RELEASES_URL } from '../../../constants/branding';
 import { cn } from '../../../utils/cn';
+import { isMobileShell } from '../../../utils/mobileShell';
 import { PillBar, Pill } from '../../../shared/view/ui';
 import type { SettingsMainTab } from '../types/types';
 
@@ -16,6 +17,7 @@ const NAV_ITEMS: NavItem[] = [
   ['voice', 'mainTabs.voice', Mic],
   ['notifications', 'mainTabs.notifications', Bell],
   ['automation', 'mainTabs.automation', MonitorCog],
+  ['phone', 'mainTabs.phone', Smartphone],
   ['memory', 'mainTabs.memory', Brain],
   ['mcp', 'mainTabs.mcp', Blocks],
   ['skills', 'mainTabs.skills', Sparkles],
@@ -27,7 +29,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function SettingsSidebar({ activeTab, onChange }: SettingsSidebarProps) {
   const { t } = useTranslation('settings');
-  const navigation = NAV_ITEMS.map(([id, labelKey, Icon]) => {
+  const navigation = NAV_ITEMS.filter(([id]) => id !== 'phone' || isMobileShell()).map(([id, labelKey, Icon]) => {
     const selected = id === activeTab;
 
     return { Icon, id, label: id === 'acp' ? 'ACP agents' : t(labelKey), selected };

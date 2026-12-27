@@ -136,7 +136,8 @@
     "authentication": "Autenticazione",
     "mcp": "MCP",
     "packages": "Pacchetti",
-    "skills": "Skills"
+    "skills": "Skills",
+    "phone": "Telefono"
   },
   "automation": {
     "computerUse": {
@@ -696,5 +697,24 @@
     "searching": "Ricerca…",
     "noMatches": "Nessun risultato per «{{query}}».",
     "searchFailed": "Ricerca non riuscita."
+  },
+  "phone": {
+    "description": "Impostazioni di questo telefono e del server a cui si connette.",
+    "change": "Indirizzi del server",
+    "changeHint": "Apre la schermata di connessione per modificare entrambi gli indirizzi salvati.",
+    "changeAction": "Cambia indirizzi del server",
+    "control": "Controllo del telefono",
+    "toggle": "Consenti il controllo del telefono",
+    "toggleHint": "Consente all’agente di aprire app, leggere lo schermo, toccare, scorrere e digitare su questo telefono.",
+    "sessions": "L’agente può agire su questo telefono da qualsiasi tua sessione, anche da un computer.",
+    "privacy": "Il testo visibile sullo schermo viene inviato al modello di IA.",
+    "approval": "Il telefono chiede conferma all’inizio di ogni esecuzione e prima dei tocchi sensibili.",
+    "stop": "Per fermare tutto in qualsiasi momento, usa Interrompi nel riquadro mobile.",
+    "accessibility": "Accesso all’accessibilità necessario",
+    "accessibilityHint": "Attiva Gajae nelle impostazioni di accessibilità di Android, poi torna qui.",
+    "accessibilityAction": "Apri impostazioni di accessibilità",
+    "http": "Questo server usa HTTP. Il contenuto dello schermo e i comandi viaggiano senza crittografia e possono essere letti o modificati lungo la rete.",
+    "outdated": "Questa versione dell’app Android non supporta queste impostazioni. Aggiorna l’app per usarle.",
+    "failed": "Il telefono non ha potuto completare la richiesta: {{reason}}"
   }
 }

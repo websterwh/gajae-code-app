@@ -274,10 +274,7 @@ export function createAutomationRouter(service: AutomationService = automationSe
       if (typeof id === 'string' && !mayControlDevice(request, response, service, id)) return;
       if (id !== undefined && typeof id !== 'string') throw new Error('deviceId must be a string.');
       service.remoteDevices.select(id);
-      // startBridge() only opens the automation socket when some computer
-      // transport is usable, checked once at process boot; selecting a
-      // remote device after boot (the normal pairing flow) must light up
-      // that same socket immediately instead of requiring a restart.
+      // The bridge normally opens at process boot and this is then a no-op.
       await service.startBridge();
       response.json({ selectedDeviceId: service.remoteDevices.selectedDeviceId() });
     } catch (error) { response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid remote computer selection.' }); }

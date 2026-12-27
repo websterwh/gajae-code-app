@@ -136,7 +136,8 @@
     "authentication": "身分驗證",
     "mcp": "MCP",
     "packages": "套件",
-    "skills": "技能"
+    "skills": "技能",
+    "phone": "手機"
   },
   "automation": {
     "computerUse": {
@@ -696,5 +697,24 @@
     "searching": "搜尋中…",
     "noMatches": "沒有與「{{query}}」相符的結果。",
     "searchFailed": "搜尋失敗。"
+  },
+  "phone": {
+    "description": "此手機及其所連線伺服器的設定。",
+    "change": "伺服器位址",
+    "changeHint": "開啟連線畫面，編輯已儲存的兩個位址。",
+    "changeAction": "變更伺服器位址",
+    "control": "手機控制",
+    "toggle": "允許控制手機",
+    "toggleHint": "允許代理在此手機上開啟應用程式、讀取畫面、點按、滑動和輸入文字。",
+    "sessions": "代理可以從你的任何工作階段操作此手機，包括電腦上的工作階段。",
+    "privacy": "畫面上可見的文字會傳送給 AI 模型。",
+    "approval": "每次執行開始時以及敏感點按之前，手機都會徵求你的同意。",
+    "stop": "可隨時使用懸浮視窗中的「停止」來終止操作。",
+    "accessibility": "需要無障礙權限",
+    "accessibilityHint": "請在 Android 無障礙設定中開啟 Gajae，然後返回此處。",
+    "accessibilityAction": "開啟無障礙設定",
+    "http": "此伺服器使用 HTTP。畫面內容和指令以未加密方式傳輸，可能在網路途中遭讀取或竄改。",
+    "outdated": "此版本的 Android 應用程式不支援這些設定。請更新應用程式後使用。",
+    "failed": "手機無法完成要求：{{reason}}"
   }
 }

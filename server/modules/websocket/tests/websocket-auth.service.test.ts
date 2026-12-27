@@ -256,7 +256,7 @@ test('the live gateway rejects unauthorized, malformed, and removed routes while
     request.once('upgrade', (_response, socket) => { socket.destroy(); reject(new Error('Unauthenticated upgrade succeeded')); });
     request.end();
   });
-  for (const target of ['/ws', '/shell', '/desktop-notifications', '/ws/browser?sessionId=one', '//[']) {
+  for (const target of ['/ws', '/shell', '/desktop-notifications', '/phone', '/ws/browser?sessionId=one', '//[']) {
     assert.equal(await rejectUpgrade(target), 401, target);
   }
   assert.equal(attached, 0);

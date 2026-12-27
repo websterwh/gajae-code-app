@@ -21,5 +21,6 @@ export {
 } from './ego-activity.js';
 export { AGENT_DESKTOP_SAFE_TOOLS, type AgentDesktopSafeTool } from './agent-desktop-tools.js';
 export { RemoteComputerTransport, type ComputerTransport } from './computer-transport.js';
+export { handlePhoneConnection, runPhoneAction } from './phone-control.js';
 export { RemoteComputerDeviceRegistry } from './remote-computer-devices.js';
 export type { BrowserCommand, BrowserSessionState } from './browser-protocol.js';
