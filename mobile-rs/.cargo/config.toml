@@ -1,0 +1,7 @@
+# wry puts this in the RustWebViewClient it generates, which has no other hook
+# for certificate errors. The file is here, not in src-tauri, because Gradle also
+# starts cargo from this directory.
+[env]
+WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = """
+override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) =
+        AcceptedCertificate.review(view, handler, error)"""

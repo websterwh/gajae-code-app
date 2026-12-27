@@ -1,6 +1,10 @@
-//! Non-secret connection preferences and the last connected origin.
+//! Non-secret connection preferences, the accepted risks and the last connected origin.
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 use url::Url;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -10,6 +14,20 @@ pub struct Settings {
     pub fallback_url: Option<String>,
     #[serde(default)]
     pub using_fallback: bool,
+    /// Origins the user agreed to reach without encryption.
+    #[serde(default)]
+    pub(crate) http_allowed: BTreeSet<String>,
+    /// SHA-256 of the untrusted certificate the user accepted, by origin.
+    #[serde(default)]
+    pub(crate) certificates: BTreeMap<String, String>,
+}
+
+/// The user's agreement to one risk at one address: the untrusted certificate
+/// with this fingerprint or, without one, plain HTTP.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Consent {
+    pub address: String,
+    pub certificate: Option<String>,
 }
 
 impl Settings {
@@ -19,7 +37,47 @@ impl Settings {
         } else {
             self.server_url.as_deref()
         };
-        server_url(address?).ok()
+        Url::parse(address?).ok().filter(Url::has_host)
+    }
+
+    pub fn allow(&mut self, consent: Consent) {
+        match consent.certificate {
+            Some(certificate) => {
+                self.certificates.insert(consent.address, certificate);
+            }
+            None => {
+                self.http_allowed.insert(consent.address);
+            }
+        }
+    }
+
+    pub fn certificate(&self, server: &Url) -> Option<&str> {
+        self.certificates.get(server.as_str()).map(String::as_str)
+    }
+
+    pub(crate) fn forget_certificate(&mut self, server: &Url) {
+        self.certificates.remove(server.as_str());
+    }
+
+    /// A server that answered over HTTPS needs new consent before HTTP is used again.
+    pub(crate) fn forget_http(&mut self, server: &Url) {
+        let mut plain = server.clone();
+        if plain.set_scheme("http").is_ok() {
+            self.http_allowed.remove(plain.as_str());
+        }
+    }
+
+    pub(crate) fn allows_http(&self, server: &Url) -> bool {
+        is_loopback(server) || self.http_allowed.contains(server.as_str())
+    }
+
+    /// Such an address must never fall back to HTTP, however it is typed.
+    fn is_known_https(&self, server: &Url) -> bool {
+        let saved = [&self.server_url, &self.fallback_url];
+        saved
+            .into_iter()
+            .any(|url| url.as_deref() == Some(server.as_str()))
+            || self.certificate(server).is_some()
     }
 }
 
@@ -30,24 +88,61 @@ fn is_loopback(url: &Url) -> bool {
     )
 }
 
-/// Normalizes user input to a server origin. A bare host name means HTTPS.
-pub fn server_url(input: &str) -> Result<Url, String> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err("Enter your Gajae server address.".into());
+/// What the user typed. A bare host means HTTPS, or HTTP if nothing answers there.
+#[derive(Debug)]
+pub struct Address {
+    pub url: Url,
+    /// Where to look when HTTPS is unreachable; only for a bare host.
+    pub plain: Option<Url>,
+    input: String,
+}
+
+impl Address {
+    pub fn parse(input: &str, saved: &Settings) -> Result<Self, String> {
+        let input = input.trim();
+        if input.is_empty() {
+            return Err("Enter your Gajae server address.".into());
+        }
+        let bare = !input.contains("://");
+        let url = if bare {
+            origin(&format!("https://{input}"))?
+        } else {
+            origin(input)?
+        };
+        let plain = if bare && !saved.is_known_https(&url) {
+            Some(origin(&format!("http://{input}"))?)
+        } else {
+            None
+        };
+        Ok(Self {
+            url,
+            plain,
+            input: input.to_owned(),
+        })
     }
-    let source = if trimmed.contains("://") {
-        trimmed.to_owned()
-    } else {
-        format!("https://{trimmed}")
-    };
-    let url = Url::parse(&source)
+
+    /// How to save an address that did not connect: a bare host stays undecided.
+    pub fn unresolved(&self) -> String {
+        if self.plain.is_some() {
+            self.input.clone()
+        } else {
+            self.url.to_string()
+        }
+    }
+}
+
+fn origin(source: &str) -> Result<Url, String> {
+    let url = Url::parse(source)
         .map_err(|_| "Enter a valid address, such as https://gjc.example.com".to_owned())?;
-    if url.scheme() != "https" && !(url.scheme() == "http" && is_loopback(&url)) {
-        return Err("Gajae requires an HTTPS server address.".into());
+    if !matches!(url.scheme(), "https" | "http") {
+        return Err("Gajae requires an HTTPS or HTTP server address.".into());
     }
-    if url.host_str().is_none()
-        || !url.username().is_empty()
+    // The app serves its own pages on tauri.localhost, which alone may call native code.
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    if host.is_empty() || host.ends_with(".localhost") {
+        return Err("Enter the address of a Gajae server.".into());
+    }
+    if !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
@@ -78,33 +173,87 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn parse(input: &str) -> Result<Address, String> {
+        Address::parse(input, &Settings::default())
+    }
+
     #[test]
-    fn accepts_https_origins_and_bare_hosts() {
-        for input in [
-            "https://gjc.example.com",
-            " gjc.example.com ",
-            "https://gjc.example.com/",
-        ] {
-            assert_eq!(
-                server_url(input).unwrap().as_str(),
-                "https://gjc.example.com/"
-            );
+    fn only_a_bare_host_may_try_http() {
+        for input in ["https://gjc.example.com", " https://gjc.example.com/ "] {
+            let address = parse(input).unwrap();
+            assert_eq!(address.url.as_str(), "https://gjc.example.com/");
+            assert_eq!(address.plain, None);
+            assert_eq!(address.unresolved(), "https://gjc.example.com/");
         }
+        let bare = parse(" 192.168.1.2:3001 ").unwrap();
+        assert_eq!(bare.url.as_str(), "https://192.168.1.2:3001/");
         assert_eq!(
-            server_url("gjc.example.com:8443").unwrap().as_str(),
-            "https://gjc.example.com:8443/"
+            bare.plain.as_ref().unwrap().as_str(),
+            "http://192.168.1.2:3001/"
+        );
+        assert_eq!(bare.unresolved(), "192.168.1.2:3001");
+        // The port the user typed holds for both schemes.
+        let port = parse("gjc.local:443").unwrap().plain.unwrap();
+        assert_eq!(port.as_str(), "http://gjc.local:443/");
+        assert_eq!(
+            parse("http://gjc.local:3001").unwrap().url.as_str(),
+            "http://gjc.local:3001/"
         );
     }
 
     #[test]
-    fn plain_http_is_limited_to_loopback() {
-        assert!(server_url("http://127.0.0.1:3001").is_ok());
-        assert!(server_url("http://192.168.1.2:3001").is_err());
-        assert!(server_url("http://gjc.example.com").is_err());
+    fn an_address_known_as_https_never_tries_http() {
+        let primary = Settings {
+            server_url: Some("https://gjc.local/".into()),
+            ..Settings::default()
+        };
+        let fallback = Settings {
+            fallback_url: Some("https://gjc.local/".into()),
+            ..Settings::default()
+        };
+        let mut pinned = Settings::default();
+        pinned.allow(Consent {
+            address: "https://gjc.local/".into(),
+            certificate: Some("aa".into()),
+        });
+        for mut saved in [primary, fallback, pinned] {
+            // Not even with an earlier agreement to HTTP.
+            saved.allow(Consent {
+                address: "http://gjc.local/".into(),
+                certificate: None,
+            });
+            let address = Address::parse("gjc.local", &saved).unwrap();
+            assert_eq!(address.plain, None);
+            assert_eq!(address.unresolved(), "https://gjc.local/");
+        }
     }
 
     #[test]
-    fn rejects_anything_beyond_an_origin() {
+    fn consent_covers_one_origin_and_survives_a_restart() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"serverUrl":"https://a.example/","fallbackUrl":null}"#)
+                .unwrap();
+        settings.allow(Consent {
+            address: "http://192.168.1.2:3001/".into(),
+            certificate: None,
+        });
+        settings.allow(Consent {
+            address: "https://192.168.1.2/".into(),
+            certificate: Some("aa".into()),
+        });
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        let at = |value| Url::parse(value).unwrap();
+        assert!(restored.allows_http(&at("http://192.168.1.2:3001")));
+        assert!(!restored.allows_http(&at("http://192.168.1.2:3002")));
+        assert!(!restored.allows_http(&at("http://192.168.1.3:3001")));
+        assert!(restored.allows_http(&at("http://127.0.0.1:3001")));
+        assert_eq!(restored.certificate(&at("https://192.168.1.2")), Some("aa"));
+        assert_eq!(restored.certificate(&at("https://192.168.1.2:8443")), None);
+    }
+
+    #[test]
+    fn rejects_anything_beyond_a_server_origin() {
         for input in [
             "",
             "https://user:pass@gjc.example.com",
@@ -112,8 +261,10 @@ mod tests {
             "https://gjc.example.com/?a=1",
             "https://gjc.example.com/#x",
             "javascript://gjc.example.com",
+            "http://tauri.localhost",
+            "tauri.localhost.",
         ] {
-            assert!(server_url(input).is_err(), "{input}");
+            assert!(parse(input).is_err(), "{input}");
         }
     }
 }

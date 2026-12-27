@@ -58,22 +58,31 @@ async fn startup(app: AppHandle) -> Result<Startup, String> {
     })
 }
 
+/// Answers with a risk to accept first, or `None` once connected.
 #[tauri::command]
 async fn connect(
     app: AppHandle,
     state: State<'_, AppState>,
-    address: String,
-    fallback_address: String,
-) -> Result<(), String> {
-    let next = server::select(&address, &fallback_address).await?;
+    attempt: server::Attempt,
+) -> Result<Option<server::Prompt>, String> {
+    let saved = state.settings.lock().map_err(|e| e.to_string())?.clone();
+    let next = match server::select(&attempt, &saved).await? {
+        server::Selection::Connected(settings) => settings,
+        server::Selection::Ask(prompt) => return Ok(Some(prompt)),
+    };
     let url = next.active_server().ok_or("Invalid server address.")?;
     if current_server(&app).is_some_and(|previous| previous != url) {
         shell::forget_push(&app)?;
     }
     config::save(&state.path, &next)?;
+    let certificate = next.certificate(&url).map(str::to_owned);
     *state.settings.lock().map_err(|e| e.to_string())? = next;
-    shell::attach(&app, &url.origin().ascii_serialization())?;
-    navigate(&app, url)
+    shell::attach(
+        &app,
+        &url.origin().ascii_serialization(),
+        certificate.as_deref(),
+    )?;
+    navigate(&app, url).map(|()| None)
 }
 
 /// The server prefers single sign-on, so its password form needs its own entry.
