@@ -8,7 +8,8 @@ An Android client for an existing Gajae server. It contains no server and does n
 
 ## Behaviour
 
-- **Server address:** HTTPS only, except loopback. To change it, long-press the app icon and choose *Change server*.
+- **Server addresses:** Use the local address of your Gajae server as the primary, and optionally enter its external address as a fallback. Both accept a hostname with an optional port (for example, `gjc.local:8443`) or a full origin (`https://gjc.example.com`). A bare hostname uses HTTPS. HTTP is allowed only on loopback, not on a LAN address. To change either address, long-press the app icon and choose *Change server*.
+- **Connection order:** On startup and each time you tap *Connect*, the app checks the primary first. If it is unreachable or incompatible, the app tries the fallback. Leave the fallback blank to use just one address.
 - **Sign-in:** your provider's page opens in a browser tab over the app and returns straight to it. It uses the server's existing callback URL, so the provider needs no change. The password form works inside the app.
 - **Persistent login:** the server recognises the `GajaeMobile/<version>` user agent and gives the session a 30-day idle window, up to one year. An explicit `GAJAE_SESSION_MAX_HOURS` still caps it. Signing out or changing the sign-in policy revokes it.
 - **Notifications:** Settings > Notifications subscribes the phone through UnifiedPush to the server's existing Web Push channel. Without a UnifiedPush app installed it uses Google Play services; no Firebase project is needed.
@@ -45,6 +46,7 @@ The signing key is in the `mobile-release` GitHub environment, which only `mobil
 Automated tests do not cover these. Check them on a real phone before a release:
 
 - Single sign-on with a passkey, and password sign-in.
+- Connect on the local network, restart off-network to check the external fallback, then restart on the local network to check the primary is preferred again.
 - Force-stop and reboot, then confirm the app is still signed in.
 - Upload several files and a photo; download an export.
 - Receive a notification with the app closed, and open its session by tapping it.

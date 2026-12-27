@@ -24,13 +24,14 @@ struct AppState {
 #[serde(rename_all = "camelCase")]
 struct Startup {
     server: Option<String>,
+    fallback_server: Option<String>,
     auto_connect: bool,
 }
 
 fn current_server(app: &AppHandle) -> Option<Url> {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().ok()?;
-    config::server_url(settings.server_url.as_deref()?).ok()
+    settings.active_server()
 }
 
 fn navigate(app: &AppHandle, url: Url) -> Result<(), String> {
@@ -42,10 +43,17 @@ fn navigate(app: &AppHandle, url: Url) -> Result<(), String> {
 
 #[tauri::command]
 async fn startup(app: AppHandle) -> Result<Startup, String> {
-    let server = current_server(&app).map(|url| url.to_string());
+    let settings = app
+        .state::<AppState>()
+        .settings
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone();
+    let server = settings.server_url;
     let auto_connect = server.is_some() && !shell::take_change_server(&app)?;
     Ok(Startup {
         server,
+        fallback_server: settings.fallback_url,
         auto_connect,
     })
 }
@@ -55,15 +63,13 @@ async fn connect(
     app: AppHandle,
     state: State<'_, AppState>,
     address: String,
+    fallback_address: String,
 ) -> Result<(), String> {
-    let url = config::server_url(&address)?;
-    server::check(&url).await?;
+    let next = server::select(&address, &fallback_address).await?;
+    let url = next.active_server().ok_or("Invalid server address.")?;
     if current_server(&app).is_some_and(|previous| previous != url) {
         shell::forget_push(&app)?;
     }
-    let next = config::Settings {
-        server_url: Some(url.to_string()),
-    };
     config::save(&state.path, &next)?;
     *state.settings.lock().map_err(|e| e.to_string())? = next;
     shell::attach(&app, &url.origin().ascii_serialization())?;

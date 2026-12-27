@@ -1,4 +1,4 @@
-//! The one persisted, non-secret setting: which Gajae server to open.
+//! Non-secret connection preferences and the last connected origin.
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 use url::Url;
@@ -7,6 +7,20 @@ use url::Url;
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub server_url: Option<String>,
+    pub fallback_url: Option<String>,
+    #[serde(default)]
+    pub using_fallback: bool,
+}
+
+impl Settings {
+    pub fn active_server(&self) -> Option<Url> {
+        let address = if self.using_fallback {
+            self.fallback_url.as_deref()
+        } else {
+            self.server_url.as_deref()
+        };
+        server_url(address?).ok()
+    }
 }
 
 fn is_loopback(url: &Url) -> bool {
