@@ -5,7 +5,7 @@ import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { beginComposerOperation } from '../../../shared/composerFreeze';
-import { PROJECTS_QUERY_KEY } from '../../../hooks/useProjectsQuery';
+import { PROJECTS_QUERY_KEY, useProjectsQuery } from '../../../hooks/useProjectsQuery';
 import { acpRequest, type Agent, type Session as AcpSession } from '../../acp/acpClient';
 import { isChatProject } from '../../../../shared/conversationMode';
 import PermissionContext from '../../../contexts/PermissionContext';
@@ -90,6 +90,7 @@ function ChatInterface({
 }: ChatInterfaceProps) {
   const { subscribe } = useWebSocket();
   const queryClient = useQueryClient();
+  const { data: projects } = useProjectsQuery();
   const acpAgents = useQuery({ queryKey: ['acp-agents-available'], queryFn: async () => { try { return (await acpRequest<{ agents: Agent[] }>('/agents')).agents ?? []; } catch { return []; } }, staleTime: 60_000 }).data ?? [];
   const { t } = useTranslation('chat');
   const streamTimerRef = useRef<number | null>(null);
@@ -263,6 +264,7 @@ function ChatInterface({
   const composer = useChatComposerState({
     ws,
     executionCwd: sessionLocation.data?.cwd,
+    projects,
     // The workspace's explicit last choice outranks the browser-wide default.
     // Eligibility is a separate guard: a preference cannot create a worktree
     // in a folder that the server has not confirmed is eligible.

@@ -38,7 +38,7 @@ import { useSlashCommands } from './useSlashCommands';
 import { useWorkspaceTarget, type WorkspaceCandidate } from './useWorkspaceTarget';
 import { newQueuedDraftId, settleRetainedComposerSteer, useDurableComposerDraft } from './useDurableComposerDraft';
 
-interface UseChatComposerStateArgs { ws?: WebSocket | null; draftTabId?: string | null; draftRepository?: ComposerDraftRepository; executionCwd?: string | null; selectedProject: Project | null; selectedSession: ProjectSession | null; currentSessionId: string | null; gjcModel: string; /**
+interface UseChatComposerStateArgs { ws?: WebSocket | null; draftTabId?: string | null; draftRepository?: ComposerDraftRepository; executionCwd?: string | null; selectedProject: Project | null; projects?: Project[]; selectedSession: ProjectSession | null; currentSessionId: string | null; gjcModel: string; /**
    * The model this session is actually running (its pin, or what the runtime
    * reported). `gjcModel` is the standing choice this browser last made and
    * follows the user into another chat, so it must not answer "which model is
@@ -72,7 +72,7 @@ const resetBox = (setInput: (value: string) => void, value: MutableRefObject<str
 export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
   const { ws } = args;
-  const { executionCwd, selectedProject, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, onGoalCommand, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false, worktreeAvailable = true } = args;
+  const { executionCwd, selectedProject, projects, selectedSession, currentSessionId, gjcModel, telemetryModel, reasoningEffort = 'default', isLoading, canAbortSession, tokenBudget, sendMessage, sendByCtrlEnter, onSessionProcessing, onSessionEstablished, onInputFocusChange, onShowSettings, onLogin, onLogout, onRetryLastTurn, onOpenSideChat, onOpenSessionTree, onGoalCommand, scrollToBottom, addMessage, setIsUserScrolledUp, setPendingPermissionRequests, defaultUseWorktree = false, worktreeAvailable = true } = args;
   const projectId = selectedProject?.projectId;
   const conversation = selectedSession?.id || currentSessionId || null;
   const draftConversation = conversation ?? args.draftTabId ?? null;
@@ -312,8 +312,8 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     textarea.setSelectionRange(pending.position, pending.position);
     setCursorPosition(pending.position);
   });
-  // `/move` takes a folder, so typing it lists the folders the argument can be.
-  const { showSuggestions: showMoveDropdown, suggestions: moveSuggestions, selectedIndex: selectedMoveIndex, selectSuggestion: selectMoveFolder, handleMoveSuggestionsKeyDown } = useMoveFolderSuggestions({ input, setInput, basePath: executionCwd ?? selectedProject?.fullPath ?? null });
+  // `/move` takes a folder, so typing it lists the folders and workspaces the argument can be.
+  const { showSuggestions: showMoveDropdown, suggestions: moveSuggestions, selectedIndex: selectedMoveIndex, selectSuggestion: selectMoveFolder, handleMoveSuggestionsKeyDown } = useMoveFolderSuggestions({ input, setInput, basePath: executionCwd ?? selectedProject?.fullPath ?? null, workspaces: projects });
   const clearComposer = useCallback(() => { setAttachmentNotice(null); resetBox(replaceInput, inputRef, setAttachedImages, resetCommandMenuState, setExpanded, textareaRef); }, [resetCommandMenuState, setAttachedImages, replaceInput]);
 
   // Permissions are deliberately absent here: the policy is the project's, read
