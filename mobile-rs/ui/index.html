@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Connect to Gajae</title>
+    <link rel="stylesheet" href="connect.css" />
+    <script src="connect.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Connect to Gajae</h1>
+      <p>Enter the address of your Gajae server.</p>
+      <form id="connect">
+        <label for="address">Server address</label>
+        <input id="address" type="url" inputmode="url" autocomplete="url" autocapitalize="none"
+          spellcheck="false" placeholder="https://gjc.example.com" required />
+        <p id="error" role="alert"></p>
+        <button type="submit">Connect</button>
+      </form>
+    </main>
+  </body>
+</html>

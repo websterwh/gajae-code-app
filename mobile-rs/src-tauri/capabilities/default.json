@@ -1,0 +1,7 @@
+{
+  "identifier": "bundled-connect-screen",
+  "description": "Only the bundled connect screen may invoke native commands. Pages from the Gajae server receive no Tauri IPC permissions.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["core:default"]
+}
