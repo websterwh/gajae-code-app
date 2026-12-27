@@ -16,6 +16,7 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
+import okhttp3.OkHttpClient
 
 /**
  * The one untrusted certificate the user accepted on the connect screen, for
@@ -71,6 +72,18 @@ object AcceptedCertificate {
     } finally {
       connection.disconnect()
     }
+  }
+
+  /** The same exception for the phone control socket; without one the normal checks stay. */
+  fun trust(client: OkHttpClient): OkHttpClient {
+    val accepted = fingerprint ?: return client
+    val pinned = Pinned(accepted)
+    val context = SSLContext.getInstance("TLS")
+    context.init(null, arrayOf(pinned), null)
+    return client.newBuilder()
+      .sslSocketFactory(context.socketFactory, pinned)
+      .hostnameVerifier { _, session -> matches(session.peerCertificates[0], accepted) }
+      .build()
   }
 
   private fun matches(certificate: Certificate, fingerprint: String?): Boolean =

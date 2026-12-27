@@ -23,7 +23,11 @@ private const val MAX_RETRY_MS = 60_000L
  */
 object PhoneLink {
   private val main = Handler(Looper.getMainLooper())
-  private val client = OkHttpClient.Builder().pingInterval(25, TimeUnit.SECONDS).build()
+  // A redirect must not carry the session cookie to another server.
+  private val client = OkHttpClient.Builder()
+    .pingInterval(25, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .build()
   private val connect = Runnable { open() }
   private var context: Context? = null
   private var origin: String? = null
@@ -80,7 +84,7 @@ object PhoneLink {
       .header("Origin", server)
       .header("User-Agent", userAgent)
     CookieManager.getInstance().getCookie(server)?.let { request.header("Cookie", it) }
-    socket = client.newWebSocket(request.build(), Listener())
+    socket = AcceptedCertificate.trust(client).newWebSocket(request.build(), Listener())
   }
 
   private fun lost(from: WebSocket) {

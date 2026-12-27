@@ -8,13 +8,23 @@ An Android client for an existing Gajae server. It contains no server and does n
 
 ## Behaviour
 
-- **Server addresses:** Use the local address of your Gajae server as the primary, and optionally enter its external address as a fallback. Both accept a hostname with an optional port (for example, `gjc.local:8443`) or a full origin (`https://gjc.example.com`). A bare hostname tries HTTPS first and HTTP only if nothing answers there; the result is saved. An address saved as HTTPS never falls back to HTTP. To change either address, long-press the app icon and choose *Change server*.
+- **Server addresses:** Use the local address of your Gajae server as the primary, and optionally enter its external address as a fallback. Both accept a hostname with an optional port (for example, `gjc.local:8443`) or a full origin (`https://gjc.example.com`). A bare hostname tries HTTPS first and HTTP only if nothing answers there; the result is saved. An address saved as HTTPS never falls back to HTTP. To change either address, open Settings > Phone in the app, or long-press the app icon and choose *Change server*.
 - **Connection order:** On startup and each time you tap *Connect*, the app checks the primary first. If it is unreachable or incompatible, the app tries the fallback. Leave the fallback blank to use just one address.
 - **HTTP and untrusted certificates:** see [below](#http-and-untrusted-certificates). Both need your agreement once per address.
 - **Sign-in:** your provider's page opens in a browser tab over the app and returns straight to it. It uses the server's existing callback URL, so the provider needs no change. The password form works inside the app.
 - **Persistent login:** the server recognises the `GajaeMobile/<version>` user agent and gives the session a 30-day idle window, up to one year. An explicit `GAJAE_SESSION_MAX_HOURS` still caps it. Signing out or changing the sign-in policy revokes it.
 - **Notifications:** Settings > Notifications subscribes the phone through UnifiedPush to the server's existing Web Push channel. Without a UnifiedPush app installed it uses Google Play services; no Firebase project is needed.
 - **Files:** uploads use the Android picker; downloads are saved to Downloads.
+- **Phone control:** off until you turn it on; see [below](#phone-control).
+
+## Phone control
+
+Turn on Settings > Phone > *Allow phone control*, and Gajae in Android's accessibility settings. An app installed from an APK may first need *Allow restricted settings* in its Android app info. The agent's `phone` tool can then open apps, read the screen, tap, swipe, type, and go back or home, from any session on the server, on the phone or on a computer.
+
+- **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. One phone is connected at a time; the newest wins.
+- **Overlay:** a floating card shows each step and a *Stop* button. It asks at the start of a run, again after two idle minutes, and before taps that look sensitive, such as send, pay or delete.
+- **Limits:** the lock screen, password fields, and permission and accessibility settings are refused. Sensitive taps are recognised by their label, so an unlabelled icon or a slide-to-pay control is not caught.
+- **Privacy:** visible screen text goes to the AI model of the session.
 
 ## HTTP and untrusted certificates
 
@@ -24,7 +34,7 @@ The connect screen asks before it uses plain HTTP beyond loopback, or a certific
 openssl x509 -in cert.pem -noout -fingerprint -sha256
 ```
 
-The answer is saved for that exact scheme, host and port. An accepted certificate is pinned: only that certificate passes, in the server check, the web view and downloads, and a different one asks again. This includes a routine renewal, so a private CA also asks after each renewal. Once an address connects over HTTPS, an earlier agreement to HTTP on the same host and port no longer counts. All other certificates get the normal checks.
+The answer is saved for that exact scheme, host and port. An accepted certificate is pinned: only that certificate passes, in the server check, the web view, downloads and phone control, and a different one asks again. This includes a routine renewal, so a private CA also asks after each renewal. Once an address connects over HTTPS, an earlier agreement to HTTP on the same host and port no longer counts. All other certificates get the normal checks.
 
 What the app cannot change:
 
@@ -73,4 +83,5 @@ Automated tests do not cover these. Check them on a real phone before a release:
 - Force-stop and reboot, then confirm the app is still signed in.
 - Upload several files and a photo; download an export.
 - Receive a notification with the app closed, and open its session by tapping it.
+- Phone control from a session on the phone and from a computer: approve a run, watch the overlay over another app, drag it, rotate, press *Stop* during an approval and during a gesture, tap under the card, try a password field, and restart the app. Repeat over HTTP and with an accepted certificate.
 - Voice input, keyboard resizing, the Back gesture and *Change server*.
