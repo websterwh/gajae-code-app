@@ -30,6 +30,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
 import java.io.OutputStream
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.unifiedpush.android.connector.UnifiedPush
 
@@ -40,6 +41,7 @@ private const val CONNECT_SCREEN = "http://tauri.localhost/index.html"
 @InvokeArg
 class AttachArgs {
   lateinit var origin: String
+  var certificate: String? = null
 }
 
 @InvokeArg
@@ -143,7 +145,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun attach(invoke: Invoke) {
-    val next = invoke.parseArgs(AttachArgs::class.java).origin
+    val args = invoke.parseArgs(AttachArgs::class.java)
+    val next = args.origin
     activity.runOnUiThread {
       val view = webView
       if (view == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -155,6 +158,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(next)) { _, message, _, isMainFrame, reply ->
         if (isMainFrame) message.data?.let { onPageMessage(it, reply) }
       }
+      AcceptedCertificate.use(next, args.certificate)
+      view.clearSslPreferences()
       origin = next
       dropHistory = true
       PhoneLink.resume(activity, next, view.settings.userAgentString)
@@ -317,6 +322,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   private fun downloadFromServer(url: String, userAgent: String, disposition: String?, mime: String?) {
     if (!url.startsWith("$origin/")) return
     val name = URLUtil.guessFileName(url, disposition, mime)
+    AcceptedCertificate.current()?.let { return downloadPinned(url, it, userAgent, name, mime.orEmpty()) }
     val request = DownloadManager.Request(Uri.parse(url))
       .setMimeType(mime)
       .addRequestHeader("User-Agent", userAgent)
@@ -324,5 +330,19 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
     CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
     activity.getSystemService(DownloadManager::class.java).enqueue(request)
+  }
+
+  private fun downloadPinned(url: String, fingerprint: String, userAgent: String, name: String, mime: String) {
+    val headers = mutableMapOf("User-Agent" to userAgent)
+    CookieManager.getInstance().getCookie(url)?.let { headers["Cookie"] = it }
+    val key = beginDownload(name, mime)
+    val target = downloads.getValue(key).stream
+    thread {
+      val result = runCatching { AcceptedCertificate.download(url, fingerprint, headers, target) }
+      activity.runOnUiThread {
+        endDownload(key, result.isSuccess)
+        if (result.isFailure) Toast.makeText(activity, R.string.download_failed, Toast.LENGTH_LONG).show()
+      }
+    }
   }
 }

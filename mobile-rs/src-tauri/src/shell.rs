@@ -44,8 +44,10 @@ pub fn take_change_server(app: &AppHandle) -> Result<bool, String> {
     run::<ChangeServer>(app, "takeChangeServer", ()).map(|answer| answer.requested)
 }
 
-pub fn attach(app: &AppHandle, origin: &str) -> Result<(), String> {
-    run::<serde_json::Value>(app, "attach", serde_json::json!({ "origin": origin })).map(drop)
+/// `certificate` is the fingerprint of the untrusted certificate the user accepted.
+pub fn attach(app: &AppHandle, origin: &str, certificate: Option<&str>) -> Result<(), String> {
+    let payload = serde_json::json!({ "origin": origin, "certificate": certificate });
+    run::<serde_json::Value>(app, "attach", payload).map(drop)
 }
 
 pub fn forget_push(app: &AppHandle) -> Result<(), String> {

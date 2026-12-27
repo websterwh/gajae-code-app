@@ -11,7 +11,7 @@
     <main>
       <img src="mark.svg" width="96" height="96" alt="" />
       <h1>Connect to Gajae</h1>
-      <p>Enter a hostname or URL. HTTPS is the default. HTTP works only on loopback.</p>
+      <p>Enter a hostname or URL. HTTPS is tried first, then HTTP.</p>
       <form id="connect">
         <label for="address">Primary server (prefer local)</label>
         <input id="address" type="text" inputmode="url" autocomplete="url" autocapitalize="none"
@@ -23,6 +23,14 @@
         <p id="error" role="alert"></p>
         <button type="submit">Connect</button>
       </form>
+      <section id="risk" role="alertdialog" aria-labelledby="riskTitle" aria-describedby="riskText" hidden>
+        <h2 id="riskTitle"></h2>
+        <p id="riskAddress"></p>
+        <p id="riskText"></p>
+        <p id="fingerprint"></p>
+        <button id="decline" type="button">Do not connect</button>
+        <button id="accept" type="button">Connect anyway</button>
+      </section>
       <p id="status" role="status"></p>
       <button id="password" type="button" hidden>Use a password instead</button>
     </main>

@@ -3,6 +3,8 @@
     <string name="main_activity_title">Gajae</string>
     <string name="push_channel">Runs and approvals</string>
     <string name="download_saved">Saved to Downloads</string>
+    <string name="download_failed">Download failed</string>
+    <string name="certificate_rejected">This server\'s certificate is not accepted. Tap Connect to review it.</string>
     <string name="change_server">Change server</string>
     <string name="phone_control_label">Gajae phone control</string>
     <string name="phone_control_summary">Lets your Gajae agent use this phone when you ask it to</string>

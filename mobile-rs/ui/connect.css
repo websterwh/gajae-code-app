@@ -17,5 +17,10 @@ input { width: 100%; padding: 0 .75rem; border: 1px solid GrayText; }
 #status { margin: 1rem 0; }
 #password { width: 100%; }
 button { border: 0; background: CanvasText; color: Canvas; font-weight: 600; }
+h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
+#riskAddress { font-weight: 600; overflow-wrap: anywhere; }
+#fingerprint { font-family: monospace; overflow-wrap: anywhere; }
+#risk button { width: 100%; margin-bottom: .5rem; }
+#accept { background: none; color: inherit; border: 1px solid GrayText; }
 button:disabled { opacity: .5; }
 #error { color: light-dark(#b42318, #fda29b); margin: 0; min-height: 1.5rem; }
