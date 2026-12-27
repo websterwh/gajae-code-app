@@ -11,7 +11,7 @@ import { closeConnection } from '@/modules/database/index.js';
 
 import { mergeOidcConfig, writeOidcConfig } from './oidc.config.js';
 import { createOidcRouter } from './oidc.routes.js';
-import { createSession, readSession, refreshSession, revokeAllSessions, revokeSession, SESSION_COOKIE, TRANSACTION_COOKIE } from './oidc.sessions.js';
+import { createSession, readSession, refreshSession, revokeAllSessions, revokeSession, SESSION_COOKIE, TRANSACTION_COOKIE, wantsPersistentSession } from './oidc.sessions.js';
 
 test('opaque sessions expire, refresh within their absolute lifetime, and can be revoked', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'gajae-auth-sessions-'));
@@ -95,6 +95,43 @@ test('GET and POST logout revoke only the current session and never call the pro
     closeConnection();
     if (previousDb === undefined) delete process.env.DATABASE_PATH;
     else process.env.DATABASE_PATH = previousDb;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('mobile sessions outlive a browser session but stay bounded, revocable and capped by the operator', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'gajae-mobile-sessions-'));
+  const previousDb = process.env.DATABASE_PATH;
+  const previousMax = process.env.GAJAE_SESSION_MAX_HOURS;
+  closeConnection();
+  process.env.DATABASE_PATH = join(directory, 'auth.sqlite');
+  delete process.env.GAJAE_SESSION_MAX_HOURS;
+  try {
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const identity = { sub: 'owner', email: 'owner@example.test', persistent: true };
+    const cookie = SESSION_COOKIE + '=' + createSession(identity, now).token;
+    assert.ok(readSession(cookie, now + 29 * day));
+    assert.equal(readSession(cookie, now + 30 * day), null);
+    assert.equal(refreshSession(cookie, now + 29 * day)?.expiresAt, now + 59 * day);
+    for (let at = 58; at < 365; at += 29) assert.ok(refreshSession(cookie, now + at * day));
+    assert.equal(refreshSession(cookie, now + 365 * day), null);
+    revokeSession(cookie);
+    assert.equal(readSession(cookie, now), null);
+
+    process.env.GAJAE_SESSION_MAX_HOURS = '24';
+    assert.equal(createSession(identity, now).expiresAt, now + day);
+
+    assert.equal(wantsPersistentSession('Mozilla/5.0 (Linux; Android 16) GajaeMobile/0.1.0'), true);
+    for (const agent of [undefined, '', 'Mozilla/5.0', 'NotGajaeMobile/1', 'GajaeMobile']) {
+      assert.equal(wantsPersistentSession(agent), false);
+    }
+  } finally {
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousMax === undefined) delete process.env.GAJAE_SESSION_MAX_HOURS;
+    else process.env.GAJAE_SESSION_MAX_HOURS = previousMax;
     await rm(directory, { recursive: true, force: true });
   }
 });

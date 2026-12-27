@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -12,7 +13,8 @@ import { closeConnection } from '@/modules/database/index.js';
 
 import { mergeOidcConfig, writeOidcConfig } from './oidc.config.js';
 import { createOidcGate, createOidcRouter } from './oidc.routes.js';
-import { TRANSACTION_COOKIE } from './oidc.sessions.js';
+import { grantMobileSignIn } from './oidc.mobile.js';
+import { readSession, SESSION_COOKIE, TRANSACTION_COOKIE } from './oidc.sessions.js';
 
 const HTML_ACCEPT = { Accept: 'text/html' };
 
@@ -159,4 +161,41 @@ test('the identity provider\'s own error= redirects straight to the sign-in page
   const location = response.headers.get('location');
   assert.ok(location?.startsWith('/login?'));
   assert.match(decodeURIComponent(location!), /User cancelled/);
+});
+
+test('app sign-in uses the registered callback and reports errors to the app instead of a page', async (t) => {
+  const { origin } = await serveCallbackHarness(t);
+  const challenge = createHash('sha256').update('app-secret').digest('hex');
+  const start = await fetch(`${origin}/api/auth/oidc/start?returnTo=%2F&app_challenge=${challenge}`, { headers: HTML_ACCEPT, redirect: 'manual' });
+  const authorize = new URL(start.headers.get('location')!);
+  assert.equal(authorize.searchParams.get('redirect_uri'), `${origin}/api/auth/oidc/callback`);
+  const Cookie = start.headers.getSetCookie().find((value) => value.startsWith(`${TRANSACTION_COOKIE}=`))!.split(';')[0]!;
+  for (const query of ['error=access_denied&error_description=User+cancelled', 'state=wrong&code=x']) {
+    const response = await fetch(`${origin}/api/auth/oidc/callback?${query}`, { headers: { ...HTML_ACCEPT, Cookie }, redirect: 'manual' });
+    assert.ok(response.headers.get('location')?.startsWith('com.gajae.mobile://signed-in?error='));
+  }
+});
+
+test('an app sign-in code works once, only with its secret, and creates a persistent session', async (t) => {
+  const { origin } = await serveCallbackHarness(t);
+  const challenge = createHash('sha256').update('app-secret').digest('hex');
+  const identity = { sub: 'owner', email: 'owner@example.test' };
+  const grant = (now?: number) => new URL(grantMobileSignIn(challenge, identity, '/session/1', now)).searchParams.get('code')!;
+  const finish = (code: string, verifier = 'app-secret', headers = {}) =>
+    fetch(`${origin}/api/auth/oidc/mobile/finish?code=${code}&verifier=${verifier}`, { headers, redirect: 'manual' });
+
+  const code = grant();
+  const signedIn = await finish(code);
+  assert.equal(signedIn.status, 303);
+  assert.equal(signedIn.headers.get('location'), '/session/1');
+  const cookie = signedIn.headers.getSetCookie().find((value) => value.startsWith(`${SESSION_COOKIE}=`))!.split(';')[0]!;
+  const session = readSession(cookie);
+  assert.equal(session?.sub, 'owner');
+  assert.equal(session?.persistent, true);
+
+  const refused = [finish(code), finish(grant(), 'stolen'), finish(grant(Date.now() - 61_000)), finish(grant(), 'app-secret', { 'Sec-Fetch-Site': 'cross-site' })];
+  for (const response of await Promise.all(refused)) {
+    assert.ok(response.headers.get('location')?.startsWith('/login?error='));
+    assert.equal(response.headers.getSetCookie().length, 0);
+  }
 });

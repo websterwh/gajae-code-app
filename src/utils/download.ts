@@ -1,3 +1,5 @@
+import { isMobileShell, saveBlobToPhone } from './mobileShell';
+
 /**
  * Saves a response body the browser cannot reach through a plain link.
  *
@@ -5,7 +7,8 @@
  * the browser as a blob, so the anchor is created, clicked and discarded here
  * rather than rendered.
  */
-export function downloadBlob(blob: Blob, filename: string): void {
+export async function downloadBlob(blob: Blob, filename: string): Promise<void> {
+  if (isMobileShell()) return saveBlobToPhone(blob, filename);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -14,9 +17,8 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  // Revoking in the same tick cancels the download in some browsers; the click
-  // has been handled by the time the next task runs.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // Revoking too early can cancel the save in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 /**

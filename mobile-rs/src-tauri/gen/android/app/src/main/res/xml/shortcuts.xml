@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="change_server"
+        android:icon="@drawable/ic_notification"
+        android:shortcutShortLabel="@string/change_server">
+        <intent
+            android:action="com.gajae.mobile.CHANGE_SERVER"
+            android:targetPackage="com.gajae.mobile"
+            android:targetClass="com.gajae.mobile.MainActivity" />
+    </shortcut>
+</shortcuts>

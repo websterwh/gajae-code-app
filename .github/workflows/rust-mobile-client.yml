@@ -1,0 +1,146 @@
+name: Rust mobile client
+
+on:
+  # A mobile-vX.Y.Z tag publishes a signed GitHub prerelease.
+  push:
+    tags:
+      - 'mobile-v*'
+  pull_request:
+    paths:
+      - 'mobile-rs/**'
+      - 'src/utils/mobileShell*'
+      - '.github/workflows/rust-mobile-client.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-mobile-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android:
+    name: Android arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: mobile-rs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Match the release tag to the app version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^mobile-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::Use a tag like mobile-v0.1.0.'
+            exit 1
+          fi
+          cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml)"
+          for actual in "$cargo_version" "$(jq -r .version package.json)" "$(jq -r .version src-tauri/tauri.conf.json)"; do
+            if [[ "$actual" != "${TAG#mobile-v}" ]]; then
+              echo "::error::App version $actual does not match $TAG."
+              exit 1
+            fi
+          done
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: mobile-rs/package-lock.json
+
+      - name: Setup Rust, JDK and Android packages
+        run: |
+          set -euo pipefail
+          # The version and Android targets come from mobile-rs/rust-toolchain.toml.
+          rustup toolchain install
+          ndk=28.2.13676358
+          # sdkmanager closes the pipe once every licence is answered.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;$ndk"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+
+      - name: Check Rust
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path client-core/Cargo.toml -- --check
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --manifest-path client-core/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path client-core/Cargo.toml
+
+      - name: Build the unsigned release APK
+        run: |
+          npm ci --include=dev
+          npm run build:android
+
+      - name: Upload the unsigned APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: gajae-mobile-android-arm64-unsigned
+          path: mobile-rs/src-tauri/gen/android/app/build/outputs/apk/**/*release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  # Signing is a separate job so no npm, Cargo or Gradle dependency runs
+  # alongside the key. The environment admits only mobile-v* tags.
+  publish:
+    name: Sign and publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: mobile-release
+    permissions:
+      contents: write
+    steps:
+      - name: Download the unsigned APK
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v4.3.0
+        with:
+          name: gajae-mobile-android-arm64-unsigned
+          path: unsigned
+
+      - name: Sign and verify
+        env:
+          TAG: ${{ github.ref_name }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          # Android refuses updates signed by any other certificate.
+          CERTIFICATE_SHA256: e8eab1644aaf15f90dbba2a1998ca2eeb371bc28f00667bc4c3de865f709d280
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)"
+          mapfile -t apks < <(find unsigned -name '*-release-unsigned.apk')
+          test "${#apks[@]}" -eq 1
+          key="$RUNNER_TEMP/gajae-mobile.p12"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; base64 -d <<< "$KEYSTORE" > "$key")
+          mkdir release
+          apk="release/gajae-mobile-${TAG#mobile-v}-android-arm64.apk"
+          "$tools/zipalign" -P 16 4 "${apks[0]}" "$apk"
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false "$apk"
+          "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
+          grep -q "certificate SHA-256 digest: $CERTIFICATE_SHA256" certs.txt
+          cd release
+          sha256sum ./*.apk > SHA256SUMS
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --prerelease --latest=false \
+            --title "Gajae for Android ${TAG#mobile-v} (preview)" \
+            --notes "Android client for an existing Gajae server. Requires a 64-bit ARM phone with Android 10 or later and a server with an HTTPS address. Persistent login, notifications and exports need a server built from this version or later. Preview: automated checks passed, but device testing is not complete. Check SHA256SUMS before installing." \
+            release/*

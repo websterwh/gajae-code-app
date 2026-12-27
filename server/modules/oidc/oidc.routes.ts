@@ -38,6 +38,7 @@ import {
   serializeCookie,
 } from './oidc.sessions.js';
 import { createDesktopAuthRouter } from './oidc.desktop.js';
+import { finishMobileSignIn, grantMobileSignIn, mobileChallenge, mobileErrorUrl } from './oidc.mobile.js';
 
 /**
  * A deliberately high ceiling on sign-in traffic. Only the endpoints that make
@@ -150,6 +151,8 @@ export function createOidcRouter() {
       // be sent to a provider that sign-in is deliberately not enforcing.
       noAuth: noAuthEnabled(),
       loginUrl: '/api/auth/oidc/start',
+      // The Android app refuses a server that cannot finish its sign-in.
+      mobileSignIn: true,
     });
   }));
 
@@ -209,10 +212,11 @@ export function createOidcRouter() {
     const redirectUri = redirectUriFor(request, config);
     const transaction = createTransaction(redirectUri);
     const returnTo = safeReturnTo(request.query.returnTo);
+    const appChallenge = mobileChallenge(request.query.app_challenge);
 
     response.setHeader('set-cookie', serializeCookie(
       TRANSACTION_COOKIE,
-      seal({ ...transaction, returnTo }),
+      seal({ ...transaction, returnTo, ...(appChallenge ? { appChallenge } : {}) }),
       cookieAttributes(request.secure, 600),
     ));
     return response.redirect(302, buildAuthorizeUrl(config, discovery, transaction, redirectUri));
@@ -221,14 +225,16 @@ export function createOidcRouter() {
   router.get('/callback', asyncHandler(async (request, response) => {
     const config = readOidcConfig();
     const html = wantsHtmlNavigation(request);
-    const returnToHint = safeReturnTo(readTransaction(request.headers.cookie)?.returnTo ?? request.query.returnTo);
+    const transaction = readTransaction(request.headers.cookie);
+    const appChallenge = transaction?.appChallenge;
+    const returnToHint = safeReturnTo(transaction?.returnTo ?? request.query.returnTo);
     // Only a recoverable failure - the local half of the attempt expiring or
     // never completing - gets the silent one-shot retry. The marker cookie
     // (itself bounded to the same TTL as a transaction) is what stops a second
     // consecutive failure from looping forever against a genuinely broken
     // provider; it is cleared the moment a retry is actually taken.
     const retryOnceThroughProvider = (): boolean => {
-      if (!html || hasRetryMarker(request)) return false;
+      if (!html || appChallenge || hasRetryMarker(request)) return false;
       response.setHeader('set-cookie', serializeCookie(CALLBACK_RETRY_COOKIE, '1', cookieAttributes(request.secure, 600)));
       response.redirect(302, `/api/auth/oidc/start?returnTo=${encodeURIComponent(returnToHint)}`);
       return true;
@@ -241,10 +247,11 @@ export function createOidcRouter() {
     // failure here is reported there rather than as a bare JSON page a browser
     // navigation would otherwise render raw.
     const toLoginPage = (returnTo: string, message: string) =>
-      response.redirect(302, `/login?returnTo=${encodeURIComponent(returnTo)}&error=${encodeURIComponent(message.slice(0, 200))}`);
+      response.redirect(302, appChallenge
+        ? mobileErrorUrl(message)
+        : `/login?returnTo=${encodeURIComponent(returnTo)}&error=${encodeURIComponent(message.slice(0, 200))}`);
     if (!oidcEnforcing(config)) return fail(response, 404, 'OIDC_DISABLED', 'OIDC sign-in is not configured.');
     if (!allowAuthAttempt(clientAddress(request))) return fail(response, 429, 'TOO_MANY_REQUESTS', 'Too many sign-in attempts. Wait a minute and try again.');
-    const transaction = readTransaction(request.headers.cookie);
     if (!transaction) {
       if (retryOnceThroughProvider()) return;
       clearRetryMarker();
@@ -292,7 +299,12 @@ export function createOidcRouter() {
       return html ? toLoginPage(safeReturnTo(transaction.returnTo), message) : fail(response, 403, 'OIDC_IDENTITY_NOT_ALLOWED', message);
     }
 
-    const owner = ensureOwner(identity);
+    ensureOwner(identity);
+    if (appChallenge) {
+      response.setHeader('set-cookie', clearedCookie(TRANSACTION_COOKIE, request.secure));
+      const { sub, email, name, idToken } = identity;
+      return response.redirect(302, grantMobileSignIn(appChallenge, { sub, email, name, idToken }, safeReturnTo(transaction.returnTo)));
+    }
     const session = createSession({
       sub: identity.sub,
       email: identity.email,
@@ -309,6 +321,8 @@ export function createOidcRouter() {
     const destination = safeReturnTo(transaction.returnTo);
     return response.redirect(302, destination);
   }));
+
+  router.get('/mobile/finish', asyncHandler(finishMobileSignIn));
 
   /**
    * End only this application's session. The identity provider's SSO session

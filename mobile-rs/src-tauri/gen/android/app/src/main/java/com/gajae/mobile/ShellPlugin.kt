@@ -1,0 +1,299 @@
+package com.gajae.mobile
+
+import android.Manifest
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.app.NotificationManagerCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginManager
+import java.io.OutputStream
+import org.json.JSONObject
+import org.unifiedpush.android.connector.UnifiedPush
+
+const val ACTION_CHANGE_SERVER = "com.gajae.mobile.CHANGE_SERVER"
+private const val BRIDGE = "GajaeMobile"
+private const val CONNECT_SCREEN = "http://tauri.localhost/index.html"
+
+@InvokeArg
+class AttachArgs {
+  lateinit var origin: String
+}
+
+@InvokeArg
+class OpenArgs {
+  lateinit var url: String
+}
+
+@InvokeArg
+class MessageArgs {
+  lateinit var text: String
+}
+
+private class Download(val uri: Uri, val stream: OutputStream)
+
+/**
+ * Native features for the app. Rust calls the commands; the Gajae page reaches
+ * only [onPageMessage], through a listener limited to the configured origin.
+ */
+@TauriPlugin
+class ShellPlugin(private val activity: Activity) : Plugin(activity) {
+  private var webView: WebView? = null
+  private var origin: String? = null
+  private var page: JavaScriptReplyProxy? = null
+  private var dropHistory = false
+  private var changeServer = false
+  private var pendingSession: String? = null
+  private var signIn: Invoke? = null
+  private val downloads = HashMap<String, Download>()
+
+  override fun load(webView: WebView) {
+    this.webView = webView
+    // Selects the longer sign-in lifetime on the server; it grants nothing.
+    webView.settings.userAgentString += " GajaeMobile/${BuildConfig.VERSION_NAME}"
+    webView.setDownloadListener { url, userAgent, disposition, mime, _ ->
+      downloadFromServer(url, userAgent, disposition, mime)
+    }
+    receive(activity.intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    intent.data?.takeIf { it.scheme == activity.packageName && it.host == "signed-in" }?.let {
+      endSignIn(it.toString())
+      return
+    }
+    receive(intent)
+    if (changeServer) webView?.loadUrl(CONNECT_SCREEN)
+    val session = pendingSession ?: return
+    page?.let {
+      it.postMessage(JSONObject().put("event", "navigate").put("sessionId", session).toString())
+      pendingSession = null
+    }
+  }
+
+  private fun receive(intent: Intent?) {
+    if (intent?.action == ACTION_CHANGE_SERVER) changeServer = true
+    validSessionId(intent?.getStringExtra(EXTRA_SESSION_ID))?.let { pendingSession = it }
+  }
+
+  /** A finished sign-in arrives as a new intent first, so this means the tab was closed. */
+  override fun onResume(activity: AppCompatActivity) = endSignIn(null)
+
+  private fun endSignIn(url: String?) {
+    signIn?.resolve(JSObject().put("url", url ?: JSONObject.NULL))
+    signIn = null
+  }
+
+  /** The provider's page in a browser tab over the app: passkeys and SSO work there. */
+  @Command
+  fun signIn(invoke: Invoke) {
+    val uri = Uri.parse(invoke.parseArgs(OpenArgs::class.java).url)
+    activity.runOnUiThread {
+      endSignIn(null)
+      try {
+        CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, uri)
+        signIn = invoke
+      } catch (_: ActivityNotFoundException) {
+        invoke.reject("Install a web browser to sign in.")
+      }
+    }
+  }
+
+  override fun onPause(activity: AppCompatActivity) {
+    // Android writes cookies lazily; a killed app must still be signed in.
+    CookieManager.getInstance().flush()
+  }
+
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    if (dropHistory && webView.url?.startsWith("$origin/") == true) {
+      // Back must leave the app, not return to the connect screen.
+      dropHistory = false
+      webView.clearHistory()
+    }
+  }
+
+  /** Whether the user asked to change servers, cleared once read. */
+  @Command
+  fun takeChangeServer(invoke: Invoke) {
+    invoke.resolve(JSObject().put("requested", changeServer))
+    changeServer = false
+  }
+
+  @Command
+  fun attach(invoke: Invoke) {
+    val next = invoke.parseArgs(AttachArgs::class.java).origin
+    activity.runOnUiThread {
+      val view = webView
+      if (view == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        invoke.reject("Update Android System WebView to use Gajae.")
+        return@runOnUiThread
+      }
+      WebViewCompat.removeWebMessageListener(view, BRIDGE)
+      page = null
+      WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(next)) { _, message, _, isMainFrame, reply ->
+        if (isMainFrame) message.data?.let { onPageMessage(it, reply) }
+      }
+      origin = next
+      dropHistory = true
+      invoke.resolve()
+    }
+  }
+
+  /** The previous server must stop reaching this phone. */
+  @Command
+  fun forgetPush(invoke: Invoke) {
+    if (PushStore.read(activity) != null) UnifiedPush.unregister(activity)
+    PushStore.write(activity, null)
+    invoke.resolve()
+  }
+
+  @Command
+  fun openExternal(invoke: Invoke) {
+    val uri = Uri.parse(invoke.parseArgs(OpenArgs::class.java).url)
+    if (uri.scheme !in setOf("https", "http", "mailto", "tel")) {
+      invoke.reject("Unsupported link.")
+      return
+    }
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+      invoke.resolve()
+    } catch (_: ActivityNotFoundException) {
+      invoke.reject("No app can open this link.")
+    }
+  }
+
+  @Command
+  fun showMessage(invoke: Invoke) {
+    val text = invoke.parseArgs(MessageArgs::class.java).text
+    activity.runOnUiThread { Toast.makeText(activity, text, Toast.LENGTH_LONG).show() }
+    invoke.resolve()
+  }
+
+  private fun onPageMessage(raw: String, reply: JavaScriptReplyProxy) {
+    val request = JSONObject(raw)
+    val id = request.getInt("id")
+    val succeed = { value: Any? ->
+      reply.postMessage(JSONObject().put("id", id).put("value", value ?: JSONObject.NULL).toString())
+    }
+    val fail = { error: String ->
+      reply.postMessage(JSONObject().put("id", id).put("error", error).toString())
+    }
+    try {
+      when (request.getString("op")) {
+        "hello" -> {
+          page = reply
+          succeed(JSONObject().put("sessionId", pendingSession ?: JSONObject.NULL))
+          pendingSession = null
+        }
+        "push.current" -> succeed(PushStore.read(activity))
+        "push.subscribe" -> subscribe(request.getString("publicKey"), succeed, fail)
+        "push.unsubscribe" -> {
+          UnifiedPush.unregister(activity)
+          PushStore.write(activity, null)
+          succeed(null)
+        }
+        "download.begin" -> succeed(beginDownload(request.getString("name"), request.getString("mime")))
+        "download.chunk" -> {
+          val target = downloads.getValue(request.getString("download"))
+          target.stream.write(Base64.decode(request.getString("data"), Base64.DEFAULT))
+          succeed(null)
+        }
+        "download.end" -> {
+          endDownload(request.getString("download"), request.getBoolean("complete"))
+          succeed(null)
+        }
+        else -> fail("Unknown request.")
+      }
+    } catch (error: Exception) {
+      fail(error.message ?: error.javaClass.simpleName)
+    }
+  }
+
+  private fun subscribe(publicKey: String, succeed: (Any?) -> Unit, fail: (String) -> Unit) {
+    val register = {
+      UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { found ->
+        // Without a UnifiedPush app, the embedded distributor uses Play services.
+        if (!found) UnifiedPush.saveDistributor(activity, activity.packageName)
+        PushStore.onSettled = { subscription, error ->
+          PushStore.onSettled = null
+          if (subscription != null) succeed(subscription) else fail(error ?: "Push registration failed.")
+        }
+        try {
+          UnifiedPush.register(activity, vapid = publicKey)
+        } catch (error: UnifiedPush.VapidNotValidException) {
+          PushStore.onSettled = null
+          fail("The server's push key is invalid.")
+        }
+      }
+    }
+    if (NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
+      register()
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      PluginManager.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { granted ->
+        if (granted.values.all { it }) register() else fail("notifications-denied")
+      }
+    } else {
+      fail("notifications-denied")
+    }
+  }
+
+  private fun beginDownload(name: String, mime: String): String {
+    val values = ContentValues().apply {
+      put(MediaStore.Downloads.DISPLAY_NAME, name.substringAfterLast('/').ifEmpty { "download" })
+      put(MediaStore.Downloads.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
+      put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val resolver = activity.contentResolver
+    val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) {
+      "Could not create the download."
+    }
+    downloads[uri.toString()] = Download(uri, checkNotNull(resolver.openOutputStream(uri)))
+    return uri.toString()
+  }
+
+  private fun endDownload(key: String, complete: Boolean) {
+    val target = downloads.remove(key) ?: return
+    target.stream.close()
+    val resolver = activity.contentResolver
+    if (!complete) {
+      resolver.delete(target.uri, null, null)
+      return
+    }
+    resolver.update(target.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+    Toast.makeText(activity, R.string.download_saved, Toast.LENGTH_SHORT).show()
+  }
+
+  /** Ordinary attachment links. The session cookie goes to the configured server only. */
+  private fun downloadFromServer(url: String, userAgent: String, disposition: String?, mime: String?) {
+    if (!url.startsWith("$origin/")) return
+    val name = URLUtil.guessFileName(url, disposition, mime)
+    val request = DownloadManager.Request(Uri.parse(url))
+      .setMimeType(mime)
+      .addRequestHeader("User-Agent", userAgent)
+      .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+      .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+    CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+    activity.getSystemService(DownloadManager::class.java).enqueue(request)
+  }
+}

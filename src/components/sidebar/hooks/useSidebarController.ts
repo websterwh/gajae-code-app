@@ -332,7 +332,7 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
     try {
       const response = await api.exportSession(sessionId);
       if (!response.ok) { console.error('[Sidebar] Failed to export session:', response.status); showErrorToast(t('messages.exportSessionError')); return; }
-      downloadBlob(await response.blob(), filenameFromContentDisposition(response.headers.get('content-disposition'), `${sessionId}.md`));
+      await downloadBlob(await response.blob(), filenameFromContentDisposition(response.headers.get('content-disposition'), `${sessionId}.md`));
     } catch (error) { console.error('[Sidebar] Error exporting session:', error); showErrorToast(t('messages.exportSessionError')); }
   }, [t]);
  

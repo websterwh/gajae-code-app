@@ -249,6 +249,20 @@ async function walkDirectory(directoryPath, category) {
       ) {
         continue;
       }
+      // The mobile client's gitignored cargo and Gradle output. Its Android
+      // project itself is authored and stays scanned.
+      if (
+        relativePath === 'mobile-rs/src-tauri/target' ||
+        relativePath === 'mobile-rs/client-core/target' ||
+        relativePath === 'mobile-rs/src-tauri/gen/android/.gradle' ||
+        relativePath === 'mobile-rs/src-tauri/gen/android/build' ||
+        relativePath === 'mobile-rs/src-tauri/gen/android/buildSrc/.gradle' ||
+        relativePath === 'mobile-rs/src-tauri/gen/android/buildSrc/build' ||
+        relativePath === 'mobile-rs/src-tauri/gen/android/app/build' ||
+        relativePath === 'mobile-rs/src-tauri/gen/android/app/src/main/jniLibs'
+      ) {
+        continue;
+      }
       // The companion's compile output: cargo's target tree and the staged
       // sidecar executables are build artifacts (both gitignored), not authored
       // content, and they are far past the text scan limit.

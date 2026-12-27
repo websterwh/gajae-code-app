@@ -11,6 +11,9 @@ export const TRANSACTION_COOKIE = 'gajae_oidc_tx';
  * recorded at login (GAJAE_SESSION_MAX_HOURS, default seven days).
  */
 export const SESSION_TTL_SECONDS = 12 * 60 * 60;
+/** A phone app is opened days apart, so its idle window is thirty days. */
+export const PERSISTENT_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const PERSISTENT_SESSION_MAX_HOURS = 365 * 24;
 
 export type OidcSession = {
   sub: string;
@@ -23,6 +26,8 @@ export type OidcSession = {
   idToken?: string;
   /** Issued only after a native installation's independent renewal proof. */
   desktopDeviceId?: string;
+  /** Signed in from the mobile app; uses the longer idle and absolute windows. */
+  persistent?: boolean;
   /** Epoch milliseconds. */
   exp: number;
 };
@@ -34,6 +39,8 @@ export type OidcTransaction = {
   redirectUri: string;
   /** Where the browser lands after a successful sign-in. */
   returnTo: string;
+  /** Present when the Android app started this sign-in: the hash of its secret. */
+  appChallenge?: string;
   exp: number;
 };
 
@@ -81,9 +88,23 @@ export function open<T extends object>(token: string | undefined | null): T | nu
 type SessionIdentity = Omit<OidcSession, 'exp'>;
 type SessionRow = { identity_json: string; expires_at: number; max_expires_at: number };
 
-function maxSessionMs(env: NodeJS.ProcessEnv = process.env): number {
-  const hours = Number(env.GAJAE_SESSION_MAX_HOURS || 168);
+/** An explicit GAJAE_SESSION_MAX_HOURS caps every session, persistent or not. */
+function maxSessionMs(persistent = false, env: NodeJS.ProcessEnv = process.env): number {
+  const fallback = persistent ? PERSISTENT_SESSION_MAX_HOURS : 168;
+  const hours = Number(env.GAJAE_SESSION_MAX_HOURS || fallback);
   return (Number.isFinite(hours) && hours >= 1 && hours <= 8760 ? hours : 168) * 60 * 60 * 1000;
+}
+
+const idleSessionMs = (persistent = false): number =>
+  (persistent ? PERSISTENT_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS) * 1000;
+
+/**
+ * The mobile app marks its WebView's user agent. The marker is not a
+ * credential: it only selects the lifetime of a session the caller has already
+ * authenticated for.
+ */
+export function wantsPersistentSession(userAgent: string | undefined): boolean {
+  return /(?:^|\s)GajaeMobile\/\d/u.test(userAgent ?? '');
 }
 
 const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
@@ -106,8 +127,8 @@ function cookieLifetime(expiresAt: number, now: number): number {
 /** A new login creates an opaque, revocable credential; only its hash is stored. */
 export function createSession(identity: SessionIdentity, now = Date.now()) {
   const token = randomBytes(32).toString('base64url');
-  const maxExpiresAt = now + maxSessionMs();
-  const expiresAt = Math.min(now + SESSION_TTL_SECONDS * 1000, maxExpiresAt);
+  const maxExpiresAt = now + maxSessionMs(identity.persistent);
+  const expiresAt = Math.min(now + idleSessionMs(identity.persistent), maxExpiresAt);
   const db = getConnection();
   db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ? OR max_expires_at <= ?').run(now, now);
   db.prepare('INSERT INTO auth_sessions (token_hash, identity_json, expires_at, max_expires_at) VALUES (?, ?, ?, ?)')
@@ -133,7 +154,8 @@ export function refreshSession(cookieHeader: string | undefined, now = Date.now(
   if (!key) return null;
   const row = liveSession(key, now);
   if (!row) return null;
-  const expiresAt = Math.min(now + SESSION_TTL_SECONDS * 1000, row.max_expires_at);
+  const { persistent } = JSON.parse(row.identity_json) as SessionIdentity;
+  const expiresAt = Math.min(now + idleSessionMs(persistent), row.max_expires_at);
   getConnection().prepare('UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?').run(expiresAt, key);
   return { token: cookieValue(cookieHeader, SESSION_COOKIE)!, expiresAt, maxAgeSeconds: cookieLifetime(expiresAt, now) };
 }

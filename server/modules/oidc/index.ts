@@ -37,4 +37,5 @@ export {
   revokeDesktopSessions,
   seal,
   serializeCookie,
+  wantsPersistentSession,
 } from './oidc.sessions.js';

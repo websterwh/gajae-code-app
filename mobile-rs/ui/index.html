@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Connect to Gajae</title>
+    <link rel="stylesheet" href="connect.css" />
+    <script src="connect.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <img src="mark.svg" width="96" height="96" alt="" />
+      <h1>Connect to Gajae</h1>
+      <p>Enter a hostname or URL. HTTPS is the default. HTTP works only on loopback.</p>
+      <form id="connect">
+        <label for="address">Primary server (prefer local)</label>
+        <input id="address" type="text" inputmode="url" autocomplete="url" autocapitalize="none"
+          spellcheck="false" placeholder="gjc.local:8443" required />
+        <label for="fallbackAddress">External address (optional)</label>
+        <input id="fallbackAddress" type="text" inputmode="url" autocomplete="url" autocapitalize="none"
+          spellcheck="false" placeholder="gjc.example.com" aria-describedby="fallbackHint" />
+        <small id="fallbackHint">Use this address for the same server if the primary is unreachable or incompatible.</small>
+        <p id="error" role="alert"></p>
+        <button type="submit">Connect</button>
+      </form>
+      <p id="status" role="status"></p>
+      <button id="password" type="button" hidden>Use a password instead</button>
+    </main>
+  </body>
+</html>
