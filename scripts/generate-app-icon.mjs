@@ -79,6 +79,14 @@ const MASKABLE_FIT = 0.92;
 const MACOS_INSET = 824 / 1024;
 const MACOS_CORNER = 185 / 824;
 
+/**
+ * Android masks a 108dp canvas and only its central 66dp circle is always
+ * visible; at this width the antenna tips stay inside what every launcher shows.
+ */
+const ANDROID_FIT = 0.56;
+const ANDROID_RES = 'mobile-rs/src-tauri/gen/android/app/src/main/res';
+const ANDROID_DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+
 /** PWA sizes declared in public/manifest.json. */
 const PWA_SIZES = [72, 96, 128, 144, 152, 192, 384, 512];
 
@@ -89,6 +97,9 @@ const PWA_SIZES = [72, 96, 128, 144, 152, 192, 384, 512];
  */
 const ASSETS = [
   ...PWA_SIZES.map((size) => ({ file: `public/icons/icon-${size}x${size}.png`, size, bleed: true })),
+  ...Object.entries(ANDROID_DENSITIES).map(([density, scale]) => ({
+    file: `${ANDROID_RES}/mipmap-${density}/ic_launcher_foreground.png`, size: 108 * scale, bleed: true, fit: ANDROID_FIT, rim: 0,
+  })),
   { file: 'public/favicon.png', size: 64, bleed: false },
   { file: 'website/public/favicon.png', size: 32, bleed: false },
   { file: 'website/public/icon-96.png', size: 96, bleed: false },
@@ -110,8 +121,8 @@ const chromeExecutable = () => {
  * The artwork carries its own corner radius, so clipping it to that radius
  * drops the black corners and lets the plate show through instead.
  */
-async function render({ file, size, bleed, macos }, sourcePath) {
-  const scale = macos ? MACOS_INSET : bleed ? MASKABLE_FIT : 1;
+async function render({ file, size, bleed, macos, fit = MASKABLE_FIT, rim = RIM_CROP }, sourcePath) {
+  const scale = macos ? MACOS_INSET : bleed ? fit : 1;
   const inner = size * scale;
   const artCorner = macos ? MACOS_CORNER : SOURCE_CORNER;
   const stagingDir = await fs.mkdtemp(path.join(rootDir, '.icon-render-'));
@@ -129,7 +140,7 @@ async function render({ file, size, bleed, macos }, sourcePath) {
              background:${PLATE};
              border-radius:${inner * artCorner}px;
              display:flex;align-items:center;justify-content:center}
-        img{width:${inner * (1 + RIM_CROP)}px;height:${inner * (1 + RIM_CROP)}px;
+        img{width:${inner * (1 + rim)}px;height:${inner * (1 + rim)}px;
             display:block;flex:none}
       </style><div class="plate"><div class="art"><img src="file://${sourcePath}"></div></div>`,
     );

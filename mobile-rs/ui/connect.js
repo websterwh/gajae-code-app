@@ -15,8 +15,8 @@ async function connect() {
   button.disabled = true;
   try {
     await invoke('connect', { address: address.value });
-    // This screen stays only while sign-in happens in the browser.
-    status.textContent = 'If your browser opened, finish signing in there.';
+    // This screen stays only while the sign-in tab is open, or if it was closed.
+    status.textContent = 'Tap Connect to sign in again.';
     password.hidden = false;
   } catch (reason) {
     status.textContent = '';

@@ -12,6 +12,11 @@ struct ChangeServer {
     requested: bool,
 }
 
+#[derive(Deserialize)]
+struct SignedIn {
+    url: Option<String>,
+}
+
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("gajae-shell")
         .setup(|app, api| {
@@ -49,6 +54,16 @@ pub fn forget_push(app: &AppHandle) -> Result<(), String> {
 
 pub fn open_external(app: &AppHandle, url: &str) -> Result<(), String> {
     run::<serde_json::Value>(app, "openExternal", serde_json::json!({ "url": url })).map(drop)
+}
+
+/// Opens the sign-in tab; answers with the address it returned, or `None` if closed.
+pub async fn sign_in(app: &AppHandle, url: &str) -> Result<Option<String>, String> {
+    app.state::<Shell>()
+        .0
+        .run_mobile_plugin_async::<SignedIn>("signIn", serde_json::json!({ "url": url }))
+        .await
+        .map(|answer| answer.url)
+        .map_err(|e| e.to_string())
 }
 
 pub fn show_message(app: &AppHandle, text: &str) {

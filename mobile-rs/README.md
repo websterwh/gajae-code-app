@@ -9,14 +9,14 @@ An Android client for an existing Gajae server. It contains no server and does n
 ## Behaviour
 
 - **Server address:** HTTPS only, except loopback. To change it, long-press the app icon and choose *Change server*.
-- **Sign-in:** single sign-on opens the phone's browser and returns through a one-use ticket. The password form works inside the app.
+- **Sign-in:** your provider's page opens in a browser tab over the app and returns straight to it. It uses the server's existing callback URL, so the provider needs no change. The password form works inside the app.
 - **Persistent login:** the server recognises the `GajaeMobile/<version>` user agent and gives the session a 30-day idle window, up to one year. An explicit `GAJAE_SESSION_MAX_HOURS` still caps it. Signing out or changing the sign-in policy revokes it.
 - **Notifications:** Settings > Notifications subscribes the phone through UnifiedPush to the server's existing Web Push channel. Without a UnifiedPush app installed it uses Google Play services; no Firebase project is needed.
 - **Files:** uploads use the Android picker; downloads are saved to Downloads.
 
 The page never receives Tauri IPC. It reaches native code only through `window.GajaeMobile`, which Android injects into the configured origin alone (`ShellPlugin.kt`, `src/utils/mobileShell.ts`).
 
-Persistent login, notifications and exports need a server built from the same version or later.
+The app needs a server built from the same version or later.
 
 ## Build
 

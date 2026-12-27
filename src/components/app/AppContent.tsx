@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { SessionTabsProvider } from '../main-content/SessionTabsContext';
+import { useSessionTabsSync } from '../main-content/sessionTabsSync';
 import Sidebar from '../sidebar/view/Sidebar';
 import MainContent from '../main-content/view/MainContent';
 import type { MainContentProps } from '../main-content/types/types';
@@ -81,6 +82,7 @@ export default function AppContent() {
   const { t } = useTranslation('common');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage: sendToServer, subscribe } = useWebSocket();
+  useSessionTabsSync(subscribe);
   // Answering an approval and starting a run are facts the sidebar's status
   // model needs, and they only ever appear on the outgoing side of the socket.
   const sendMessage = useAppMessageSender(sendToServer);

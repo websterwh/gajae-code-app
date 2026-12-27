@@ -42,7 +42,7 @@ import { getConnectableHost } from '../shared/networkHosts.js';
 import { relocateAllLiveGjcTranscripts } from './gjc-transcript-store.js';
 import { deleteProject } from './modules/projects/services/project-delete.service.js';
 import { GjcJobProjectionService } from './modules/websocket/services/gjc-job-projection.service.js';
-import { chatRunRegistry } from './modules/websocket/index.js';
+import { chatRunRegistry, connectedClients, WS_OPEN_STATE } from './modules/websocket/index.js';
 import { drainWebSocketClients } from './modules/websocket/services/websocket-drain.service.js';
 import { createGjcTerminalNotificationAdapter } from './modules/notifications/services/gjc-terminal-notification-adapter.service.js';
 import { startTelegramInbound } from './modules/notifications/telegram-inbound.js';
@@ -110,6 +110,7 @@ import {
     readOidcConfig,
     resolvedAllowedIps,
 } from './modules/oidc/index.js';
+import { createSessionTabsRouter } from './routes/session-tabs.js';
 import settingsRoutes from './routes/settings.js';
 import { createGjcAppFactory } from './app-factory.js';
 import { DesktopUpdateRelay } from './services/desktop-update-relay.js';
@@ -448,6 +449,12 @@ app.use('/api/settings', authenticateToken, settingsRoutes);
 app.use('/api/notifications', authenticateToken, notificationRoutes);
 
 // User API Routes (protected)
+app.use('/api/user/session-tabs', authenticateToken, createSessionTabsRouter({
+  broadcast: (event) => {
+    const frame = JSON.stringify(event);
+    for (const client of connectedClients) if (client.readyState === WS_OPEN_STATE) client.send(frame);
+  },
+}));
 app.use('/api/user', authenticateToken, userRoutes);
 
 // A saved GitHub token is part of the container's environment, not just a row

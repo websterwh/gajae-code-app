@@ -6,10 +6,10 @@ mod shell;
 
 use gajae_client_core::{
     config, server,
-    sign_in::{starts_sso, PendingSignIn},
+    sign_in::{starts_sso, SignIn},
 };
 use serde::Serialize;
-use std::{path::PathBuf, sync::Mutex, time::Duration};
+use std::{path::PathBuf, sync::Mutex};
 use tauri::{
     async_runtime::JoinHandle, AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder,
 };
@@ -77,17 +77,18 @@ async fn password_sign_in(app: AppHandle) -> Result<(), String> {
     navigate(&app, server.join("/login").map_err(|e| e.to_string())?)
 }
 
-async fn sign_in(app: &AppHandle, server: &Url) -> Result<(), String> {
-    let pending = PendingSignIn::start(server, "Gajae for Android").await?;
-    shell::open_external(app, pending.authorize_url.as_str())?;
-    let ticket = pending.wait(Duration::from_secs(2)).await?;
-    navigate(app, ticket)
+async fn sign_in(app: &AppHandle, server: &Url, target: &Url) -> Result<(), String> {
+    let (attempt, opened) = SignIn::start(server, target);
+    match shell::sign_in(app, opened.as_str()).await? {
+        Some(returned) => navigate(app, attempt.finish(&returned)?),
+        None => Ok(()), // The user closed the tab.
+    }
 }
 
-fn begin_sign_in(app: &AppHandle, server: Url) {
+fn begin_sign_in(app: &AppHandle, server: Url, target: Url) {
     let handle = app.clone();
     let task = tauri::async_runtime::spawn(async move {
-        if let Err(error) = sign_in(&handle, &server).await {
+        if let Err(error) = sign_in(&handle, &server, &target).await {
             shell::show_message(&handle, &error);
         }
     });
@@ -105,7 +106,7 @@ fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
     }
     if let Some(server) = current_server(app) {
         if starts_sso(&server, url) {
-            begin_sign_in(app, server);
+            begin_sign_in(app, server, url.clone());
             return false;
         }
         if url.origin() == server.origin() {

@@ -16,7 +16,7 @@ import type { AutomationService } from '../automation/index.js';
 
 import { oidcEnforcing, readOidcConfig } from './oidc.config.js';
 import { clientAddress } from './oidc.middleware.js';
-import { createSession, readSession, revokeDesktopSessions, SESSION_COOKIE, cookieAttributes, serializeCookie, wantsPersistentSession } from './oidc.sessions.js';
+import { createSession, readSession, revokeDesktopSessions, SESSION_COOKIE, cookieAttributes, serializeCookie } from './oidc.sessions.js';
 
 const PENDING_KEY = 'oidc.desktop.pending.v1';
 const TICKETS_KEY = 'oidc.desktop.tickets.v1';
@@ -164,7 +164,7 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     // only the origin, never the URL containing the pending request ID.
     response.set('Referrer-Policy', 'strict-origin');
     response.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'");
-    const action = current.signInOnly ? 'Sign in to Gajae' : 'Authorize this computer';
+    const action = current.signInOnly ? 'Sign in to Gajae Desktop' : 'Authorize this computer';
     const scope = current.signInOnly
       ? 'This signs in to the workspace only. It does not enable remote control.'
       : "This also enables access to this account's remote computer features.";
@@ -182,7 +182,7 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
       || current.approved || request.body?.csrf !== current.csrf) return response.status(403).send('Desktop request unavailable.');
     current.approved = owner;
     persistPending(items);
-    if (current.signInOnly) return response.type('html').send('<!doctype html><meta charset="utf-8"><title>Gajae sign-in</title><p>Return to the Gajae app to finish signing in.</p>');
+    if (current.signInOnly) return response.type('html').send('<!doctype html><meta charset="utf-8"><title>Gajae sign-in</title><p>Return to Gajae Desktop to finish signing in.</p>');
     return response.type('html').send('<!doctype html><meta charset="utf-8"><title>Gajae Desktop authorized</title><p>This computer has been authorized. Return to Gajae Desktop to finish connecting.</p>');
   });
 
@@ -279,8 +279,7 @@ export function createDesktopAuthRouter(getAutomation: () => Promise<NativeAutom
     if (current.policyHash !== currentPolicyHash()) return response.status(401).send('Desktop sign-in is no longer authorized.');
     if (current.identity) {
       const { sub, email, name } = current.identity;
-      const session = createSession({ sub, email, ...(name ? { name } : {}),
-        ...(wantsPersistentSession(request.get('user-agent')) ? { persistent: true } : {}) });
+      const session = createSession({ sub, email, ...(name ? { name } : {}) });
       response.set('Set-Cookie', serializeCookie(SESSION_COOKIE, session.token, cookieAttributes(request.secure, session.maxAgeSeconds)));
       return response.redirect(303, '/');
     }

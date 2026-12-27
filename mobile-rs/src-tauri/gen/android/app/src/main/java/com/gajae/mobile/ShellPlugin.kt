@@ -16,6 +16,7 @@ import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationManagerCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
@@ -64,6 +65,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   private var dropHistory = false
   private var changeServer = false
   private var pendingSession: String? = null
+  private var signIn: Invoke? = null
   private val downloads = HashMap<String, Download>()
 
   override fun load(webView: WebView) {
@@ -77,6 +79,10 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onNewIntent(intent: Intent) {
+    intent.data?.takeIf { it.scheme == activity.packageName && it.host == "signed-in" }?.let {
+      endSignIn(it.toString())
+      return
+    }
     receive(intent)
     if (changeServer) webView?.loadUrl(CONNECT_SCREEN)
     val session = pendingSession ?: return
@@ -89,6 +95,29 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   private fun receive(intent: Intent?) {
     if (intent?.action == ACTION_CHANGE_SERVER) changeServer = true
     validSessionId(intent?.getStringExtra(EXTRA_SESSION_ID))?.let { pendingSession = it }
+  }
+
+  /** A finished sign-in arrives as a new intent first, so this means the tab was closed. */
+  override fun onResume(activity: AppCompatActivity) = endSignIn(null)
+
+  private fun endSignIn(url: String?) {
+    signIn?.resolve(JSObject().put("url", url ?: JSONObject.NULL))
+    signIn = null
+  }
+
+  /** The provider's page in a browser tab over the app: passkeys and SSO work there. */
+  @Command
+  fun signIn(invoke: Invoke) {
+    val uri = Uri.parse(invoke.parseArgs(OpenArgs::class.java).url)
+    activity.runOnUiThread {
+      endSignIn(null)
+      try {
+        CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, uri)
+        signIn = invoke
+      } catch (_: ActivityNotFoundException) {
+        invoke.reject("Install a web browser to sign in.")
+      }
+    }
   }
 
   override fun onPause(activity: AppCompatActivity) {

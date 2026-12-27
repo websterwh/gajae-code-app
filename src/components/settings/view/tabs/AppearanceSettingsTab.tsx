@@ -72,6 +72,11 @@ export default function AppearanceSettingsTab(input: AppearanceSettingsTabProps)
           <SettingsRow label="Enable session tabs" description="Open sessions in the top bar. Closing a tab never stops its agent.">
             <PreferenceToggle checked={tabs.enabled} change={tabs.setEnabled} label="Enable session tabs" />
           </SettingsRow>
+          {tabs.enabled && (
+            <SettingsRow label="Sync tabs across devices" description="Keep the same open tabs in your other browsers and the mobile app. This switch applies to this device only.">
+              <PreferenceToggle checked={tabs.sync} change={tabs.setSync} label="Sync tabs across devices" />
+            </SettingsRow>
+          )}
           <SettingsRow label="Tab appearance" description="Choose a compact header or a separate browser-style tab bar.">
             <select aria-label="Tab appearance" className={`${selectClass} sm:w-40`} value={tabs.style} disabled={!tabs.enabled}
               onChange={(event) => tabs.setStyle(event.target.value === 'browser' ? 'browser' : 'compact')}>

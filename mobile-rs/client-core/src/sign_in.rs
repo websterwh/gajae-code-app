@@ -1,41 +1,19 @@
-//! Single sign-on through the phone's own browser, where passkeys and provider
-//! policies work. The server hands back a one-use ticket that sets the normal
-//! HttpOnly session cookie inside the app's WebView.
+//! Single sign-on in a browser tab over the app, where passkeys work. The
+//! server returns a one-use code to the app's URL scheme; the WebView redeems it
+//! with a secret only this process knows, which sets the session cookie there.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use reqwest::StatusCode;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
 use url::Url;
 
 const START_PATH: &str = "/api/auth/oidc/start";
-const AUTHORIZE_PATH: &str = "/api/auth/oidc/desktop/authorize";
-const BOOTSTRAP_PATH: &str = "/api/auth/oidc/desktop/bootstrap";
-const EXPIRES_AFTER: Duration = Duration::from_secs(9 * 60);
+const FINISH_PATH: &str = "/api/auth/oidc/mobile/finish";
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Started {
-    request_id: String,
-    authorize_url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Ticket {
-    bootstrap_url: String,
-}
-
-/// A sign-in waiting for the user to approve it in the browser.
-pub struct PendingSignIn {
-    client: reqwest::Client,
+pub struct SignIn {
     server: Url,
-    request_id: String,
     verifier: String,
-    pub authorize_url: Url,
 }
 
-/// The WebView is about to start the provider flow, which must leave the app.
+/// The WebView is about to start the provider flow, which must leave it.
 pub fn starts_sso(server: &Url, target: &Url) -> bool {
     target.origin() == server.origin() && target.path() == START_PATH
 }
@@ -54,155 +32,81 @@ fn digest(value: &str) -> String {
         .collect()
 }
 
-/// Accepts only a URL on the configured server with the one expected parameter.
-fn server_link(server: &Url, link: &str, path: &str, parameter: &str) -> Result<Url, String> {
-    let url = server
-        .join(link)
-        .map_err(|_| "The server returned an invalid sign-in address.".to_owned())?;
-    let mut query = url.query_pairs();
-    let expected = query.next().is_some_and(|(key, _)| key == parameter) && query.next().is_none();
-    if url.origin() != server.origin()
-        || url.path() != path
-        || url.fragment().is_some()
-        || !expected
-    {
-        return Err("The server returned an unexpected sign-in address.".into());
-    }
-    Ok(url)
+fn parameter(url: &Url, name: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
 }
 
-impl PendingSignIn {
-    pub async fn start(server: &Url, device_name: &str) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|e| e.to_string())?;
+impl SignIn {
+    /// Turns the page's sign-in address into the one to open in the tab.
+    pub fn start(server: &Url, target: &Url) -> (Self, Url) {
         let verifier = random_secret();
-        let endpoint = server
-            .join("/api/auth/oidc/desktop/sign-in")
-            .map_err(|e| e.to_string())?;
-        let response = client
-            .post(endpoint)
-            .header("X-Gajae-Desktop-Client", "1")
-            .json(&serde_json::json!({
-                "name": device_name,
-                "os": std::env::consts::OS,
-                "exchangeHash": digest(&verifier),
-            }))
-            .send()
-            .await
-            .map_err(|_| "Could not reach the server to sign in.".to_owned())?;
-        if response.status() != StatusCode::CREATED {
-            return Err(format!(
-                "The server refused to start sign-in (HTTP {}).",
-                response.status().as_u16()
-            ));
-        }
-        let started: Started = response
-            .json()
-            .await
-            .map_err(|_| "The server returned an invalid sign-in response.".to_owned())?;
-        let authorize_url = server_link(server, &started.authorize_url, AUTHORIZE_PATH, "id")?;
-        Ok(Self {
-            client,
-            server: server.clone(),
-            request_id: started.request_id,
-            verifier,
-            authorize_url,
-        })
+        let mut url = target.clone();
+        url.query_pairs_mut()
+            .append_pair("app_challenge", &digest(&verifier));
+        let server = server.clone();
+        (Self { server, verifier }, url)
     }
 
-    /// Waits for approval and returns the one-use address to open in the WebView.
-    /// Android suspends networking while the browser is in front, so a failed
-    /// poll is retried until the request itself expires.
-    pub async fn wait(&self, interval: Duration) -> Result<Url, String> {
-        let endpoint = self
-            .server
-            .join("/api/auth/oidc/desktop/exchange")
-            .map_err(|e| e.to_string())?;
-        let started = Instant::now();
-        while started.elapsed() < EXPIRES_AFTER {
-            let answer = self
-                .client
-                .post(endpoint.clone())
-                .header("X-Gajae-Desktop-Client", "1")
-                .json(&serde_json::json!({
-                    "requestId": self.request_id,
-                    "verifier": self.verifier,
-                }))
-                .send()
-                .await;
-            match answer {
-                Ok(response) if response.status() == StatusCode::CREATED => {
-                    let ticket: Ticket = response
-                        .json()
-                        .await
-                        .map_err(|_| "The server returned an invalid sign-in ticket.".to_owned())?;
-                    return server_link(
-                        &self.server,
-                        &ticket.bootstrap_url,
-                        BOOTSTRAP_PATH,
-                        "ticket",
-                    );
-                }
-                Ok(response) if response.status().is_client_error() => {
-                    return Err("Sign-in expired or was refused. Try again.".into());
-                }
-                _ => tokio::time::sleep(interval).await,
-            }
+    /// Turns the address the tab returned into the one to open in the WebView.
+    pub fn finish(self, returned: &str) -> Result<Url, String> {
+        let returned = Url::parse(returned).map_err(|_| "Sign-in returned an invalid address.")?;
+        if let Some(error) = parameter(&returned, "error") {
+            return Err(error);
         }
-        Err("Sign-in expired. Try again.".into())
+        let code = parameter(&returned, "code").ok_or("Sign-in did not finish. Try again.")?;
+        let mut url = self.server.join(FINISH_PATH).map_err(|e| e.to_string())?;
+        url.query_pairs_mut()
+            .append_pair("code", &code)
+            .append_pair("verifier", &self.verifier);
+        Ok(url)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::serve;
 
-    const STARTED: &str =
-        r#"{"requestId":"r1","authorizeUrl":"/api/auth/oidc/desktop/authorize?id=r1"}"#;
-
-    #[tokio::test]
-    async fn waits_through_pending_and_dropped_polls() {
-        let server = serve(vec![
-            Some((201, STARTED)),
-            Some((202, r#"{"pending":true}"#)),
-            None,
-            Some((502, "{}")),
-            Some((
-                201,
-                r#"{"bootstrapUrl":"/api/auth/oidc/desktop/bootstrap?ticket=t1"}"#,
-            )),
-        ]);
-        let pending = PendingSignIn::start(&server, "Phone").await.unwrap();
-        assert_eq!(pending.authorize_url.path(), AUTHORIZE_PATH);
-        let ticket = pending.wait(Duration::from_millis(1)).await.unwrap();
-        assert_eq!(ticket.origin(), server.origin());
-        assert_eq!(ticket.query(), Some("ticket=t1"));
+    fn at(value: &str) -> Url {
+        Url::parse(value).unwrap()
     }
 
-    #[tokio::test]
-    async fn a_refused_exchange_is_final() {
-        let server = serve(vec![Some((201, STARTED)), Some((401, "{}"))]);
-        let pending = PendingSignIn::start(&server, "Phone").await.unwrap();
-        assert!(pending.wait(Duration::from_millis(1)).await.is_err());
+    #[test]
+    fn keeps_the_secret_until_the_webview_redeems_the_code() {
+        let server = at("https://gjc.example.com/");
+        let target = at("https://gjc.example.com/api/auth/oidc/start?returnTo=%2Fsession%2F1");
+        let (sign_in, opened) = SignIn::start(&server, &target);
+        assert_eq!(
+            parameter(&opened, "returnTo").as_deref(),
+            Some("/session/1")
+        );
+        let challenge = parameter(&opened, "app_challenge").unwrap();
+        assert!(!opened.as_str().contains(&sign_in.verifier));
+
+        let finish = sign_in
+            .finish("com.gajae.mobile://signed-in?code=abc")
+            .unwrap();
+        assert_eq!(finish.origin(), server.origin());
+        assert_eq!(finish.path(), FINISH_PATH);
+        assert_eq!(parameter(&finish, "code").as_deref(), Some("abc"));
+        assert_eq!(digest(&parameter(&finish, "verifier").unwrap()), challenge);
     }
 
-    #[tokio::test]
-    async fn refuses_to_open_another_origin() {
-        let server = serve(vec![Some((
-            201,
-            r#"{"requestId":"r1","authorizeUrl":"https://evil.example/api/auth/oidc/desktop/authorize?id=r1"}"#,
-        ))]);
-        assert!(PendingSignIn::start(&server, "Phone").await.is_err());
+    #[test]
+    fn reports_the_server_error() {
+        let server = at("https://gjc.example.com/");
+        let start = || SignIn::start(&server, &server).0;
+        assert_eq!(
+            start().finish("com.gajae.mobile://signed-in?error=Not%20allowed"),
+            Err("Not allowed".into())
+        );
+        assert!(start().finish("com.gajae.mobile://signed-in").is_err());
     }
 
     #[test]
     fn only_the_configured_server_starts_sso() {
-        let server = Url::parse("https://gjc.example.com/").unwrap();
-        let at = |value: &str| Url::parse(value).unwrap();
+        let server = at("https://gjc.example.com/");
         assert!(starts_sso(
             &server,
             &at("https://gjc.example.com/api/auth/oidc/start?returnTo=%2F")

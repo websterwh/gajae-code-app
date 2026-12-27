@@ -39,6 +39,8 @@ export type OidcTransaction = {
   redirectUri: string;
   /** Where the browser lands after a successful sign-in. */
   returnTo: string;
+  /** Present when the Android app started this sign-in: the hash of its secret. */
+  appChallenge?: string;
   exp: number;
 };
 
