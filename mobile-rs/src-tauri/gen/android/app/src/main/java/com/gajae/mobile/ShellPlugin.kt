@@ -70,6 +70,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   private var pendingSession: String? = null
   private var signIn: Invoke? = null
   private val downloads = HashMap<String, Download>()
+  private val voice = VoiceCapture(activity)
+  private var voicePage: JavaScriptReplyProxy? = null
 
   override fun load(webView: WebView) {
     this.webView = webView
@@ -87,7 +89,10 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
     receive(intent)
-    if (changeServer) webView?.loadUrl(CONNECT_SCREEN)
+    if (changeServer) {
+      voice.stop()
+      webView?.loadUrl(CONNECT_SCREEN)
+    }
     val session = pendingSession ?: return
     page?.let {
       it.postMessage(JSONObject().put("event", "navigate").put("sessionId", session).toString())
@@ -124,9 +129,12 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onPause(activity: AppCompatActivity) {
+    voice.pause()
     // Android writes cookies lazily; a killed app must still be signed in.
     CookieManager.getInstance().flush()
   }
+
+  override fun onDestroy(activity: AppCompatActivity) = voice.stop()
 
   override fun onWebViewHistoryChanged(webView: WebView) {
     if (dropHistory && webView.url?.startsWith("$origin/") == true) {
@@ -153,6 +161,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("Update Android System WebView to use Gajae.")
         return@runOnUiThread
       }
+      voice.stop()
       WebViewCompat.removeWebMessageListener(view, BRIDGE)
       page = null
       WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(next)) { _, message, _, isMainFrame, reply ->
@@ -206,6 +215,11 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     val fail = { error: String ->
       reply.postMessage(JSONObject().put("id", id).put("error", error).toString())
     }
+    if (voicePage !== reply) {
+      // Each document has its own proxy: the page that was recording is gone.
+      voice.stop()
+      voicePage = reply
+    }
     try {
       when (request.getString("op")) {
         "hello" -> {
@@ -215,6 +229,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         }
         "server.change" -> {
           changeServer = true
+          voice.stop()
           succeed(null)
           webView?.loadUrl(CONNECT_SCREEN)
         }
@@ -234,6 +249,12 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         }
         "phone.accessibility" -> {
           activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+          succeed(null)
+        }
+        "voice.start" ->
+          voice.start(request.getString("capture"), { reply.postMessage(it.toString()) }, { succeed(null) }, fail)
+        "voice.stop" -> {
+          voice.stop(request.getString("capture"))
           succeed(null)
         }
         "push.current" -> succeed(PushStore.read(activity))

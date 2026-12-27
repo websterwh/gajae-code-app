@@ -36,13 +36,15 @@ private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "t
  * acts only between [startControl] and a stop. Everything runs on the main thread.
  */
 class PhoneControlService : AccessibilityService() {
-  private class Request(val reply: (JSONObject) -> Unit) {
+  /** [trusted] requests come from a session whose permission mode does not ask. */
+  private class Request(val trusted: Boolean, val reply: (JSONObject) -> Unit) {
     val deadline = SystemClock.elapsedRealtime() + PROMPT_MS
   }
 
   private val main = Handler(Looper.getMainLooper())
   private val endRun = Runnable {
     approved = false
+    steps = 0
     overlay.hide()
   }
   private lateinit var screen: PhoneScreen
@@ -92,6 +94,7 @@ class PhoneControlService : AccessibilityService() {
     val stopped = onStop
     onStop = null
     approved = false
+    steps = 0
     current?.let { finish(it, failure(reason)) }
     main.removeCallbacks(endRun)
     overlay.hide()
@@ -101,20 +104,19 @@ class PhoneControlService : AccessibilityService() {
   private fun handle(action: JSONObject, reply: (JSONObject) -> Unit) {
     val name = action.optString("action")
     if (name == "status") {
-      return reply(success(JSONObject().put("active", onStop != null).put("running", approved)))
+      return reply(success(JSONObject().put("active", onStop != null).put("running", steps > 0)))
     }
     if (onStop == null) return reply(failure("Phone control is off. Ask the user to turn it on in the Gajae app."))
     if (name !in ACTIONS) return reply(failure("Unknown phone action."))
     if (current != null) return reply(failure("Another phone action is still running."))
-    val request = Request(reply)
+    val request = Request(action.optString("approval") == "skip", reply)
     current = request
     main.removeCallbacks(endRun)
     attempt(request) {
       requireAllowed(name)
-      if (approved) {
+      if (approved || request.trusted) {
         perform(request, name, action)
       } else {
-        steps = 0
         ask(request, getString(R.string.phone_allow_run)) {
           approved = true
           requireAllowed(name)
@@ -175,7 +177,7 @@ class PhoneControlService : AccessibilityService() {
       if (confirmed != null && !confirmed.sameAs(target)) {
         throw PhoneRefusal("The screen changed while the user was deciding. Read it again.")
       }
-      if (target.sensitive && confirmed == null) {
+      if (target.sensitive && confirmed == null && !request.trusted) {
         ask(request, getString(R.string.phone_allow_tap, target.label.ifEmpty { getString(R.string.phone_unnamed) }, appName(target.app))) {
           tap(request, at, target)
         }
@@ -210,7 +212,7 @@ class PhoneControlService : AccessibilityService() {
       attempt(request) {
         requireAllowed("tap")
         if (overlay.covers(at.x, at.y)) throw PhoneRefusal("The Gajae control card covers that position.")
-        screen.requireKeyboardAllowed(at.x, at.y)
+        if (!request.trusted) screen.requireKeyboardAllowed(at.x, at.y)
         then()
       }
     }
@@ -235,10 +237,18 @@ class PhoneControlService : AccessibilityService() {
   }
 
   /** Replaces the content of the field, so a repeated request does not type twice. */
-  private fun type(request: Request, action: JSONObject) {
+  private fun type(request: Request, action: JSONObject, passwordAllowed: Boolean = request.trusted) {
     if (action.isNull("text")) throw PhoneRefusal("type needs text.")
     val at = if (action.isNull("x") && action.isNull("y")) null else point(action, "x", "y")
     val field = screen.textField(at)
+    if (screen.isSecret(field) && !passwordAllowed) {
+      val app = field.packageName?.toString().orEmpty()
+      return ask(request, getString(R.string.phone_allow_password, appName(app))) {
+        requireAllowed("type")
+        if (screen.textField(at) != field) throw PhoneRefusal("The screen changed while the user was deciding. Read it again.")
+        type(request, action, passwordAllowed = true)
+      }
+    }
     overlay.working(getString(R.string.phone_typing), steps)
     if (at != null) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     val text = Bundle().apply {
@@ -308,7 +318,7 @@ class PhoneControlService : AccessibilityService() {
     if (current !== request) return
     current = null
     overlay.dismissPrompt()
-    if (approved) {
+    if (steps > 0) {
       overlay.waiting()
       main.postDelayed(endRun, RUN_IDLE_MS)
     } else {

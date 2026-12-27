@@ -67,7 +67,7 @@ class PhoneOverlay(private val service: AccessibilityService, private val screen
 
   fun waiting() {
     status.setText(R.string.phone_waiting)
-    progress.visibility = View.INVISIBLE
+    progress.visibility = View.GONE
   }
 
   /** [onAnswer] is not called when the prompt is dismissed or the card is hidden. */
@@ -75,7 +75,7 @@ class PhoneOverlay(private val service: AccessibilityService, private val screen
     answer = onAnswer
     question.text = text
     status.setText(R.string.phone_needs_approval)
-    progress.visibility = View.INVISIBLE
+    progress.visibility = View.GONE
     prompt.visibility = View.VISIBLE
     show()
     view.post(::keepOnScreen)

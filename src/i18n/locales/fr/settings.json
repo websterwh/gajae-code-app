@@ -708,7 +708,7 @@
     "toggleHint": "Permet à l’agent d’ouvrir des applications, de lire l’écran, de toucher, de balayer et de saisir du texte sur ce téléphone.",
     "sessions": "L’agent peut agir sur ce téléphone depuis toutes vos sessions, y compris sur un ordinateur.",
     "privacy": "Le texte visible à l’écran est envoyé au modèle d’IA.",
-    "approval": "Le téléphone vous demande votre accord au début de chaque exécution et avant les actions sensibles.",
+    "approval": "Le mode d’autorisation de la session décide : « Demander » vous demande ici, « Approuver les modifications » lit seulement l’écran, « Contourner » ne demande jamais.",
     "stop": "Pour arrêter à tout moment, utilisez Arrêter dans la superposition flottante.",
     "accessibility": "Accès à l’accessibilité requis",
     "accessibilityHint": "Activez Gajae dans les paramètres d’accessibilité d’Android, puis revenez ici.",

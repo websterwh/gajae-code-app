@@ -708,7 +708,7 @@
     "toggleHint": "Ajanın bu telefonda uygulama açmasına, ekranı okumasına, dokunmasına, kaydırmasına ve yazmasına izin verir.",
     "sessions": "Ajan, bilgisayardakiler dahil tüm oturumlarınızdan bu telefonda işlem yapabilir.",
     "privacy": "Ekranda görünen metin yapay zekâ modeline gönderilir.",
-    "approval": "Telefon, her çalıştırmanın başında ve hassas dokunuşlardan önce size sorar.",
+    "approval": "Oturumun izin modu belirler: “Sor” burada sorar, “Düzenlemeleri otomatik onayla” yalnızca ekranı okur, “Atla” hiç sormaz.",
     "stop": "İstediğiniz zaman durdurmak için kayan penceredeki Durdur düğmesini kullanın.",
     "accessibility": "Erişilebilirlik izni gerekli",
     "accessibilityHint": "Android erişilebilirlik ayarlarında Gajae’yi açın, ardından buraya dönün.",

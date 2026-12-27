@@ -69,7 +69,9 @@
     "stopRecording": "Terminer l'enregistrement",
     "speak": "Prononcez la réponse",
     "stopSpeaking": "Arrêter",
-    "loading": "Chargement…"
+    "loading": "Chargement…",
+    "insecure": "La saisie vocale ne fonctionne pas en HTTP",
+    "outdated": "Cette version de l’application Android ne prend pas en charge la saisie vocale sur ce serveur. Mettez l’application à jour pour l’utiliser."
   },
   "btw": {
     "title": "Conversation parallèle",

@@ -69,7 +69,9 @@
     "stopRecording": "녹음 종료",
     "speak": "응답 읽기",
     "stopSpeaking": "중단",
-    "loading": "불러오는 중…"
+    "loading": "불러오는 중…",
+    "insecure": "HTTP에서는 음성 입력이 작동하지 않습니다",
+    "outdated": "이 버전의 Android 앱은 이 서버에서 음성 입력을 지원하지 않습니다. 사용하려면 앱을 업데이트하세요."
   },
   "btw": {
     "title": "사이드 채팅",

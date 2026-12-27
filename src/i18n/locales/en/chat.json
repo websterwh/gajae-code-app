@@ -69,7 +69,9 @@
     "stopRecording": "Finish recording",
     "speak": "Speak response",
     "stopSpeaking": "Stop",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "insecure": "Voice input does not work over HTTP",
+    "outdated": "This version of the Android app does not support voice input on this server. Update the app to use it."
   },
   "btw": {
     "title": "Side chat",

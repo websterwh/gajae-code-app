@@ -69,7 +69,9 @@
     "stopRecording": "Beenden Sie die Aufnahme",
     "speak": "Sprechen Sie eine Antwort aus",
     "stopSpeaking": "Stopp",
-    "loading": "Laden…"
+    "loading": "Laden…",
+    "insecure": "Spracheingabe funktioniert nicht über HTTP",
+    "outdated": "Diese Version der Android-App unterstützt die Spracheingabe auf diesem Server nicht. Aktualisiere die App, um sie zu verwenden."
   },
   "btw": {
     "title": "Seiten-Chat",

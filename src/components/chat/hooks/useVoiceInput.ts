@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { smoothVoiceLevel } from '../utils/voiceDraft';
 import { beginComposerOperation } from '../../../shared/composerFreeze';
+import { acquireMicrophone, isMicrophoneInsecure, OutdatedAppError } from '../../../utils/microphone';
 import { transcribeVoice, voiceStreamAddress, voiceStreamHandshake } from '../../../utils/voiceApi';
 
 const RECORDING_TYPES = [
@@ -75,6 +77,7 @@ export function useVoiceInput(
   ownerKey = '',
   options: VoiceInputOptions = {},
 ) {
+  const { t } = useTranslation('chat');
   const [state, setState] = useState<VoiceInputState>('idle');
   // 0..1 microphone level while recording, for the composer's live indicator.
   const [level, setLevel] = useState(0);
@@ -100,6 +103,7 @@ export function useVoiceInput(
   async function begin() {
     const visit = owner.current;
     if (!visit || recording.current) return;
+    if (isMicrophoneInsecure()) { onError?.(t('voice.insecure')); return; }
     const finishOperation = beginComposerOperation('voice');
     if (!finishOperation) return;
     let preparedSocket: WebSocket | null = null;
@@ -412,9 +416,9 @@ export function useVoiceInput(
         socket.onerror = () => { earlyFailure = true; };
         socket.onclose = () => { earlyFailure = true; };
       }
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
+      stream = await acquireMicrophone();
+      // The device went away or Android ended the capture: keep what was said.
+      for (const track of stream.getTracks()) track.addEventListener?.('ended', () => session.stop());
 
       if (!isVisible()) {
         finish();
@@ -472,6 +476,7 @@ export function useVoiceInput(
       let message = `Mic error: ${microphoneError?.message || error}`;
       if (microphoneError?.name === 'NotAllowedError') message = 'Microphone access denied.';
       else if (microphoneError?.name === 'NotFoundError') message = 'No microphone found.';
+      else if (error instanceof OutdatedAppError) message = t('voice.outdated');
       try { report(message); } finally { finish(); }
     }
   }

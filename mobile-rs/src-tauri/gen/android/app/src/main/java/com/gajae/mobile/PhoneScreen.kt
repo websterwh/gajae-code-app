@@ -50,16 +50,20 @@ private val AFFIRMATIVE = Regex(
   RegexOption.IGNORE_CASE
 )
 
-/** Settings page titles that grant power over the phone. Localised names come from Settings itself. */
+/**
+ * Settings pages that hand an app control of the whole phone, including this
+ * one. Ordinary permissions such as camera or location are not among them.
+ * Localised names come from Settings itself.
+ */
 private val GUARDED_TITLES = Regex(
-  "accessibility|(app )?permissions?|permission manager|special (app )?access|install unknown apps|" +
+  "accessibility|special (app )?access|install unknown apps|" +
     "(display|appear) (over|on top).*|device admin apps|notification access|usage access|modify system settings|" +
     "bedienungshilfen|accessibilité|accessibilità|accesibilidad|специальные возможности|erişilebilirlik|" +
-    "접근성|권한|앱 권한|특별한 앱 액세스|ユーザー補助|権限|无障碍|無障礙|权限|權限",
+    "접근성|특별한 앱 액세스|ユーザー補助|无障碍|無障礙",
   RegexOption.IGNORE_CASE
 )
 private val GUARDED_TITLE_RESOURCES = listOf(
-  "accessibility_settings", "accessibility_settings_title", "app_permissions", "special_access",
+  "accessibility_settings", "accessibility_settings_title", "special_access",
   "install_other_apps", "manage_external_sources_title", "system_alert_window_settings",
   "manage_device_admin", "manage_notification_access_title", "usage_access", "write_settings"
 )
@@ -109,11 +113,10 @@ class PhoneScreen(private val service: AccessibilityService) {
     for (window in windows()) {
       val root = window.root ?: continue
       val app = root.packageName?.toString() ?: continue
-      val guarded = app.contains("permission") || app.contains("accessibility") || app == "com.lbe.security.miui" ||
-        (app in settings && isGuardedSettingsPage(window, root, app))
+      val guarded = app.contains("accessibility") || (app in settings && isGuardedSettingsPage(window, root, app))
       if (guarded) {
         throw PhoneRefusal(
-          "This is a permission or accessibility screen, which only the user may operate. Use back or home, or ask the user."
+          "This settings page gives an app control of the phone, so only the user may operate it. Use back or home, or ask the user."
         )
       }
     }
@@ -163,10 +166,12 @@ class PhoneScreen(private val service: AccessibilityService) {
     return Target((labels.firstOrNull() ?: ids.firstOrNull()).orEmpty().take(60), app, sensitive)
   }
 
-  /** Keyboard gestures reach the focused field, so they follow the same rule as typing. */
+  /** Key presses would get around the question that typing into a password field asks. */
   fun requireKeyboardAllowed(x: Int, y: Int) {
     if (windowAt(x, y).first.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return
-    service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let(::requireTypingAllowed)
+    if (service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let(::isSecret) == true) {
+      throw PhoneRefusal("This is a password field. Use type instead of the keyboard.")
+    }
   }
 
   fun textField(at: Point?): AccessibilityNodeInfo {
@@ -186,7 +191,6 @@ class PhoneScreen(private val service: AccessibilityService) {
   }
 
   private fun requireTypingAllowed(field: AccessibilityNodeInfo) {
-    if (isSecret(field)) throw PhoneRefusal("This is a password field. Ask the user to fill it in.")
     if (field.packageName?.toString() == service.packageName) {
       throw PhoneRefusal("The Gajae app is in front. Tapping and typing inside it are blocked; open another app first.")
     }
@@ -269,7 +273,7 @@ class PhoneScreen(private val service: AccessibilityService) {
       node.className?.toString() != "android.webkit.WebView"
 
   /** A revealed password loses its flag, but the field keeps its input type. */
-  private fun isSecret(node: AccessibilityNodeInfo): Boolean {
+  fun isSecret(node: AccessibilityNodeInfo): Boolean {
     if (node.isPassword) return true
     val variation = node.inputType and InputType.TYPE_MASK_VARIATION
     return when (node.inputType and InputType.TYPE_MASK_CLASS) {

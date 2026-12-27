@@ -1,13 +1,15 @@
 /**
  * The Android app (mobile-rs) injects `window.GajaeMobile` into the configured
  * server's pages only. It carries JSON requests to the native side and answers
- * by id; the native side also pushes `navigate` when a notification is tapped.
+ * by id; the native side also pushes `navigate` when a notification is tapped, and
+ * `voice.audio` / `voice.end` while it records the microphone for the page.
  */
 type Channel = {
   postMessage: (message: string) => void;
   addEventListener: (type: 'message', listener: (event: { data: string }) => void) => void;
 };
-type Answer = { id?: number; value?: unknown; error?: string; event?: string; sessionId?: unknown };
+type Answer = { id?: number; value?: unknown; error?: string; event?: string; sessionId?: unknown; capture?: string; data?: string };
+type VoiceListener = { audio: (data: string) => void; end: () => void };
 type Waiting = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
 const CHUNK_BYTES = 384 * 1024;
@@ -16,6 +18,7 @@ const waiting = new Map<number, Waiting>();
 let connected: Channel | null = null;
 let nextId = 1;
 let onNavigate: ((sessionId: unknown) => void) | null = null;
+const voiceListeners = new Map<string, VoiceListener>();
 
 const channel = (): Channel | undefined =>
   typeof window === 'undefined' ? undefined : (window as Window & { GajaeMobile?: Channel }).GajaeMobile;
@@ -26,6 +29,14 @@ function receive(event: { data: string }): void {
   const answer = JSON.parse(event.data) as Answer;
   if (answer.event === 'navigate') {
     onNavigate?.(answer.sessionId);
+    return;
+  }
+  if (answer.event === 'voice.audio') {
+    voiceListeners.get(answer.capture!)?.audio(answer.data!);
+    return;
+  }
+  if (answer.event === 'voice.end') {
+    voiceListeners.get(answer.capture!)?.end();
     return;
   }
   const request = answer.id === undefined ? undefined : waiting.get(answer.id);
@@ -56,6 +67,12 @@ export function listenForMobileNavigation(listener: (sessionId: unknown) => void
     if (sessionId) listener(sessionId);
   }).catch((error: unknown) => console.error('[mobile] The native shell did not answer:', error));
   return () => { if (onNavigate === listener) onNavigate = null; };
+}
+
+/** Receives one native recording: base64 16-bit PCM in order, then its end. */
+export function listenForMobileVoice(capture: string, listener: VoiceListener): () => void {
+  voiceListeners.set(capture, listener);
+  return () => { voiceListeners.delete(capture); };
 }
 
 function base64(bytes: Uint8Array): string {

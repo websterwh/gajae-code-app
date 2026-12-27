@@ -708,7 +708,7 @@
     "toggleHint": "Der Agent darf auf diesem Telefon Apps öffnen, den Bildschirm lesen, tippen, wischen und Text eingeben.",
     "sessions": "Der Agent kann dieses Telefon aus jeder deiner Sitzungen bedienen, auch von einem Computer aus.",
     "privacy": "Auf dem Bildschirm sichtbarer Text wird an das KI-Modell gesendet.",
-    "approval": "Das Telefon fragt zu Beginn jedes Laufs und vor sensiblen Eingaben nach.",
+    "approval": "Der Berechtigungsmodus der Sitzung entscheidet: „Fragen“ fragt dich hier, „Bearbeitungen automatisch freigeben“ liest nur den Bildschirm, „Umgehen“ fragt nie.",
     "stop": "Mit „Stopp“ im schwebenden Overlay kannst du jederzeit abbrechen.",
     "accessibility": "Bedienungshilfen-Zugriff erforderlich",
     "accessibilityHint": "Aktiviere Gajae in den Android-Bedienungshilfen und kehre dann hierher zurück.",

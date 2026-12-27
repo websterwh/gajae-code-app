@@ -708,7 +708,7 @@
     "toggleHint": "Lets the agent open apps, read the screen, tap, swipe and type on this phone.",
     "sessions": "The agent can act on this phone from any of your sessions, including ones on a computer.",
     "privacy": "Text visible on the screen is sent to the AI model.",
-    "approval": "The phone asks you at the start of each run and before sensitive taps.",
+    "approval": "The session’s permission mode decides: Ask asks you here, Auto-approve edits only reads the screen, and Bypass never asks.",
     "stop": "To stop at any time, use Stop in the floating overlay.",
     "accessibility": "Accessibility access needed",
     "accessibilityHint": "Turn on Gajae in Android’s accessibility settings, then come back here.",
