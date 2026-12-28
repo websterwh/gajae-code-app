@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,9 +69,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -165,6 +171,10 @@ private fun NativeChatRoot(
   val queuedBySession = remember { mutableStateMapOf<String, List<String>>() }
   val statusBySession = remember { mutableStateMapOf<String, String>() }
   var draft by remember { mutableStateOf("") }
+  var showAdbDialog by remember { mutableStateOf(false) }
+  var adbStatus by remember { mutableStateOf<GajaeAdbTunnelStatus?>(null) }
+  var adbBusy by remember { mutableStateOf(false) }
+  var adbError by remember { mutableStateOf<String?>(null) }
 
   var clientRef by remember { mutableStateOf<GajaeApiClient?>(null) }
 
@@ -482,6 +492,15 @@ private fun NativeChatRoot(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f),
             )
+            TextButton(onClick = {
+              showAdbDialog = true
+              adbError = null
+              clientRef?.fetchAdbTunnelStatus { res ->
+                res.onSuccess { adbStatus = it }.onFailure { adbError = it.message }
+              }
+            }) {
+              Text("ADB", color = palette.foreground, fontSize = 13.sp)
+            }
             TextButton(onClick = onOpenWebView) {
               Text("WebView", color = palette.primary, fontSize = 13.sp)
             }
@@ -753,6 +772,88 @@ private fun NativeChatRoot(
         }
       }
     }
+  }
+
+  if (showAdbDialog) {
+    val clipboard = LocalClipboardManager.current
+    val status = adbStatus
+    val shellState = PhoneShell.state(context)
+    AlertDialog(
+      onDismissRequest = { if (!adbBusy) showAdbDialog = false },
+      containerColor = palette.card,
+      titleContentColor = palette.foreground,
+      textContentColor = palette.foreground,
+      title = { Text("Phone ADB Tunnel", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "Forwards a loopback port on your server over /phone WebSocket to local adbd (127.0.0.1:5555) without a VPN.",
+            color = palette.mutedForeground,
+            fontSize = 13.sp,
+          )
+          Text(
+            "Phone control: ${if (PhoneLink.active) "enabled" else "off"} · Shizuku: $shellState",
+            fontSize = 12.sp,
+            color = palette.foreground,
+          )
+          if (status != null) {
+            Text(
+              if (status.running && status.listenPort != null) {
+                "Tunnel running: ${status.host}:${status.listenPort} → 127.0.0.1:${status.targetPort}\nStreams: ${status.activeStreams} · Phone connected: ${status.phoneConnected}"
+              } else {
+                "Tunnel stopped · Phone connected: ${status.phoneConnected}"
+              },
+              fontFamily = FontFamily.Monospace,
+              fontSize = 12.sp,
+              color = if (status.running) palette.primary else palette.mutedForeground,
+            )
+            if (status.running && status.listenPort != null) {
+              OutlinedButton(
+                onClick = { clipboard.setText(AnnotatedString("adb connect ${status.host}:${status.listenPort}")) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              ) {
+                Text("Copy adb connect", fontSize = 12.sp)
+              }
+            }
+          }
+          if (adbError != null) {
+            Text(adbError!!, color = palette.destructive, fontSize = 12.sp)
+          }
+        }
+      },
+      confirmButton = {
+        val running = status?.running == true
+        Button(
+          enabled = !adbBusy && clientRef != null,
+          onClick = {
+            adbBusy = true
+            adbError = null
+            if (running) {
+              clientRef?.stopAdbTunnel { res ->
+                adbBusy = false
+                res.onSuccess { adbStatus = it }.onFailure { adbError = it.message }
+              }
+            } else {
+              clientRef?.startAdbTunnel(listenPort = 0, targetPort = 5555) { res ->
+                adbBusy = false
+                res.onSuccess { adbStatus = it }.onFailure { adbError = it.message }
+              }
+            }
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (running) palette.destructive else palette.primary,
+            contentColor = palette.primaryForeground,
+          ),
+        ) {
+          Text(if (adbBusy) "Working…" else if (running) "Stop Tunnel" else "Start Tunnel")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showAdbDialog = false }, enabled = !adbBusy) {
+          Text("Close", color = palette.mutedForeground)
+        }
+      },
+    )
   }
 }
 
@@ -1036,6 +1137,7 @@ private fun FormattedAssistantText(
   modifier: Modifier = Modifier,
 ) {
   val palette = GajaeTheme.palette
+  val clipboard = LocalClipboardManager.current
   val parts = remember(text) { splitCodeFences(text) }
   SelectionContainer {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1046,23 +1148,123 @@ private fun FormattedAssistantText(
             color = palette.muted,
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Text(
-              body,
-              color = palette.foreground,
-              fontFamily = FontFamily.Monospace,
-              fontSize = 12.sp,
-              lineHeight = 16.sp,
-              modifier = Modifier.padding(10.dp),
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 10.dp, end = 4.dp, top = 2.dp),
+                horizontalArrangement = Arrangement.End,
+              ) {
+                TextButton(
+                  onClick = { clipboard.setText(AnnotatedString(body)) },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                  Text("Copy", color = palette.mutedForeground, fontSize = 11.sp)
+                }
+              }
+              Text(
+                body,
+                color = palette.foreground,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+              )
+            }
           }
         } else if (body.isNotBlank()) {
-          Text(
-            body.trim(),
-            color = palette.foreground,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-          )
+          body.trim().split('\n').forEach { line ->
+            val trimmed = line.trimStart()
+            when {
+              trimmed.startsWith("### ") -> Text(
+                renderInlineMarkdown(trimmed.removePrefix("### "), palette.muted),
+                color = palette.foreground,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 20.sp,
+              )
+              trimmed.startsWith("## ") -> Text(
+                renderInlineMarkdown(trimmed.removePrefix("## "), palette.muted),
+                color = palette.foreground,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 21.sp,
+              )
+              trimmed.startsWith("# ") -> Text(
+                renderInlineMarkdown(trimmed.removePrefix("# "), palette.muted),
+                color = palette.foreground,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 22.sp,
+              )
+              trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Text(
+                renderInlineMarkdown("• ${trimmed.substring(2)}", palette.muted),
+                color = palette.foreground,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier.padding(start = 6.dp),
+              )
+              trimmed.isEmpty() -> Spacer(Modifier.height(2.dp))
+              else -> Text(
+                renderInlineMarkdown(line, palette.muted),
+                color = palette.foreground,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+              )
+            }
+          }
         }
+      }
+    }
+  }
+}
+
+private fun renderInlineMarkdown(
+  input: String,
+  codeBg: androidx.compose.ui.graphics.Color,
+): AnnotatedString = buildAnnotatedString {
+  var i = 0
+  while (i < input.length) {
+    when {
+      input.startsWith("`", i) -> {
+        val end = input.indexOf('`', i + 1)
+        if (end > i + 1) {
+          pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg))
+          append(input.substring(i + 1, end))
+          pop()
+          i = end + 1
+        } else {
+          append(input[i])
+          i++
+        }
+      }
+      input.startsWith("**", i) -> {
+        val end = input.indexOf("**", i + 2)
+        if (end > i + 2) {
+          pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+          append(input.substring(i + 2, end))
+          pop()
+          i = end + 2
+        } else {
+          append("**")
+          i += 2
+        }
+      }
+      input.startsWith("*", i) && !input.startsWith("* ", i) -> {
+        val end = input.indexOf('*', i + 1)
+        if (end > i + 1) {
+          pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+          append(input.substring(i + 1, end))
+          pop()
+          i = end + 1
+        } else {
+          append(input[i])
+          i++
+        }
+      }
+      else -> {
+        append(input[i])
+        i++
       }
     }
   }

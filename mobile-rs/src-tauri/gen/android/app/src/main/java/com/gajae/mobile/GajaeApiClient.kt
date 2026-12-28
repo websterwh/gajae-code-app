@@ -5,13 +5,24 @@ import android.os.Looper
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class GajaeAdbTunnelStatus(
+  val running: Boolean,
+  val host: String,
+  val listenPort: Int?,
+  val targetPort: Int,
+  val activeStreams: Int,
+  val phoneConnected: Boolean,
+)
 
 data class GajaeSessionSummary(
   val id: String,
@@ -195,6 +206,71 @@ class GajaeApiClient(
 
   fun abortSession(sessionId: String): Boolean {
     return sendFrame(JSONObject().put("type", "chat.abort").put("sessionId", sessionId))
+  }
+
+  fun fetchAdbTunnelStatus(onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) {
+    thread(name = "gajae-adb-status") {
+      val result = runCatching {
+        val req = requestBuilder("${server.origin}/api/automation/phone/adb-tunnel")
+          .get()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          parseAdbTunnelStatus(body)
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun startAdbTunnel(listenPort: Int = 0, targetPort: Int = 5555, onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) {
+    thread(name = "gajae-adb-start") {
+      val result = runCatching {
+        val payload = JSONObject()
+          .put("listenPort", listenPort)
+          .put("targetPort", targetPort)
+          .toString()
+          .toRequestBody("application/json".toMediaType())
+        val req = requestBuilder("${server.origin}/api/automation/phone/adb-tunnel")
+          .post(payload)
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          parseAdbTunnelStatus(body)
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun stopAdbTunnel(onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) {
+    thread(name = "gajae-adb-stop") {
+      val result = runCatching {
+        val req = requestBuilder("${server.origin}/api/automation/phone/adb-tunnel")
+          .delete()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          parseAdbTunnelStatus(body)
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  private fun parseAdbTunnelStatus(raw: String): GajaeAdbTunnelStatus {
+    val obj = JSONObject(raw)
+    return GajaeAdbTunnelStatus(
+      running = obj.optBoolean("running", false),
+      host = obj.optString("host", "127.0.0.1"),
+      listenPort = if (obj.isNull("listenPort")) null else obj.optInt("listenPort"),
+      targetPort = obj.optInt("targetPort", 5555),
+      activeStreams = obj.optInt("activeStreams", 0),
+      phoneConnected = obj.optBoolean("phoneConnected", false),
+    )
   }
 
   private fun sendFrame(frame: JSONObject): Boolean {
