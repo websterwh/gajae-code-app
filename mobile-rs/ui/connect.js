@@ -1,5 +1,6 @@
 const { invoke } = window.__TAURI__.core;
 const element = (id) => document.getElementById(id);
+const connectingText = element('connectingText');
 const form = element('connect');
 const address = element('address');
 const addressError = element('addressError');
@@ -23,6 +24,29 @@ const installUpdateButton = element('installUpdate');
 const updateNote = element('updateNote');
 let busy = false;
 let pollTimer = null;
+let fallbackTimer = null;
+
+function setMode(mode) {
+  document.body.dataset.mode = mode;
+}
+
+function clearFallbackTimer() {
+  if (fallbackTimer !== null) {
+    window.clearTimeout(fallbackTimer);
+    fallbackTimer = null;
+  }
+}
+
+function formatHost(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  try {
+    const candidate = value.includes('://') ? value : `https://${value}`;
+    return new URL(candidate).host || value;
+  } catch {
+    return value;
+  }
+}
 
 function setBusy(value) {
   busy = value;
@@ -75,12 +99,19 @@ function askAbout({ address: server, certificate, changed }) {
   });
 }
 
-async function connect() {
+async function connect({ auto = false } = {}) {
+  clearFallbackTimer();
   error.textContent = '';
   password.hidden = true;
+  if (auto) {
+    const host = formatHost(address.value);
+    connectingText.textContent = host ? `Connecting to ${host}…` : 'Connecting…';
+    setMode('connecting');
+  }
   setBusy(true);
   status.textContent = 'Connecting…';
   let result = '';
+  let succeeded = false;
   try {
     const attempt = {
       address: address.value.trim(),
@@ -89,22 +120,39 @@ async function connect() {
       declined: [],
     };
     for (let prompt; (prompt = await invoke('connect', { attempt }));) {
+      setMode('form');
       if (await askAbout(prompt)) {
         attempt.accepted.push({ address: prompt.address, certificate: prompt.certificate });
       } else {
         attempt.declined.push(prompt.address);
       }
     }
+    succeeded = true;
     // This screen stays only while the sign-in tab is open, or if it was closed.
     result = 'Tap Connect to sign in again.';
-    password.hidden = false;
+    if (!auto) {
+      password.hidden = false;
+    }
   } catch (reason) {
+    setMode('form');
     error.textContent = String(reason);
   } finally {
     setBusy(false);
-    status.textContent = result;
+    if (auto && succeeded) {
+      // Avoid flashing the login form while the WebView navigates to the server.
+      fallbackTimer = window.setTimeout(() => {
+        fallbackTimer = null;
+        setMode('form');
+        status.textContent = result;
+        password.hidden = false;
+      }, 1500);
+    } else {
+      status.textContent = result;
+    }
   }
 }
+
+window.addEventListener('pagehide', clearFallbackTimer);
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -233,8 +281,15 @@ invoke('update_status').then((info) => {
 }, () => {});
 
 invoke('startup').then(({ server, localServer, autoConnect }) => {
-  address.value = server;
-  localAddress.value = localServer;
+  address.value = server || '';
+  localAddress.value = localServer || '';
   showLocal(Boolean(localServer));
-  if (autoConnect) void connect();
-}, (reason) => { error.textContent = String(reason); });
+  if (autoConnect) {
+    void connect({ auto: true });
+  } else {
+    setMode('form');
+  }
+}, (reason) => {
+  setMode('form');
+  error.textContent = String(reason);
+});
