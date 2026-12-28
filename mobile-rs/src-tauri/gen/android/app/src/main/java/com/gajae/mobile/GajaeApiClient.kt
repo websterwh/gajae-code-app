@@ -52,6 +52,22 @@ data class GajaeChatMessage(
   val timestamp: String? = null,
 )
 
+data class GajaeModelOption(
+  val value: String,
+  val label: String,
+  val group: String? = null,
+  val effortDefault: String? = null,
+  val effortValues: List<String> = emptyList(),
+)
+
+data class GajaePermissionRequest(
+  val requestId: String,
+  val sessionId: String,
+  val toolName: String,
+  val inputSummary: String,
+  val context: String? = null,
+)
+
 sealed interface GajaeWsEvent {
   data object Connected : GajaeWsEvent
   data class Disconnected(val reason: String?) : GajaeWsEvent
@@ -61,6 +77,8 @@ sealed interface GajaeWsEvent {
   data class Complete(val sessionId: String, val aborted: Boolean, val success: Boolean) : GajaeWsEvent
   data class ProtocolError(val sessionId: String?, val message: String) : GajaeWsEvent
   data class Status(val sessionId: String?, val text: String) : GajaeWsEvent
+  data class PermissionRequest(val request: GajaePermissionRequest) : GajaeWsEvent
+  data class PermissionCancelled(val sessionId: String?, val requestId: String) : GajaeWsEvent
 }
 
 class GajaeApiClient(
@@ -194,14 +212,128 @@ class GajaeApiClient(
     sendFrame(JSONObject().put("type", "chat.subscribe").put("sessions", arr))
   }
 
-  fun sendChat(sessionId: String, content: String): Boolean {
+  fun sendChat(
+    sessionId: String,
+    content: String,
+    model: String? = null,
+    effort: String? = null,
+  ): Boolean {
+    val options = JSONObject()
+    if (!model.isNullOrBlank()) options.put("model", model)
+    if (!effort.isNullOrBlank() && effort != "default") options.put("effort", effort)
     return sendFrame(
       JSONObject()
         .put("type", "chat.send")
         .put("sessionId", sessionId)
         .put("content", content)
-        .put("options", JSONObject())
+        .put("options", options)
     )
+  }
+
+  fun respondPermission(requestId: String, allow: Boolean, always: Boolean = false): Boolean {
+    return sendFrame(
+      JSONObject()
+        .put("type", "chat.permission-response")
+        .put("requestId", requestId)
+        .put("allow", allow)
+        .put("always", allow && always)
+    )
+  }
+
+  fun fetchModels(provider: String = "gjc", onResult: (Result<List<GajaeModelOption>>) -> Unit) {
+    thread(name = "gajae-models") {
+      val result = runCatching {
+        val req = requestBuilder("${server.origin}/api/providers/$provider/models")
+          .get()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          parseModels(body)
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun fetchActiveModel(sessionId: String, provider: String = "gjc", onResult: (Result<String?>) -> Unit) {
+    thread(name = "gajae-active-model") {
+      val result = runCatching {
+        val encoded = java.net.URLEncoder.encode(sessionId, "UTF-8")
+        val req = requestBuilder("${server.origin}/api/providers/$provider/sessions/$encoded/active-model")
+          .get()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          val obj = JSONObject(body)
+          val data = obj.optJSONObject("data") ?: obj
+          data.optString("model").ifBlank { null }
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun changeActiveModel(
+    sessionId: String,
+    model: String,
+    provider: String = "gjc",
+    onResult: (Result<Unit>) -> Unit,
+  ) {
+    thread(name = "gajae-change-model") {
+      val result = runCatching {
+        val encoded = java.net.URLEncoder.encode(sessionId, "UTF-8")
+        val payload = JSONObject()
+          .put("model", model)
+          .toString()
+          .toRequestBody("application/json".toMediaType())
+        val req = requestBuilder("${server.origin}/api/providers/$provider/sessions/$encoded/active-model")
+          .post(payload)
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  private fun parseModels(raw: String): List<GajaeModelOption> {
+    val obj = JSONObject(raw)
+    val arr = obj.optJSONObject("data")?.optJSONArray("models")
+      ?: obj.optJSONArray("models")
+      ?: JSONArray()
+    val out = ArrayList<GajaeModelOption>(arr.length())
+    for (i in 0 until arr.length()) {
+      val item = arr.optJSONObject(i) ?: continue
+      val value = item.optString("value").ifBlank { continue }
+      val label = item.optString("label").ifBlank { value }
+      val group = item.optString("group").ifBlank { null }
+      val effortObj = item.optJSONObject("effort")
+      val effortDefault = effortObj?.optString("default")?.ifBlank { null }
+      val effortArr = effortObj?.optJSONArray("values")
+      val effortValues = if (effortArr != null) {
+        buildList {
+          for (j in 0 until effortArr.length()) {
+            val ev = effortArr.optJSONObject(j)?.optString("value")
+              ?: effortArr.optString(j)
+            if (!ev.isNullOrBlank()) add(ev)
+          }
+        }
+      } else emptyList()
+      out.add(
+        GajaeModelOption(
+          value = value,
+          label = label,
+          group = group,
+          effortDefault = effortDefault,
+          effortValues = effortValues,
+        )
+      )
+    }
+    return out
   }
 
   fun fetchRunningSessions(onResult: (Result<Set<String>>) -> Unit) {
@@ -528,6 +660,30 @@ class GajaeApiClient(
       "status" -> {
         val text = obj.optString("text")
         if (text.isNotBlank() && text != "session_state") GajaeWsEvent.Status(sessionId, text) else null
+      }
+      "permission_request" -> {
+        val requestId = obj.optString("requestId").ifBlank { return null }
+        val sid = sessionId ?: return null
+        val toolName = obj.optString("toolName").ifBlank { "Tool" }
+        val inputSummary = when (val rawInput = obj.opt("input")) {
+          null, JSONObject.NULL -> ""
+          is String -> rawInput
+          else -> rawInput.toString()
+        }.take(600)
+        val contextText = obj.optString("context").ifBlank { null }?.take(300)
+        GajaeWsEvent.PermissionRequest(
+          GajaePermissionRequest(
+            requestId = requestId,
+            sessionId = sid,
+            toolName = toolName,
+            inputSummary = inputSummary,
+            context = contextText,
+          )
+        )
+      }
+      "permission_cancelled" -> {
+        val requestId = obj.optString("requestId").ifBlank { return null }
+        GajaeWsEvent.PermissionCancelled(sessionId, requestId)
       }
       "text", "thinking", "tool_use", "tool_result", "system" -> {
         val sid = sessionId ?: return null

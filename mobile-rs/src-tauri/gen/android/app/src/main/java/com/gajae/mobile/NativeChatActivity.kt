@@ -179,6 +179,12 @@ private fun NativeChatRoot(
   var renameDraft by remember { mutableStateOf("") }
   var sessionActionBusy by remember { mutableStateOf(false) }
   var sessionActionError by remember { mutableStateOf<String?>(null) }
+  val availableModels = remember { mutableStateListOf<GajaeModelOption>() }
+  val modelBySession = remember { mutableStateMapOf<String, String>() }
+  val effortBySession = remember { mutableStateMapOf<String, String>() }
+  var showModelDialog by remember { mutableStateOf(false) }
+  var loadingModels by remember { mutableStateOf(false) }
+  val pendingPermissionsBySession = remember { mutableStateMapOf<String, List<GajaePermissionRequest>>() }
 
   var clientRef by remember { mutableStateOf<GajaeApiClient?>(null) }
 
@@ -215,6 +221,11 @@ private fun NativeChatRoot(
     activeSessionId = summary.id
     clientRef?.subscribe(tabs.map { it.id })
     loadMessages(summary.id)
+    if (!modelBySession.containsKey(summary.id)) {
+      clientRef?.fetchActiveModel(summary.id) { res ->
+        res.getOrNull()?.let { modelBySession[summary.id] = it }
+      }
+    }
   }
 
   fun closeTab(id: String) {
@@ -245,7 +256,7 @@ private fun NativeChatRoot(
     streamingBySession[sessionId] = ""
     thinkingBySession[sessionId] = ""
     errorText = null
-    if (!api.sendChat(sessionId, clean)) {
+    if (!api.sendChat(sessionId, clean, modelBySession[sessionId], effortBySession[sessionId])) {
       errorText = "Not connected to server yet. Message kept in queue."
       runningSessions[sessionId] = false
       queuedBySession[sessionId] = listOf(clean) + (queuedBySession[sessionId] ?: emptyList())
@@ -289,9 +300,24 @@ private fun NativeChatRoot(
           activeSessionId = target
           api.subscribe(tabs.map { it.id })
           loadMessages(target)
+          if (!modelBySession.containsKey(target)) {
+            api.fetchActiveModel(target) { mRes ->
+              mRes.getOrNull()?.let { modelBySession[target] = it }
+            }
+          }
         }
       }.onFailure { err ->
         errorText = err.message ?: "Failed to load projects."
+      }
+    }
+    if (availableModels.isEmpty() && !loadingModels) {
+      loadingModels = true
+      api.fetchModels { res ->
+        loadingModels = false
+        res.onSuccess { list ->
+          availableModels.clear()
+          availableModels.addAll(list)
+        }
       }
     }
     api.fetchRunningSessions { res ->
@@ -371,6 +397,28 @@ private fun NativeChatRoot(
           is GajaeWsEvent.Status -> {
             event.sessionId?.let { statusBySession[it] = event.text }
           }
+          is GajaeWsEvent.PermissionRequest -> {
+            val req = event.request
+            val current = pendingPermissionsBySession[req.sessionId].orEmpty()
+            if (current.none { it.requestId == req.requestId }) {
+              pendingPermissionsBySession[req.sessionId] = current + req
+            }
+            runningSessions[req.sessionId] = true
+          }
+          is GajaeWsEvent.PermissionCancelled -> {
+            val sid = event.sessionId
+            if (sid != null) {
+              pendingPermissionsBySession[sid] = pendingPermissionsBySession[sid]
+                .orEmpty()
+                .filterNot { it.requestId == event.requestId }
+            } else {
+              pendingPermissionsBySession.keys.toList().forEach { key ->
+                pendingPermissionsBySession[key] = pendingPermissionsBySession[key]
+                  .orEmpty()
+                  .filterNot { it.requestId == event.requestId }
+              }
+            }
+          }
         }
       },
     )
@@ -393,6 +441,10 @@ private fun NativeChatRoot(
   val activeRunning = activeId?.let { runningSessions[it] == true } == true
   val activeQueue = activeId?.let { queuedBySession[it] }.orEmpty()
   val activeStatus = activeId?.let { statusBySession[it] }
+  val activePermissions = activeId?.let { pendingPermissionsBySession[it] }.orEmpty()
+  val activeModelId = activeId?.let { modelBySession[it] }
+  val activeModelOption = availableModels.firstOrNull { it.value == activeModelId }
+  val activeEffort = activeId?.let { effortBySession[it] } ?: activeModelOption?.effortDefault ?: "default"
   val listState = rememberLazyListState()
 
   val isNearBottom by remember {
@@ -638,6 +690,134 @@ private fun NativeChatRoot(
         ) {
           Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = palette.border)
+            if (activePermissions.isNotEmpty() && activeId != null) {
+              val req = activePermissions.first()
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = palette.card,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                  .border(1.dp, palette.primary, RoundedCornerShape(10.dp)),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                      "Approval needed · ${req.toolName}",
+                      color = palette.primary,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      modifier = Modifier.weight(1f),
+                    )
+                    if (activePermissions.size > 1) {
+                      Text(
+                        "+${activePermissions.size - 1} more",
+                        color = palette.mutedForeground,
+                        fontSize = 11.sp,
+                      )
+                    }
+                  }
+                  if (!req.context.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(req.context, color = palette.mutedForeground, fontSize = 12.sp)
+                  }
+                  if (req.inputSummary.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                      req.inputSummary,
+                      color = palette.foreground.copy(alpha = 0.9f),
+                      fontFamily = FontFamily.Monospace,
+                      fontSize = 11.sp,
+                      maxLines = 4,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  Spacer(Modifier.height(8.dp))
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                  ) {
+                    TextButton(
+                      onClick = {
+                        clientRef?.respondPermission(req.requestId, allow = false, always = false)
+                        pendingPermissionsBySession[activeId] = activePermissions.filterNot { it.requestId == req.requestId }
+                      },
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                      Text("Deny", color = palette.destructive, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                      onClick = {
+                        clientRef?.respondPermission(req.requestId, allow = true, always = true)
+                        pendingPermissionsBySession[activeId] = activePermissions.filterNot { it.requestId == req.requestId }
+                      },
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                      shape = RoundedCornerShape(8.dp),
+                    ) {
+                      Text("Always", color = palette.foreground, fontSize = 12.sp)
+                    }
+                    Button(
+                      onClick = {
+                        clientRef?.respondPermission(req.requestId, allow = true, always = false)
+                        pendingPermissionsBySession[activeId] = activePermissions.filterNot { it.requestId == req.requestId }
+                      },
+                      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                      shape = RoundedCornerShape(8.dp),
+                      colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primary,
+                        contentColor = palette.primaryForeground,
+                      ),
+                    ) {
+                      Text("Allow", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                  }
+                }
+              }
+            }
+            if (activeId != null) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = palette.card,
+                  modifier = Modifier
+                    .border(1.dp, palette.border, RoundedCornerShape(999.dp))
+                    .clickable {
+                      showModelDialog = true
+                      if (availableModels.isEmpty() && !loadingModels) {
+                        loadingModels = true
+                        clientRef?.fetchModels { res ->
+                          loadingModels = false
+                          res.onSuccess { list ->
+                            availableModels.clear()
+                            availableModels.addAll(list)
+                          }
+                        }
+                      }
+                    },
+                ) {
+                  val modelLabel = activeModelOption?.label
+                    ?: activeModelId?.substringAfterLast('/')
+                    ?: "Default model"
+                  val effortLabel = if (activeEffort != "default") " · $activeEffort" else ""
+                  Text(
+                    "$modelLabel$effortLabel ▾",
+                    color = palette.mutedForeground,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                      .widthIn(max = 260.dp)
+                      .padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
+              }
+            }
             if (activeQueue.isNotEmpty() && activeId != null) {
               Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -1003,6 +1183,108 @@ private fun NativeChatRoot(
       dismissButton = {
         TextButton(onClick = { managingSession = null }, enabled = !sessionActionBusy) {
           Text("Cancel", color = palette.mutedForeground)
+        }
+      },
+    )
+  }
+
+  if (showModelDialog && activeId != null) {
+    val effortChoices = activeModelOption?.effortValues?.takeIf { it.isNotEmpty() }
+      ?: listOf("default", "low", "medium", "high")
+    AlertDialog(
+      onDismissRequest = { showModelDialog = false },
+      containerColor = palette.card,
+      title = { Text("Model & Effort", color = palette.foreground, fontWeight = FontWeight.SemiBold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Thinking effort", color = palette.mutedForeground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(effortChoices, key = { "eff-$it" }) { effort ->
+              val selected = activeEffort == effort
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (selected) palette.primary else palette.background,
+                modifier = Modifier
+                  .border(1.dp, if (selected) palette.primary else palette.border, RoundedCornerShape(999.dp))
+                  .clickable { effortBySession[activeId] = effort },
+              ) {
+                Text(
+                  effort.replaceFirstChar { it.uppercase() },
+                  color = if (selected) palette.primaryForeground else palette.foreground,
+                  fontSize = 12.sp,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+            }
+          }
+          HorizontalDivider(color = palette.border)
+          Text("Model", color = palette.mutedForeground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+          if (loadingModels && availableModels.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+              CircularProgressIndicator(color = palette.primary, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+          } else if (availableModels.isEmpty()) {
+            Text("No models returned by server.", color = palette.mutedForeground, fontSize = 13.sp)
+          } else {
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(260.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              items(availableModels, key = { it.value }) { option ->
+                val selected = activeModelId == option.value
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) palette.muted else palette.card)
+                    .clickable {
+                      modelBySession[activeId] = option.value
+                      if (option.effortDefault != null) {
+                        effortBySession[activeId] = option.effortDefault
+                      }
+                      clientRef?.changeActiveModel(activeId, option.value) { res ->
+                        res.onFailure { err ->
+                          errorText = err.message ?: "Failed to update session model."
+                        }
+                      }
+                      showModelDialog = false
+                    }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      option.label,
+                      color = if (selected) palette.primary else palette.foreground,
+                      fontSize = 13.sp,
+                      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!option.group.isNullOrBlank()) {
+                      Text(
+                        option.group,
+                        color = palette.mutedForeground,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                  if (selected) {
+                    Text("✓", color = palette.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showModelDialog = false }) {
+          Text("Done", color = palette.primary)
         }
       },
     )
