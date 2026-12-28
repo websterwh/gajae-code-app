@@ -11,13 +11,13 @@ type SettingsSidebarProps = { activeTab: SettingsMainTab; onChange: (tab: Settin
 type NavItem = readonly [SettingsMainTab, string, typeof Bell];
 
 const NAV_ITEMS: NavItem[] = [
+  ['phone', 'mainTabs.phone', Smartphone],
   ['appearance', 'mainTabs.appearance', Palette],
   ['permissions', 'mainTabs.permissions', ShieldCheck],
   ['git', 'mainTabs.git', GitBranch],
   ['voice', 'mainTabs.voice', Mic],
   ['notifications', 'mainTabs.notifications', Bell],
   ['automation', 'mainTabs.automation', MonitorCog],
-  ['phone', 'mainTabs.phone', Smartphone],
   ['memory', 'mainTabs.memory', Brain],
   ['mcp', 'mainTabs.mcp', Blocks],
   ['skills', 'mainTabs.skills', Sparkles],

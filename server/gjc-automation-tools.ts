@@ -91,13 +91,29 @@ export function takeGjcAutomationBridgeTransport(
   return { socketPath, token: token! };
 }
 
+function isAbortSignal(value: unknown): value is AbortSignal {
+  return Boolean(
+    value
+    && typeof value === 'object'
+    && typeof (value as AbortSignal).addEventListener === 'function'
+    && typeof (value as AbortSignal).removeEventListener === 'function',
+  );
+}
+
+function resolveAbortSignal(third: unknown, fifth: unknown): AbortSignal | undefined {
+  if (isAbortSignal(third)) return third;
+  if (isAbortSignal(fifth)) return fifth;
+  return undefined;
+}
+
 function bridgeRequest(
   transport: GjcAutomationBridgeTransport | undefined,
   request: Record<string, unknown>,
   signal?: AbortSignal,
   timeoutMs = 310_000,
 ): Promise<unknown> {
-  if (signal?.aborted) return Promise.reject(new Error('Automation request was cancelled.'));
+  const abortSignal = isAbortSignal(signal) ? signal : undefined;
+  if (abortSignal?.aborted) return Promise.reject(new Error('Automation request was cancelled.'));
   if (!transport) return Promise.reject(new Error('App automation bridge is unavailable.'));
   const id = `tool-${randomUUID()}`;
   return new Promise((resolve, reject) => {
@@ -107,13 +123,13 @@ function bridgeRequest(
     const finish = (error?: Error, value?: unknown) => {
       if (settled) return;
       settled = true;
-      signal?.removeEventListener('abort', abort);
+      abortSignal?.removeEventListener('abort', abort);
       socket.destroy();
       if (error) reject(error);
       else resolve(value);
     };
     const abort = () => finish(new Error('Automation request was cancelled.'));
-    signal?.addEventListener('abort', abort, { once: true });
+    abortSignal?.addEventListener('abort', abort, { once: true });
     socket.setTimeout(timeoutMs, () => finish(new Error('Automation request timed out.')));
     socket.on('connect', () => {
       if (settled) return;
@@ -476,7 +492,8 @@ export function createGjcPhoneTool(
     ].join(' '),
     parameters: phoneSchema as any,
     concurrency: 'exclusive',
-    async execute(_toolCallId: string, rawParams: unknown, signal?: AbortSignal) {
+    async execute(_toolCallId: string, rawParams: unknown, third?: unknown, _fourth?: unknown, fifth?: unknown) {
+      const signal = resolveAbortSignal(third, fifth);
       const params = phoneSchema.parse(rawParams);
       const reading = params.action === 'status' || params.action === 'screen';
       if (permissionMode === 'auto_edits' && !reading && params.action !== 'shell') {

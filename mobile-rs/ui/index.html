@@ -8,12 +8,16 @@
     <link rel="stylesheet" href="connect.css" />
     <script src="connect.js" defer></script>
   </head>
-  <body>
+  <body data-mode="connecting">
     <main>
       <header>
         <img src="mark.svg" width="88" height="88" alt="" />
         <h1>Connect to Gajae</h1>
       </header>
+      <section id="connecting" class="connecting" role="status" aria-live="polite">
+        <svg class="connecting-progress" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" /></svg>
+        <p id="connectingText">Connecting…</p>
+      </section>
       <form id="connect" class="card" novalidate>
         <div class="field">
           <input id="address" type="text" inputmode="url" enterkeyhint="go" autocomplete="url"

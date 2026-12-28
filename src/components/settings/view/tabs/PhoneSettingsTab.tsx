@@ -146,9 +146,19 @@ export default function PhoneSettingsTab() {
           <SettingsRow label={t('phone.toggle')} description={t('phone.toggleHint')}>
             <SettingsToggle
               checked={status?.active ?? false}
-              onChange={(active) => { void change(active ? 'phone.start' : 'phone.stop'); }}
+              onChange={(active) => {
+                if (active && status && !status.available) {
+                  if (status.shell === 'ready') {
+                    void change('phone.enable');
+                  } else {
+                    void request('phone.accessibility');
+                  }
+                  return;
+                }
+                void change(active ? 'phone.start' : 'phone.stop');
+              }}
               ariaLabel={t('phone.toggle')}
-              disabled={busy || outdated || !status || (!status.available && !status.active)}
+              disabled={busy || outdated || !status}
             />
           </SettingsRow>
           {status && !status.available && (

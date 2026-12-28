@@ -88,10 +88,15 @@ const mount = async () => {
 };
 const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 
-test('the Phone section is offered only inside the Android app', () => {
+test('the Phone section is offered first and only inside the Android app', () => {
   const sidebar = <I18nextProvider i18n={i18n}><SettingsSidebar activeTab="appearance" onChange={() => {}} /></I18nextProvider>;
-  render(sidebar);
-  assert.equal(screen.getAllByRole('button', { name: english.mainTabs.phone }).length, 2);
+  const { container } = render(sidebar);
+  const phoneButtons = screen.getAllByRole('button', { name: english.mainTabs.phone });
+  assert.equal(phoneButtons.length, 2);
+  const desktopButtons = container.querySelectorAll('aside nav button');
+  const mobileButtons = container.querySelectorAll('.md\\:hidden button');
+  assert.equal(desktopButtons[0]?.textContent, english.mainTabs.phone);
+  assert.equal(mobileButtons[0]?.textContent, english.mainTabs.phone);
   cleanup();
   delete scope.GajaeMobile;
   render(sidebar);
@@ -111,16 +116,18 @@ test('the switch starts and stops phone control and the server button opens the 
   assert.equal(screen.queryByText(copy.http), null);
 });
 
-test('missing accessibility access opens Android settings and is rechecked on return', async () => {
+test('missing accessibility access opens Android settings when toggled or pressed and is rechecked on return', async () => {
   status.available = false;
   const toggle = await mount();
-  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.disabled, false);
+  await act(async () => { fireEvent.click(toggle); });
+  assert.equal(ops.at(-1), 'phone.accessibility');
   await click(copy.accessibilityAction);
   assert.equal(ops.at(-1), 'phone.accessibility');
   status = { active: false, available: true };
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  await waitFor(() => assert.equal(toggle.disabled, false));
-  assert.equal(screen.queryByRole('button', { name: copy.accessibilityAction }), null);
+  await waitFor(() => assert.equal(screen.queryByRole('button', { name: copy.accessibilityAction }), null));
+  assert.equal(toggle.disabled, false);
 });
 
 test('Shizuku can be set up and then turns on accessibility access', async () => {
@@ -130,8 +137,9 @@ test('Shizuku can be set up and then turns on accessibility access', async () =>
   assert.equal(screen.queryByRole('button', { name: copy.accessibilityShell }), null);
   await click(copy.adbAction.denied);
   assert.ok(await screen.findByText(copy.adbState.ready));
-  await click(copy.accessibilityShell);
-  await waitFor(() => assert.equal(toggle.disabled, false));
+  await act(async () => { fireEvent.click(toggle); });
+  await waitFor(() => assert.equal(screen.queryByRole('button', { name: copy.accessibilityAction }), null));
+  assert.equal(toggle.disabled, false);
   assert.deepEqual(ops, ['phone.status', 'update.status', 'phone.shell', 'phone.status', 'update.status', 'phone.enable', 'phone.status', 'update.status']);
 });
 
