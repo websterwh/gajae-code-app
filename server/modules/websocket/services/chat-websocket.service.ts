@@ -90,6 +90,17 @@ function protocolFailure(ws: WebSocket, code: string, error: string, sessionId?:
   sendFrame(ws, { kind: 'protocol_error', code, error, sessionId: sessionId ?? null, timestamp: new Date().toISOString() });
 }
 
+/**
+ * A failure of a run that has started is one of its events: it is kept for
+ * replay and reaches every viewer, while `protocol_error` is lost with the
+ * socket that sent the message.
+ */
+function runFailure(run: NonNullable<ReturnType<typeof chatRunRegistry.getRun>>, code: string | null, message: string): void {
+  run.writer.send(createNormalizedMessage({
+    kind: 'error', provider: run.provider, sessionId: run.appSessionId, content: message, ...(code ? { code } : {}),
+  }));
+}
+
 function requiredSessionId(data: AnyRecord): string | null {
   const suppliedSessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   return suppliedSessionId || null;
@@ -221,12 +232,12 @@ async function sendChat(
   const model = await resolveRequestedModel(dependencies, provider, sessionId, requestedModel, !storedSession.provider_session_id);
   if (run.status !== 'running') return;
   if (model === MODEL_UNRESOLVED) {
-    protocolFailure(ws, 'MODEL_UNAVAILABLE', 'The session model could not be resolved.', sessionId);
+    runFailure(run, 'MODEL_UNAVAILABLE', 'The session model could not be resolved.');
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
     return;
   }
   if (expectedModel && model !== expectedModel) {
-    protocolFailure(ws, 'SCHEDULE_MODEL_CHANGED', 'The session model changed after the message was scheduled.', sessionId);
+    runFailure(run, 'SCHEDULE_MODEL_CHANGED', 'The session model changed after the message was scheduled.');
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
     return;
   }
@@ -271,12 +282,11 @@ async function sendChat(
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: message });
     const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : null;
-    if (provider === 'gjc' && code) protocolFailure(ws, code, message, sessionId);
+    if (run.status === 'running') runFailure(run, code, message);
     // A run that already passed its terminal `complete` reported the failure
     // itself (GJC forwards `error` + `complete` before rejecting), so a second
     // bubble here is the same failure rendered twice in the transcript. The
     // console line above keeps the rejection visible server-side either way.
-    else if (run.status === 'running') run.writer.send(createNormalizedMessage({ kind: 'error', provider, sessionId: storedSession.provider_session_id ?? sessionId, content: message }));
   } finally {
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: worktreeRun?.aborted ? 0 : 1, ...(worktreeRun?.aborted ? { aborted: true } : {}) });
     if (commandIntent) {

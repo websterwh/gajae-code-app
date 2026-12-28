@@ -130,7 +130,7 @@ export function createWebSocketServer(server: HttpServer, dependencies: GatewayD
       },
       // The Android app's own socket, behind the same sign-in as the page.
       [PHONE_PATH]: () => {
-        handlePhoneConnection(socket);
+        handlePhoneConnection(socket, request.url);
         return true;
       },
       '/api/voice/stream': () => {

@@ -11,28 +11,45 @@ const MAX_FRAME_BYTES = 256 * 1024;
 const OPEN = 1;
 /** The phone closes with this code when it is locked, and reconnects once unlocked. */
 const CLOSE_LOCKED = 4001;
+/** A push usually arrives within a second or two; a sleeping network takes longer. */
+const WAKE_TIMEOUT_MS = 20_000;
+const LOCKED = 'The phone is locked or its screen is off. Ask the user to unlock it, then try again.';
 
 type Reply = { id?: unknown; ok?: unknown; result?: unknown; error?: unknown };
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+/** Asks the phone by push to connect, for the time an agent needs it. */
+export type PhoneWaker = { available: (appSessionId: string) => boolean; wake: (appSessionId: string) => Promise<boolean> };
 
 /**
  * The phone that currently allows control. The Android app opens this socket
  * itself with the user's sign-in session, so it stays connected while another
  * app is in front, and any session of that server can reach it.
+ *
+ * An idle connection costs the phone battery. A phone that can be woken by push
+ * therefore connects on demand and is released once no session needs it.
  */
 export class PhoneControlHub {
   private phone: WebSocket | null = null;
   private locked = false;
+  private onDemand = false;
+  private waker: PhoneWaker | null = null;
+  private readonly users = new Set<string>();
+  private readonly waiting = new Set<() => void>();
   private readonly pending = new Map<string, Pending>();
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly timeoutMs = ACTION_TIMEOUT_MS) {}
+  constructor(private readonly timeoutMs = ACTION_TIMEOUT_MS, private readonly wakeTimeoutMs = WAKE_TIMEOUT_MS) {}
 
-  handle(socket: WebSocket): void {
+  configureWaker(waker: PhoneWaker): void {
+    this.waker = waker;
+  }
+
+  handle(socket: WebSocket, onDemand = false): void {
     // The newest phone wins: a reconnect must not wait for the old socket to die.
     const previous = this.phone;
     this.phone = socket;
     this.locked = false;
+    this.onDemand = onDemand;
     if (previous) {
       this.failAll('Another phone connection replaced this one.');
       previous.close(4000, 'Replaced');
@@ -45,16 +62,29 @@ export class PhoneControlHub {
       if (this.phone !== socket) return;
       this.phone = null;
       this.locked = code === CLOSE_LOCKED;
-      this.failAll('The phone disconnected or control was stopped.');
+      this.failAll(this.locked ? LOCKED : 'The phone disconnected or control was stopped.');
     });
+    for (const connected of [...this.waiting]) connected();
+  }
+
+  /** The session's run ended. The last one lets an on-demand phone disconnect. */
+  release(appSessionId: string): void {
+    if (!this.users.delete(appSessionId) || this.users.size > 0) return;
+    if (this.onDemand && this.connected()) this.phone!.send(JSON.stringify({ type: 'release' }));
   }
 
   async run(appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
     if ((action as { action?: unknown } | null)?.action === 'status') {
-      return { connected: this.connected(), ...(this.locked ? { locked: true } : {}) };
+      if (this.connected()) return { connected: true };
+      if (this.waker?.available(appSessionId)) return { connected: false, connectsOnDemand: true };
+      return { connected: false, ...(this.locked ? { locked: true } : {}) };
     }
+    this.users.add(appSessionId);
     // Sessions share one screen, so their actions run one at a time.
-    const next = this.queue.then(() => this.send(appSessionId, action, signal));
+    const next = this.queue.then(async () => {
+      await this.ensureConnected(appSessionId, signal);
+      return this.send(appSessionId, action, signal);
+    });
     this.queue = next.catch(() => undefined);
     return next;
   }
@@ -63,14 +93,31 @@ export class PhoneControlHub {
     return this.phone?.readyState === OPEN;
   }
 
+  private async ensureConnected(appSessionId: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (this.connected() || !this.waker?.available(appSessionId)) return;
+    // What an earlier connection said about the lock may no longer be true.
+    this.locked = false;
+    let settle!: () => void;
+    const connected = new Promise<void>((resolve) => { settle = resolve; });
+    this.waiting.add(settle);
+    const timer = setTimeout(settle, this.wakeTimeoutMs);
+    signal?.addEventListener('abort', settle, { once: true });
+    try {
+      if (await this.waker.wake(appSessionId)) await connected;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', settle);
+      this.waiting.delete(settle);
+    }
+  }
+
   private send(appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const phone = this.phone;
-    if (this.locked) {
-      throw new Error('The phone is locked or its screen is off. Ask the user to unlock it; it reconnects by itself within a few seconds.');
-    }
+    if (this.locked) throw new Error(LOCKED);
     if (!phone || !this.connected()) {
-      throw new Error('No phone is connected. Turn on phone control in the Gajae Android app: Settings > Allow phone control.');
+      throw new Error('No phone is connected. Ask the user to check that the phone is online and that phone control is on in the Gajae Android app: Settings > Phone > Allow phone control.');
     }
     const id = randomUUID();
     return new Promise<unknown>((resolve, reject) => {
@@ -115,7 +162,13 @@ export class PhoneControlHub {
 
 const phoneControlHub = new PhoneControlHub();
 
-export const handlePhoneConnection = (socket: WebSocket): void => phoneControlHub.handle(socket);
+/** Only a phone that can be woken again asks for `ondemand`; others must stay connected. */
+export const handlePhoneConnection = (socket: WebSocket, url = ''): void =>
+  phoneControlHub.handle(socket, new URL(url, 'http://localhost').searchParams.get('ondemand') === '1');
+
+export const configurePhoneWaker = (waker: PhoneWaker): void => phoneControlHub.configureWaker(waker);
+
+export const releasePhone = (appSessionId: string): void => phoneControlHub.release(appSessionId);
 
 export const runPhoneAction = (appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> =>
   phoneControlHub.run(appSessionId, action, signal);

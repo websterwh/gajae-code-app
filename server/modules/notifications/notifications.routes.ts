@@ -5,6 +5,7 @@ import { buildNotificationPayload, createNotificationEvent } from '@/modules/not
 import {
   CHANNEL_WEB_PUSH,
   getVapidPublicKey,
+  parseWebPushFeatures,
   parseWebPushSubscription,
   sendWebPushNotification,
 } from '@/modules/notifications/services/web-push.service.js';
@@ -190,7 +191,11 @@ router.post('/web-push/subscriptions', asyncHandler((request, response) => {
         channel: CHANNEL_WEB_PUSH,
         endpointId: subscription.endpoint,
         label: requiredText(request.body?.label) || null,
-        metadata: { keys: subscription.keys, expirationTime: subscription.expirationTime ?? null },
+        metadata: {
+          keys: subscription.keys,
+          expirationTime: subscription.expirationTime ?? null,
+          features: parseWebPushFeatures(request.body?.features),
+        },
         enabled: true,
       });
       return response.json({

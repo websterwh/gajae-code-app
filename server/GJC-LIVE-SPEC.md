@@ -300,10 +300,16 @@ automation bridge (`surface: 'phone'`, `authorize` or `command`) and the server
 relays them to the connected phone. The run's permission mode decides what it
 may do. `ask` asks for access before the first action, stored as the
 `phone:android` application grant, and the phone asks on its own card.
-`auto_edits` is read-only: `status` and `screen` run without asking and every
-other action is refused. `bypass` asks nothing in either place. The last two send
-`approval: 'skip'` with each action. `status` never asks. `shell` runs a command as
-the ADB shell user through Shizuku; in `ask` the phone asks for every command.
+`auto_edits` runs `status` and `screen` without asking (`approval: 'skip'`), has
+the phone ask for each `shell` command (`approval: 'each'`) and refuses every
+other action. `bypass` asks nothing in either place (`approval: 'skip'`). `status`
+never asks. `shell` runs a command as the ADB shell user through Shizuku; in
+`ask` the phone asks for every command.
+
+An idle connection costs the phone battery, so a phone that registered the
+`phone-wake` push feature connects on demand: the first action sends it a
+`phone.wake` push and waits up to 20 seconds, and the end of the last run that
+used it sends `{ type: 'release' }`. A phone without push stays connected.
 Aborting the run cancels the phone action in flight.
 
 The app-owned browser, computer and phone tool wrappers receive the same validated

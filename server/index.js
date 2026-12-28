@@ -126,6 +126,10 @@ import {
     configureNotificationDesktopAdmission,
     getNotificationActivityGeneration,
     snapshotNotificationActivity,
+    createRunNotifications,
+    FEATURE_PHONE_WAKE,
+    hasWebPushFeature,
+    sendWebPushNotification,
 } from './modules/notifications/index.js';
 import userRoutes from './routes/user.js';
 import systemRoutes from './routes/system.js';
@@ -151,6 +155,8 @@ import {
     createBrowserAutomationRouter,
     createBrowserDesktopRestartReader,
     createComputerDesktopRestartReader,
+    configurePhoneWaker,
+    releasePhone,
 } from './modules/automation/index.js';
 import { hostControlRoutes } from './modules/host-control/index.js';
 import { statsRoutes } from './modules/stats/index.js';
@@ -379,6 +385,23 @@ const telegramTurnStream = createTelegramTurnStream({
 });
 const unsubscribeTelegramTurnStream = chatRunRegistry.onRunEvent(({ appSessionId, provider, event }) => {
     telegramTurnStream.observe({ sessionId: appSessionId, provider, event });
+});
+
+// The phone's running status and approval alerts, and its control connection,
+// which exists only while a run uses it.
+const sessionOwnerId = (sessionId) => Number(chatRunRegistry.getRun(sessionId)?.writer.userId ?? userDb.getFirstUser()?.id);
+const runNotifications = createRunNotifications();
+const unsubscribeRunNotifications = chatRunRegistry.onRunEvent(({ appSessionId, provider, event }) => {
+    runNotifications.observe({ sessionId: appSessionId, userId: sessionOwnerId(appSessionId), provider, event });
+    if (event.kind === 'complete') releasePhone(appSessionId);
+});
+configurePhoneWaker({
+    available: (sessionId) => hasWebPushFeature(sessionOwnerId(sessionId), FEATURE_PHONE_WAKE),
+    wake: async (sessionId) => {
+        const payload = { title: '', body: '', data: { code: 'phone.wake', at: Date.now() } };
+        const { delivered } = await sendWebPushNotification(sessionOwnerId(sessionId), payload, { feature: FEATURE_PHONE_WAKE, ttl: 30 });
+        return delivered > 0;
+    },
 });
 
 // Public health check endpoint (no authentication required)
@@ -1701,6 +1724,8 @@ async function startServer() {
         telegramInbound.stop();
         chatSchedules.stop();
         unsubscribeTelegramTurnStream();
+        unsubscribeRunNotifications();
+        runNotifications.stop();
         await startupFlight.catch(() => { });
         // Persist interruption before any slower observer cleanup. Otherwise
         // a not-yet-started worker can cancel admission back to ready while

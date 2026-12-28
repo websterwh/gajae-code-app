@@ -18,9 +18,9 @@ class FakePhone extends EventEmitter {
   }
 }
 
-const connect = (hub: PhoneControlHub) => {
+const connect = (hub: PhoneControlHub, onDemand = false) => {
   const phone = new FakePhone();
-  hub.handle(phone as unknown as WebSocket);
+  hub.handle(phone as unknown as WebSocket, onDemand);
   return phone;
 };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -73,6 +73,73 @@ test('a locked phone is reported as locked until it reconnects', async () => {
   await assert.rejects(hub.run('one', { action: 'home' }), /locked/);
   connect(hub);
   assert.deepEqual(await hub.run('one', { action: 'status' }), { connected: true });
+});
+
+test('an action wakes the phone, and the last session to finish releases it', async () => {
+  const hub = new PhoneControlHub();
+  let wakes = 0;
+  hub.configureWaker({ available: () => true, wake: async () => { wakes += 1; return true; } });
+  assert.deepEqual(await hub.run('one', { action: 'status' }), { connected: false, connectsOnDemand: true });
+  assert.equal(wakes, 0, 'asking for the status does not wake the phone');
+  const first = hub.run('one', { action: 'home' });
+  await tick();
+  assert.equal(wakes, 1);
+  const phone = connect(hub, true);
+  await tick();
+  phone.answer(0, { ok: true });
+  await first;
+  const second = hub.run('two', { action: 'screen' });
+  await tick();
+  phone.answer(1, { ok: true });
+  await second;
+  assert.equal(wakes, 1, 'a connected phone is not woken again');
+  hub.release('one');
+  hub.release('never-used-the-phone');
+  assert.equal(phone.sent.length, 2, 'another session still uses the phone');
+  hub.release('two');
+  assert.deepEqual(phone.sent[2], { type: 'release' });
+});
+
+test('a phone that cannot be woken stays connected', async () => {
+  const hub = new PhoneControlHub();
+  const phone = connect(hub);
+  const action = hub.run('one', { action: 'home' });
+  await tick();
+  phone.answer(0, { ok: true });
+  await action;
+  hub.release('one');
+  assert.equal(phone.sent.length, 1);
+});
+
+test('waking stops at a timeout, a failed push or an abort, and tries again after a lock', async () => {
+  const hub = new PhoneControlHub(1_000, 20);
+  let reachable = true;
+  let wakes = 0;
+  hub.configureWaker({ available: () => true, wake: async () => { wakes += 1; return reachable; } });
+  await assert.rejects(hub.run('one', { action: 'home' }), /No phone is connected/);
+  reachable = false;
+  await assert.rejects(hub.run('one', { action: 'home' }), /No phone is connected/);
+  const controller = new AbortController();
+  reachable = true;
+  const aborted = hub.run('one', { action: 'home' }, controller.signal);
+  await tick();
+  controller.abort();
+  await assert.rejects(aborted, /abort/i);
+
+  const locked = hub.run('one', { action: 'home' });
+  await tick();
+  const phone = connect(hub, true);
+  phone.readyState = 3;
+  phone.emit('close', 4001);
+  await assert.rejects(locked, /locked/);
+  const before = wakes;
+  const retried = hub.run('one', { action: 'home' });
+  await tick();
+  assert.equal(wakes, before + 1);
+  const unlocked = connect(hub, true);
+  await tick();
+  unlocked.answer(0, { ok: true });
+  await retried;
 });
 
 test('timeouts and aborts cancel the action on the phone', async () => {
