@@ -175,6 +175,10 @@ private fun NativeChatRoot(
   var adbStatus by remember { mutableStateOf<GajaeAdbTunnelStatus?>(null) }
   var adbBusy by remember { mutableStateOf(false) }
   var adbError by remember { mutableStateOf<String?>(null) }
+  var managingSession by remember { mutableStateOf<GajaeSessionSummary?>(null) }
+  var renameDraft by remember { mutableStateOf("") }
+  var sessionActionBusy by remember { mutableStateOf(false) }
+  var sessionActionError by remember { mutableStateOf<String?>(null) }
 
   var clientRef by remember { mutableStateOf<GajaeApiClient?>(null) }
 
@@ -288,6 +292,16 @@ private fun NativeChatRoot(
         }
       }.onFailure { err ->
         errorText = err.message ?: "Failed to load projects."
+      }
+    }
+    api.fetchRunningSessions { res ->
+      res.onSuccess { ids ->
+        ids.forEach { runningSessions[it] = true }
+        runningSessions.keys.toList().forEach { id ->
+          if (id !in ids && streamingBySession[id].isNullOrEmpty()) {
+            runningSessions[id] = false
+          }
+        }
       }
     }
   }
@@ -427,15 +441,47 @@ private fun NativeChatRoot(
             ) {
               projects.forEach { project ->
                 item(key = "header-${project.id}") {
-                  Text(
-                    project.name,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.mutedForeground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                  )
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      project.name,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = palette.mutedForeground,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                      onClick = {
+                        val api = clientRef ?: return@TextButton
+                        api.createSession(
+                          projectId = project.id,
+                          projectName = project.name,
+                          projectPath = project.path,
+                        ) { res ->
+                          res.onSuccess { created ->
+                            val idx = projects.indexOfFirst { it.id == project.id }
+                            if (idx >= 0) {
+                              val existing = projects[idx]
+                              projects[idx] = existing.copy(sessions = listOf(created) + existing.sessions)
+                            }
+                            selectSession(created)
+                            scope.launch { drawerState.close() }
+                          }.onFailure { err ->
+                            errorText = err.message ?: "Failed to create session."
+                          }
+                        }
+                      },
+                      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                      Text("+", color = palette.primary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                  }
                 }
                 items(project.sessions, key = { "s-${it.id}" }) { session ->
                   val selected = session.id == activeId
@@ -450,7 +496,7 @@ private fun NativeChatRoot(
                         selectSession(session)
                         scope.launch { drawerState.close() }
                       }
-                      .padding(horizontal = 12.dp, vertical = 10.dp),
+                      .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
                     if (running) {
@@ -470,6 +516,16 @@ private fun NativeChatRoot(
                       overflow = TextOverflow.Ellipsis,
                       modifier = Modifier.weight(1f),
                     )
+                    TextButton(
+                      onClick = {
+                        managingSession = session
+                        renameDraft = session.title
+                        sessionActionError = null
+                      },
+                      contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    ) {
+                      Text("⋯", color = palette.mutedForeground, fontSize = 15.sp)
+                    }
                   }
                 }
               }
@@ -851,6 +907,102 @@ private fun NativeChatRoot(
       dismissButton = {
         TextButton(onClick = { showAdbDialog = false }, enabled = !adbBusy) {
           Text("Close", color = palette.mutedForeground)
+        }
+      },
+    )
+  }
+
+  val targetSession = managingSession
+  if (targetSession != null) {
+    AlertDialog(
+      onDismissRequest = { if (!sessionActionBusy) managingSession = null },
+      containerColor = palette.card,
+      titleContentColor = palette.foreground,
+      textContentColor = palette.foreground,
+      title = { Text("Manage Session", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = renameDraft,
+            onValueChange = { renameDraft = it },
+            singleLine = true,
+            label = { Text("Title", color = palette.mutedForeground) },
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedContainerColor = palette.background,
+              unfocusedContainerColor = palette.background,
+              focusedBorderColor = palette.primary,
+              unfocusedBorderColor = palette.border,
+              focusedTextColor = palette.foreground,
+              unfocusedTextColor = palette.foreground,
+              cursorColor = palette.primary,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          )
+          if (sessionActionError != null) {
+            Text(sessionActionError!!, color = palette.destructive, fontSize = 12.sp)
+          }
+          OutlinedButton(
+            enabled = !sessionActionBusy && clientRef != null,
+            onClick = {
+              sessionActionBusy = true
+              sessionActionError = null
+              clientRef?.archiveSession(targetSession.id) { res ->
+                sessionActionBusy = false
+                res.onSuccess {
+                  val pIdx = projects.indexOfFirst { it.id == targetSession.projectId }
+                  if (pIdx >= 0) {
+                    val p = projects[pIdx]
+                    projects[pIdx] = p.copy(sessions = p.sessions.filterNot { it.id == targetSession.id })
+                  }
+                  closeTab(targetSession.id)
+                  managingSession = null
+                }.onFailure { err ->
+                  sessionActionError = err.message ?: "Failed to archive session."
+                }
+              }
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Archive Session", color = palette.destructive)
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = !sessionActionBusy && renameDraft.isNotBlank() && clientRef != null,
+          onClick = {
+            val nextTitle = renameDraft.trim()
+            sessionActionBusy = true
+            sessionActionError = null
+            clientRef?.renameSession(targetSession.id, nextTitle) { res ->
+              sessionActionBusy = false
+              res.onSuccess {
+                val pIdx = projects.indexOfFirst { it.id == targetSession.projectId }
+                if (pIdx >= 0) {
+                  val p = projects[pIdx]
+                  projects[pIdx] = p.copy(
+                    sessions = p.sessions.map { if (it.id == targetSession.id) it.copy(title = nextTitle) else it }
+                  )
+                }
+                val tIdx = tabs.indexOfFirst { it.id == targetSession.id }
+                if (tIdx >= 0) tabs[tIdx] = tabs[tIdx].copy(title = nextTitle)
+                managingSession = null
+              }.onFailure { err ->
+                sessionActionError = err.message ?: "Failed to rename session."
+              }
+            }
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = palette.primary,
+            contentColor = palette.primaryForeground,
+          ),
+        ) {
+          Text(if (sessionActionBusy) "Saving…" else "Save")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { managingSession = null }, enabled = !sessionActionBusy) {
+          Text("Cancel", color = palette.mutedForeground)
         }
       },
     )
