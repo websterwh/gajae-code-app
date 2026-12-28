@@ -15,6 +15,9 @@ private const val EXTRA_STARTED_AT = "gajae.startedAt"
 private const val EXTRA_POSTED_AT = "gajae.postedAt"
 private const val ALERT_CHANNEL = "gajae.runs"
 private const val PROGRESS_CHANNEL = "gajae.progress"
+private const val SESSION_GROUP = "gajae.sessions"
+private const val SUMMARY_TAG = "summary:sessions"
+private const val SUMMARY_ID = 0
 private const val EVENTS = "events"
 /** Two ids, because an alert that updates a silent notification may stay silent. */
 private const val ALERT = 0
@@ -61,6 +64,7 @@ object SessionNotifications {
         manager.cancel(tag, ALERT)
       }
     }
+    updateSummary(context, manager)
   }
 
   fun swiped(context: Context, session: String, startedAt: Long?) =
@@ -125,11 +129,49 @@ object SessionNotifications {
       context, tag.hashCode(), open,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    return NotificationCompat.Builder(context, channel)
+    val note = NotificationCompat.Builder(context, channel)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setContentText(text)
       .setContentIntent(tap)
+    if (session != null) {
+      note.setGroup(SESSION_GROUP)
+        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+    }
+    return note
+  }
+
+  private fun updateSummary(context: Context, manager: NotificationManager) {
+    val active = manager.activeNotifications.filter {
+      it.tag != SUMMARY_TAG && it.notification.group == SESSION_GROUP
+    }
+    if (active.isEmpty()) {
+      manager.cancel(SUMMARY_TAG, SUMMARY_ID)
+      return
+    }
+    manager.createNotificationChannel(
+      NotificationChannel(PROGRESS_CHANNEL, context.getString(R.string.push_progress_channel), NotificationManager.IMPORTANCE_LOW)
+        .apply { setShowBadge(false) }
+    )
+    val open = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val tap = PendingIntent.getActivity(
+      context, SUMMARY_TAG.hashCode(), open,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val count = active.size
+    val summary = NotificationCompat.Builder(context, PROGRESS_CHANNEL)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(context.getString(R.string.app_name))
+      .setContentText(if (count == 1) "1 session" else "$count sessions")
+      .setGroup(SESSION_GROUP)
+      .setGroupSummary(true)
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+      .setOnlyAlertOnce(true)
+      .setAutoCancel(true)
+      .setContentIntent(tap)
+      .build()
+    manager.notify(SUMMARY_TAG, SUMMARY_ID, summary)
   }
 
   /** Android reports its own timeout like a swipe, but only the user's decision counts. */

@@ -7,16 +7,18 @@ import { authenticatedFetch } from '../../../utils/api';
  * instead of living only in this browser's storage.
  */
 
-const listeners = new Set<() => void>();
+type ServerQueueListener = (created?: Record<string, unknown>) => void;
+
+const listeners = new Set<ServerQueueListener>();
 
 /** The queue panel re-reads the server after a queued send is accepted. */
-export function subscribeServerQueue(listener: () => void): () => void {
+export function subscribeServerQueue(listener: ServerQueueListener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
-export function notifyServerQueueChanged(): void {
-  listeners.forEach((listener) => listener());
+export function notifyServerQueueChanged(created?: Record<string, unknown>): void {
+  listeners.forEach((listener) => listener(created));
 }
 
 export type QueuedFollowUpArgs = {
@@ -62,9 +64,12 @@ export async function queueFollowUpOnServer({ requestId, stillQueued, sessionId,
       const response = await authenticatedFetch('/api/chat-schedules', {
         method: 'POST', body, keepalive: body.length < 16_000, signal: AbortSignal.timeout(20_000),
       });
-      if (response.ok && typeof (await response.json())?.id === 'string') {
-        notifyServerQueueChanged();
-        return 'accepted';
+      if (response.ok) {
+        const created = await response.json().catch(() => null) as Record<string, unknown> | null;
+        if (created && typeof created.id === 'string') {
+          notifyServerQueueChanged(created);
+          return 'accepted';
+        }
       }
       if ([400, 403, 404, 413, 422].includes(response.status)) return uncertain ? 'review' : 'local';
     } catch {
