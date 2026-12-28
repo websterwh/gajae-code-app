@@ -3,14 +3,13 @@ package com.gajae.mobile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -22,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,9 +48,11 @@ internal fun ChatComposer(
   isRunning: Boolean,
   queuedMessages: List<String>,
   onRemoveQueued: (Int) -> Unit,
+  onSteerQueued: (Int) -> Unit = {},
   pendingImages: List<GajaeImageRef>,
   uploadingImages: Boolean,
   onPickImages: () -> Unit,
+  onPickFiles: () -> Unit = {},
   onRemoveImage: (Int) -> Unit,
   voiceEnabled: Boolean,
   voiceRecording: Boolean,
@@ -60,6 +61,14 @@ internal fun ChatComposer(
   onPickCommand: (String) -> Unit,
   modelLabel: String,
   onOpenModelPicker: () -> Unit,
+  permissionMode: String = "bypass",
+  onCyclePermissionMode: () -> Unit = {},
+  toolDensity: ToolOutputDensity = ToolOutputDensity.NORMAL,
+  onCycleToolDensity: () -> Unit = {},
+  onOpenSkills: () -> Unit = {},
+  onOpenGoal: () -> Unit = {},
+  onOpenBtw: () -> Unit = {},
+  onOpenSchedule: () -> Unit = {},
   onSend: () -> Unit,
   onAbort: () -> Unit,
 ) {
@@ -67,7 +76,7 @@ internal fun ChatComposer(
 
   val slashQuery = if (draft.startsWith("/") && !draft.contains(' ') && !draft.contains('\n')) draft.lowercase() else null
   val matchingCommands = if (slashQuery != null) {
-    slashCommands.filter { it.name.lowercase().startsWith(slashQuery) }.take(6)
+    slashCommands.filter { it.name.lowercase().startsWith(slashQuery) }.take(8)
   } else emptyList()
 
   Column(
@@ -79,7 +88,7 @@ internal fun ChatComposer(
   ) {
     HorizontalDivider(color = palette.border)
 
-    // Queued messages strip
+    // Queued messages strip with Steer-Now & Remove
     if (queuedMessages.isNotEmpty()) {
       Column(
         modifier = Modifier
@@ -98,7 +107,7 @@ internal fun ChatComposer(
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
               text = q,
@@ -108,13 +117,24 @@ internal fun ChatComposer(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f),
             )
+            if (isRunning) {
+              Text(
+                text = "Steer",
+                color = palette.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                  .clickable { onSteerQueued(idx) }
+                  .padding(horizontal = 4.dp),
+              )
+            }
             Text(
               text = "×",
               color = palette.mutedForeground,
               fontSize = 16.sp,
               modifier = Modifier
                 .clickable { onRemoveQueued(idx) }
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 4.dp),
             )
           }
         }
@@ -129,7 +149,7 @@ internal fun ChatComposer(
           .fillMaxWidth()
           .border(1.dp, palette.border),
       ) {
-        LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+        LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
           items(matchingCommands, key = { it.name }) { cmd ->
             Row(
               modifier = Modifier
@@ -163,7 +183,7 @@ internal fun ChatComposer(
       }
     }
 
-    // Pending uploaded image attachments
+    // Pending uploaded image/file attachments
     if (pendingImages.isNotEmpty() || uploadingImages) {
       LazyRow(
         modifier = Modifier
@@ -211,46 +231,24 @@ internal fun ChatComposer(
       }
     }
 
-    // Action chips row (Model, Image, Voice)
+    // Action chips row (horizontally scrollable for full 1:1 controls on phone width)
     Row(
       modifier = Modifier
         .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
         .padding(horizontal = 10.dp, vertical = 5.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Surface(
-        color = palette.card,
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier
-          .border(1.dp, palette.border, RoundedCornerShape(999.dp))
-          .clickable(enabled = activeSessionId != null) { onOpenModelPicker() },
-      ) {
-        Text(
-          text = modelLabel,
-          color = palette.foreground,
-          fontSize = 11.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            .widthIn(max = 180.dp)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-      }
-      Surface(
-        color = palette.card,
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier
-          .border(1.dp, palette.border, RoundedCornerShape(999.dp))
-          .clickable(enabled = activeSessionId != null && !uploadingImages) { onPickImages() },
-      ) {
-        Text(
-          text = "+ Image",
-          color = palette.foreground,
-          fontSize = 11.sp,
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-      }
+      ComposerChip(modelLabel, enabled = activeSessionId != null, onClick = onOpenModelPicker, maxWidth = 170)
+      ComposerChip("Mode: $permissionMode", enabled = activeSessionId != null, onClick = onCyclePermissionMode)
+      ComposerChip("+ Image", enabled = activeSessionId != null && !uploadingImages, onClick = onPickImages)
+      ComposerChip("+ File", enabled = activeSessionId != null && !uploadingImages, onClick = onPickFiles)
+      ComposerChip("Skills", enabled = activeSessionId != null, onClick = onOpenSkills)
+      ComposerChip("/btw", enabled = activeSessionId != null, onClick = onOpenBtw)
+      ComposerChip("Goal", enabled = activeSessionId != null, onClick = onOpenGoal)
+      ComposerChip("Schedule", enabled = activeSessionId != null, onClick = onOpenSchedule)
+      ComposerChip("Tools: ${toolDensity.name.lowercase()}", enabled = true, onClick = onCycleToolDensity)
       if (voiceEnabled) {
         Surface(
           color = if (voiceRecording) palette.destructive else palette.card,
@@ -284,14 +282,14 @@ internal fun ChatComposer(
         placeholder = {
           Text(
             text = if (activeSessionId == null) "Select a session"
-            else if (isRunning) "Queue a message…"
+            else if (isRunning) "Queue or steer a message…"
             else "Message Gajae… (or / for commands)",
             color = palette.mutedForeground,
             fontSize = 14.sp,
           )
         },
         enabled = activeSessionId != null,
-        maxLines = 5,
+        maxLines = 6,
         colors = OutlinedTextFieldDefaults.colors(
           focusedBorderColor = palette.primary,
           unfocusedBorderColor = palette.border,
@@ -327,5 +325,33 @@ internal fun ChatComposer(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun ComposerChip(
+  label: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  maxWidth: Int = 140,
+) {
+  val palette = GajaeTheme.palette
+  Surface(
+    color = palette.card,
+    shape = RoundedCornerShape(999.dp),
+    modifier = Modifier
+      .border(1.dp, palette.border, RoundedCornerShape(999.dp))
+      .clickable(enabled = enabled, onClick = onClick),
+  ) {
+    Text(
+      text = label,
+      color = if (enabled) palette.foreground else palette.mutedForeground,
+      fontSize = 11.sp,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier
+        .widthIn(max = maxWidth.dp)
+        .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
   }
 }

@@ -22,11 +22,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class GajaeApiClient(
-  private val server: SavedServer,
+  internal val server: SavedServer,
   private val userAgent: String,
   private val onEvent: (GajaeWsEvent) -> Unit,
 ) {
-  private val mainHandler = Handler(Looper.getMainLooper())
+  internal val mainHandler = Handler(Looper.getMainLooper())
   val httpClient: OkHttpClient = AcceptedCertificate.trust(
     OkHttpClient.Builder()
       .connectTimeout(15, TimeUnit.SECONDS)
@@ -892,6 +892,85 @@ class GajaeApiClient(
     )
   }
 
+  fun sendSteer(sessionId: String, content: String, requestId: String? = null): Boolean {
+    val frame = JSONObject()
+      .put("type", "chat.steer")
+      .put("sessionId", sessionId)
+      .put("content", content)
+    if (!requestId.isNullOrBlank()) frame.put("requestId", requestId)
+    return sendFrame(frame)
+  }
+
+  fun sendGoal(sessionId: String, op: String, objective: String? = null, requestId: String = "goal-${System.currentTimeMillis()}"): Boolean {
+    val frame = JSONObject()
+      .put("type", "chat.goal")
+      .put("sessionId", sessionId)
+      .put("requestId", requestId)
+      .put("op", op)
+    if (!objective.isNullOrBlank()) frame.put("objective", objective)
+    return sendFrame(frame)
+  }
+
+  internal fun getTextAsync(threadName: String, path: String, onResult: (Result<String>) -> Unit) {
+    thread(name = threadName) {
+      val result = runCatching {
+        val req = requestBuilder("${server.origin}$path").get().build()
+        httpClient.newCall(req).execute().use { resp ->
+          captureCookies(resp)
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(body)}")
+          body
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  internal fun sendJsonAsync(
+    threadName: String,
+    method: String,
+    path: String,
+    payload: JSONObject? = null,
+    onResult: (Result<String>) -> Unit,
+  ) {
+    thread(name = threadName) {
+      val result = runCatching {
+        val body = (payload?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
+        val builder = requestBuilder("${server.origin}$path")
+        val req = when (method.uppercase()) {
+          "POST" -> builder.post(body).build()
+          "PUT" -> builder.put(body).build()
+          "PATCH" -> builder.patch(body).build()
+          "DELETE" -> if (payload != null) builder.delete(body).build() else builder.delete().build()
+          else -> builder.get().build()
+        }
+        httpClient.newCall(req).execute().use { resp ->
+          captureCookies(resp)
+          val text = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(text)}")
+          text
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  internal fun downloadBytesAsync(threadName: String, path: String, method: String = "GET", onResult: (Result<Pair<String, ByteArray>>) -> Unit) {
+    thread(name = threadName) {
+      val result = runCatching {
+        val builder = requestBuilder("${server.origin}$path")
+        val req = if (method == "POST") builder.post("{}".toRequestBody("application/json".toMediaType())).build() else builder.get().build()
+        httpClient.newCall(req).execute().use { resp ->
+          captureCookies(resp)
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+          val mime = resp.header("Content-Type") ?: "application/octet-stream"
+          mime to (resp.body?.bytes() ?: ByteArray(0))
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
   fun abortSession(sessionId: String): Boolean {
     return sendFrame(JSONObject().put("type", "chat.abort").put("sessionId", sessionId))
   }
@@ -996,6 +1075,8 @@ internal fun parseProjects(raw: String): List<GajaeProject> {
     val path = p.optString("fullPath")
       .ifBlank { p.optString("path") }
       .ifBlank { id }
+    val meta = p.optJSONObject("sessionMeta")
+    val hasMore = meta?.optBoolean("hasMore", false) ?: false
     val sessionsArr = p.optJSONArray("sessions") ?: JSONArray()
     val sessions = ArrayList<GajaeSessionSummary>(sessionsArr.length())
     for (j in 0 until sessionsArr.length()) {
@@ -1013,10 +1094,27 @@ internal fun parseProjects(raw: String): List<GajaeProject> {
           provider = s.optString("provider", "gjc"),
           updatedAt = s.optString("lastActivity").ifBlank { s.optString("updated_at") }.ifBlank { null },
           archived = s.optBoolean("archived", false),
+          isStarred = s.optBoolean("isStarred", false),
+          messageCount = s.optInt("messageCount", 0),
+          worktreePath = s.optString("worktreePath").ifBlank { null },
         )
       )
     }
-    projects.add(GajaeProject(id = id, name = name, path = path, sessions = sessions))
+    val totalSessions = meta?.optInt("total", sessions.size) ?: sessions.size
+    projects.add(
+      GajaeProject(
+        id = id,
+        name = name,
+        path = path,
+        sessions = sessions,
+        isStarred = p.optBoolean("isStarred", false),
+        isArchived = p.optBoolean("isArchived", false),
+        origin = p.optString("origin", "explicit"),
+        hasMoreSessions = hasMore,
+        totalSessions = totalSessions,
+        fullPath = p.optString("fullPath").ifBlank { path },
+      )
+    )
   }
   return projects
 }
@@ -1063,6 +1161,10 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
   val images = parseImageRefs(m.optJSONArray("images"))
     .ifEmpty { parseImageRefs(m.optJSONObject("toolResult")?.optJSONArray("images")) }
 
+  val entryId = m.optString("entryId").ifBlank { m.optString("uuid") }.ifBlank { null }
+  val toolInputJson = m.opt("toolInput")?.toString()?.ifBlank { null }
+  val truncated = m.optBoolean("truncated", false)
+
   return when (kind) {
     "text", "thinking", "error", "system" -> {
       if (content.isBlank() && kind == "text" && images.isEmpty()) null
@@ -1074,10 +1176,11 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
         content = content,
         timestamp = ts,
         images = images,
+        entryId = entryId,
       )
     }
     "tool_use" -> {
-      val inputSummary = m.opt("toolInput")?.toString()?.take(240).orEmpty()
+      val inputSummary = toolInputJson?.take(240).orEmpty()
       GajaeChatMessage(
         id = id,
         sessionId = sessionId,
@@ -1088,6 +1191,8 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
         toolId = toolId,
         timestamp = ts,
         images = images,
+        toolInputJson = toolInputJson,
+        entryId = entryId,
       )
     }
     "tool_result" -> GajaeChatMessage(
@@ -1095,12 +1200,14 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
       sessionId = sessionId,
       kind = "tool_result",
       role = "assistant",
-      content = content.take(4_000),
+      content = content.take(8_000),
       toolName = toolName,
       toolId = toolId,
       isError = m.optBoolean("isError", false),
       timestamp = ts,
       images = images,
+      entryId = entryId,
+      truncated = truncated || content.length > 8_000,
     )
     else -> null
   }
@@ -1271,12 +1378,59 @@ internal fun parseWsEvent(raw: String): GajaeWsEvent? {
       val requestId = obj.optString("requestId").ifBlank { return null }
       GajaeWsEvent.PermissionCancelled(sessionId, requestId)
     }
+    "permission_always_failed" -> {
+      val requestId = obj.optString("requestId").ifBlank { return null }
+      GajaeWsEvent.PermissionAlwaysFailed(sessionId, requestId, obj.optString("error", "Failed to save always-allow rule."))
+    }
+    "session_tabs_changed" -> GajaeWsEvent.SessionTabsChanged(obj.optInt("revision", 0))
+    "chat_subscribed" -> {
+      val sid = sessionId ?: return null
+      val pendingArr = obj.optJSONArray("pendingPermissions") ?: JSONArray()
+      val pending = buildList {
+        for (i in 0 until pendingArr.length()) {
+          val p = pendingArr.optJSONObject(i) ?: continue
+          val rid = p.optString("requestId").ifBlank { continue }
+          add(
+            GajaePermissionRequest(
+              requestId = rid,
+              sessionId = p.optString("sessionId").ifBlank { sid },
+              toolName = p.optString("toolName").ifBlank { "Tool" },
+              inputSummary = p.opt("input")?.toString()?.take(600).orEmpty(),
+              context = p.optString("context").ifBlank { null }?.take(300),
+            )
+          )
+        }
+      }
+      GajaeWsEvent.ChatSubscribed(sid, obj.optBoolean("isProcessing", false), pending)
+    }
+    "chat_steered" -> {
+      val sid = sessionId ?: return null
+      GajaeWsEvent.ChatSteered(sid, obj.optBoolean("steered", false), obj.optString("reason").ifBlank { null }, obj.optString("content"))
+    }
+    "chat_goal" -> {
+      GajaeWsEvent.ChatGoal(
+        sessionId = sessionId,
+        requestId = obj.optString("requestId"),
+        resultJson = obj.opt("result")?.toString(),
+        error = obj.optString("error").ifBlank { null },
+      )
+    }
     "text", "thinking", "tool_use", "tool_result", "system" -> {
       val sid = sessionId ?: return null
       parseMessageObject(obj, sid)?.let { GajaeWsEvent.Message(it) }
     }
     else -> null
   }
+}
+
+internal fun extractErrorMessage(raw: String): String {
+  if (raw.isBlank()) return "Request failed."
+  return runCatching {
+    val obj = JSONObject(raw)
+    obj.optString("error")
+      .ifBlank { obj.optString("message") }
+      .ifBlank { raw.take(180) }
+  }.getOrDefault(raw.take(180))
 }
 
 internal fun extractMessageContent(value: Any?): String {
