@@ -136,7 +136,7 @@ class ComposerDraftController {
   private serverSync: ServerDraftSyncAdapter | null;
   constructor(private repository: ComposerDraftRepository, serverSync?: ServerDraftSyncAdapter | null) {
     this.serverSync = serverSync === undefined
-      ? (repository === browserComposerDraftRepository ? defaultServerDraftSync : null)
+      ? (repository === browserComposerDraftRepository && typeof window !== 'undefined' ? defaultServerDraftSync : null)
       : serverSync;
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -335,6 +335,10 @@ class ComposerDraftController {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (isComposerSealed()) return;
         const input = entry.snapshot.input;
+        if (entry.serverRevision === 0 && input === '') {
+          entry.serverDirty = false;
+          return;
+        }
         const result = await sync.push(sessionId, input, entry.serverRevision ?? undefined);
         if (result.ok) {
           entry.serverRevision = result.draft.revision;
