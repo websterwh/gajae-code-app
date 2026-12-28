@@ -60,6 +60,16 @@ private val DarkPalette = GajaePalette(
   success = Color(0xFF4FC978),
 )
 
+enum class ThemeMode(val id: String, val label: String) {
+  SYSTEM("system", "System"),
+  LIGHT("light", "Light"),
+  DARK("dark", "Dark");
+
+  companion object {
+    fun fromId(value: String?): ThemeMode = entries.firstOrNull { it.id == value } ?: SYSTEM
+  }
+}
+
 val LocalGajaePalette = staticCompositionLocalOf { LightPalette }
 
 object GajaeTheme {
@@ -69,7 +79,12 @@ object GajaeTheme {
 
 @Composable
 fun GajaeComposeTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  themeMode: ThemeMode = ThemeMode.SYSTEM,
+  darkTheme: Boolean = when (themeMode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+  },
   content: @Composable () -> Unit,
 ) {
   val palette = if (darkTheme) DarkPalette else LightPalette

@@ -130,7 +130,7 @@ object SessionNotifications {
   }
 
   private fun builder(context: Context, channel: String, tag: String, session: String?, title: String, text: String): NotificationCompat.Builder {
-    val open = Intent(context, MainActivity::class.java)
+    val open = Intent(context, NativeChatActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_SESSION_ID, session)
     val tap = PendingIntent.getActivity(
@@ -161,7 +161,7 @@ object SessionNotifications {
       NotificationChannel(PROGRESS_CHANNEL, context.getString(R.string.push_progress_channel), NotificationManager.IMPORTANCE_LOW)
         .apply { setShowBadge(false) }
     )
-    val open = Intent(context, MainActivity::class.java)
+    val open = Intent(context, NativeChatActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     val tap = PendingIntent.getActivity(
       context, SUMMARY_TAG.hashCode(), open,

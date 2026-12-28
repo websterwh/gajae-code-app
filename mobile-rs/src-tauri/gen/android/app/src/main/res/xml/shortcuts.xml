@@ -7,15 +7,15 @@
         <intent
             android:action="com.gajae.mobile.CHANGE_SERVER"
             android:targetPackage="com.gajae.mobile"
-            android:targetClass="com.gajae.mobile.MainActivity" />
+            android:targetClass="com.gajae.mobile.NativeChatActivity" />
     </shortcut>
     <shortcut
-        android:shortcutId="native_chat"
+        android:shortcutId="legacy_webview"
         android:icon="@drawable/ic_notification"
-        android:shortcutShortLabel="@string/native_chat">
+        android:shortcutShortLabel="@string/main_activity_title">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.gajae.mobile"
-            android:targetClass="com.gajae.mobile.NativeChatActivity" />
+            android:targetClass="com.gajae.mobile.MainActivity" />
     </shortcut>
 </shortcuts>
