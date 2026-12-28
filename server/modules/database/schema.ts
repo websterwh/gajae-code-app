@@ -190,6 +190,17 @@ export const SCHEDULE_ATTACHMENTS_TABLE_SCHEMA_SQL = table(`
   );
 `);
 
+export const SESSION_DRAFTS_TABLE_SCHEMA_SQL = table(`
+  CREATE TABLE IF NOT EXISTS session_drafts (
+      user_id INTEGER NOT NULL, -- owning account
+      session_id TEXT NOT NULL, -- chat or ACP session id
+      input TEXT NOT NULL DEFAULT '', -- unsent composer text (empty string is a tombstone)
+      revision INTEGER NOT NULL DEFAULT 1, -- monotonic per-(user, session) revision
+      updated_at INTEGER NOT NULL, -- unix epoch milliseconds of last change
+      PRIMARY KEY (user_id, session_id)
+  );
+`);
+
 const statements = [
   'PRAGMA foreign_keys = ON;',
   USER_TABLE_SCHEMA_SQL,
@@ -221,6 +232,7 @@ const statements = [
   APP_CONFIG_TABLE_SCHEMA_SQL,
   AUTH_SESSIONS_TABLE_SCHEMA_SQL,
   SCHEDULE_ATTACHMENTS_TABLE_SCHEMA_SQL,
+  SESSION_DRAFTS_TABLE_SCHEMA_SQL,
 ];
 
 export const INIT_SCHEMA_SQL = `${statements.join('\n')}\n`;

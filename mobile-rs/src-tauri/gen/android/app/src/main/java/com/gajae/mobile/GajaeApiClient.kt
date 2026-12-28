@@ -1383,6 +1383,10 @@ internal fun parseWsEvent(raw: String): GajaeWsEvent? {
       GajaeWsEvent.PermissionAlwaysFailed(sessionId, requestId, obj.optString("error", "Failed to save always-allow rule."))
     }
     "session_tabs_changed" -> GajaeWsEvent.SessionTabsChanged(obj.optInt("revision", 0))
+    "session_draft_changed" -> {
+      val sid = sessionId ?: return null
+      GajaeWsEvent.SessionDraftChanged(sid, obj.optInt("revision", 0), obj.optLong("updatedAt", 0L))
+    }
     "chat_subscribed" -> {
       val sid = sessionId ?: return null
       val pendingArr = obj.optJSONArray("pendingPermissions") ?: JSONArray()

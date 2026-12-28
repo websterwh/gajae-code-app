@@ -12,10 +12,32 @@ import {
   type ComposerDraft, type ComposerDraftRepository, type ComposerRoute, type DurableQueuedDraft,
 } from '../utils/composerDraftStorage';
 
+import {
+  isSyncableSessionId,
+  pullServerSessionDraft,
+  pushServerSessionDraft,
+  subscribeSessionDraftChanges,
+  type PushSessionDraftResult,
+  type RemoteSessionDraft,
+  type SessionDraftSyncEvent,
+} from './sessionDraftSync';
+
 export type DraftPersistenceStatus = {
   phase: 'loading' | 'pending' | 'saved' | 'error' | 'unavailable';
   reason: ReturnType<typeof composerStorageReason> | null;
 };
+export type ServerDraftSyncAdapter = {
+  pull: (sessionId: string) => Promise<RemoteSessionDraft | null>;
+  push: (sessionId: string, input: string, revision?: number) => Promise<PushSessionDraftResult>;
+  subscribe: (listener: (event: SessionDraftSyncEvent) => void) => () => void;
+};
+const defaultServerDraftSync: ServerDraftSyncAdapter = {
+  pull: pullServerSessionDraft,
+  push: pushServerSessionDraft,
+  subscribe: subscribeSessionDraftChanges,
+};
+const SERVER_DRAFT_PUSH_DELAY_MS = 400;
+
 type Snapshot = ComposerDraft & { persistence: DraftPersistenceStatus };
 type Entry = {
   snapshot: Snapshot;
@@ -33,6 +55,12 @@ type Entry = {
   migrationBlocked: boolean;
   queueRaw: string | null;
   baseQueueIds: Set<string | undefined>;
+  serverRevision: number | null;
+  serverInput: string | null;
+  serverDirty: boolean;
+  serverSyncTimer?: ReturnType<typeof setTimeout>;
+  serverPulling?: Promise<void>;
+  serverPushing?: boolean;
 };
 const nextValue = <T,>(action: SetStateAction<T>, value: T): T => typeof action === 'function' ? (action as (old: T) => T)(value) : action;
 export const newQueuedDraftId = () => `queued_${randomUUID()}`;
@@ -105,7 +133,12 @@ class ComposerDraftController {
   private activeRoute?: string;
   private unregister?: () => void;
   private disconnect?: () => void;
-  constructor(private repository: ComposerDraftRepository) {}
+  private serverSync: ServerDraftSyncAdapter | null;
+  constructor(private repository: ComposerDraftRepository, serverSync?: ServerDraftSyncAdapter | null) {
+    this.serverSync = serverSync === undefined
+      ? (repository === browserComposerDraftRepository && typeof window !== 'undefined' ? defaultServerDraftSync : null)
+      : serverSync;
+  }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private notify() { this.listeners.forEach((listener) => listener()); }
   entry(route: ComposerRoute): Entry {
@@ -122,6 +155,7 @@ class ComposerDraftController {
         generation: 0, revision: 0, inputChanged: false, imagesChanged: false, queueChanged: false,
         loaded: !available, loadFailed: Boolean(failure), writable: available,
         migrationBlocked: Boolean(failure), queueRaw: raw, baseQueueIds: new Set(initial.queue.map((item) => item.id)),
+        serverRevision: null, serverInput: null, serverDirty: false,
       };
       this.entries.set(key, entry);
     }
@@ -147,9 +181,26 @@ class ComposerDraftController {
       }
     };
     const unsubscribe = subscribeQueuedMessages(refresh);
+    const unsubscribeServerDrafts = this.serverSync?.subscribe((event) => {
+      if (isComposerSealed()) return;
+      if (event.kind === 'changed') {
+        for (const entry of this.entries.values()) {
+          if (entry.snapshot.conversation !== event.sessionId) continue;
+          if (entry.serverRevision === null || event.revision > entry.serverRevision) {
+            void this.pullFromServer(entry);
+          }
+        }
+      } else if (event.kind === 'resync') {
+        for (const entry of this.entries.values()) {
+          if (composerRouteKey(entry.snapshot) !== this.activeRoute && !entry.serverDirty) continue;
+          if (entry.serverDirty) this.scheduleServerPush(entry);
+          else void this.pullFromServer(entry);
+        }
+      }
+    });
     const storage = () => refresh();
     window.addEventListener('storage', storage);
-    this.disconnect = () => { unsubscribe(); window.removeEventListener('storage', storage); };
+    this.disconnect = () => { unsubscribe(); unsubscribeServerDrafts?.(); window.removeEventListener('storage', storage); };
   }
   dispose = () => {
     this.disconnect?.();
@@ -161,7 +212,7 @@ class ComposerDraftController {
   private releaseEmpty() {
     if (this.mounted) return;
     for (const [key, entry] of this.entries) {
-      if (entry.loading || entry.writing || entry.retrying || entry.snapshot.persistence.phase !== 'saved') continue;
+      if (entry.loading || entry.writing || entry.retrying || entry.serverSyncTimer || entry.serverPulling || entry.serverPushing || entry.serverDirty || entry.snapshot.persistence.phase !== 'saved') continue;
       const live = entry.snapshot;
       const replaced = [...retainedControllers].some((other) => other !== this && other.mounted && other.repository === this.repository && other.entries.has(key));
       if (replaced || (!live.input && !live.images.length && !live.queue.length)) this.entries.delete(key);
@@ -225,6 +276,93 @@ class ComposerDraftController {
     const entry = this.entry(route);
     try { if (this.reconcile(entry)) this.schedule(entry); } catch (error) { this.failMigration(entry, error); }
     void this.load(route);
+    void this.pullFromServer(entry);
+  }
+  private applyRemoteInput(entry: Entry, input: string) {
+    if (isComposerSealed() || entry.serverDirty || entry.snapshot.input === input) return;
+    entry.snapshot = { ...entry.snapshot, input };
+    entry.inputChanged = true;
+    entry.generation += 1;
+    try {
+      this.mirror(entry);
+      this.notify();
+    } catch { /* local mirror failure must not break remote sync */ }
+    if (entry.loaded && entry.writable && !entry.loadFailed) this.schedule(entry);
+  }
+  private pullFromServer(entry: Entry): Promise<void> {
+    const sync = this.serverSync;
+    const sessionId = entry.snapshot.conversation;
+    if (!sync || isComposerSealed() || !isSyncableSessionId(sessionId)) return Promise.resolve();
+    if (entry.serverPulling) return entry.serverPulling;
+    const task = sync.pull(sessionId).then((remote) => {
+      if (!remote || isComposerSealed()) return;
+      if (entry.serverRevision !== null && remote.revision < entry.serverRevision) return;
+      entry.serverRevision = remote.revision;
+      entry.serverInput = remote.input;
+      if (remote.revision === 0) {
+        if (entry.loaded && entry.snapshot.input.length > 0 && !entry.serverSyncTimer && !entry.serverPushing) {
+          this.scheduleServerPush(entry);
+        }
+        return;
+      }
+      if (!entry.serverDirty && !entry.serverPushing) {
+        if (entry.snapshot.input === remote.input) entry.inputChanged = true;
+        else this.applyRemoteInput(entry, remote.input);
+      }
+    }).finally(() => {
+      entry.serverPulling = undefined;
+      this.releaseEmpty();
+    });
+    entry.serverPulling = task;
+    return task;
+  }
+  private scheduleServerPush(entry: Entry) {
+    const sync = this.serverSync;
+    if (!sync || isComposerSealed() || !isSyncableSessionId(entry.snapshot.conversation)) return;
+    if (entry.serverSyncTimer) clearTimeout(entry.serverSyncTimer);
+    const delay = entry.snapshot.input === '' ? 0 : SERVER_DRAFT_PUSH_DELAY_MS;
+    entry.serverSyncTimer = setTimeout(() => {
+      entry.serverSyncTimer = undefined;
+      void this.pushToServer(entry);
+    }, delay);
+  }
+  private async pushToServer(entry: Entry): Promise<void> {
+    const sync = this.serverSync;
+    const sessionId = entry.snapshot.conversation;
+    if (!sync || isComposerSealed() || entry.serverPushing || !isSyncableSessionId(sessionId)) return;
+    entry.serverPushing = true;
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (isComposerSealed()) return;
+        const input = entry.snapshot.input;
+        if (entry.serverRevision === 0 && input === '') {
+          entry.serverDirty = false;
+          return;
+        }
+        const result = await sync.push(sessionId, input, entry.serverRevision ?? undefined);
+        if (result.ok) {
+          entry.serverRevision = result.draft.revision;
+          entry.serverInput = result.draft.input;
+          if (entry.snapshot.input === input) {
+            entry.serverDirty = false;
+          } else {
+            this.scheduleServerPush(entry);
+          }
+          return;
+        }
+        if (result.conflict) {
+          entry.serverRevision = result.current.revision;
+          entry.serverInput = result.current.input;
+          if (entry.serverDirty && attempt === 0) continue;
+          if (!entry.serverDirty) this.applyRemoteInput(entry, result.current.input);
+          return;
+        }
+        return;
+      }
+    } finally {
+      entry.serverPushing = false;
+      this.releaseEmpty();
+    }
   }
   load(route: ComposerRoute): Promise<void> {
     if (isComposerSealed()) return Promise.resolve();
@@ -255,6 +393,9 @@ class ComposerDraftController {
       const needsSave = entry.generation > 0 || ((!record || record.absent) && Boolean(entry.snapshot.input || entry.snapshot.images.length || entry.snapshot.queue.length));
       this.status(entry, { phase: needsSave ? 'pending' : 'saved', reason: null });
       if (needsSave) this.schedule(entry);
+      if (this.serverSync && isSyncableSessionId(route.conversation) && entry.serverRevision === 0 && !entry.serverDirty && entry.snapshot.input.length > 0) {
+        this.scheduleServerPush(entry);
+      }
     }).catch((error: unknown) => {
       entry.loadFailed = true;
       this.status(entry, { phase: 'error', reason: composerStorageReason(error) });
@@ -313,6 +454,10 @@ class ComposerDraftController {
     if (value === entry.snapshot[field] && entry.loaded) return;
     entry.snapshot = { ...entry.snapshot, [field]: value };
     entry.generation += 1;
+    if (field === 'input') {
+      entry.serverDirty = true;
+      this.scheduleServerPush(entry);
+    }
     try {
       this.mirror(entry);
       if (entry.loadFailed) this.notify();
@@ -461,8 +606,13 @@ class ComposerDraftController {
  * unmounted pending writes. Neither `saved` nor its receipt grants native
  * restart authority, attests to other windows, or prevents browser eviction.
  */
-export function useDurableComposerDraft(projectId: string | undefined, conversation: string | null, repository = browserComposerDraftRepository) {
-  const [controller] = useState(() => new ComposerDraftController(repository));
+export function useDurableComposerDraft(
+  projectId: string | undefined,
+  conversation: string | null,
+  repository = browserComposerDraftRepository,
+  serverSync?: ServerDraftSyncAdapter | null,
+) {
+  const [controller] = useState(() => new ComposerDraftController(repository, serverSync));
   const sealed = useSyncExternalStore(subscribeComposerFreeze, isComposerSealed, () => false);
   const routeProject = projectId ?? '';
   const snapshot = useSyncExternalStore(controller.subscribe,
