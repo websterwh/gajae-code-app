@@ -7,6 +7,7 @@ export type DurableQueuedDraft = {
   images: File[];
   options?: QueuedSendOptions;
   pendingSteer?: boolean;
+  handingOff?: boolean;
   steeredAt?: number;
   /** Recovered intents are not evidence that the previous process did not send. */
   requiresReview?: boolean;

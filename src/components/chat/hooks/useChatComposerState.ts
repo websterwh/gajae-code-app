@@ -20,7 +20,7 @@ import { classifyCommandInput, isAutoSendable, parseCommandName } from '../comma
 import { findAppUiCommand, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
 import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
-import { isHandingOff, queueFollowUpOnServer } from '../utils/queuedMessageSync';
+import { queueFollowUpOnServer } from '../utils/queuedMessageSync';
 import type { ComposerDraftRepository, ComposerRoute, DurableQueuedDraft } from '../utils/composerDraftStorage';
 import { decideQueueFlush } from '../utils/queueFlush';
 import { orderedListContinuation } from '../utils/orderedListContinuation';
@@ -504,7 +504,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       }
       queueOwner.current = composerOwner;
       const requestId = randomUUID();
-      const queuedDraft: QueuedDraft = { id: `handoff_${requestId}`, content: text, images: files, options: sendOptions };
+      const queuedDraft: QueuedDraft = { id: `queued_${requestId}`, handingOff: true, content: text, images: files, options: sendOptions };
       const queuedRoute = { projectId: projectId ?? '', conversation: draftConversation };
       clearComposer();
       eraseDraft();
@@ -528,7 +528,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
             updateQueue(queuedRoute, (q) => outcome === 'accepted'
               ? q.filter(item => item.id !== queuedDraft.id)
               : q.map(item => item.id === queuedDraft.id
-                ? { ...item, id: `queued_${requestId}`, requiresReview: outcome === 'review' || item.requiresReview }
+                ? { ...item, handingOff: false, requiresReview: outcome === 'review' || item.requiresReview }
                 : item));
             setQueuePulse((value) => value + 1);
           }
@@ -725,7 +725,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     priorLoading.current = isLoading;
     if (isLoading || switched) { queueInFlight.current = false; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }
     const head = queuedDrafts[0];
-    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview || isHandingOff(head?.id)), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
+    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview || head?.handingOff), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
     // The first render after a route change must not inherit another run's
     // activity. Re-evaluate the actual route after the subscription grace.
     if (switched && head && !isLoading) {

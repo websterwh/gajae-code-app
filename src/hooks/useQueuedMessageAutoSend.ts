@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 
 import { classifyCommandInput, isAutoSendable } from '../components/chat/commandDispatchPolicy';
-import { isHandingOff } from '../components/chat/utils/queuedMessageSync';
 import { readQueuedMessages, subscribeQueuedMessages, type StoredQueuedMessage, writeQueuedMessages } from '../components/chat/utils/chatStorage';
 import { beginComposerOperation, isComposerFrozen, subscribeComposerFreeze } from '../shared/composerFreeze';
 
@@ -30,7 +29,7 @@ export function decideQueuedDispatch(
 ): QueuedDispatchDecision {
   if (queued === null || queued === undefined) return hold('no-draft');
   if (!socketOpen) return hold('socket-closed');
-  if (queued.pendingSteer || isHandingOff(queued.id)) return hold('awaiting-steer');
+  if (queued.pendingSteer || queued.handingOff) return hold('awaiting-steer');
   // This background path has no attachment upload/review surface. Text-only
   // durable queues retain their existing automatic dispatch behavior.
   if (queued.attachmentCount || queued.requiresReview) return hold('needs-session-ui');

@@ -278,9 +278,10 @@ class ComposerDraftController {
       const key = queuedMessageKey(state.conversation);
       const prior = readComposerQueueProjection(state);
       if (prior.foreign && !state.queue.length) return;
-      const projection = state.queue.map(({ id, content, options, pendingSteer, steeredAt, images, requiresReview }) => ({
+      const projection = state.queue.map(({ id, content, options, pendingSteer, handingOff, steeredAt, images, requiresReview }) => ({
           ...(id ? { id } : {}), content, ...(options === undefined ? {} : { options }),
           ...(pendingSteer ? { pendingSteer: true } : {}),
+          ...(handingOff ? { handingOff: true } : {}),
           ...(typeof steeredAt === 'number' && Number.isFinite(steeredAt) ? { steeredAt } : {}),
           ...(images.length ? { attachmentCount: images.length } : {}),
           ...(requiresReview ? { requiresReview: true } : {}),

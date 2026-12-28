@@ -29,15 +29,15 @@ export type QueuedFollowUpArgs = {
   images?: unknown[];
 };
 
-export const isHandingOff = (id?: string) => Boolean(id?.startsWith('handoff_'));
-
 function retryAfter(ms: number) {
+  const page = window;
+  const doc = document;
   return new Promise<void>((resolve) => {
     const retry = () => {
       clearTimeout(timer);
-      window.removeEventListener('online', retry);
-      window.removeEventListener('gajae:queue-retry', retry);
-      document.removeEventListener('visibilitychange', retry);
+      page.removeEventListener('online', retry);
+      page.removeEventListener('gajae:queue-retry', retry);
+      doc.removeEventListener('visibilitychange', retry);
       resolve();
     };
     const timer = setTimeout(retry, ms);
@@ -71,6 +71,7 @@ export async function queueFollowUpOnServer({ requestId, stillQueued, sessionId,
       // The server may have committed the request before the connection failed.
     }
     uncertain = true;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return 'review';
     await retryAfter(delay);
     delay = Math.min(delay * 2, 60_000);
   } while (stillQueued());
