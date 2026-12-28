@@ -44,7 +44,7 @@ object AcceptedCertificate {
     // The connect screen shows the new certificate and asks again.
     val context = view.context
     Toast.makeText(context, R.string.certificate_rejected, Toast.LENGTH_LONG).show()
-    context.startActivity(Intent(context, MainActivity::class.java).setAction(ACTION_CHANGE_SERVER))
+    context.startActivity(Intent(context, NativeChatActivity::class.java).setAction(ACTION_CHANGE_SERVER))
   }
 
   private fun isServer(url: Uri): Boolean {

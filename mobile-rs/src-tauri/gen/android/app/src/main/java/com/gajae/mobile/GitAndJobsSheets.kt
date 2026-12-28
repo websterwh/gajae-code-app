@@ -1,5 +1,6 @@
 package com.gajae.mobile
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,10 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,13 +49,99 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import org.json.JSONObject
+
+/**
+ * Unified 6-tab Agent Sidebar matching src/components/agent-sidebar/:
+ * Git, Jobs, Exports, Environment, Stats, Browser.
+ */
+@Composable
+internal fun AgentSidebarFullScreenDialog(
+  initialTab: Int = 0,
+  project: GajaeProject?,
+  activeSession: GajaeSessionSummary?,
+  activeModel: String?,
+  serverOrigin: String,
+  api: GajaeApiClient,
+  onDismiss: () -> Unit,
+) {
+  val palette = GajaeTheme.palette
+  var tab by remember { mutableStateOf(initialTab.coerceIn(0, 5)) }
+  val tabs = listOf("Git", "Jobs", "Exports", "Env", "Stats", "Browser")
+
+  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .statusBarsPadding()
+          .navigationBarsPadding(),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.sidebar)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              "Agent Panel${project?.let { " · ${it.name}" } ?: ""}",
+              color = palette.foreground,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 15.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            activeSession?.let {
+              Text(it.title, color = palette.mutedForeground, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          TextButton(onClick = onDismiss) { Text("Done", color = palette.primary) }
+        }
+        GajaePillTabs(tabs, tab) { tab = it }
+        HorizontalDivider(color = palette.border)
+
+        Box(modifier = Modifier.weight(1f)) {
+          when (tab) {
+            0 -> if (project != null) GitPanelContent(project, api) else GajaeEmptyState("No project selected")
+            1 -> JobsPanelContent(project, activeSession?.id, api)
+            2 -> ExportsPanelContent(activeSession, api)
+            3 -> EnvironmentPanelContent(project, activeSession, activeModel, serverOrigin, api)
+            4 -> SessionStatsPanelContent(activeSession, api)
+            5 -> BrowserPanelContent(api)
+          }
+        }
+      }
+    }
+  }
+}
 
 @Composable
 internal fun GitStatusFullScreenDialog(
   project: GajaeProject,
   api: GajaeApiClient,
   onDismiss: () -> Unit,
-) {
+) = AgentSidebarFullScreenDialog(0, project, null, null, "", api, onDismiss)
+
+@Composable
+internal fun JobsFullScreenDialog(
+  defaultProjectPath: String,
+  api: GajaeApiClient,
+  onDismiss: () -> Unit,
+) = AgentSidebarFullScreenDialog(
+  initialTab = 1,
+  project = if (defaultProjectPath.isNotBlank()) GajaeProject(defaultProjectPath, defaultProjectPath.substringAfterLast('/'), defaultProjectPath, emptyList()) else null,
+  activeSession = null,
+  activeModel = null,
+  serverOrigin = "",
+  api = api,
+  onDismiss = onDismiss,
+)
+
+@Composable
+private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
   val palette = GajaeTheme.palette
   var status by remember { mutableStateOf<GajaeGitStatus?>(null) }
   var branches by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -75,234 +163,157 @@ internal fun GitStatusFullScreenDialog(
       res.onSuccess { status = it }.onFailure { error = it.message ?: "Failed to load git status." }
     }
     api.fetchGitBranches(project.id) { res -> res.onSuccess { branches = it } }
-    api.fetchGitCommits(project.id) { res -> res.onSuccess { commits = it } }
+    api.fetchGitCommits(project.id, limit = 20) { res -> res.onSuccess { commits = it } }
   }
 
   LaunchedEffect(project.id) { refresh() }
 
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-    Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .statusBarsPadding()
-          .navigationBarsPadding(),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.sidebar)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Git · ${project.name}", color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            status?.let {
-              Text(
-                "${it.branch} (↑${it.ahead} ↓${it.behind})",
-                color = palette.mutedForeground,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-              )
-            }
-          }
-          TextButton(onClick = { refresh() }, enabled = !loading && !busy) {
-            Text("Refresh", color = palette.primary, fontSize = 12.sp)
-          }
-          TextButton(onClick = onDismiss) {
-            Text("Done", color = palette.foreground, fontSize = 12.sp)
-          }
+  Column(modifier = Modifier.fillMaxSize()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      GajaeFilterChip(status?.branch ?: "Branch", selected = false) { showBranches = true }
+      GajaeFilterChip("Refresh", selected = false) { refresh() }
+      GajaeFilterChip("Fetch", selected = false) {
+        busy = true
+        api.gitAction(project.id, "fetch") { res ->
+          busy = false
+          res.onSuccess { notice = "Fetched."; refresh() }.onFailure { error = it.message }
         }
-        HorizontalDivider(color = palette.border)
-
-        if (!notice.isNullOrBlank()) {
-          Text(notice!!, color = palette.success, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+      }
+      GajaeFilterChip("Pull", selected = false) {
+        busy = true
+        api.gitAction(project.id, "pull") { res ->
+          busy = false
+          res.onSuccess { notice = "Pulled."; refresh() }.onFailure { error = it.message }
         }
-        if (!error.isNullOrBlank()) {
-          Text(error!!, color = palette.destructive, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+      }
+      GajaeFilterChip("Push", selected = false) {
+        busy = true
+        api.gitAction(project.id, "push") { res ->
+          busy = false
+          res.onSuccess { notice = "Pushed."; refresh() }.onFailure { error = it.message }
         }
+      }
+      GajaeFilterChip("Full diff", selected = false) {
+        diffTitle = "All changes"
+        api.fetchGitDiff(project.id) { res -> res.onSuccess { diffText = it }.onFailure { error = it.message } }
+      }
+    }
 
-        if (loading && status == null) {
-          Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = palette.primary)
-          }
-        } else {
-          LazyColumn(
-            modifier = Modifier
-              .weight(1f)
-              .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            // Actions row
-            item {
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                  onClick = { showBranches = true },
-                  enabled = branches.isNotEmpty() && !busy,
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Text("Branch", fontSize = 12.sp, color = palette.foreground)
-                }
-                OutlinedButton(
-                  onClick = {
-                    busy = true; notice = null; error = null
-                    api.gitAction(project.id, "pull") { res ->
-                      busy = false
-                      res.onSuccess { notice = "Pulled from remote."; refresh() }
-                        .onFailure { error = it.message ?: "Pull failed." }
-                    }
-                  },
-                  enabled = !busy,
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Text("Pull", fontSize = 12.sp, color = palette.foreground)
-                }
-                OutlinedButton(
-                  onClick = {
-                    busy = true; notice = null; error = null
-                    api.gitAction(project.id, "push") { res ->
-                      busy = false
-                      res.onSuccess { notice = "Pushed to remote."; refresh() }
-                        .onFailure { error = it.message ?: "Push failed." }
-                    }
-                  },
-                  enabled = !busy,
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Text("Push", fontSize = 12.sp, color = palette.foreground)
-                }
-              }
-            }
-
-            // Changed files
-            val files = status?.files.orEmpty()
-            item {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text("Changed files (${files.size})", color = palette.mutedForeground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                if (files.isNotEmpty()) {
-                  TextButton(
-                    onClick = {
-                      diffTitle = "Working tree diff"
-                      api.fetchGitDiff(project.id) { res ->
-                        res.onSuccess { diffText = it.ifBlank { "(empty diff)" } }
-                          .onFailure { error = it.message }
-                      }
-                    },
-                  ) {
-                    Text("View all diff", color = palette.primary, fontSize = 11.sp)
-                  }
-                }
-              }
-            }
-            if (files.isEmpty()) {
-              item {
-                Text("Working tree clean.", color = palette.mutedForeground, fontSize = 12.sp)
-              }
+    LazyColumn(
+      modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      notice?.let { item { GajaeNoticeBanner(it) } }
+      error?.let { item { GajaeErrorBanner(it) { error = null } } }
+      if (loading && status == null) {
+        item { GajaeLoadingRow("Loading git status…") }
+      }
+      status?.let { st ->
+        item {
+          GajaeSectionCard(title = "Working tree (${st.files.size})") {
+            if (!st.isRepository) {
+              Text("Not a git repository.", color = palette.mutedForeground, fontSize = 12.sp)
+            } else if (st.files.isEmpty()) {
+              Text("Clean working tree on ${st.branch}.", color = palette.mutedForeground, fontSize = 12.sp)
             } else {
-              items(files, key = { "${it.status}:${it.path}" }) { f ->
-                Surface(
-                  color = palette.card,
-                  shape = RoundedCornerShape(8.dp),
+              st.files.forEach { file ->
+                Row(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, palette.border, RoundedCornerShape(8.dp))
                     .clickable {
-                      diffTitle = f.path
-                      api.fetchGitDiff(project.id, f.path) { res ->
-                        res.onSuccess { diffText = it.ifBlank { "(no diff)" } }
-                          .onFailure { error = it.message }
+                      diffTitle = file.path
+                      api.fetchGitDiff(project.id, file.path) { res ->
+                        res.onSuccess { diffText = it }.onFailure { error = it.message }
                       }
-                    },
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      text = f.status,
-                      color = if (f.status == "D") palette.destructive else palette.primary,
-                      fontFamily = FontFamily.Monospace,
-                      fontWeight = FontWeight.Bold,
-                      fontSize = 12.sp,
-                    )
-                    Text(
-                      text = f.path,
-                      color = palette.foreground,
-                      fontFamily = FontFamily.Monospace,
-                      fontSize = 12.sp,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
-                }
-              }
-
-              item {
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
-                  value = commitMsg,
-                  onValueChange = { commitMsg = it },
-                  label = { Text("Commit message") },
-                  singleLine = false,
-                  maxLines = 3,
-                  modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                Button(
-                  onClick = {
-                    busy = true; notice = null; error = null
-                    api.gitCommit(project.id, commitMsg) { res ->
-                      busy = false
-                      res.onSuccess {
-                        commitMsg = ""
-                        notice = "Committed."
-                        refresh()
-                      }.onFailure { error = it.message ?: "Commit failed." }
                     }
-                  },
-                  enabled = !busy && commitMsg.isNotBlank(),
-                  colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.primaryForeground),
-                  modifier = Modifier.fillMaxWidth(),
+                    .padding(vertical = 5.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text("Commit changes")
+                  Text(
+                    "${file.status}  ${file.path}",
+                    color = palette.foreground,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  Text(
+                    if (file.staged) "staged" else "diff",
+                    color = if (file.staged) palette.success else palette.primary,
+                    fontSize = 10.sp,
+                  )
                 }
+                HorizontalDivider(color = palette.border.copy(alpha = 0.35f))
               }
             }
-
-            // Recent commits
-            if (commits.isNotEmpty()) {
-              item {
-                Spacer(Modifier.height(6.dp))
-                Text("Recent commits", color = palette.mutedForeground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-              }
-              items(commits, key = { it.hash }) { c ->
-                Surface(
-                  color = palette.card,
-                  shape = RoundedCornerShape(8.dp),
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, palette.border, RoundedCornerShape(8.dp)),
-                ) {
-                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      Text(c.shortHash, color = palette.primary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                      Text(c.author, color = palette.mutedForeground, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(c.message, color = palette.foreground, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (st.isRepository) {
+              Spacer(Modifier.height(4.dp))
+              OutlinedTextField(
+                value = commitMsg,
+                onValueChange = { commitMsg = it },
+                placeholder = { Text("Commit message…", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+              )
+              Button(
+                onClick = {
+                  if (commitMsg.isBlank()) return@Button
+                  busy = true
+                  api.gitCommit(project.id, commitMsg) { res ->
+                    busy = false
+                    res.onSuccess {
+                      commitMsg = ""
+                      notice = "Committed."
+                      refresh()
+                    }.onFailure { error = it.message }
                   }
-                }
-              }
+                },
+                enabled = !busy && commitMsg.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
+                modifier = Modifier.fillMaxWidth(),
+              ) { Text("Commit changes") }
             }
           }
         }
       }
+
+      if (commits.isNotEmpty()) {
+        item {
+          GajaeSectionCard(title = "Recent commits (${commits.size})") {
+            commits.forEach { c ->
+              Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Text(
+                  "${c.shortHash}  ${c.message}",
+                  color = palette.foreground,
+                  fontSize = 12.sp,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  buildString {
+                    append(c.author)
+                    if (c.date.isNotBlank()) append(" · ").append(c.date)
+                    if (c.stats.isNotBlank()) append(" · ").append(c.stats)
+                  },
+                  color = palette.mutedForeground,
+                  fontSize = 10.sp,
+                )
+              }
+              HorizontalDivider(color = palette.border.copy(alpha = 0.35f))
+            }
+          }
+        }
+      }
+      item { Spacer(Modifier.height(12.dp)) }
     }
   }
 
@@ -310,30 +321,26 @@ internal fun GitStatusFullScreenDialog(
     AlertDialog(
       onDismissRequest = { showBranches = false },
       containerColor = palette.card,
-      title = { Text("Checkout branch", color = palette.foreground) },
+      title = { Text("Checkout branch", color = palette.foreground, fontWeight = FontWeight.SemiBold) },
       text = {
-        LazyColumn(modifier = Modifier.fillMaxWidth().height(260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          items(branches, key = { it }) { b ->
-            val current = b == status?.branch
+        LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+          items(branches) { b ->
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
                   showBranches = false
-                  if (!current) {
-                    busy = true; notice = null; error = null
-                    api.checkoutBranch(project.id, b) { res ->
-                      busy = false
-                      res.onSuccess { notice = "Switched to $b"; refresh() }
-                        .onFailure { error = it.message ?: "Checkout failed." }
-                    }
+                  busy = true
+                  api.checkoutBranch(project.id, b) { res ->
+                    busy = false
+                    res.onSuccess { notice = "Switched to $b"; refresh() }.onFailure { error = it.message }
                   }
                 }
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(vertical = 10.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-              Text(b, color = if (current) palette.primary else palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-              if (current) Text("current", color = palette.primary, fontSize = 11.sp)
+              Text(b, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+              if (b == status?.branch) Text("current", color = palette.primary, fontSize = 10.sp)
             }
           }
         }
@@ -347,24 +354,16 @@ internal fun GitStatusFullScreenDialog(
       Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
           Row(
-            modifier = Modifier.fillMaxWidth().background(palette.sidebar).padding(12.dp),
+            modifier = Modifier.fillMaxWidth().background(palette.sidebar).padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(diffTitle, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(diffTitle, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             TextButton(onClick = { diffText = null }) { Text("Close", color = palette.primary) }
           }
           HorizontalDivider(color = palette.border)
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState())
-              .padding(12.dp),
-          ) {
-            SelectionContainer {
-              Text(diff, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp)
-            }
+          LazyColumn(modifier = Modifier.weight(1f).padding(8.dp)) {
+            item { SelectionContainer { UnifiedDiffText(diff) } }
           }
         }
       }
@@ -373,165 +372,305 @@ internal fun GitStatusFullScreenDialog(
 }
 
 @Composable
-internal fun JobsFullScreenDialog(
-  projects: List<GajaeProject>,
-  activeProject: GajaeProject?,
-  api: GajaeApiClient,
-  onDismiss: () -> Unit,
-) {
+private fun JobsPanelContent(project: GajaeProject?, activeSessionId: String?, api: GajaeApiClient) {
   val palette = GajaeTheme.palette
   var jobs by remember { mutableStateOf<List<GajaeJob>>(emptyList()) }
+  var showArchived by remember { mutableStateOf(false) }
+  var newPrompt by remember { mutableStateOf("") }
+  var selectedJob by remember { mutableStateOf<GajaeJob?>(null) }
+  var jobEvents by remember { mutableStateOf<List<GajaeJobEvent>>(emptyList()) }
+  var jobDiff by remember { mutableStateOf<String?>(null) }
+  var turnMsg by remember { mutableStateOf("") }
   var loading by remember { mutableStateOf(true) }
+  var notice by remember { mutableStateOf<String?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
-  var showCreate by remember { mutableStateOf(false) }
-  var jobPrompt by remember { mutableStateOf("") }
-  var selectedProject by remember { mutableStateOf(activeProject ?: projects.firstOrNull()) }
 
   fun refresh() {
     loading = true
-    error = null
     api.fetchJobs { res ->
       loading = false
-      res.onSuccess { jobs = it }.onFailure { error = it.message ?: "Failed to load jobs." }
+      res.onSuccess { jobs = it }.onFailure { error = it.message }
     }
   }
-
   LaunchedEffect(Unit) { refresh() }
 
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-    Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .statusBarsPadding()
-          .navigationBarsPadding(),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.sidebar)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text("Jobs", color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-          TextButton(onClick = { showCreate = true }, enabled = projects.isNotEmpty()) {
-            Text("+ New", color = palette.primary, fontSize = 12.sp)
-          }
-          TextButton(onClick = { refresh() }) {
-            Text("Refresh", color = palette.primary, fontSize = 12.sp)
-          }
-          TextButton(onClick = onDismiss) {
-            Text("Done", color = palette.foreground, fontSize = 12.sp)
-          }
-        }
-        HorizontalDivider(color = palette.border)
+  val visible = jobs.filter { if (showArchived) true else !it.archived }
 
-        if (!error.isNullOrBlank()) {
-          Text(error!!, color = palette.destructive, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
-        }
-
-        if (loading && jobs.isEmpty()) {
-          Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = palette.primary)
-          }
-        } else if (jobs.isEmpty()) {
-          Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("No jobs yet.", color = palette.mutedForeground, fontSize = 13.sp)
-          }
-        } else {
-          LazyColumn(
-            modifier = Modifier
-              .weight(1f)
-              .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            items(jobs, key = { it.id }) { job ->
-              Surface(
-                color = palette.card,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
-              ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(job.status.uppercase(), color = palette.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text(job.id.take(12), color = palette.mutedForeground, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                  }
-                  Text(job.message, color = palette.foreground, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                  Text(
-                    job.projectPath,
-                    color = palette.mutedForeground,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (job.status == "running" || job.status == "queued") {
-                      OutlinedButton(onClick = {
-                        api.jobAction(job.id, "abort") { refresh() }
-                      }) {
-                        Text("Abort", fontSize = 11.sp, color = palette.destructive)
-                      }
-                    }
-                    OutlinedButton(onClick = {
-                      api.jobAction(job.id, if (job.archived) "unarchive" else "archive") { refresh() }
-                    }) {
-                      Text(if (job.archived) "Unarchive" else "Archive", fontSize = 11.sp, color = palette.foreground)
-                    }
-                  }
-                }
+  LazyColumn(
+    modifier = Modifier.fillMaxSize().padding(12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    notice?.let { item { GajaeNoticeBanner(it) } }
+    error?.let { item { GajaeErrorBanner(it) { error = null } } }
+    item {
+      GajaeSectionCard(title = "New background job") {
+        OutlinedTextField(
+          value = newPrompt,
+          onValueChange = { newPrompt = it },
+          placeholder = { Text("Describe the task for the job…", fontSize = 12.sp) },
+          maxLines = 3,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+            onClick = {
+              val path = project?.fullPath.orEmpty()
+              if (path.isBlank() || newPrompt.isBlank()) { error = "Select a project and enter a prompt."; return@Button }
+              api.createJob(path, newPrompt) { res ->
+                res.onSuccess { newPrompt = ""; notice = "Job created."; refresh() }.onFailure { error = it.message }
               }
-            }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
+            modifier = Modifier.weight(1f),
+          ) { Text("Start job") }
+          OutlinedButton(onClick = { showArchived = !showArchived }) {
+            Text(if (showArchived) "Hide archived" else "Show archived", fontSize = 11.sp)
+          }
+          OutlinedButton(onClick = { refresh() }) { Text("Refresh", fontSize = 11.sp) }
+        }
+      }
+    }
+    if (loading && jobs.isEmpty()) item { GajaeLoadingRow("Loading jobs…") }
+    if (!loading && visible.isEmpty()) item { GajaeEmptyState("No jobs yet") }
+    items(visible, key = { it.id }) { job ->
+      GajaeSectionCard(
+        title = job.status.uppercase(),
+        trailing = {
+          Text(job.id.take(8), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        },
+      ) {
+        Text(job.message, color = palette.foreground, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(job.projectPath, color = palette.mutedForeground, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+          modifier = Modifier.horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          GajaeFilterChip("Details", selected = false) {
+            selectedJob = job
+            jobDiff = null
+            api.fetchJobEvents(job.id) { res -> res.onSuccess { jobEvents = it } }
+          }
+          GajaeFilterChip("Diff", selected = false) {
+            selectedJob = job
+            api.fetchJobGitDiff(job.id) { res -> res.onSuccess { jobDiff = it }.onFailure { error = it.message } }
+          }
+          if (job.status == "running") {
+            GajaeFilterChip("Abort", selected = false) { api.jobAction(job.id, "abort") { refresh() } }
+          }
+          if (job.archived) {
+            GajaeFilterChip("Unarchive", selected = false) { api.jobAction(job.id, "unarchive") { refresh() } }
+          } else {
+            GajaeFilterChip("Archive", selected = false) { api.jobAction(job.id, "archive") { refresh() } }
+          }
+          GajaeFilterChip("Publish branch", selected = false) {
+            api.jobGitAction(job.id, "publish") { res -> res.onSuccess { notice = "Published." }.onFailure { error = it.message } }
+          }
+          GajaeFilterChip("Open PR", selected = false) {
+            api.jobGitAction(job.id, "pr") { res -> res.onSuccess { notice = "PR requested." }.onFailure { error = it.message } }
           }
         }
       }
     }
   }
 
-  if (showCreate) {
+  selectedJob?.let { job ->
     AlertDialog(
-      onDismissRequest = { showCreate = false },
+      onDismissRequest = { selectedJob = null },
       containerColor = palette.card,
-      title = { Text("Create job", color = palette.foreground) },
+      title = { Text("Job ${job.id.take(8)} · ${job.status}", color = palette.foreground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text("Project: ${selectedProject?.name ?: "None"}", color = palette.mutedForeground, fontSize = 12.sp)
-          OutlinedTextField(
-            value = jobPrompt,
-            onValueChange = { jobPrompt = it },
-            label = { Text("Task prompt") },
-            maxLines = 5,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            val proj = selectedProject ?: return@Button
-            api.createJob(proj.path, jobPrompt) { res ->
-              res.onSuccess {
-                jobPrompt = ""
-                showCreate = false
-                refresh()
-              }.onFailure { error = it.message ?: "Failed to create job." }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          val diff = jobDiff
+          if (diff != null) {
+            LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+              item { SelectionContainer { UnifiedDiffText(diff) } }
             }
-          },
-          enabled = selectedProject != null && jobPrompt.isNotBlank(),
-          colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.primaryForeground),
-        ) {
-          Text("Start")
+          } else {
+            LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+              if (jobEvents.isEmpty()) item { Text("No events yet.", color = palette.mutedForeground, fontSize = 12.sp) }
+              items(jobEvents, key = { it.seq }) { ev ->
+                Text("[${ev.type}] ${ev.summary}", color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+              }
+            }
+          }
+          if (!activeSessionId.isNullOrBlank()) {
+            OutlinedTextField(
+              value = turnMsg,
+              onValueChange = { turnMsg = it },
+              placeholder = { Text("Send follow-up turn…", fontSize = 12.sp) },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+              onClick = {
+                if (turnMsg.isBlank()) return@Button
+                api.sendJobTurn(job.id, activeSessionId, turnMsg) { res ->
+                  res.onSuccess { turnMsg = ""; notice = "Turn sent." }.onFailure { error = it.message }
+                }
+              },
+              modifier = Modifier.fillMaxWidth(),
+            ) { Text("Send turn") }
+          }
         }
       },
-      dismissButton = {
-        TextButton(onClick = { showCreate = false }) { Text("Cancel") }
-      },
+      confirmButton = { TextButton(onClick = { selectedJob = null }) { Text("Close") } },
     )
+  }
+}
+
+@Composable
+private fun ExportsPanelContent(session: GajaeSessionSummary?, api: GajaeApiClient) {
+  val context = LocalContext.current
+  val palette = GajaeTheme.palette
+  var content by remember { mutableStateOf<String?>(null) }
+  var loading by remember { mutableStateOf(false) }
+  var error by remember { mutableStateOf<String?>(null) }
+
+  Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (session == null) {
+      GajaeEmptyState("No session selected")
+      return@Column
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(
+        onClick = {
+          loading = true
+          error = null
+          api.exportSession(session.id) { res ->
+            loading = false
+            res.onSuccess { content = it }.onFailure { error = it.message }
+          }
+        },
+        colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
+      ) { Text(if (loading) "Exporting…" else "Export transcript") }
+      content?.let { text ->
+        OutlinedButton(onClick = {
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, session.title)
+            putExtra(Intent.EXTRA_TEXT, text)
+          }
+          context.startActivity(Intent.createChooser(intent, "Share transcript"))
+        }) { Text("Share") }
+      }
+    }
+    error?.let { GajaeErrorBanner(it) }
+    content?.let { text ->
+      LazyColumn(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+          .padding(10.dp),
+      ) {
+        item { SelectionContainer { Text(text, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) } }
+      }
+    }
+  }
+}
+
+@Composable
+private fun EnvironmentPanelContent(
+  project: GajaeProject?,
+  session: GajaeSessionSummary?,
+  activeModel: String?,
+  serverOrigin: String,
+  api: GajaeApiClient,
+) {
+  val palette = GajaeTheme.palette
+  var hostStatus by remember { mutableStateOf<JSONObject?>(null) }
+  LaunchedEffect(Unit) { api.fetchHostStatus { res -> res.onSuccess { hostStatus = it } } }
+
+  LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    item {
+      GajaeSectionCard(title = "Runtime Environment") {
+        EnvRow("Server", serverOrigin.ifBlank { "Connected" })
+        EnvRow("Project", project?.name ?: "None")
+        EnvRow("Path", project?.fullPath ?: "—")
+        EnvRow("Provider", session?.provider ?: "gjc")
+        EnvRow("Model", activeModel ?: "Default")
+        session?.worktreePath?.let { EnvRow("Worktree", it) }
+        EnvRow("App Version", BuildConfig.VERSION_NAME)
+      }
+    }
+    hostStatus?.let { hs ->
+      item {
+        GajaeSectionCard(title = "Host Control") {
+          SelectionContainer {
+            Text(hs.toString(2).take(1500), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun EnvRow(label: String, value: String) {
+  val palette = GajaeTheme.palette
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Text(label, color = palette.mutedForeground, fontSize = 12.sp)
+    Text(value, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+  }
+}
+
+@Composable
+private fun SessionStatsPanelContent(session: GajaeSessionSummary?, api: GajaeApiClient) {
+  val palette = GajaeTheme.palette
+  var stats by remember { mutableStateOf<JSONObject?>(null) }
+  var overview by remember { mutableStateOf<GajaeStatsOverview?>(null) }
+  LaunchedEffect(session?.id) {
+    session?.id?.let { sid -> api.fetchSessionStats(sid) { res -> res.onSuccess { stats = it } } }
+    api.fetchStatsOverview { res -> res.onSuccess { overview = it } }
+  }
+  LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    stats?.let { s ->
+      item {
+        GajaeSectionCard(title = "Current Session Usage") {
+          SelectionContainer { Text(s.toString(2).take(1200), color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
+        }
+      }
+    }
+    overview?.let { ov ->
+      item {
+        GajaeSectionCard(title = "Lifetime Overview") {
+          EnvRow("Sessions", ov.totalSessions.toString())
+          EnvRow("Messages", ov.totalMessages.toString())
+          EnvRow("Input Tokens", formatTokens(ov.totalInputTokens))
+          EnvRow("Output Tokens", formatTokens(ov.totalOutputTokens))
+          EnvRow("Estimated Cost", formatUsd(ov.totalCostUsd))
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BrowserPanelContent(api: GajaeApiClient) {
+  val palette = GajaeTheme.palette
+  var backend by remember { mutableStateOf("builtin") }
+  var readiness by remember { mutableStateOf<JSONObject?>(null) }
+  var activity by remember { mutableStateOf<JSONObject?>(null) }
+  LaunchedEffect(Unit) {
+    api.fetchBrowserBackend { res -> res.onSuccess { backend = it } }
+    api.fetchEgoReadiness { res -> res.onSuccess { readiness = it } }
+    api.fetchEgoActivity { res -> res.onSuccess { activity = it } }
+  }
+  LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    item {
+      GajaeSectionCard(title = "Browser Backend") {
+        EnvRow("Active backend", backend)
+        readiness?.let { r ->
+          SelectionContainer { Text(r.toString(2).take(1000), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
+        }
+      }
+    }
+    activity?.let { a ->
+      item {
+        GajaeSectionCard(title = "Ego Browser Activity") {
+          SelectionContainer { Text(a.toString(2).take(1200), color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
+        }
+      }
+    }
   }
 }
