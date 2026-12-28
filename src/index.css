@@ -549,6 +549,15 @@
     contain: layout style paint;
   }
 
+  /* Keep native text selection inside a single user bubble instead of letting
+     mobile WebView drag handles or Select All spill across the session. */
+  .chat-message.user [data-user-message-text] {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+    user-select: contain;
+  }
+
   /* Code wraps at spaces first and breaks inside a token only when the token
      alone is wider than the line; break-all cut "today" into "toda y". */
   .chat-message pre,
