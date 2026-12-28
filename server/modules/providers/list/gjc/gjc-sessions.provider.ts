@@ -236,6 +236,8 @@ async function streamGjcSessionMessages(
           continue;
         }
 
+        const hasUserImages = role === 'user' && hasToolResultImages(content);
+        let attachedUserImages = false;
         let partIndex = 0;
         for (const rawPart of content) {
           if (!rawPart || typeof rawPart !== 'object') {
@@ -252,6 +254,8 @@ async function streamGjcSessionMessages(
               if (!text.trim()) {
                 break;
               }
+              const withImages = hasUserImages && !attachedUserImages;
+              if (withImages) attachedUserImages = true;
               emit({
                 uuid: `${partId}:text`,
                 timestamp,
@@ -259,6 +263,7 @@ async function streamGjcSessionMessages(
                   role,
                   content: text,
                 },
+                ...(withImages ? { imageParts: content } : {}),
               });
               break;
             }
@@ -303,6 +308,17 @@ async function streamGjcSessionMessages(
             default:
               break;
           }
+        }
+        if (hasUserImages && !attachedUserImages) {
+          emit({
+            uuid: `${entryId}:0:image`,
+            timestamp,
+            message: {
+              role: 'user',
+              content: '',
+            },
+            imageParts: content,
+          });
         }
       } catch (error) {
         if (error instanceof AppError) throw error;
@@ -410,7 +426,8 @@ export class GjcSessionsProvider implements IProviderSessions {
 
     if (raw.message?.role === 'user') {
       const content = typeof raw.message.content === 'string' ? raw.message.content : '';
-      if (!content.trim()) {
+      const hasImages = hasToolResultImages(raw.imageParts);
+      if (!content.trim() && !hasImages) {
         return [];
       }
       return [createNormalizedMessage({
@@ -571,7 +588,7 @@ export class GjcSessionsProvider implements IProviderSessions {
         for (const message of this.normalizeHistoryEntry(raw, sessionId, sessionIsRunning)) {
           const position = index.length;
           const time = Date.parse(message.timestamp);
-          index.push({ ordinal: position, time: Number.isFinite(time) ? time : 0, kind: message.kind, toolId: message.toolId, hasImages: message.kind === 'tool_result' && hasToolResultImages(raw.imageParts) });
+          index.push({ ordinal: position, time: Number.isFinite(time) ? time : 0, kind: message.kind, toolId: message.toolId, hasImages: (message.kind === 'tool_result' || message.role === 'user') && hasToolResultImages(raw.imageParts) });
           // Lengths, not a serialization: the bound only has to stay in the
           // right order of magnitude, and stringifying every row would cost as
           // much as the pass it is meant to save.
@@ -619,7 +636,7 @@ export class GjcSessionsProvider implements IProviderSessions {
         for (const message of this.normalizeHistoryEntry(raw, sessionId, sessionIsRunning)) {
           const position = ordinal++;
           if (!wanted.has(position)) continue;
-          if (includeImages && message.kind === 'tool_result' && raw.imageParts) {
+          if (includeImages && (message.kind === 'tool_result' || message.role === 'user') && raw.imageParts) {
             const images = storeToolResultImages(raw.imageParts);
             if (images.length) message.images = images;
           }

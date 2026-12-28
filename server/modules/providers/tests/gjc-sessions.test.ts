@@ -1349,6 +1349,47 @@ test('tool image previews are recreated for selected history rows only when enab
   }
 });
 
+test('inline user-attached images are preserved in history with or without prompt text', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'gjc-user-image-history-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const restoreLiveSessionDir = patchLiveSessionDir(path.join(tempRoot, 'live-sessions'));
+  const pngData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/1sAAAAASUVORK5CYII=';
+  try {
+    const file = await writeGjcTranscript(tempRoot, 'gjc-user-image-history', workspacePath, { firstUserMessage: 'Describe this image' });
+    const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    const userLine = lines.find(line => line.message?.role === 'user');
+    userLine.message.content.push({ type: 'image', mimeType: 'image/png', data: pngData });
+    lines.push({
+      type: 'message',
+      id: 'user-image-only',
+      timestamp: new Date(Date.now() + 1000).toISOString(),
+      message: { role: 'user', content: [{ type: 'image', mimeType: 'image/png', data: pngData }] },
+    });
+    await writeFile(file, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+    await withIsolatedDatabase(async () => {
+      await new GjcSessionSynchronizer().synchronize();
+      const provider = new GjcSessionsProvider();
+      const disabled = await provider.fetchHistory('gjc-user-image-history', { limit: 10, includeImages: false });
+      assert.equal(disabled.messages.length, 2);
+      assert.equal(disabled.messages[0]?.images, undefined);
+      assert.equal(disabled.messages[1]?.images, undefined);
+      const enabled = await provider.fetchHistory('gjc-user-image-history', { limit: 10, includeImages: true });
+      assert.equal(enabled.messages.length, 2);
+      assert.equal(enabled.messages[0]?.content, 'Describe this image');
+      assert.match((enabled.messages[0]?.images as { path: string }[])[0].path, /^tool-[a-f0-9]{64}\.png$/u);
+      assert.equal(enabled.messages[1]?.content, '');
+      assert.match((enabled.messages[1]?.images as { path: string }[])[0].path, /^tool-[a-f0-9]{64}\.png$/u);
+      assert.doesNotMatch(JSON.stringify(enabled), /iVBORw0KGgo/);
+    });
+  } finally {
+    restoreLiveSessionDir();
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 
 test('a watcher cannot publish an old transcript while the app is relocating it', { concurrency: false }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'gjc-moving-index-'));
