@@ -204,6 +204,106 @@ class GajaeApiClient(
     )
   }
 
+  fun fetchRunningSessions(onResult: (Result<Set<String>>) -> Unit) {
+    thread(name = "gajae-running") {
+      val result = runCatching {
+        val req = requestBuilder("${server.origin}/api/providers/sessions/running")
+          .get()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          val obj = JSONObject(body)
+          val arr = obj.optJSONObject("data")?.optJSONArray("sessions")
+            ?: obj.optJSONArray("sessions")
+            ?: JSONArray()
+          val ids = LinkedHashSet<String>(arr.length())
+          for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val sid = item.optString("sessionId").ifBlank { item.optString("id") }
+            if (sid.isNotBlank()) ids.add(sid)
+          }
+          ids
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun createSession(
+    projectId: String,
+    projectName: String,
+    projectPath: String,
+    provider: String = "gjc",
+    onResult: (Result<GajaeSessionSummary>) -> Unit,
+  ) {
+    thread(name = "gajae-create-session") {
+      val result = runCatching {
+        val payload = JSONObject()
+          .put("provider", provider)
+          .put("projectPath", projectPath)
+          .toString()
+          .toRequestBody("application/json".toMediaType())
+        val req = requestBuilder("${server.origin}/api/providers/sessions")
+          .post(payload)
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+          val obj = JSONObject(body)
+          val data = obj.optJSONObject("data") ?: obj
+          val sid = data.optString("sessionId").ifBlank { data.optString("id") }
+          if (sid.isBlank()) throw IOException("Server did not return a session id.")
+          GajaeSessionSummary(
+            id = sid,
+            title = "New session",
+            projectId = projectId,
+            projectName = projectName,
+            provider = data.optString("provider", provider),
+            updatedAt = null,
+          )
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun renameSession(sessionId: String, summary: String, onResult: (Result<Unit>) -> Unit) {
+    thread(name = "gajae-rename-session") {
+      val result = runCatching {
+        val encoded = java.net.URLEncoder.encode(sessionId, "UTF-8")
+        val payload = JSONObject()
+          .put("summary", summary.trim())
+          .toString()
+          .toRequestBody("application/json".toMediaType())
+        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
+          .put(payload)
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
+  fun archiveSession(sessionId: String, onResult: (Result<Unit>) -> Unit) {
+    thread(name = "gajae-archive-session") {
+      val result = runCatching {
+        val encoded = java.net.URLEncoder.encode(sessionId, "UTF-8")
+        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
+          .delete()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
+        }
+      }
+      mainHandler.post { onResult(result) }
+    }
+  }
+
   fun abortSession(sessionId: String): Boolean {
     return sendFrame(JSONObject().put("type", "chat.abort").put("sessionId", sessionId))
   }
