@@ -392,8 +392,8 @@ const unsubscribeTelegramTurnStream = chatRunRegistry.onRunEvent(({ appSessionId
 const sessionOwnerId = (sessionId) => Number(chatRunRegistry.getRun(sessionId)?.writer.userId ?? userDb.getFirstUser()?.id);
 const runNotifications = createRunNotifications();
 const unsubscribeRunNotifications = chatRunRegistry.onRunEvent(({ appSessionId, provider, event }) => {
-    runNotifications.observe({ sessionId: appSessionId, userId: sessionOwnerId(appSessionId), provider, event });
     if (event.kind === 'complete') releasePhone(appSessionId);
+    runNotifications.observe({ sessionId: appSessionId, userId: sessionOwnerId(appSessionId), provider, event });
 });
 configurePhoneWaker({
     available: (sessionId) => hasWebPushFeature(sessionOwnerId(sessionId), FEATURE_PHONE_WAKE),

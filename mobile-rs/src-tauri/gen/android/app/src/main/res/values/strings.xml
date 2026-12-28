@@ -2,6 +2,7 @@
     <string name="app_name">Gajae</string>
     <string name="main_activity_title">Gajae</string>
     <string name="push_channel">Runs and approvals</string>
+    <string name="push_progress_channel">Running status</string>
     <string name="download_saved">Saved to Downloads</string>
     <string name="download_failed">Download failed</string>
     <string name="certificate_rejected">This server\'s certificate is not accepted. Tap Connect to review it.</string>

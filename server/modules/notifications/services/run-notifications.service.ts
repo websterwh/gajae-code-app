@@ -13,7 +13,7 @@ import { notificationPreferencesDb } from '@/modules/database/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import {
-  buildNotificationPayload, createNotificationEvent, finalNotification, notifyRunFailed, notifyUserIfEnabled,
+  beginNotificationRun, buildNotificationPayload, createNotificationEvent, notifyRunFailed, notifyUserIfEnabled,
 } from './notification-orchestrator.service.js';
 import { CHANNEL_WEB_PUSH, FEATURE_RUN_PROGRESS, hasWebPushFeature, sendWebPushNotification } from './web-push.service.js';
 
@@ -29,6 +29,7 @@ const MAX_STATUS_CHARS = 120;
 
 type Timer = ReturnType<typeof setTimeout>;
 type Run = {
+  result: ReturnType<typeof beginNotificationRun>;
   userId: number;
   provider: string;
   startedAt: number;
@@ -72,7 +73,7 @@ const topicFor = (sessionId: string): string => createHash('sha256').update(sess
 
 export function createRunNotifications() {
   const runs = new Map<string, Run>();
-  const endings = new Set<Timer>();
+  const endings = new Map<string, Timer>();
 
   const push = (sessionId: string, run: Run, code: 'run.progress' | 'run.dismiss') => {
     if (!notificationPreferencesDb.getPreferences(run.userId)?.channels?.[CHANNEL_WEB_PUSH]) return;
@@ -97,7 +98,9 @@ export function createRunNotifications() {
     run.timer = setTimeout(() => {
       run.sentStatus = run.status;
       run.sentAt = Date.now();
-      push(sessionId, run, 'run.progress');
+      if (run.result.issued) return;
+      try { push(sessionId, run, 'run.progress'); }
+      catch (error) { console.error('Run status unavailable:', error); }
       schedule(sessionId, run);
     }, Math.max(0, wait - Date.now()));
     run.timer.unref?.();
@@ -140,18 +143,16 @@ export function createRunNotifications() {
     for (const timer of run.approvals.values()) clearTimeout(timer);
     const failed = event.aborted !== true && typeof event.exitCode === 'number' && event.exitCode !== 0;
     const timer = setTimeout(() => {
-      endings.delete(timer);
-      const final = finalNotification(sessionId);
-      if (failed && final.issuedAt < run.startedAt) {
+      endings.delete(sessionId);
+      if (failed && !run.result.issued) {
         void notifyRunFailed({
           userId: run.userId, provider: run.provider, sessionId, error: run.lastError ?? 'The run could not start.',
         } as never);
       }
-      // A next run already shows its own status.
-      if (run.shown && !runs.has(sessionId) && finalNotification(sessionId).pushedAt < run.startedAt) push(sessionId, run, 'run.dismiss');
+      if (run.shown && !run.result.pushed) push(sessionId, run, 'run.dismiss');
     }, RESULT_GRACE_MS);
     timer.unref?.();
-    endings.add(timer);
+    endings.set(sessionId, timer);
   };
 
   return {
@@ -160,7 +161,10 @@ export function createRunNotifications() {
       if (!Number.isInteger(userId) || userId <= 0) return;
       let run = runs.get(sessionId);
       if (!run) {
+        clearTimeout(endings.get(sessionId));
+        endings.delete(sessionId);
         run = {
+          result: beginNotificationRun(sessionId),
           userId, provider, startedAt: Date.now(), status: 'Starting', sentStatus: null, sentAt: 0,
           shown: false, approvals: new Map(), timer: null, lastError: null,
         };
@@ -182,7 +186,7 @@ export function createRunNotifications() {
         for (const timer of run.approvals.values()) clearTimeout(timer);
       }
       runs.clear();
-      for (const timer of endings) clearTimeout(timer);
+      for (const timer of endings.values()) clearTimeout(timer);
       endings.clear();
     },
   };

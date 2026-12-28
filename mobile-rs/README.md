@@ -13,7 +13,7 @@ An Android client for an existing Gajae server. It contains no server and does n
 - **HTTP and untrusted certificates:** see [below](#http-and-untrusted-certificates). Both need your agreement once per address.
 - **Sign-in:** your provider's page opens in a browser tab over the app and returns straight to it. It uses the server's existing callback URL, so the provider needs no change. The password form works inside the app.
 - **Persistent login:** the server recognises the `GajaeMobile/<version>` user agent and gives the session a 30-day idle window, up to one year. An explicit `GAJAE_SESSION_MAX_HOURS` still caps it. Signing out or changing the sign-in policy revokes it.
-- **Notifications:** Settings > Notifications subscribes the phone through UnifiedPush to the server's existing Web Push channel. Without a UnifiedPush app installed it uses Google Play services; no Firebase project is needed.
+- **Notifications:** Settings > Notifications subscribes the phone through UnifiedPush to the server's existing Web Push channel. Without a UnifiedPush app installed it uses Google Play services; no Firebase project is needed. Each session has one notification (`SessionNotifications.kt`): a silent status while the agent works, then an alert when it waits for you, finishes or fails. The status changes at most every 30 seconds and can be swiped away for the rest of that run.
 - **Files:** uploads use the Android picker; downloads are saved to Downloads.
 - **Phone control:** off until you turn it on; see [below](#phone-control).
 
@@ -21,17 +21,18 @@ An Android client for an existing Gajae server. It contains no server and does n
 
 Turn on Settings > Phone > *Allow phone control*, and Gajae in Android's accessibility settings. An app installed from an APK may first need *Allow restricted settings* in its Android app info. The agent's `phone` tool can then open apps, read the screen, tap, swipe, type, and go back or home, from any session on the server, on the phone or on a computer.
 
-- **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. One phone is connected at a time; the newest wins. It disconnects 10 seconds after the phone is locked, because a locked phone cannot be controlled, and reconnects when it is unlocked.
+- **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. With notifications on, *Allow phone control* only permits it: the first action of a session wakes the phone with a push, and the phone disconnects when the last session that used it ends, or after five minutes without an action (`PhoneConnection.kt`). Without notifications nothing could wake it, so it stays connected while unlocked. A locked phone answers that it is locked and connects if it is unlocked within two minutes. One phone is connected at a time; the newest wins.
 - **Overlay:** a floating bubble (`PhoneOverlay.kt`) whose ring spins while the agent works. A tap opens a card with the current step and *Stop*; another tap shrinks it. Both can be dragged. It opens by itself for a question. 
-- **Permissions:** the session's permission mode decides. *Ask* asks in the chat, then on the card at the start of a run, after two idle minutes, before taps that look sensitive (send, pay, delete) and before entering a password. *Auto-approve edits* only reads the screen. *Bypass* asks nothing.
-- **ADB access:** optional, through the [Shizuku](https://shizuku.rikka.app/) app, without root or a computer. The `shell` action then runs a command as the ADB shell user, and Settings can turn on accessibility access directly. *Ask* shows every command on the card first; *Auto-approve edits* refuses it. The shell process (`PhoneShellService.kt`) runs only while needed. Shizuku must be started again after each reboot.
+- **Permissions:** the session's permission mode decides. *Ask* asks in the chat, then on the card at the start of a run, after two idle minutes, before taps that look sensitive (send, pay, delete) and before entering a password. *Auto-approve edits* only reads the screen and asks for each ADB command. *Bypass* asks nothing.
+- **ADB access:** optional, through the [Shizuku](https://shizuku.rikka.app/) app, without root or a computer. The `shell` action then runs a command as the ADB shell user, and Settings can turn on accessibility access directly. *Ask* and *Auto-approve edits* show every command on the card first. The shell process (`PhoneShellService.kt`) runs only while needed. Shizuku must be started again after each reboot.
 - **Passwords:** the agent may enter one you gave it in the conversation. It never reads what a password field contains.
 - **Limits:** the lock screen is refused, as are the settings pages that give an app control of the whole phone (accessibility, special app access, display over other apps, device admin, notification access). Ordinary permission dialogs work. Sensitive taps are recognised by their label, so an unlabelled icon or a slide-to-pay control is not caught.
 - **Privacy:** visible screen text goes to the AI model of the session.
 
 ## Battery
 
-- Nothing runs in the background unless phone control is on. Notifications use the push service of the phone.
+- With a registered push subscription, phone control connects on demand. The hidden chat page can disconnect after two minutes when approval, completion and failure alerts are enabled and nothing still needs its socket.
+- Notifications use the push service of the phone.
 - The phone control socket pings every 50 seconds, just inside the usual proxy timeout, and closes while the phone is locked.
 - The accessibility service listens to other apps only during a run. Listening makes every app prepare events.
 - The bubble's ring stops 20 seconds after the last step, and the Shizuku process ends after 30 idle seconds.
@@ -96,7 +97,9 @@ Automated tests do not cover these. Check them on a real phone before a release:
 - Receive a notification with the app closed, and open its session by tapping it.
 - Phone control from a session on the phone and from a computer: approve a run, watch the bubble over another app, drag it, open and shrink it, rotate, press *Stop* during an approval and during a gesture, tap under the bubble and the card, try a password field, and restart the app. Repeat over HTTP and with an accepted certificate.
 - Voice input over HTTPS and over HTTP, including refusing the microphone and leaving the app while recording.
-- Phone control after locking and unlocking the phone, and after an hour locked.
+- Notifications during a run with the app closed: the status appears, changes, turns into an approval alert and back, and is replaced by the result. Swipe the status away. Stop the server during a run and check that the status disappears within ten minutes.
+- Phone control with the app closed, after a reboot, after an hour locked, and unlocked shortly after a request. Check that it disconnects when the session ends, and that it stays connected with notifications off.
+- Leave the app during a run for five minutes, with a queued message and with an open question, then return.
 - Shizuku: missing, stopped, denied and ready; turn on accessibility access from Settings; run, cancel and time out a command; stop Shizuku during a command.
-- Phone control in each permission mode: Ask, Auto-approve edits (reads only) and Bypass, with a password field and an app permission dialog.
+- Phone control in each permission mode: Ask, Auto-approve edits (reads and individually confirmed ADB commands) and Bypass, with a password field and an app permission dialog.
 - Keyboard resizing, the Back gesture and *Change server*.

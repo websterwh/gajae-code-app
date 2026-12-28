@@ -81,7 +81,11 @@ pub(super) fn dispatch(
             let session = text(v, "sessionId", 128)?;
             validate_id(id)?;
             validate_id(session)?;
-            let model = text(v, "model", 256)?;
+            // Empty means the model of the session, like a message sent from the composer.
+            let model = match v.get("model").and_then(Value::as_str) {
+                Some("") => "",
+                _ => text(v, "model", 256)?,
+            };
             let effort = text(v, "effort", 32)?;
             let prompt = text(v, "prompt", 16_000)?;
             let mode = text(v, "mode", 10)?;
@@ -314,6 +318,31 @@ mod tests {
             dispatch(&mut db, "schedule.update", Some(&edit)).unwrap(),
             json!(false)
         );
+    }
+
+    #[test]
+    fn a_queued_message_may_use_the_session_model_and_its_id_is_kept() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut request = json!({"id":"task-q","owner":"1","sessionId":"session-a","model":"","effort":"default","prompt":"next","mode":"idle","dueAt":1000});
+        dispatch(&mut db, "schedule.create", Some(&request)).unwrap();
+        // A repeated request never becomes a second message, even once it ran.
+        assert!(dispatch(&mut db, "schedule.create", Some(&request)).is_err());
+        let claim = json!({"id":"task-q","attempt":0,"now":1000});
+        dispatch(&mut db, "schedule.claim", Some(&claim)).unwrap();
+        let finish = json!({"id":"task-q","attempt":1,"now":1001,"outcome":"completed"});
+        dispatch(&mut db, "schedule.finish", Some(&finish)).unwrap();
+        let known = dispatch(
+            &mut db,
+            "schedule.get",
+            Some(&json!({"id":"task-q","owner":"1"})),
+        )
+        .unwrap();
+        assert_eq!(known["model"], "");
+        assert_ne!(known["state"], "scheduled");
+        request["id"] = json!("task-r");
+        request["model"] = json!(" ");
+        assert!(dispatch(&mut db, "schedule.create", Some(&request)).is_err());
     }
 
     #[test]

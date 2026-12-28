@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
+import express from 'express';
+
+import { closeConnection, initializeDatabase, sessionsDb } from '../modules/database/index.js';
 import { providerQuotaService } from '../modules/providers/services/provider-quota.service.js';
 import type { ProviderQuotaSnapshot } from '../../shared/providerQuota.js';
 
@@ -136,4 +144,46 @@ test('timed schedules stay running until turn completion and admitted turns free
   } finally {
     scheduler.stop();
   }
+});
+
+test('a repeated queue request is answered without queueing the message again', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'chat-schedules-'));
+  const previous = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = join(directory, 'auth.db');
+  await initializeDatabase();
+  sessionsDb.createAppSession('queue-session', 'gjc', '/workspace/demo');
+  const stored = new Map<string, Record<string, unknown>>();
+  const schedules = createChatSchedules(async () => 'completed', {
+    scheduleRequest: async (method, payload) => {
+      if (method === 'get') return stored.get(String(payload.id)) ?? null;
+      assert.equal(method, 'create');
+      stored.set(String(payload.id), payload);
+      return { id: payload.id };
+    },
+  });
+  const app = express();
+  app.use(express.json(), (request, _response, next) => { (request as unknown as { user: unknown }).user = { id: 1 }; next(); }, schedules.router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    closeConnection();
+    if (previous === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const queue = (requestId: unknown) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 'queue-session', model: '', effort: 'default', prompt: 'next', mode: 'idle', authorized: true, requestId }),
+  });
+  const id = '4f9b1c3e-0a5d-4a86-9b1e-2f6d8c7a1b20';
+  assert.equal((await queue(id)).status, 201);
+  sessionsDb.updateSessionIsArchived('queue-session', true);
+  const repeated = await queue(id);
+  assert.equal(repeated.status, 200, 'the answer does not depend on what happened since');
+  assert.deepEqual(await repeated.json(), { id });
+  assert.equal(stored.size, 1);
+  assert.equal((await queue('not-a-uuid')).status, 400);
 });

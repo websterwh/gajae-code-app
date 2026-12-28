@@ -186,6 +186,11 @@ router.post('/web-push/subscriptions', asyncHandler((request, response) => {
     { log: 'Error registering web push subscription:', body: 'Failed to register web push subscription' },
     () => {
       const userId = authenticatedUserId(request);
+      const refresh = request.body?.refresh === true;
+      if (refresh && !notificationChannelEndpointsDb.getEnabledEndpoints(userId, CHANNEL_WEB_PUSH)
+        .some((endpoint) => endpoint.endpoint_id === subscription.endpoint)) {
+        return response.status(404).json({ error: 'Subscription not active.' });
+      }
       const stored = notificationChannelEndpointsDb.upsertEndpoint({
         userId,
         channel: CHANNEL_WEB_PUSH,
@@ -201,7 +206,7 @@ router.post('/web-push/subscriptions', asyncHandler((request, response) => {
       return response.json({
         success: true,
         endpoint: endpointView(stored),
-        preferences: syncChannelPreference(userId, CHANNEL_WEB_PUSH),
+        preferences: refresh ? notificationPreferencesDb.getPreferences(userId) : syncChannelPreference(userId, CHANNEL_WEB_PUSH),
       });
     },
   );

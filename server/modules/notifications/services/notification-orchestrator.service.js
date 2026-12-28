@@ -18,20 +18,15 @@ const providerNames = { claude: 'Claude', cursor: 'Cursor', codex: 'Codex', gjc:
 const deliveredRecently = new Map();
 const DEDUPE_WINDOW_MS = 20_000;
 const MAX_FINAL_SESSIONS = 200;
-/** When each session's last result was reported, and when it went to web push. */
+/** Deduplicate within a turn, never across consecutive queued turns. */
 const finals = new Map();
-const NO_FINAL = { issuedAt: 0, pushedAt: 0 };
-
-function finalNotification(sessionId) {
-  return finals.get(sessionId) ?? NO_FINAL;
-}
-
-function recordFinal(event, field) {
-  if (!event.sessionId || (event.kind !== 'stop' && event.kind !== 'error')) return;
-  const entry = { ...finalNotification(event.sessionId), [field]: Date.now() };
-  finals.delete(event.sessionId);
-  finals.set(event.sessionId, entry);
+let runNumber = 0;
+function beginNotificationRun(sessionId) {
+  const entry = { number: ++runNumber, issued: false, pushed: false };
+  finals.delete(sessionId);
+  finals.set(sessionId, entry);
   if (finals.size > MAX_FINAL_SESSIONS) finals.delete(finals.keys().next().value);
+  return entry;
 }
 
 function createNotificationEvent({
@@ -175,8 +170,12 @@ function notifyUserIfEnabled({ userId, event }) {
   const release = enterNotificationActivity();
   let pending;
   try {
-    const current = canonicalSession(event);
-    recordFinal(current, 'issuedAt');
+    const current = { ...canonicalSession(event) };
+    const result = current.kind === 'stop' || current.kind === 'error' ? finals.get(current.sessionId) : null;
+    if (result) {
+      result.issued = true;
+      if (current.dedupeKey) current.dedupeKey += `:${result.number}`;
+    }
     const preferences = notificationPreferencesDb.getPreferences(userId);
     if (!eventIsAllowed(preferences, current) || wasDelivered(current)) return;
     const channels = preferences?.channels || {};
@@ -189,7 +188,7 @@ function notifyUserIfEnabled({ userId, event }) {
       deliveries.push(Promise.resolve(sendDesktopNotificationAndWait(userId, payload)).catch(reportChannelFailure('desktop')));
     }
     if (channels[CHANNEL_WEB_PUSH]) {
-      recordFinal(current, 'pushedAt');
+      if (result) result.pushed = true;
       deliveries.push(sendWebPushNotification(userId, payload).catch(reportChannelFailure(CHANNEL_WEB_PUSH)));
     }
     if (telegram) {
@@ -229,4 +228,4 @@ function notifyRunFailed({ userId, provider, sessionId = null, error, sessionNam
   });
 }
 
-export { buildNotificationPayload, createNotificationEvent, finalNotification, notifyUserIfEnabled, notifyRunStopped, notifyRunFailed };
+export { beginNotificationRun, buildNotificationPayload, createNotificationEvent, notifyUserIfEnabled, notifyRunStopped, notifyRunFailed };

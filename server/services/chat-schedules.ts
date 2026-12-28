@@ -23,6 +23,7 @@ type ScheduleDependencies = {
   deleteAttachments?: (scheduleId: string) => void;
 };
 type Schedule = { id: string; owner: string; sessionId: string; model: string; effort: string; prompt: string; mode: 'time' | 'quota' | 'idle'; dueAt: number; attempt: number; images?: AnyRecord[] };
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 type AuthRequest = express.Request & { user?: { id?: unknown } };
 
 function saveScheduleAttachments(scheduleId: string, images: AnyRecord[]): void {
@@ -120,7 +121,14 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     const owner = ownerOf(req);
     if (!owner) return res.status(401).json({ error: 'Authentication required.' });
     const body = req.body ?? {};
-    const { sessionId, model, effort, prompt, mode, intervalMs } = body;
+    const { sessionId, model, effort, prompt, mode, intervalMs, requestId } = body;
+    if (requestId !== undefined && (typeof requestId !== 'string' || !UUID.test(requestId))) return res.status(400).json({ error: 'Invalid request id.' });
+    // A client whose answer got lost repeats its request with the same id. The
+    // message may have run since, so this comes before every other check.
+    if (requestId) {
+      const known = await scheduleRequest('get', { id: requestId, owner }) as Schedule | null;
+      if (known) return res.status(200).json({ id: requestId });
+    }
     if (typeof sessionId !== 'string' || !availableSession(sessionId)) return res.status(400).json({ error: 'Choose an existing, persistent GJC session.' });
     const hasValidModel = typeof model === 'string' && model.length <= 256 && (mode === 'quota' ? Boolean(directProvider(model)) : (model === '' || Boolean(directProvider(model))));
     if (!hasValidModel
@@ -138,8 +146,8 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
       return res.status(400).json({ error: mode === 'quota' ? 'No fresh quota reset time is available for the selected model. Refresh its quota and try again.' : 'Choose a future time within one year.' });
     }
     const images = filterImagesToUploadStore(body.images);
-    const id = randomUUID();
-    const created = await requestProductionSchedule('create', { id, owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }) as Record<string, unknown>;
+    const id = requestId ?? randomUUID();
+    const created = await scheduleRequest('create', { id, owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }) as Record<string, unknown>;
     if (images.length) saveScheduleAttachments(id, images);
     return res.status(201).json(images.length ? { ...created, images } : created);
   }));

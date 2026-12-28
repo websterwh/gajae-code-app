@@ -124,6 +124,19 @@ test('a reported result replaces the status', async (t) => {
   assert.deepEqual(f.codes().sort(), ['laptop:run.stopped', 'phone:run.progress', 'phone:run.stopped']);
 });
 
+test('a quick queued turn gets its own result, but duplicate reports stay silent', async (t) => {
+  const f = await setup(t);
+  for (let turn = 0; turn < 2; turn++) {
+    f.emit({ kind: 'thinking' });
+    await f.pass(1000);
+    f.emit({ kind: 'complete', exitCode: 0 });
+    for (let report = 0; report < 2; report++) {
+      await notifyRunStopped({ userId: f.userId, provider: 'gjc', sessionId: f.sessionId } as never);
+    }
+  }
+  assert.equal(f.codes().filter((code) => code === 'phone:run.stopped').length, 2);
+});
+
 test('the status is removed when the result is switched off', async (t) => {
   const f = await setup(t, { actionRequired: true, stop: false, error: true });
   f.emit({ kind: 'thinking' });

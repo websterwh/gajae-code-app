@@ -33,7 +33,7 @@ export class PhoneControlHub {
   private locked = false;
   private onDemand = false;
   private waker: PhoneWaker | null = null;
-  private readonly users = new Set<string>();
+  private readonly users = new Map<string, { controller: AbortController; runId: string }>();
   private readonly waiting = new Set<() => void>();
   private readonly pending = new Map<string, Pending>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -65,12 +65,23 @@ export class PhoneControlHub {
       this.failAll(this.locked ? LOCKED : 'The phone disconnected or control was stopped.');
     });
     for (const connected of [...this.waiting]) connected();
+    if (!this.users.size) this.releaseIdlePhone();
   }
 
   /** The session's run ended. The last one lets an on-demand phone disconnect. */
   release(appSessionId: string): void {
-    if (!this.users.delete(appSessionId) || this.users.size > 0) return;
-    if (this.onDemand && this.connected()) this.phone!.send(JSON.stringify({ type: 'release' }));
+    const session = this.users.get(appSessionId);
+    if (!session) return;
+    this.users.delete(appSessionId);
+    session.controller.abort(new Error('The phone session ended.'));
+    if (!this.users.size) this.releaseIdlePhone();
+  }
+
+  private releaseIdlePhone(): void {
+    if (!this.onDemand || !this.connected()) return;
+    const phone = this.phone!;
+    this.phone = null;
+    phone.send(JSON.stringify({ type: 'release' }));
   }
 
   async run(appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -79,11 +90,13 @@ export class PhoneControlHub {
       if (this.waker?.available(appSessionId)) return { connected: false, connectsOnDemand: true };
       return { connected: false, ...(this.locked ? { locked: true } : {}) };
     }
-    this.users.add(appSessionId);
+    const session = this.users.get(appSessionId) ?? { controller: new AbortController(), runId: randomUUID() };
+    this.users.set(appSessionId, session);
+    const active = signal ? AbortSignal.any([signal, session.controller.signal]) : session.controller.signal;
     // Sessions share one screen, so their actions run one at a time.
     const next = this.queue.then(async () => {
-      await this.ensureConnected(appSessionId, signal);
-      return this.send(appSessionId, action, signal);
+      await this.ensureConnected(appSessionId, active);
+      return this.send(appSessionId, session.runId, action, active);
     });
     this.queue = next.catch(() => undefined);
     return next;
@@ -104,7 +117,8 @@ export class PhoneControlHub {
     const timer = setTimeout(settle, this.wakeTimeoutMs);
     signal?.addEventListener('abort', settle, { once: true });
     try {
-      if (await this.waker.wake(appSessionId)) await connected;
+      void this.waker.wake(appSessionId).then((sent) => { if (!sent) settle(); }, settle);
+      await connected;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', settle);
@@ -112,7 +126,7 @@ export class PhoneControlHub {
     }
   }
 
-  private send(appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
+  private send(appSessionId: string, runId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const phone = this.phone;
     if (this.locked) throw new Error(LOCKED);
@@ -137,7 +151,7 @@ export class PhoneControlHub {
         reject: (error) => { settle(); reject(error); },
       });
       signal?.addEventListener('abort', onAbort, { once: true });
-      phone.send(JSON.stringify({ type: 'action', id, sessionId: appSessionId, action }));
+      phone.send(JSON.stringify({ type: 'action', id, sessionId: appSessionId, runId, action }));
     });
   }
 

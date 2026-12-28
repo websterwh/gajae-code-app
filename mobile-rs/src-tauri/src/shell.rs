@@ -45,8 +45,19 @@ pub fn take_change_server(app: &AppHandle) -> Result<bool, String> {
 }
 
 /// `certificate` is the fingerprint of the untrusted certificate the user accepted.
-pub fn attach(app: &AppHandle, origin: &str, certificate: Option<&str>) -> Result<(), String> {
-    let payload = serde_json::json!({ "origin": origin, "certificate": certificate });
+#[derive(Serialize)]
+pub struct Address {
+    pub origin: String,
+    pub certificate: Option<String>,
+}
+
+/// `other` is a second address of the same server.
+pub fn attach(app: &AppHandle, current: &Address, other: Option<&Address>) -> Result<(), String> {
+    let payload = serde_json::json!({
+        "origin": current.origin,
+        "certificate": current.certificate,
+        "other": other,
+    });
     run::<serde_json::Value>(app, "attach", payload).map(drop)
 }
 

@@ -1,22 +1,12 @@
 package com.gajae.mobile
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import androidx.core.app.NotificationCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
-
-const val EXTRA_SESSION_ID = "gajae.sessionId"
-private const val CHANNEL = "gajae.runs"
-private val SESSION_ID = Regex("^[A-Za-z0-9._:-]{1,128}$")
-
-fun validSessionId(value: String?): String? = value?.takeIf { SESSION_ID.matches(it) }
 
 /** The current Web Push subscription, in the shape the server already accepts. */
 object PushStore {
@@ -34,10 +24,15 @@ object PushStore {
     preferences(context).edit().apply {
       if (value == null) remove(KEY) else putString(KEY, value.toString())
     }.apply()
+    PhoneLink.pushChanged(context)
   }
+
+  /** [subscription] with the pushes this version understands, for the page to register. */
+  fun describe(subscription: JSONObject): JSONObject = JSONObject(subscription.toString())
+    .put("features", JSONArray(listOf("run-progress", "phone-wake")))
 }
 
-/** Delivers pushes while the app is closed. Payloads arrive already decrypted. */
+/** Receives pushes while the app is closed. Payloads arrive already decrypted. */
 class PushReceiver : PushService() {
   override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
     val keys = endpoint.pubKeySet
@@ -67,31 +62,10 @@ class PushReceiver : PushService() {
     } catch (_: org.json.JSONException) {
       return
     }
-    val data = payload.optJSONObject("data") ?: JSONObject()
-    val session = if (data.isNull("sessionId")) null else validSessionId(data.optString("sessionId"))
-    val tag = data.optString("tag").ifEmpty { "${session ?: "global"}:${data.optString("code")}" }
-    val manager = getSystemService(NotificationManager::class.java)
-    manager.createNotificationChannel(
-      NotificationChannel(CHANNEL, getString(R.string.push_channel), NotificationManager.IMPORTANCE_HIGH)
-    )
-    val open = Intent(this, MainActivity::class.java)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      .putExtra(EXTRA_SESSION_ID, session)
-    val tap = PendingIntent.getActivity(
-      this, tag.hashCode(), open,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-    val body = payload.optString("body")
-    manager.notify(
-      tag, 0,
-      NotificationCompat.Builder(this, CHANNEL)
-        .setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle(payload.optString("title").ifEmpty { getString(R.string.app_name) })
-        .setContentText(body)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        .setContentIntent(tap)
-        .setAutoCancel(true)
-        .build()
-    )
+    if (payload.optJSONObject("data")?.optString("code") == "phone.wake") {
+      PhoneLink.wake(this)
+    } else {
+      SessionNotifications.show(this, payload)
+    }
   }
 }

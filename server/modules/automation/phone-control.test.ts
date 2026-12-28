@@ -8,7 +8,7 @@ import { PhoneControlHub } from './phone-control.js';
 
 class FakePhone extends EventEmitter {
   readyState = 1;
-  sent: Array<{ type: string; id: string; sessionId?: string; action?: { action: string } }> = [];
+  sent: Array<{ type: string; id: string; sessionId?: string; runId?: string; action?: { action: string } }> = [];
   closeCode: number | undefined;
   send(raw: string) { this.sent.push(JSON.parse(raw)); }
   close(code?: number) { this.closeCode = code; this.readyState = 3; this.emit('close'); }
@@ -100,6 +100,20 @@ test('an action wakes the phone, and the last session to finish releases it', as
   assert.deepEqual(phone.sent[2], { type: 'release' });
 });
 
+test('a stalled push cannot block another run or deliver actions after release', async () => {
+  const hub = new PhoneControlHub(1000, 30);
+  hub.configureWaker({ available: () => true, wake: () => new Promise(() => {}) });
+  await assert.rejects(hub.run('one', { action: 'screen' }), /No phone/);
+  hub.release('one');
+  const action = hub.run('two', { action: 'home' });
+  await tick();
+  hub.release('two');
+  await assert.rejects(action, /session ended/);
+  const late = connect(hub, true);
+  assert.deepEqual(late.sent, [{ type: 'release' }]);
+  assert.deepEqual(await hub.run('three', { action: 'status' }), { connected: false, connectsOnDemand: true });
+});
+
 test('a phone that cannot be woken stays connected', async () => {
   const hub = new PhoneControlHub();
   const phone = connect(hub);
@@ -109,6 +123,11 @@ test('a phone that cannot be woken stays connected', async () => {
   await action;
   hub.release('one');
   assert.equal(phone.sent.length, 1);
+  const next = hub.run('one', { action: 'screen' });
+  await tick();
+  assert.notEqual(phone.sent[0].runId, phone.sent[1].runId, 'approval cannot carry into another turn');
+  phone.answer(1, { ok: true });
+  await next;
 });
 
 test('waking stops at a timeout, a failed push or an abort, and tries again after a lock', async () => {
