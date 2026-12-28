@@ -5,7 +5,7 @@ import { authenticatedFetch } from '../../../utils/api';
 import { cn } from '../../../utils/cn';
 import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 
-type Task = { id: string; sessionId: string; model: string; prompt: string; dueAt: number; state: string; intervalMs: number | null; lastOutcome: string | null; attempt: number };
+type Task = { id: string; sessionId: string; model: string; prompt: string; mode?: 'time' | 'quota' | 'idle'; dueAt: number; state: string; intervalMs: number | null; lastOutcome: string | null; attempt: number };
 
 const stateBadgeClass = (state: string): string => {
   if (state === 'scheduled') return 'bg-primary/10 text-primary';
@@ -36,7 +36,7 @@ export default function ScheduledTasksControl() {
         all.push(...body.items);
         after = body.next ?? '';
       } while (after && all.length < 200);
-      setItems(all);
+      setItems(all.filter(task => task.mode !== 'idle'));
       setError('');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load tasks.'); }
   }, []);
@@ -51,6 +51,13 @@ export default function ScheduledTasksControl() {
       if (!response.ok) throw new Error('Task action was refused.');
       await reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update task.'); }
+  }
+  async function remove(id: string) {
+    try {
+      const response = await authenticatedFetch('/api/chat-schedules/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (!response.ok) throw new Error('Could not delete task.');
+      setItems(current => current.filter(item => item.id !== id));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not delete task.'); }
   }
   return <div className="mx-2 mb-2">
     <button
@@ -89,12 +96,12 @@ export default function ScheduledTasksControl() {
                 </span>
               </div>
               <div className="space-y-0.5 text-[11px] text-muted-foreground">
-                <p style={{ overflowWrap: 'anywhere' }} className="truncate">{task.model}</p>
-                <p>{new Date(task.dueAt).toLocaleString()}</p>
+                {task.model ? <p style={{ overflowWrap: 'anywhere' }} className="truncate">{task.model}</p> : null}
+                <p>{task.mode === 'quota' ? 'When model quota resets' : new Date(task.dueAt).toLocaleString()}</p>
                 {task.intervalMs ? <p>{formatInterval(task.intervalMs)}</p> : null}
                 {task.lastOutcome ? <p style={{ overflowWrap: 'anywhere' }}>Last: {task.lastOutcome}</p> : null}
               </div>
-              {['scheduled', 'paused', 'failed', 'uncertain'].includes(task.state) && (
+              {task.state !== 'running' && (
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-1.5">
                   {task.state === 'scheduled' && (
                     <button
@@ -116,12 +123,21 @@ export default function ScheduledTasksControl() {
                       Resume
                     </button>
                   )}
+                  {['scheduled', 'paused', 'failed', 'uncertain'].includes(task.state) && (
+                    <button
+                      type="button"
+                      className="rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      onClick={() => { void control(task.id, 'cancel'); }}
+                    >
+                      Cancel
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="rounded-md px-2 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/10"
-                    onClick={() => { void control(task.id, 'cancel'); }}
+                    className="ml-auto rounded-md px-2 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/10"
+                    onClick={() => { void remove(task.id); }}
                   >
-                    Cancel
+                    Delete
                   </button>
                 </div>
               )}

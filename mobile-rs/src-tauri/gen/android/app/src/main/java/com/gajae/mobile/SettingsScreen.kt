@@ -42,21 +42,21 @@ import kotlinx.coroutines.delay
 private const val DESKTOP_RELEASES_URL = "https://github.com/websterwh/gajae-code-app/releases?q=Gajae%20Desktop"
 
 /** Order and names of the web SettingsSidebar. Host control is a section of Automation there. */
-private enum class SettingsTab(val label: String) {
-  PHONE("Phone"),
-  APPEARANCE("Appearance"),
-  PERMISSIONS("Permissions"),
-  GIT("Git"),
-  VOICE("Voice"),
-  NOTIFICATIONS("Notifications"),
-  AUTOMATION("Automation"),
-  MEMORY("Memory"),
-  MCP("MCP"),
-  SKILLS("Skills"),
-  PACKAGES("Packages"),
-  ACP("ACP agents"),
-  AUTHENTICATION("Authentication"),
-  ABOUT("About"),
+private enum class SettingsTab(val label: String, val icon: GajaeGlyph) {
+  PHONE("Phone", GajaeGlyph.Smartphone),
+  APPEARANCE("Appearance", GajaeGlyph.Palette),
+  PERMISSIONS("Permissions", GajaeGlyph.ShieldCheck),
+  GIT("Git", GajaeGlyph.GitBranch),
+  VOICE("Voice", GajaeGlyph.Mic),
+  NOTIFICATIONS("Notifications", GajaeGlyph.Bell),
+  AUTOMATION("Automation", GajaeGlyph.Settings),
+  MEMORY("Memory", GajaeGlyph.Bot),
+  MCP("MCP", GajaeGlyph.Rows2),
+  SKILLS("Skills", GajaeGlyph.Sparkles),
+  PACKAGES("Packages", GajaeGlyph.Rows3),
+  ACP("ACP agents", GajaeGlyph.Terminal),
+  AUTHENTICATION("Authentication", GajaeGlyph.KeyRound),
+  ABOUT("About", GajaeGlyph.Info),
 }
 
 @Composable
@@ -113,7 +113,11 @@ internal fun SettingsFullScreenDialog(
           ) { GajaeIcon(GajaeGlyph.X, size = 20.dp, contentDescription = "Close settings") }
         }
         HorizontalDivider(color = palette.border)
-        GajaePillTabs(SettingsTab.entries.map { it.label } + "Download desktop app", tab.ordinal) { index ->
+        GajaePillTabs(
+          tabs = SettingsTab.entries.map { it.label } + "Download desktop app",
+          selectedIndex = tab.ordinal,
+          icons = SettingsTab.entries.map { it.icon } + GajaeGlyph.Download,
+        ) { index ->
           linkError = null
           val next = SettingsTab.entries.getOrNull(index)
           if (next != null) tab = next

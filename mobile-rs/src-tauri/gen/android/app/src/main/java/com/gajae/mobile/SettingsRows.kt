@@ -91,7 +91,7 @@ internal fun SettingsStackedRow(
   modifier: Modifier = Modifier,
   control: @Composable () -> Unit,
 ) {
-  Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     SettingsRowText(title, subtitle, Modifier.fillMaxWidth())
     control()
   }

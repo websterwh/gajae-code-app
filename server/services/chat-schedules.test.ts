@@ -187,3 +187,48 @@ test('a repeated queue request is answered without queueing the message again', 
   assert.equal(stored.size, 1);
   assert.equal((await queue('not-a-uuid')).status, 400);
 });
+
+test('DELETE /:id deletes a scheduled task without deleting its session', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'chat-schedules-del-'));
+  const previous = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = join(directory, 'auth.db');
+  await initializeDatabase();
+  sessionsDb.createAppSession('sched-session', 'gjc', '/workspace/demo');
+  const stored = new Map<string, Record<string, unknown>>([
+    ['task-1', { id: 'task-1', owner: '1', sessionId: 'sched-session', state: 'scheduled' }],
+  ]);
+  const deletedAttachments: string[] = [];
+  const schedules = createChatSchedules(async () => 'completed', {
+    scheduleRequest: async (method, payload) => {
+      if (method === 'delete') {
+        const row = stored.get(String(payload.id));
+        if (!row || row.owner !== String(payload.owner) || row.state === 'running') return false;
+        stored.delete(String(payload.id));
+        return true;
+      }
+      return null;
+    },
+    deleteAttachments: (scheduleId) => { deletedAttachments.push(scheduleId); },
+  });
+  const app = express();
+  app.use(express.json(), (request, _response, next) => { (request as unknown as { user: unknown }).user = { id: 1 }; next(); }, schedules.router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    closeConnection();
+    if (previous === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const res = await fetch(`${baseUrl}/task-1`, { method: 'DELETE' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { success: true });
+  assert.equal(stored.size, 0);
+  assert.deepEqual(deletedAttachments, ['task-1']);
+  assert.ok(sessionsDb.getSessionById('sched-session'), 'session must remain intact');
+  const missing = await fetch(`${baseUrl}/task-1`, { method: 'DELETE' });
+  assert.equal(missing.status, 409);
+});

@@ -99,6 +99,7 @@ internal fun GajaeSectionCard(
   title: String? = null,
   trailing: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
+  divided: Boolean = false,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val palette = GajaeTheme.palette
@@ -122,8 +123,8 @@ internal fun GajaeSectionCard(
       modifier = Modifier.fillMaxWidth()
         .background(palette.card.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
         .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+        .then(if (divided) Modifier else Modifier.padding(16.dp)),
+      verticalArrangement = if (divided) Arrangement.Top else Arrangement.spacedBy(10.dp),
       content = content,
     )
   }
@@ -135,12 +136,13 @@ internal fun GajaePillTabs(
   tabs: List<String>,
   selectedIndex: Int,
   modifier: Modifier = Modifier,
+  icons: List<GajaeGlyph?>? = null,
   onSelect: (Int) -> Unit,
 ) {
   val palette = GajaeTheme.palette
   Row(
     modifier = modifier
-      .padding(horizontal = 14.dp, vertical = 8.dp)
+      .padding(horizontal = 12.dp, vertical = 8.dp)
       .clip(RoundedCornerShape(8.dp))
       .background(palette.muted.copy(alpha = 0.6f))
       .horizontalScroll(rememberScrollState())
@@ -150,6 +152,7 @@ internal fun GajaePillTabs(
   ) {
     tabs.forEachIndexed { idx, label ->
       val active = idx == selectedIndex
+      val icon = icons?.getOrNull(idx)
       Box(
         modifier = Modifier
           .heightIn(min = 36.dp)
@@ -160,13 +163,21 @@ internal fun GajaePillTabs(
           .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
       ) {
-        Text(
-          text = label,
-          color = if (active) palette.foreground else palette.mutedForeground,
-          fontSize = 14.sp,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          if (icon != null) {
+            GajaeIcon(icon, size = 14.dp, tint = if (active) palette.foreground else palette.mutedForeground)
+          }
+          Text(
+            text = label,
+            color = if (active) palette.foreground else palette.mutedForeground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+          )
+        }
       }
     }
   }

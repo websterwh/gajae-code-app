@@ -52,81 +52,118 @@ internal fun AppearanceSettingsContent(
   onProjectSortOrderChange: (ProjectSortOrder) -> Unit = {},
 ) {
   val palette = GajaeTheme.palette
-  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    GajaeSectionCard(title = "Theme") {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        ThemeMode.entries.forEach { mode ->
-          GajaeFilterChip(
-            label = mode.name.lowercase().replaceFirstChar { it.uppercase() },
-            selected = themeMode == mode,
-          ) { onThemeModeChange(mode) }
+  Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+    GajaeSectionCard(title = "Appearance", divided = true) {
+      SettingsStackedRow(
+        title = "Theme",
+        subtitle = "Choose light, dark, or match your device",
+        modifier = Modifier.padding(16.dp),
+      ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          ThemeMode.entries.forEach { mode ->
+            GajaeFilterChip(
+              label = mode.name.lowercase().replaceFirstChar { it.uppercase() },
+              selected = themeMode == mode,
+            ) { onThemeModeChange(mode) }
+          }
         }
       }
-      SettingsSegmented(
-        options = InterfaceFontSize.entries.map { it to it.label },
-        selected = fontSize,
-        onSelect = onFontSizeChange,
-      )
-      SettingsSegmented(
-        options = ProjectSortOrder.entries.map { it to it.label },
-        selected = projectSortOrder,
-        onSelect = onProjectSortOrderChange,
-      )
-      SettingsSegmented(
-        options = ToolOutputDensity.entries.map {
-          it to when (it) {
-            ToolOutputDensity.COMPACT -> "Compact"
-            ToolOutputDensity.NORMAL -> "Balanced"
-            ToolOutputDensity.VERBOSE -> "Detailed"
-          }
-        },
-        selected = toolDensity,
-        onSelect = onToolDensityChange,
-      )
-    }
-    GajaeSectionCard(title = "Session Tabs") {
-      SettingsSwitchRow(
-        title = "Show session tabs",
-        subtitle = "Keep open session tabs in the header",
-        checked = tabPreferences.enabled,
-        onCheckedChange = { onTabPreferencesChange(tabPreferences.copy(enabled = it)) },
-      )
-      HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
-      SettingsSwitchRow(
-        title = "Sync open tabs",
-        subtitle = "Sync tab bar state across devices",
-        checked = tabPreferences.sync,
-        onCheckedChange = { onTabPreferencesChange(tabPreferences.copy(sync = it)) },
-      )
-    }
-    GajaeSectionCard(title = "Synced UI Preferences") {
-      SettingsSwitchRow(
-        title = "Default to git worktree",
-        subtitle = "Start new project sessions in isolated worktrees",
-        checked = uiPrefs.defaultUseWorktree,
-        onCheckedChange = { onUpdateUiPref("defaultUseWorktree", it) },
-      )
-      HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
-      SettingsSwitchRow(
+      HorizontalDivider(color = palette.border)
+      SettingsStackedRow(
+        title = "Interface font size",
+        subtitle = "Adjust text size across chat and settings",
+        modifier = Modifier.padding(16.dp),
+      ) {
+        SettingsSegmented(
+          options = InterfaceFontSize.entries.map { it to it.label },
+          selected = fontSize,
+          onSelect = onFontSizeChange,
+        )
+      }
+      HorizontalDivider(color = palette.border)
+      SettingsRow(
         title = "Show image previews",
         subtitle = "Render inline thumbnails in chat messages",
-        checked = uiPrefs.showImagePreviews,
-        onCheckedChange = { onUpdateUiPref("showImagePreviews", it) },
-      )
-      HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
-      SettingsSwitchRow(
+        modifier = Modifier.padding(16.dp),
+      ) {
+        GajaeToggle(uiPrefs.showImagePreviews, "Show image previews") { onUpdateUiPref("showImagePreviews", it) }
+      }
+    }
+    GajaeSectionCard(title = "Session tabs", divided = true) {
+      SettingsRow(
+        title = "Enable session tabs",
+        subtitle = "Open sessions in the top bar. Closing a tab never stops its agent.",
+        modifier = Modifier.padding(16.dp),
+      ) {
+        GajaeToggle(tabPreferences.enabled, "Enable session tabs") { onTabPreferencesChange(tabPreferences.copy(enabled = it)) }
+      }
+      if (tabPreferences.enabled) {
+        HorizontalDivider(color = palette.border)
+        SettingsRow(
+          title = "Sync tabs across devices",
+          subtitle = "Keep the same open tabs across browsers and the mobile app",
+          modifier = Modifier.padding(16.dp),
+        ) {
+          GajaeToggle(tabPreferences.sync, "Sync tabs across devices") { onTabPreferencesChange(tabPreferences.copy(sync = it)) }
+        }
+      }
+    }
+    GajaeSectionCard(title = "Tool display", divided = true) {
+      SettingsStackedRow(
+        title = "Tool output density",
+        subtitle = "Control how much detail tool cards show inline",
+        modifier = Modifier.padding(16.dp),
+      ) {
+        SettingsSegmented(
+          options = ToolOutputDensity.entries.map {
+            it to when (it) {
+              ToolOutputDensity.COMPACT -> "Compact"
+              ToolOutputDensity.NORMAL -> "Balanced"
+              ToolOutputDensity.VERBOSE -> "Detailed"
+            }
+          },
+          selected = toolDensity,
+          onSelect = onToolDensityChange,
+        )
+      }
+    }
+    GajaeSectionCard(title = "Sidebar", divided = true) {
+      SettingsStackedRow(
+        title = "Project sort order",
+        subtitle = "Order workspaces in the sidebar",
+        modifier = Modifier.padding(16.dp),
+      ) {
+        SettingsSegmented(
+          options = ProjectSortOrder.entries.map { it to it.label },
+          selected = projectSortOrder,
+          onSelect = onProjectSortOrderChange,
+        )
+      }
+    }
+    GajaeSectionCard(title = "Synced UI preferences", divided = true) {
+      SettingsRow(
+        title = "Default to git worktree",
+        subtitle = "Start new project sessions in isolated worktrees",
+        modifier = Modifier.padding(16.dp),
+      ) {
+        GajaeToggle(uiPrefs.defaultUseWorktree, "Default to git worktree") { onUpdateUiPref("defaultUseWorktree", it) }
+      }
+      HorizontalDivider(color = palette.border)
+      SettingsRow(
         title = "Voice input",
         subtitle = "Show microphone button in composer",
-        checked = uiPrefs.voiceEnabled,
-        onCheckedChange = { onUpdateUiPref("voiceEnabled", it) },
-      )
-      HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
-      SettingsSwitchRow(
+        modifier = Modifier.padding(16.dp),
+      ) {
+        GajaeToggle(uiPrefs.voiceEnabled, "Voice input") { onUpdateUiPref("voiceEnabled", it) }
+      }
+      HorizontalDivider(color = palette.border)
+      SettingsRow(
         title = "Voice streaming",
         subtitle = "Stream transcription while speaking",
-        checked = uiPrefs.voiceStreaming,
-        onCheckedChange = { onUpdateUiPref("voiceStreaming", it) },
-      )
+        modifier = Modifier.padding(16.dp),
+      ) {
+        GajaeToggle(uiPrefs.voiceStreaming, "Voice streaming") { onUpdateUiPref("voiceStreaming", it) }
+      }
     }
   }
 }

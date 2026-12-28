@@ -234,6 +234,8 @@ data class GajaeScheduleItem(
   val projectId: String?,
   val prompt: String,
   val status: String,
+  val mode: String = "time",
+  val intervalMs: Long? = null,
   val runAt: String? = null,
   val cron: String? = null,
   val lastError: String? = null,

@@ -963,6 +963,19 @@ private fun NativeChatWorkspace(
           }
         },
         onRefresh = { clientRef?.let(::refreshAll) },
+        onRefreshSchedules = {
+          clientRef?.fetchSchedules { res -> res.onSuccess { schedules.clear(); schedules.addAll(it) } }
+        },
+        onScheduleAction = { task, action ->
+          clientRef?.let { api ->
+            api.scheduleAction(task.id, action) { res ->
+              res.onSuccess {
+                if (action == "delete") schedules.removeAll { it.id == task.id }
+                api.fetchSchedules { list -> list.onSuccess { schedules.clear(); schedules.addAll(it) } }
+              }.onFailure { toast(it.message ?: "Failed to $action schedule.") }
+            }
+          }
+        },
         onOpenGit = { scope.launch { drawerState.close() }; agentSidebarTab = 0 },
         onOpenJobs = { scope.launch { drawerState.close() }; agentSidebarTab = 1 },
         onOpenStats = { scope.launch { drawerState.close() }; showStats = true },
