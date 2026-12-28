@@ -10,9 +10,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { closeConnection, initializeDatabase, projectPermissionsDb, sessionsDb } from '@/modules/database/index.js';
 import { createSession, mergeOidcConfig, revokeAllSessions, SESSION_COOKIE, writeOidcConfig } from '@/modules/oidc/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
+import { createScheduledChatTurn, handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
-import { saveRetryCommand } from '@/modules/websocket/services/retry-command.js';
+import { readUnsubmittedPrompt, saveRetryCommand } from '@/modules/websocket/services/retry-command.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 type OutboundFrame = {
@@ -1386,4 +1386,81 @@ test('a steer answer lost with its socket is repeated to the client that reconne
     for (const socket of sockets) socket.emit('close');
     chatRunRegistry.clearAll();
   }
+});
+
+test('createScheduledChatTurn completes once prompt_started fires even if the turn later errors or aborts', async () => {
+  await withIsolatedDatabase(async () => {
+    const id = 'scheduled-after-admission';
+    sessionsDb.createAppSession(id, 'gjc', '/workspace/scheduled');
+    let nextCompletion: { exitCode: number; aborted?: boolean; throwError?: boolean } = { exitCode: 1 };
+    let admittedCount = 0;
+    const runScheduled = createScheduledChatTurn({
+      spawnFns: {
+        gjc: async (_content, _options, rawWriter) => {
+          const writer = rawWriter as { send(value: unknown): void; sendComplete(input: { exitCode: number; aborted?: boolean }): void };
+          writer.send({ kind: 'status', text: 'prompt_started' });
+          if (nextCompletion.throwError) {
+            writer.sendComplete({ exitCode: 1 });
+            throw new Error('429 rate limit');
+          }
+          writer.sendComplete(nextCompletion);
+        },
+      },
+      abortFns: { gjc: async () => false },
+      resolveToolApproval() {},
+      getPendingApprovalsForSession: () => [],
+      resolveSessionModel: async () => 'anthropic/claude-opus-5-6',
+    });
+
+    assert.equal(await runScheduled(id, 'queued follow-up', 1, 'anthropic/claude-opus-5-6', 'medium', undefined, () => { admittedCount += 1; }), 'completed');
+    assert.equal(admittedCount, 1);
+
+    nextCompletion = { exitCode: 0, aborted: true };
+    assert.equal(await runScheduled(id, 'aborted after start', 1, 'anthropic/claude-opus-5-6', 'medium', undefined, () => { admittedCount += 1; }), 'completed');
+    assert.equal(admittedCount, 2);
+
+    nextCompletion = { exitCode: 1, throwError: true };
+    assert.equal(await runScheduled(id, 'rate limited after start', 1, 'anthropic/claude-opus-5-6', 'medium', undefined, () => { admittedCount += 1; }), 'completed');
+    assert.equal(admittedCount, 3);
+    assert.equal(readUnsubmittedPrompt(id), null);
+  });
+});
+
+test('createScheduledChatTurn reports failed or busy before prompt admission without saving unsubmittedPrompt', async () => {
+  await withIsolatedDatabase(async () => {
+    const id = 'scheduled-pre-admission-failure';
+    sessionsDb.createAppSession(id, 'gjc', '/workspace/scheduled');
+    let admittedCount = 0;
+    let model = 'anthropic/claude-opus-5-6';
+    const runScheduled = createScheduledChatTurn({
+      spawnFns: {
+        gjc: async (_content, _options, rawWriter) => {
+          const writer = rawWriter as { send(value: unknown): void; sendComplete(input: { exitCode: number; aborted?: boolean }): void };
+          writer.send({ kind: 'status', text: 'prompt_not_started' });
+          writer.sendComplete({ exitCode: 0, aborted: true });
+        },
+      },
+      abortFns: { gjc: async () => false },
+      resolveToolApproval() {},
+      getPendingApprovalsForSession: () => [],
+      resolveSessionModel: async () => model,
+    });
+
+    assert.equal(await runScheduled(id, 'never started', 1, 'anthropic/claude-opus-5-6', 'medium', undefined, () => { admittedCount += 1; }), 'failed');
+    assert.equal(admittedCount, 0);
+    assert.equal(readUnsubmittedPrompt(id), null);
+
+    model = 'anthropic/other';
+    assert.equal(await runScheduled(id, 'wrong model', 1, 'anthropic/claude-opus-5-6', 'medium', undefined, () => { admittedCount += 1; }), 'failed');
+    assert.equal(admittedCount, 0);
+
+    const activeSocket = new FakeWebSocket();
+    chatRunRegistry.startRun({ appSessionId: id, provider: 'gjc', providerSessionId: null, connection: activeSocket as never, userId: 1 });
+    try {
+      assert.equal(await runScheduled(id, 'session busy', 1, 'anthropic/other', 'medium', undefined, () => { admittedCount += 1; }), 'busy');
+      assert.equal(admittedCount, 0);
+    } finally {
+      chatRunRegistry.clearAll();
+    }
+  });
 });

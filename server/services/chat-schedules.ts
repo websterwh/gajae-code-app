@@ -13,7 +13,15 @@ import { asyncHandler } from '@/shared/utils.js';
 import { requestProductionSchedule } from './gjc-job-orchestrator.js';
 
 type Outcome = 'completed' | 'failed' | 'uncertain' | 'busy';
-type ScheduledTurn = (sessionId: string, prompt: string, owner: number, model: string, effort: string, images?: AnyRecord[]) => Promise<Outcome>;
+type ScheduledTurn = (sessionId: string, prompt: string, owner: number, model: string, effort: string, images?: AnyRecord[], onAdmitted?: () => void) => Promise<Outcome>;
+type ScheduleRequest = (method: string, payload: Record<string, unknown>) => Promise<unknown>;
+type ScheduleDependencies = {
+  scheduleRequest?: ScheduleRequest;
+  isSessionProcessing?: (sessionId: string) => boolean;
+  isSessionAvailable?: (sessionId: string) => boolean;
+  hasOwner?: (ownerId: number) => boolean;
+  deleteAttachments?: (scheduleId: string) => void;
+};
 type Schedule = { id: string; owner: string; sessionId: string; model: string; effort: string; prompt: string; mode: 'time' | 'quota' | 'idle'; dueAt: number; attempt: number; images?: AnyRecord[] };
 type AuthRequest = express.Request & { user?: { id?: unknown } };
 
@@ -81,12 +89,18 @@ export async function quotaAvailable(schedule: Pick<Schedule, 'model' | 'dueAt'>
     && entry.windows.every(window => typeof window.remainingPercent === 'number' && window.remainingPercent > 0));
 }
 
-export function createChatSchedules(dispatch: ScheduledTurn) {
+export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDependencies = {}) {
+  const scheduleRequest = deps.scheduleRequest ?? requestProductionSchedule;
+  const isSessionProcessing = deps.isSessionProcessing ?? ((sessionId: string) => chatRunRegistry.isProcessing(sessionId));
+  const isSessionAvailable = deps.isSessionAvailable ?? ((sessionId: string) => Boolean(availableSession(sessionId)));
+  const hasOwner = deps.hasOwner ?? ((ownerId: number) => Boolean(userDb.getUserById(ownerId)));
+  const removeAttachments = deps.deleteAttachments ?? deleteScheduleAttachments;
   const router = express.Router();
   let timer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
   let stopping = true;
   const running = new Set<string>();
+  const admitting = new Set<string>();
 
   router.get('/', asyncHandler(async (req, res) => {
     const owner = ownerOf(req);
@@ -167,32 +181,61 @@ export function createChatSchedules(dispatch: ScheduledTurn) {
   }));
 
   async function tick() {
-    if (stopping || polling || running.size >= 4) return;
+    if (stopping || polling || admitting.size >= 4) return;
     polling = true;
     try {
-      const task = await requestProductionSchedule('due', { now: Date.now() }) as Schedule | null;
+      const task = await scheduleRequest('due', { now: Date.now() }) as Schedule | null;
       if (!task?.id || stopping) return;
-      const defer = (ms: number) => requestProductionSchedule('defer', { id: task.id, attempt: task.attempt, checkAt: Date.now() + ms });
+      const defer = (ms: number) => scheduleRequest('defer', { id: task.id, attempt: task.attempt, checkAt: Date.now() + ms });
       // A queued follow-up waits only for the turn it follows, so recheck on the
       // next tick instead of leaving it up to 15 s late after that turn ends.
-      if (chatRunRegistry.isProcessing(task.sessionId) || running.has(task.sessionId)) { await defer(5_000); return; }
-      if (availableSession(task.sessionId) && userDb.getUserById(Number(task.owner)) && task.mode === 'quota' && !(await quotaAvailable(task))) { await defer(60_000); return; }
+      if (isSessionProcessing(task.sessionId) || running.has(task.sessionId)) { await defer(5_000); return; }
+      if (isSessionAvailable(task.sessionId) && hasOwner(Number(task.owner)) && task.mode === 'quota' && !(await quotaAvailable(task))) { await defer(60_000); return; }
       if (stopping) return;
-      const claimed = await requestProductionSchedule('claim', { id: task.id, attempt: task.attempt, now: Date.now() });
+      const claimed = await scheduleRequest('claim', { id: task.id, attempt: task.attempt, now: Date.now() });
       if (claimed !== true) return;
       running.add(task.sessionId);
+      admitting.add(task.id);
       void (async () => {
         let outcome: Outcome = 'uncertain';
+        let settled = false;
+        let settlePromise: Promise<void> | null = null;
+        const settle = (finalOutcome: Outcome): Promise<void> => {
+          if (settled) return settlePromise ?? Promise.resolve();
+          settled = true;
+          admitting.delete(task.id);
+          settlePromise = (async () => {
+            try {
+              await scheduleRequest('finish', { id: task.id, attempt: task.attempt + 1, now: Date.now(), outcome: finalOutcome });
+              if (finalOutcome === 'completed') removeAttachments(task.id);
+            } catch { console.warn('[Schedules] Could not persist turn outcome; recovery requires review.'); }
+          })();
+          return settlePromise;
+        };
         const images = readScheduleAttachments(task.id);
         try {
-          outcome = stopping ? 'busy' : (!availableSession(task.sessionId) || !userDb.getUserById(Number(task.owner))) ? 'failed'
-            : await dispatch(task.sessionId, task.prompt, Number(task.owner), task.model, task.effort, images);
+          outcome = stopping ? 'busy' : (!isSessionAvailable(task.sessionId) || !hasOwner(Number(task.owner))) ? 'failed'
+            : await dispatch(
+                task.sessionId,
+                task.prompt,
+                Number(task.owner),
+                task.model,
+                task.effort,
+                images,
+                () => {
+                  admitting.delete(task.id);
+                  // Once an idle follow-up enters the session turn, its queue
+                  // job is done; a restart or turn failure later must not put it
+                  // back into the composer queue as failed or needing review.
+                  if (task.mode === 'idle') void settle('completed');
+                },
+              );
         } catch { /* unknown admission is never automatically retried */ }
-        try {
-          await requestProductionSchedule('finish', { id: task.id, attempt: task.attempt + 1, now: Date.now(), outcome });
-          if (outcome === 'completed') deleteScheduleAttachments(task.id);
-        } catch { console.warn('[Schedules] Could not persist turn outcome; recovery requires review.'); }
-        finally { running.delete(task.sessionId); }
+        finally {
+          admitting.delete(task.id);
+          await settle(outcome);
+          running.delete(task.sessionId);
+        }
       })();
     } catch { console.warn('[Schedules] Native scheduler authority is unavailable.'); }
     finally { polling = false; }

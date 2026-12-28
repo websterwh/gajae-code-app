@@ -136,7 +136,15 @@ async function resolveRequestedModel(dependencies: ChatWebSocketDependencies, pr
   }
 }
 
-async function sendChat(ws: WebSocket, userId: string | number | null, data: AnyRecord, dependencies: ChatWebSocketDependencies, goalCommand?: GjcGoalCommand, expectedModel?: string): Promise<void> {
+async function sendChat(
+  ws: WebSocket,
+  userId: string | number | null,
+  data: AnyRecord,
+  dependencies: ChatWebSocketDependencies,
+  goalCommand?: GjcGoalCommand,
+  expectedModel?: string,
+  onPromptLifecycle?: (started: boolean) => void,
+): Promise<void> {
   let content = typeof data.content === 'string' ? data.content : '';
   if (/^\/(?:login|logout)(?:\s|$)/i.test(content.trim())) {
     protocolFailure(ws, 'LOGIN_UI_REQUIRED', 'Account authentication commands must be completed in the app login dialog.', typeof data.sessionId === 'string' ? data.sessionId : undefined);
@@ -195,6 +203,12 @@ async function sendChat(ws: WebSocket, userId: string | number | null, data: Any
   // before any retry can duplicate its user message or completed tool work.
   run.writer.setPromptLifecycleHandler(started => {
     if (chatRunRegistry.getRun(sessionId) !== run) return;
+    if (onPromptLifecycle) {
+      // Scheduled turns track admission in their own durable store; never
+      // mirror a failed pre-prompt scheduled attempt into unsubmittedPrompt.
+      onPromptLifecycle(started);
+      return;
+    }
     if (started) saveUnsubmittedPrompt(sessionId, null);
     else if (content.trim() && !content.trimStart().startsWith('/') && !goalCommand && !requestOptions.btwHandoff) {
       saveUnsubmittedPrompt(sessionId, { content, images, freshSession: unsubmittedPrompt?.freshSession === true || !storedSession.provider_session_id });
@@ -512,12 +526,27 @@ export function createHeadlessChatTurn(
 
 /** Run a scheduled turn through the same admission and server policy as a user turn. */
 export function createScheduledChatTurn(dependencies: ChatWebSocketDependencies) {
-  return async (sessionId: string, content: string, userId: number, model: string, effort: string, images?: AnyRecord[]): Promise<'completed' | 'failed' | 'uncertain' | 'busy'> => {
+  return async (
+    sessionId: string,
+    content: string,
+    userId: number,
+    model: string,
+    effort: string,
+    images?: AnyRecord[],
+    onAdmitted?: () => void,
+  ): Promise<'completed' | 'failed' | 'uncertain' | 'busy'> => {
     let outcome: 'completed' | 'failed' | 'uncertain' | 'busy' = 'uncertain';
+    let promptStarted = false;
+    let promptNotStarted = false;
     const connection = { readyState: WS_OPEN_STATE, send(raw: string) {
       const frame = JSON.parse(raw) as AnyRecord;
-      if (frame.kind === 'protocol_error') outcome = frame.code === 'RUN_IN_PROGRESS' ? 'busy' : 'failed';
-      else if (frame.kind === 'complete' && outcome === 'uncertain') outcome = frame.exitCode === 0 && !frame.aborted ? 'completed' : 'failed';
+      if (frame.kind === 'protocol_error') {
+        if (!promptStarted) outcome = frame.code === 'RUN_IN_PROGRESS' ? 'busy' : 'failed';
+      } else if (frame.kind === 'complete' && outcome === 'uncertain') {
+        // Once the prompt was admitted into the transcript, a later turn failure
+        // (such as a rate limit or user abort) belongs to that run, not the queue.
+        outcome = promptStarted || (frame.exitCode === 0 && !frame.aborted) ? 'completed' : 'failed';
+      }
     } } as unknown as WebSocket;
     const release = dependencies.desktopRestartAdmission?.enter('schedule:dispatch');
     try {
@@ -536,8 +565,22 @@ export function createScheduledChatTurn(dependencies: ChatWebSocketDependencies)
         dependencies,
         undefined,
         model || undefined,
+        (started) => {
+          if (started) {
+            promptStarted = true;
+            outcome = 'completed';
+            onAdmitted?.();
+          } else {
+            promptNotStarted = true;
+            if (!promptStarted && outcome === 'uncertain') outcome = 'failed';
+          }
+        },
       );
+      if (promptStarted) return 'completed';
+      if (promptNotStarted && outcome === 'uncertain') return 'failed';
       return outcome;
+    } catch {
+      return promptStarted ? 'completed' : outcome;
     } finally { release?.(); }
   };
 }
