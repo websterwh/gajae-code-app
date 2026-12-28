@@ -140,12 +140,24 @@ test('touch long-press drags a tab to reorder, while an immediate swipe cancels 
   fireEvent.pointerUp(window, { pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
   assert.equal(view.getAllByRole('tab')[0], first);
 
-  // Long-press enables drag and reorders on release.
+  // Long-press with slight finger wobble enables drag, locks scrolling, captures pointer, and reorders on release.
+  const captured: number[] = [];
+  const released: number[] = [];
+  second.parentElement!.setPointerCapture = (id: number) => { captured.push(id); };
+  second.parentElement!.releasePointerCapture = (id: number) => { released.push(id); };
   fireEvent.pointerDown(second, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 16 });
+  fireEvent.pointerMove(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 140, clientY: 16 });
   await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.deepEqual(captured, [11]);
+  assert.equal(strip.style.overflowX, 'hidden');
+  assert.equal(strip.style.touchAction, 'none');
+  const moveEvent = new Event('touchmove', { bubbles: true, cancelable: true });
+  window.dispatchEvent(moveEvent);
+  assert.equal(moveEvent.defaultPrevented, true);
   fireEvent.pointerMove(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
   assert.ok(first.parentElement!.style.boxShadow.includes('2px'));
   fireEvent.pointerUp(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
+  assert.deepEqual(released, [11]);
   fireEvent.click(second, { detail: 1 });
   assert.equal(view.getAllByRole('tab')[0], second);
   assert.deepEqual(navigations, []);
