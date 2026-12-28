@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -258,9 +260,9 @@ internal fun GajaeSessionDrawer(
     drawerContainerColor = palette.sidebar,
     drawerContentColor = palette.foreground,
     drawerShape = RectangleShape,
-    modifier = Modifier.width(if (screenWidth >= 640) 320.dp else (screenWidth * 0.85f).dp.coerceAtMost(384.dp)),
+    modifier = Modifier.width(if (screenWidth >= 640) 320.dp else (screenWidth * 0.85f).dp.coerceAtMost(320.dp)),
   ) {
-    Column(Modifier.fillMaxHeight()) {
+    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
       Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -564,6 +566,7 @@ private fun ScheduledTasks(
   val palette = GajaeTheme.palette
   var open by remember { mutableStateOf(false) }
   var confirmResume by remember { mutableStateOf<GajaeScheduleItem?>(null) }
+  val visibleSchedules = remember(schedules) { schedules.filter { it.mode != "idle" } }
   val tint = if (open) palette.foreground else palette.mutedForeground
   Column(Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
     Row(
@@ -577,7 +580,7 @@ private fun ScheduledTasks(
       GajaeIcon(GajaeGlyph.CalendarClock, 16.dp, tint)
       Text("Scheduled tasks", color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
-      if (schedules.isNotEmpty()) DrawerPill(schedules.size.toString(), palette.mutedForeground, palette.muted)
+      if (visibleSchedules.isNotEmpty()) DrawerPill(visibleSchedules.size.toString(), palette.mutedForeground, palette.muted)
       GajaeIcon(GajaeGlyph.ChevronDown, 14.dp, tint, modifier = Modifier.padding(start = 6.dp).rotate(if (open) 180f else 0f))
     }
     if (open) {
@@ -588,11 +591,11 @@ private fun ScheduledTasks(
           .verticalScroll(rememberScrollState()).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (schedules.isEmpty()) {
+        if (visibleSchedules.isEmpty()) {
           Text("No scheduled tasks.", color = palette.mutedForeground, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
         }
-        schedules.forEach { task ->
+        visibleSchedules.forEach { task ->
           ScheduleCard(task, onAction?.let { act ->
             { action -> if (action == "resume" && task.status == "uncertain") confirmResume = task else act(task, action) }
           })
@@ -605,6 +608,14 @@ private fun ScheduledTasks(
       body = "This message may already have been sent. Resume only after checking the session.", confirmLabel = "Resume",
       onConfirm = { confirmResume = null; onAction?.invoke(task, "resume") }, onDismiss = { confirmResume = null })
   }
+}
+
+private fun formatScheduleInterval(intervalMs: Long): String {
+  val hours = intervalMs / 3_600_000.0
+  if (hours == 1.0) return "Repeats every hour"
+  if (hours < 1.0) return "Repeats every ${maxOf(1L, Math.round(intervalMs / 60_000.0))} min"
+  val label = if (hours % 1.0 == 0.0) hours.toLong().toString() else String.format(java.util.Locale.US, "%.2f", hours).trimEnd('0').trimEnd('.')
+  return "Repeats every $label hours"
 }
 
 @Composable
@@ -627,19 +638,24 @@ private fun ScheduleCard(task: GajaeScheduleItem, onAction: ((String) -> Unit)?)
         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
       DrawerPill(task.status.replaceFirstChar(Char::uppercase), stateColor, stateColor.copy(alpha = 0.1f))
     }
-    val due = task.runAt?.let { raw ->
+    val due = if (task.mode == "quota") "When model quota resets" else task.runAt?.let { raw ->
       parseInstant(raw)?.atZone(ZoneId.systemDefault())
         ?.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.MEDIUM)) ?: raw
     }
-    listOfNotNull(due, task.cron?.let { "Repeats: $it" }, task.lastError?.let { "Last: $it" }).forEach {
+    val repeat = task.intervalMs?.let(::formatScheduleInterval) ?: task.cron?.let { "Repeats: $it" }
+    listOfNotNull(due, repeat, task.lastError?.let { "Last: $it" }).forEach {
       Text(it, color = palette.mutedForeground, fontSize = 11.sp, lineHeight = 16.sp)
     }
-    if (onAction != null && task.status in setOf("scheduled", "paused", "failed", "uncertain")) {
+    if (onAction != null && task.status != "running") {
       HorizontalDivider(color = palette.border.copy(alpha = 0.5f))
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (task.status == "scheduled") ScheduleButton("Pause", palette.foreground, palette.muted) { onAction("pause") }
-        else ScheduleButton("Resume", palette.foreground, palette.muted) { onAction("resume") }
-        ScheduleButton("Cancel", palette.destructive, Color.Transparent) { onAction("cancel") }
+        else if (task.status in setOf("paused", "failed", "uncertain")) ScheduleButton("Resume", palette.foreground, palette.muted) { onAction("resume") }
+        if (task.status in setOf("scheduled", "paused", "failed", "uncertain")) {
+          ScheduleButton("Cancel", palette.mutedForeground, Color.Transparent) { onAction("cancel") }
+        }
+        Spacer(Modifier.weight(1f))
+        ScheduleButton("Delete", palette.destructive, Color.Transparent) { onAction("delete") }
       }
     }
   }

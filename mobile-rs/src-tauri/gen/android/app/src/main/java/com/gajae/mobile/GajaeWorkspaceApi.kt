@@ -582,8 +582,14 @@ internal fun schedulePayload(
   .put("authorized", true)
   .apply { if (mode == "time") put("dueAt", dueAtMillis) }
 
-/** [action] is `pause`, `resume` or `cancel`. */
+/** [action] is `pause`, `resume`, `cancel`, or `delete`. */
 fun GajaeApiClient.scheduleAction(id: String, action: String, onResult: (Result<Unit>) -> Unit) {
+  if (action == "delete") {
+    sendJsonAsync("gajae-schedule-delete", "DELETE", "/api/chat-schedules/${enc(id)}") { res ->
+      onResult(res.map { })
+    }
+    return
+  }
   sendJsonAsync("gajae-schedule-$action", "POST", "/api/chat-schedules/${enc(id)}/$action") { res ->
     onResult(res.map { })
   }
@@ -869,12 +875,15 @@ internal fun parseSchedules(raw: String): List<GajaeScheduleItem> {
   return List(arr.length()) {
     val s = arr.getJSONObject(it)
     val state = s.getString("state")
+    val intervalMs = if (s.isNull("intervalMs")) null else s.optLong("intervalMs").takeIf { it > 0L }
     GajaeScheduleItem(
       id = s.getString("id"),
       sessionId = s.getString("sessionId"),
       projectId = null,
       prompt = s.getString("prompt"),
       status = state,
+      mode = s.optString("mode", "time"),
+      intervalMs = intervalMs,
       runAt = Instant.ofEpochMilli(s.getLong("dueAt")).toString(),
       lastError = if (state == "failed" || state == "uncertain") s.stringField("lastOutcome") else null,
     )

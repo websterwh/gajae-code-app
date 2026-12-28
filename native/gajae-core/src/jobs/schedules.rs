@@ -224,6 +224,18 @@ pub(super) fn dispatch(
                     == 1
             ))
         }
+        "schedule.delete" => {
+            let id = text(v, "id", 128)?;
+            let owner = text(v, "owner", 128)?;
+            validate_id(id)?;
+            let changed = connection
+                .execute(
+                    "DELETE FROM chat_schedules WHERE id=?1 AND owner=?2 AND state != 'running'",
+                    params![id, owner],
+                )
+                .map_err(storage)?;
+            Ok(json!(changed == 1))
+        }
         _ => Err(invalid()),
     }
 }
@@ -349,5 +361,61 @@ mod tests {
     fn recurring_completion_skips_missed_occurrences() {
         assert_eq!(next_due(1000, 60000, 181000), Some(241000));
         assert_eq!(next_due(1000, 60000, 1000), Some(61000));
+    }
+
+    #[test]
+    fn delete_removes_non_running_schedule_for_owner() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let request = json!({"id":"task-d","owner":"1","sessionId":"session-a","model":"api/model","effort":"default","prompt":"repeat","mode":"time","dueAt":1000,"intervalMs":60000});
+        dispatch(&mut db, "schedule.create", Some(&request)).unwrap();
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.delete",
+                Some(&json!({"id":"task-d","owner":"2"}))
+            )
+            .unwrap(),
+            json!(false)
+        );
+        dispatch(
+            &mut db,
+            "schedule.claim",
+            Some(&json!({"id":"task-d","attempt":0,"now":1000})),
+        )
+        .unwrap();
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.delete",
+                Some(&json!({"id":"task-d","owner":"1"}))
+            )
+            .unwrap(),
+            json!(false)
+        );
+        dispatch(
+            &mut db,
+            "schedule.finish",
+            Some(&json!({"id":"task-d","attempt":1,"now":1001,"outcome":"completed"})),
+        )
+        .unwrap();
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.delete",
+                Some(&json!({"id":"task-d","owner":"1"}))
+            )
+            .unwrap(),
+            json!(true)
+        );
+        assert_eq!(
+            dispatch(
+                &mut db,
+                "schedule.get",
+                Some(&json!({"id":"task-d","owner":"1"}))
+            )
+            .unwrap(),
+            json!(null)
+        );
     }
 }

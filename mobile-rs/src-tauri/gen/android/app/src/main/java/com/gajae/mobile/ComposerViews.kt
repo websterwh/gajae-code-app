@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -219,14 +221,15 @@ internal fun ChatComposer(
           },
         )
 
-        // Match the mobile footer: tools wrap, while run controls stay at the bottom right.
+        // Match the web footer: tools wrap cleanly on the left, while context/schedule/run controls stay right-aligned.
         Row(
-          modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+          modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
           verticalAlignment = Alignment.Bottom,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           FlowRow(
             modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Box {
@@ -245,23 +248,13 @@ internal fun ChatComposer(
                 onClick = onToggleVoice,
               )
             }
-            ComposerPicker(modelLabel, active, onOpenModelPicker)
-            if (contextPercent != null) {
-              Box(
-                modifier = Modifier.size(32.dp).semantics {
-                  contentDescription = "Context used: ${contextPercent.toInt()}%"
-                },
-                contentAlignment = Alignment.Center,
-              ) {
-                GajaeProgressRing(percent = contextPercent, size = 18.dp, strokeWidth = 2.dp)
-              }
-            }
+            ComposerPicker(modelLabel, active, onOpenModelPicker, maxWidth = 136.dp)
             val modeIcon = when (permissionMode) {
               "bypass" -> GajaeGlyph.ShieldOff
               "ask" -> GajaeGlyph.ShieldQuestion
               else -> GajaeGlyph.ShieldHalf
             }
-            ComposerPicker(permissionMode.replace('_', ' ').replaceFirstChar { it.uppercase() }, active, onCyclePermissionMode, modeIcon)
+            ComposerPicker(permissionMode.replace('_', ' ').replaceFirstChar { it.uppercase() }, active, onCyclePermissionMode, modeIcon, maxWidth = 104.dp)
             ComposerButton(GajaeGlyph.Sparkles, "Skills", active, onClick = onOpenSkills)
             Box {
               ComposerButton(GajaeGlyph.Ellipsis, "More tools", onClick = { moreMenu = true })
@@ -272,8 +265,27 @@ internal fun ChatComposer(
               }
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ComposerButton(GajaeGlyph.CalendarClock, "Schedule", active, onClick = onOpenSchedule)
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (contextPercent != null) {
+              Box(
+                modifier = Modifier.size(32.dp).semantics {
+                  contentDescription = "Context used: ${contextPercent.toInt()}%"
+                },
+                contentAlignment = Alignment.Center,
+              ) {
+                GajaeProgressRing(percent = contextPercent, size = 18.dp, strokeWidth = 2.dp)
+              }
+            }
+            ComposerButton(
+              GajaeGlyph.CalendarClock,
+              "Schedule",
+              active,
+              modifier = Modifier.border(1.dp, palette.border, CircleShape),
+              onClick = onOpenSchedule,
+            )
             if (isRunning) {
               if (canSend) {
                 ComposerButton(
@@ -318,14 +330,20 @@ private fun ComposerButton(
 }
 
 @Composable
-private fun ComposerPicker(label: String, enabled: Boolean, onClick: () -> Unit, icon: GajaeGlyph? = null) {
+private fun ComposerPicker(
+  label: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  icon: GajaeGlyph? = null,
+  maxWidth: Dp = 150.dp,
+) {
   val palette = GajaeTheme.palette
   Row(
-    modifier = Modifier.heightIn(min = 32.dp).alpha(if (enabled) 1f else 0.5f)
+    modifier = Modifier.height(32.dp).widthIn(max = maxWidth).alpha(if (enabled) 1f else 0.5f)
       .clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-      .padding(horizontal = 8.dp),
+      .padding(horizontal = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     if (icon != null) GajaeIcon(icon, size = 14.dp)
     Text(

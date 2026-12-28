@@ -190,6 +190,16 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     return res.status(changed ? 200 : 409).json(changed ? { success: true } : { error: 'Schedule not found or action not available.' });
   }));
 
+  router.delete('/:id', asyncHandler(async (req, res) => {
+    const owner = ownerOf(req);
+    if (!owner) return res.status(401).json({ error: 'Authentication required.' });
+    const { id } = req.params;
+    if (typeof id !== 'string') return res.status(400).json({ error: 'Invalid schedule id.' });
+    const deleted = await scheduleRequest('delete', { id, owner });
+    if (deleted) removeAttachments(id);
+    return res.status(deleted ? 200 : 409).json(deleted ? { success: true } : { error: 'Schedule not found or currently running.' });
+  }));
+
   async function tick() {
     if (stopping || polling || admitting.size >= 4) return;
     polling = true;
