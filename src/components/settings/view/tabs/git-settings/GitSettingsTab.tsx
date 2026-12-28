@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useGitSettings } from '../../../hooks/useGitSettings';
 import { useUiPreferences } from '../../../../../hooks/useUiPreferences';
-import { pushServerRunLocationDefault } from '../../../../../hooks/useRunLocationDefaultSync';
+import { pushServerUiPreferences } from '../../../../../hooks/useUiPreferencesSync';
 import { Button, Input } from '../../../../../shared/view/ui';
 import SettingsCard from '../../SettingsCard';
 import SettingsSection from '../../SettingsSection';
@@ -89,7 +89,7 @@ export default function GitSettingsTab() {
               onChange={(event) => {
                 const next = event.target.value === 'worktree';
                 setPreference('defaultUseWorktree', next);
-                void pushServerRunLocationDefault(next);
+                void pushServerUiPreferences({ defaultUseWorktree: next });
               }}
               className="w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground sm:w-40"
             >

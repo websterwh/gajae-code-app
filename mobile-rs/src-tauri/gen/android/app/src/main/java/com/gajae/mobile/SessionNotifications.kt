@@ -33,7 +33,11 @@ fun validSessionId(value: String?): String? = value?.takeIf { SESSION_ID.matches
 
 /** Shows pushes, with at most one notification per session. Everything runs on the main thread. */
 object SessionNotifications {
+  @Volatile
+  var isForeground: Boolean = false
+
   fun show(context: Context, payload: JSONObject) {
+    if (isForeground) return
     val data = payload.optJSONObject("data") ?: JSONObject()
     val code = data.optString("code")
     val session = if (data.isNull("sessionId")) null else validSessionId(data.optString("sessionId"))

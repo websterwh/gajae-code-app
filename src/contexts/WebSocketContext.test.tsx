@@ -26,9 +26,10 @@ test('renders an accessible server-draining overlay with preservation guidance',
   assert.match(markup, /aria-modal="true"/);
   assert.match(markup, /aria-labelledby="server-draining-title"/);
   assert.match(markup, /aria-describedby="server-draining-description"/);
-  assert.match(markup, /Server is shutting down/);
-  assert.match(markup, /server is cleaning up active work/i);
+  assert.match(markup, /Reconnecting to server/);
+  assert.match(markup, /server is restarting and cleaning up active work/i);
   assert.match(markup, /job state is preserved/i);
+  assert.match(markup, /animation:spin 0\.8s linear infinite/);
 });
 
 test('does not render the overlay outside the server-draining state', () => {

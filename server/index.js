@@ -110,7 +110,7 @@ import {
     readOidcConfig,
     resolvedAllowedIps,
 } from './modules/oidc/index.js';
-import { createRunLocationDefaultRouter } from './routes/run-location-default.js';
+import { createUiPreferencesRouter } from './routes/ui-preferences.js';
 import { createSessionTabsRouter } from './routes/session-tabs.js';
 import settingsRoutes from './routes/settings.js';
 import { createGjcAppFactory } from './app-factory.js';
@@ -473,7 +473,7 @@ app.use('/api/settings', authenticateToken, settingsRoutes);
 app.use('/api/notifications', authenticateToken, notificationRoutes);
 
 // User API Routes (protected)
-app.use('/api/user/run-location-default', authenticateToken, createRunLocationDefaultRouter({
+app.use('/api/user/ui-preferences', authenticateToken, createUiPreferencesRouter({
   broadcast: (event) => {
     const frame = JSON.stringify(event);
     for (const client of connectedClients) if (client.readyState === WS_OPEN_STATE) client.send(frame);
