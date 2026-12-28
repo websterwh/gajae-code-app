@@ -49,9 +49,10 @@
         </activity>
 
         <activity
-            android:name=".ComposeLabActivity"
+            android:name=".NativeChatActivity"
             android:exported="false"
-            android:label="@string/compose_lab"
+            android:label="@string/native_chat"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" />
 
         <service

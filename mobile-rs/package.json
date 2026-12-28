@@ -1,6 +1,6 @@
 {
   "name": "gajae-mobile",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "Rust/Tauri mobile client for a self-hosted Gajae server",
   "scripts": {

@@ -7,7 +7,7 @@
     <string name="download_failed">Download failed</string>
     <string name="certificate_rejected">This server\'s certificate is not accepted. Tap Connect to review it.</string>
     <string name="change_server">Change server</string>
-    <string name="compose_lab">Compose Lab</string>
+    <string name="native_chat">Native Chat</string>
     <string name="phone_control_label">Gajae phone control</string>
     <string name="phone_control_summary">Lets your Gajae agent use this phone when you ask it to</string>
     <string name="phone_control_description">Lets your Gajae agent read the screen, open apps, tap, swipe and type on this phone. It works only after you allow phone control in the Gajae app, follows the permission mode of the session, and shows a floating bubble with a Stop button while it works. What it reads is sent to your Gajae server and its AI model. Password fields are never read.</string>
