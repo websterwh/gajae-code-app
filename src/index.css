@@ -558,6 +558,14 @@
     user-select: contain;
   }
 
+  /* Keep links inside chat messages selectable so mobile copy includes them
+     instead of skipping <a> under the max-width: 768px touch rule below. */
+  .chat-message a {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
   /* Code wraps at spaces first and breaks inside a token only when the token
      alone is wider than the line; break-all cut "today" into "toda y". */
   .chat-message pre,

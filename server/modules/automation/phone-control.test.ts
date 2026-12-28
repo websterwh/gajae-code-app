@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import net from 'node:net';
 import test from 'node:test';
 
 import type { WebSocket } from 'ws';
@@ -8,7 +9,16 @@ import { PhoneControlHub } from './phone-control.js';
 
 class FakePhone extends EventEmitter {
   readyState = 1;
-  sent: Array<{ type: string; id: string; sessionId?: string; runId?: string; action?: { action: string } }> = [];
+  sent: Array<{
+    type: string;
+    id?: string;
+    streamId?: string;
+    port?: number;
+    data?: string;
+    sessionId?: string;
+    runId?: string;
+    action?: { action: string };
+  }> = [];
   closeCode: number | undefined;
   send(raw: string) { this.sent.push(JSON.parse(raw)); }
   close(code?: number) { this.closeCode = code; this.readyState = 3; this.emit('close'); }
@@ -180,4 +190,61 @@ test('malformed frames close the phone socket', () => {
   const phone = connect(hub);
   phone.emit('message', Buffer.from('nope'));
   assert.equal(phone.closeCode, 1007);
+});
+
+test('adb tunnel relays loopback TCP streams bidirectionally over the phone socket', async () => {
+  const hub = new PhoneControlHub();
+  const status = await hub.startAdbTunnel({ listenPort: 0, targetPort: 5555 });
+  const phone = connect(hub, true);
+  assert.equal(status.running, true);
+  assert.equal(status.host, '127.0.0.1');
+  assert.equal(typeof status.listenPort, 'number');
+  assert.equal(status.targetPort, 5555);
+  assert.equal(hub.adbTunnelStatus().phoneConnected, true);
+
+  const client = net.connect(status.listenPort!, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      client.once('connect', resolve);
+      client.once('error', reject);
+    });
+    // Send bytes before adb.opened to verify pre-open buffering.
+    client.write('CNXN');
+    await tick();
+    const openFrame = phone.sent.find((frame) => frame.type === 'adb.open');
+    assert.ok(openFrame?.streamId);
+    assert.equal(openFrame.port, 5555);
+    assert.equal(phone.sent.filter((frame) => frame.type === 'adb.data').length, 0);
+
+    phone.emit('message', Buffer.from(JSON.stringify({ type: 'adb.opened', streamId: openFrame.streamId })));
+    await tick();
+    const dataFrame = phone.sent.find((frame) => frame.type === 'adb.data');
+    assert.equal(dataFrame?.streamId, openFrame.streamId);
+    assert.equal(Buffer.from(dataFrame?.data ?? '', 'base64').toString('utf8'), 'CNXN');
+
+    // Phone cannot be released while an ADB stream is active.
+    hub.release('unused');
+    assert.equal(phone.sent.filter((frame) => frame.type === 'release').length, 0);
+
+    const received = new Promise<string>((resolve) => {
+      client.once('data', (chunk) => resolve(chunk.toString('utf8')));
+    });
+    phone.emit('message', Buffer.from(JSON.stringify({
+      type: 'adb.data',
+      streamId: openFrame.streamId,
+      data: Buffer.from('OKAY').toString('base64'),
+    })));
+    assert.equal(await received, 'OKAY');
+
+    const closed = new Promise<void>((resolve) => client.once('close', () => resolve()));
+    phone.emit('message', Buffer.from(JSON.stringify({ type: 'adb.close', streamId: openFrame.streamId })));
+    await closed;
+    await tick();
+    assert.equal(hub.adbTunnelStatus().activeStreams, 0);
+  } finally {
+    client.destroy();
+    const stopped = await hub.stopAdbTunnel();
+    assert.equal(stopped.running, false);
+    assert.equal(stopped.listenPort, null);
+  }
 });

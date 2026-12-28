@@ -195,6 +195,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         if (isMainFrame) message.data?.let { onPageMessage(it, reply) }
       }
       AcceptedCertificate.use(next, args.certificate)
+      ServerConnectionStore.save(activity, next, args.certificate)
       view.clearSslPreferences()
       origin = next
       dropHistory = true

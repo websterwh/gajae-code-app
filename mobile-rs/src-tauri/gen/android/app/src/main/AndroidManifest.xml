@@ -48,6 +48,13 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity
+            android:name=".NativeChatActivity"
+            android:exported="false"
+            android:label="@string/native_chat"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".PushReceiver"
             android:exported="false">

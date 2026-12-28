@@ -28,7 +28,7 @@ export default function SessionTabStrip() {
   const savingRef = useRef(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; dragging: boolean; target: string | null; holdTimer: number | null } | null>(null);
+  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; dragging: boolean; target: string | null; holdTimer: number | null; captureTarget: Element | null } | null>(null);
   const suppressClick = useRef(false);
   const [drag, setDrag] = useState<{ source: string; target: string | null } | null>(null);
   const moveRef = useRef(context?.move);
@@ -78,7 +78,7 @@ export default function SessionTabStrip() {
       const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
       if (!current.dragging) {
         if (current.pointerType === 'touch') {
-          if (distance >= 8) {
+          if (distance >= 12) {
             clearTimer(current);
             gesture.current = null;
           }
@@ -87,15 +87,28 @@ export default function SessionTabStrip() {
         if (distance < 5) return;
       }
       clearTimer(current);
-      current.dragging = true;
+      if (!current.dragging) {
+        current.dragging = true;
+        try {
+          (current.captureTarget as HTMLElement | null)?.setPointerCapture?.(current.pointerId);
+        } catch { /* Synthetic events or detached nodes may not support pointer capture. */ }
+      }
       suppressClick.current = true;
-      event.preventDefault();
+      if (event.cancelable) event.preventDefault();
       updateTarget(current, event.clientX, event.clientY);
+    };
+    const releaseCapture = (current: typeof gesture.current) => {
+      if (!current?.captureTarget) return;
+      try {
+        (current.captureTarget as HTMLElement).releasePointerCapture?.(current.pointerId);
+      } catch { /* Already released or unsupported. */ }
+      current.captureTarget = null;
     };
     const finish = (event: PointerEvent) => {
       const current = gesture.current;
       if (!current || event.pointerId !== current.pointerId) return;
       clearTimer(current);
+      releaseCapture(current);
       if (current.dragging) {
         updateTarget(current, event.clientX, event.clientY);
         if (current.target) moveRef.current?.(current.source, current.target);
@@ -105,6 +118,7 @@ export default function SessionTabStrip() {
     };
     const cancel = () => {
       clearTimer(gesture.current);
+      releaseCapture(gesture.current);
       gesture.current = null;
       setDrag(null);
     };
@@ -120,21 +134,21 @@ export default function SessionTabStrip() {
         event.preventDefault();
       }
     };
-    const strip = stripRef.current;
     window.addEventListener('pointermove', track);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', cancelPointer);
     window.addEventListener('blur', cancel);
     window.addEventListener('keydown', key);
-    strip?.addEventListener('touchmove', preventScroll, { passive: false });
+    window.addEventListener('touchmove', preventScroll, { passive: false });
     return () => {
       window.removeEventListener('pointermove', track);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', cancelPointer);
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', key);
-      strip?.removeEventListener('touchmove', preventScroll);
+      window.removeEventListener('touchmove', preventScroll);
       clearTimer(gesture.current);
+      releaseCapture(gesture.current);
       gesture.current = null;
       suppressClick.current = false;
       setDrag(null);
@@ -177,7 +191,7 @@ export default function SessionTabStrip() {
   const action = (fn: () => void) => { fn(); setMenu(null); };
   const menuClass = 'block w-full rounded px-3 py-2 text-left text-xs hover:bg-accent focus-visible:bg-accent';
   return <div className="relative flex min-w-0 flex-1 items-center gap-1">
-    <div ref={stripRef} role="tablist" aria-label="Session tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+    <div ref={stripRef} role="tablist" aria-label="Session tabs" style={drag ? { overflowX: 'hidden', touchAction: 'none' } : undefined} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
       {tabs.map((tab, index) => {
         const selected = tab.id === activeId;
         const currentEdit = editing?.id === tab.id ? editing : null;
@@ -202,6 +216,7 @@ export default function SessionTabStrip() {
               dragging: false,
               target: null as string | null,
               holdTimer: null as number | null,
+              captureTarget: event.currentTarget,
             };
             if (next.pointerType === 'touch') {
               next.holdTimer = window.setTimeout(() => {
@@ -209,6 +224,9 @@ export default function SessionTabStrip() {
                 if (gesture.current !== next) return;
                 next.dragging = true;
                 suppressClick.current = true;
+                try {
+                  (next.captureTarget as HTMLElement | null)?.setPointerCapture?.(next.pointerId);
+                } catch { /* Synthetic events or detached nodes may not support pointer capture. */ }
                 setDrag({ source: next.source, target: next.target });
               }, 200);
             }

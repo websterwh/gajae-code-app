@@ -9,4 +9,13 @@
             android:targetPackage="com.gajae.mobile"
             android:targetClass="com.gajae.mobile.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="native_chat"
+        android:icon="@drawable/ic_notification"
+        android:shortcutShortLabel="@string/native_chat">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.gajae.mobile"
+            android:targetClass="com.gajae.mobile.NativeChatActivity" />
+    </shortcut>
 </shortcuts>

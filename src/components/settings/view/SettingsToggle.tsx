@@ -13,8 +13,8 @@ export default function SettingsToggle({ checked, onChange, ariaLabel, disabled 
     'outline-hidden focus:outline-hidden [-webkit-tap-highlight-color:transparent]',
   ].join(' ');
   const focusClass = [
-    '[@media(hover:hover)]:focus-visible:ring-2 [@media(hover:hover)]:focus-visible:ring-ring [@media(hover:hover)]:focus-visible:ring-offset-2',
-    '[@media(hover:hover)]:focus-visible:ring-offset-background',
+    '[@media(hover:hover)_and_(pointer:fine)]:focus-visible:ring-2 [@media(hover:hover)_and_(pointer:fine)]:focus-visible:ring-ring [@media(hover:hover)_and_(pointer:fine)]:focus-visible:ring-offset-2',
+    '[@media(hover:hover)_and_(pointer:fine)]:focus-visible:ring-offset-background',
   ].join(' ');
   const handleClass = [
     'pointer-events-none inline-block h-5 w-5 rounded-full shadow-xs',
@@ -28,6 +28,9 @@ export default function SettingsToggle({ checked, onChange, ariaLabel, disabled 
       aria-checked={checked}
       aria-label={ariaLabel}
       disabled={disabled}
+      onPointerUp={(event) => {
+        if (event.pointerType !== 'mouse') event.currentTarget.blur();
+      }}
       onClick={() => onChange(!checked)}
       className={cn(
         controlClass,
