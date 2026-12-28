@@ -765,22 +765,38 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
 
   const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
   const resize = useCallback((target: HTMLTextAreaElement) => {
-    const scrollTop = target.scrollTop;
-    const scrollLeft = target.scrollLeft;
+    const previousText = resized.current;
     const previousHeight = target.style.height;
-    target.style.height = 'auto';
-    const height = Math.max(22, target.scrollHeight);
-    const nextHeight = `${height}px`;
-    if (previousHeight !== nextHeight) target.style.height = nextHeight;
-    else target.style.height = previousHeight;
-    if (target.scrollTop !== scrollTop) target.scrollTop = scrollTop;
-    if (target.scrollLeft !== scrollLeft) target.scrollLeft = scrollLeft;
+    const currentLineBreaks = (target.value.match(/\n/g) ?? []).length;
+    const previousLineBreaks = previousText === null ? 0 : (previousText.match(/\n/g) ?? []).length;
+    const mayShrink = previousText === null || target.value.length < previousText.length || currentLineBreaks < previousLineBreaks;
+    let height: number;
+    if (!mayShrink && target.scrollHeight > target.clientHeight) {
+      // Growing or already clamped at max-height: never collapse to 'auto',
+      // which triggers a reflow and scrollTop jump on mobile keyboards (Gboard).
+      height = Math.max(22, target.scrollHeight);
+      const nextHeight = `${height}px`;
+      if (previousHeight !== nextHeight) target.style.height = nextHeight;
+    } else if (!mayShrink && target.scrollHeight <= target.clientHeight) {
+      // Text grew within the existing box height; leave height untouched.
+      height = Math.max(22, target.clientHeight || target.scrollHeight);
+    } else {
+      const scrollTop = target.scrollTop;
+      const scrollLeft = target.scrollLeft;
+      target.style.height = 'auto';
+      height = Math.max(22, target.scrollHeight);
+      const nextHeight = `${height}px`;
+      if (previousHeight !== nextHeight) target.style.height = nextHeight;
+      else target.style.height = previousHeight;
+      if (target.scrollTop !== scrollTop) target.scrollTop = scrollTop;
+      if (target.scrollLeft !== scrollLeft) target.scrollLeft = scrollLeft;
+    }
     if (!lineHeight.current) { const parsed = parseInt(window.getComputedStyle(target).lineHeight); lineHeight.current = Number.isFinite(parsed) ? parsed : 24; }
     setExpanded(height > lineHeight.current * 2);
     resized.current = target.value;
     syncInputOverlayScroll(target);
   }, [syncInputOverlayScroll]);
-  useEffect(() => { if (textareaRef.current && resized.current !== input) resize(textareaRef.current); }, [input, resize]);
+  useLayoutEffect(() => { if (textareaRef.current && resized.current !== input) resize(textareaRef.current); }, [input, resize]);
   const describeRejections = useCallback((rejected: ComposerAttachmentRejection[]) => {
     const named = (reason: ComposerAttachmentRejection['reason']) => rejected.filter((item) => item.reason === reason).map((item) => item.name);
     const parts: string[] = [];
