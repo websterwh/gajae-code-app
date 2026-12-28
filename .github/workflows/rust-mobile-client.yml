@@ -85,9 +85,19 @@ jobs:
           npm run build:android
 
       # After the build, which generates part of the Android project.
-      - name: Test Android logic
-        working-directory: mobile-rs/src-tauri/gen/android
-        run: ./gradlew :app:testUniversalDebugUnitTest --no-daemon
+      - name: Test Android logic, chat layout and provider history
+        working-directory: .
+        run: |
+          npm ci --include=dev
+          node mobile-rs/test-android.mjs
+
+      - name: Upload chat renders
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: android-chat-renders
+          path: mobile-rs/src-tauri/gen/android/app/build/reports/chat/*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload the unsigned APK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
