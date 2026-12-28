@@ -1,10 +1,18 @@
 package com.gajae.mobile
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,12 +23,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,19 +39,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,43 +70,107 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.app.NotificationManagerCompat
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+private val BUILTIN_SLASH_COMMANDS = listOf(
+  GajaeSlashCommand("/new", "Start a new session"),
+  GajaeSlashCommand("/compact", "Compact conversation context"),
+  GajaeSlashCommand("/clear", "Clear current draft/context"),
+  GajaeSlashCommand("/move", "Move session to another workspace"),
+  GajaeSlashCommand("/help", "Show available commands"),
+)
+
 /**
- * Native Jetpack Compose chat shell wired to the real Gajae server REST + WebSocket APIs.
- * Runs alongside the WebView app so users can switch between both at any time.
+ * Full native Jetpack Compose Android client for Gajae.
+ * Hosts onboarding/auth, sessions, streaming chat, images, voice, models,
+ * permission approvals, Git status/diff/commit, Jobs, Settings, phone control,
+ * and ADB tunnel controls — with MainActivity (WebView) kept as a fallback.
  */
 class NativeChatActivity : ComponentActivity() {
+  private val incomingSessionId = mutableStateOf<String?>(null)
+  private val forceConnectScreen = mutableStateOf(false)
+  private val pendingOidcResult = mutableStateOf<String?>(null)
+  private var activeOidcAttempt: OidcAttempt? = null
+
+  private val notificationPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission()
+  ) { }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    val initialSessionId = validSessionId(intent?.getStringExtra(EXTRA_SESSION_ID))
+    PhoneLink.restore(this)
+    handleIntent(intent)
+    maybeRequestNotificationsOnFirstLaunch()
+
+    val userAgent = "GajaeMobile/${BuildConfig.VERSION_NAME}"
     setContent {
-      GajaeComposeTheme {
-        NativeChatRoot(
-          initialSessionId = initialSessionId,
+      var themeMode by remember { mutableStateOf(ServerConnectionStore.loadThemeMode(this)) }
+      GajaeComposeTheme(themeMode = themeMode) {
+        GajaeNativeApp(
+          userAgent = userAgent,
+          incomingSessionId = incomingSessionId.value,
+          forceConnect = forceConnectScreen.value,
+          pendingOidcCallback = pendingOidcResult.value,
+          activeOidcAttempt = activeOidcAttempt,
+          themeMode = themeMode,
+          onThemeModeChange = { next ->
+            themeMode = next
+            ServerConnectionStore.saveThemeMode(this, next)
+          },
+          onStartOidc = { attempt -> activeOidcAttempt = attempt },
+          onClearOidc = {
+            activeOidcAttempt = null
+            pendingOidcResult.value = null
+          },
+          onClearForceConnect = { forceConnectScreen.value = false },
+          onConsumeIncomingSession = { incomingSessionId.value = null },
           onOpenWebView = {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            finish()
           },
         )
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIntent(intent)
+  }
+
+  private fun handleIntent(intent: Intent?) {
+    if (intent == null) return
+    intent.data?.takeIf { isSignedInCallback(it, packageName) }?.let { uri ->
+      pendingOidcResult.value = uri.toString()
+      return
+    }
+    if (intent.action == ACTION_CHANGE_SERVER) {
+      forceConnectScreen.value = true
+    }
+    validSessionId(intent.getStringExtra(EXTRA_SESSION_ID))?.let {
+      incomingSessionId.value = it
+    }
+  }
+
+  private fun maybeRequestNotificationsOnFirstLaunch() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (NotificationManagerCompat.from(this).areNotificationsEnabled()) return
+    val prefs = getSharedPreferences("shell", MODE_PRIVATE)
+    if (prefs.getBoolean("asked_notifications", false)) return
+    prefs.edit().putBoolean("asked_notifications", true).apply()
+    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
 
   override fun onResume() {
@@ -120,46 +185,104 @@ class NativeChatActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NativeChatRoot(
-  initialSessionId: String?,
+private fun GajaeNativeApp(
+  userAgent: String,
+  incomingSessionId: String?,
+  forceConnect: Boolean,
+  pendingOidcCallback: String?,
+  activeOidcAttempt: OidcAttempt?,
+  themeMode: ThemeMode,
+  onThemeModeChange: (ThemeMode) -> Unit,
+  onStartOidc: (OidcAttempt) -> Unit,
+  onClearOidc: () -> Unit,
+  onClearForceConnect: () -> Unit,
+  onConsumeIncomingSession: () -> Unit,
+  onOpenWebView: () -> Unit,
+) {
+  val context = LocalContext.current
+  var activeServer by remember { mutableStateOf(ServerConnectionStore.load(context)) }
+  var requireAuthOnly by remember { mutableStateOf(false) }
+
+  // Complete OIDC PKCE callback whenever the browser tab redirects back to the app.
+  LaunchedEffect(pendingOidcCallback, activeOidcAttempt) {
+    val returned = pendingOidcCallback ?: return@LaunchedEffect
+    val attempt = activeOidcAttempt
+    onClearOidc()
+    if (attempt == null) return@LaunchedEffect
+    parseOidcCallback(returned).onSuccess { code ->
+      val server = activeServer?.takeIf { it.origin == attempt.serverOrigin }
+        ?: ServerConnectionStore.load(context)
+        ?: SavedServer(attempt.serverOrigin, AcceptedCertificate.current())
+      val client = GajaeApiClient(server, userAgent) { }
+      client.redeemOidcCode(code, attempt.verifier) { res ->
+        client.close()
+        res.onSuccess {
+          activeServer = server
+          requireAuthOnly = false
+          onClearForceConnect()
+        }.onFailure { err ->
+          Toast.makeText(context, err.message ?: "Sign-in failed.", Toast.LENGTH_LONG).show()
+        }
+      }
+    }.onFailure { err ->
+      Toast.makeText(context, err.message ?: "Sign-in cancelled.", Toast.LENGTH_LONG).show()
+    }
+  }
+
+  val server = activeServer
+  if (server == null || forceConnect || requireAuthOnly) {
+    ConnectScreen(
+      initialServer = server,
+      userAgent = userAgent,
+      requireAuthOnly = requireAuthOnly && !forceConnect,
+      onStartOidc = onStartOidc,
+      onConnected = { connected ->
+        activeServer = connected
+        requireAuthOnly = false
+        onClearForceConnect()
+      },
+      onOpenWebView = onOpenWebView,
+    )
+    return
+  }
+
+  NativeChatWorkspace(
+    savedServer = server,
+    userAgent = userAgent,
+    incomingSessionId = incomingSessionId,
+    themeMode = themeMode,
+    onThemeModeChange = onThemeModeChange,
+    onConsumeIncomingSession = onConsumeIncomingSession,
+    onRequireAuth = { requireAuthOnly = true },
+    onSwitchServer = { requireAuthOnly = false; activeServer = null },
+    onOpenWebView = onOpenWebView,
+  )
+}
+
+@Composable
+private fun NativeChatWorkspace(
+  savedServer: SavedServer,
+  userAgent: String,
+  incomingSessionId: String?,
+  themeMode: ThemeMode,
+  onThemeModeChange: (ThemeMode) -> Unit,
+  onConsumeIncomingSession: () -> Unit,
+  onRequireAuth: () -> Unit,
+  onSwitchServer: () -> Unit,
   onOpenWebView: () -> Unit,
 ) {
   val context = LocalContext.current
   val palette = GajaeTheme.palette
-  val savedServer = remember { ServerConnectionStore.load(context) }
-
-  if (savedServer == null) {
-    Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .statusBarsPadding()
-          .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Text("No server connected yet", color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(
-          "Connect and sign in once in the main app, then open Native Chat again.",
-          color = palette.mutedForeground,
-          fontSize = 14.sp,
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(
-          onClick = onOpenWebView,
-          colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.primaryForeground),
-        ) {
-          Text("Open Gajae")
-        }
-      }
-    }
-    return
-  }
+  val scope = rememberCoroutineScope()
+  val drawerState = rememberDrawerState(DrawerValue.Closed)
 
   var connected by remember { mutableStateOf(false) }
+  var serverDraining by remember { mutableStateOf(false) }
   var loadingProjects by remember { mutableStateOf(true) }
   var errorText by remember { mutableStateOf<String?>(null) }
+  var userInfo by remember { mutableStateOf<GajaeUserInfo?>(null) }
+  var uiPrefs by remember { mutableStateOf(GajaeUiPreferences()) }
+
   val projects = remember { mutableStateListOf<GajaeProject>() }
   val tabs = remember { mutableStateListOf<GajaeSessionSummary>() }
   var activeSessionId by remember { mutableStateOf<String?>(null) }
@@ -170,15 +293,21 @@ private fun NativeChatRoot(
   val runningSessions = remember { mutableStateMapOf<String, Boolean>() }
   val queuedBySession = remember { mutableStateMapOf<String, List<String>>() }
   val statusBySession = remember { mutableStateMapOf<String, String>() }
+  val pendingImagesBySession = remember { mutableStateMapOf<String, List<GajaeImageRef>>() }
+  var uploadingImages by remember { mutableStateOf(false) }
+  val slashCommands = remember { mutableStateListOf<GajaeSlashCommand>().apply { addAll(BUILTIN_SLASH_COMMANDS) } }
+
   var draft by remember { mutableStateOf("") }
-  var showAdbDialog by remember { mutableStateOf(false) }
-  var adbStatus by remember { mutableStateOf<GajaeAdbTunnelStatus?>(null) }
-  var adbBusy by remember { mutableStateOf(false) }
-  var adbError by remember { mutableStateOf<String?>(null) }
+  var showSettings by remember { mutableStateOf(false) }
+  var showGit by remember { mutableStateOf(false) }
+  var showJobs by remember { mutableStateOf(false) }
+  var lightboxBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
   var managingSession by remember { mutableStateOf<GajaeSessionSummary?>(null) }
   var renameDraft by remember { mutableStateOf("") }
   var sessionActionBusy by remember { mutableStateOf(false) }
   var sessionActionError by remember { mutableStateOf<String?>(null) }
+
   val availableModels = remember { mutableStateListOf<GajaeModelOption>() }
   val modelBySession = remember { mutableStateMapOf<String, String>() }
   val effortBySession = remember { mutableStateMapOf<String, String>() }
@@ -199,17 +328,19 @@ private fun NativeChatRoot(
     return null
   }
 
+  fun activeProject(): GajaeProject? {
+    val active = tabs.firstOrNull { it.id == activeSessionId }
+    return projects.firstOrNull { it.id == active?.projectId } ?: projects.firstOrNull()
+  }
+
   fun loadMessages(sessionId: String, force: Boolean = false) {
     val api = clientRef ?: return
     if (!force && messagesBySession.containsKey(sessionId)) return
     loadingSession[sessionId] = true
-    api.fetchMessages(sessionId) { res ->
+    api.fetchMessages(sessionId, includeImages = uiPrefs.showImagePreviews) { res ->
       loadingSession[sessionId] = false
-      res.onSuccess { list ->
-        messagesBySession[sessionId] = list
-      }.onFailure { err ->
-        errorText = err.message ?: "Failed to load messages."
-      }
+      res.onSuccess { list -> messagesBySession[sessionId] = list }
+        .onFailure { err -> errorText = err.message ?: "Failed to load messages." }
     }
   }
 
@@ -240,1041 +371,666 @@ private fun NativeChatRoot(
     clientRef?.subscribe(tabs.map { it.id })
   }
 
-  fun sendMessageNow(sessionId: String, text: String) {
+  fun sendMessageNow(sessionId: String, text: String, images: List<GajaeImageRef> = emptyList()) {
     val api = clientRef ?: return
     val clean = text.trim()
-    if (clean.isEmpty()) return
+    if (clean.isEmpty() && images.isEmpty()) return
     val optimistic = GajaeChatMessage(
       id = "local-${System.nanoTime()}",
       sessionId = sessionId,
       kind = "text",
       role = "user",
       content = clean,
+      images = images,
     )
     messagesBySession[sessionId] = (messagesBySession[sessionId] ?: emptyList()) + optimistic
     runningSessions[sessionId] = true
     streamingBySession[sessionId] = ""
     thinkingBySession[sessionId] = ""
     errorText = null
-    if (!api.sendChat(sessionId, clean, modelBySession[sessionId], effortBySession[sessionId])) {
+    if (!api.sendChat(sessionId, clean, modelBySession[sessionId], effortBySession[sessionId], images)) {
       errorText = "Not connected to server yet. Message kept in queue."
       runningSessions[sessionId] = false
       queuedBySession[sessionId] = listOf(clean) + (queuedBySession[sessionId] ?: emptyList())
     }
   }
 
-  fun refreshProjects(api: GajaeApiClient) {
+  fun refreshProjectsAndRunning(api: GajaeApiClient) {
     loadingProjects = true
-    errorText = null
     api.fetchProjects { res ->
       loadingProjects = false
-      res.onSuccess { fetched ->
+      res.onSuccess { list ->
+        serverDraining = false
         projects.clear()
-        projects.addAll(fetched)
-
+        projects.addAll(list)
         if (tabs.isEmpty()) {
           val savedIds = ServerConnectionStore.loadOpenTabs(context, savedServer.origin)
-          val restored = savedIds.mapNotNull(::findSession)
-          if (restored.isNotEmpty()) {
-            tabs.addAll(restored)
-          } else {
-            val first = initialSessionId?.let(::findSession)
-              ?: fetched.firstOrNull { it.sessions.isNotEmpty() }?.sessions?.firstOrNull()
-            if (first != null) tabs.add(first)
+          savedIds.forEach { sid -> findSession(sid)?.let(tabs::add) }
+          if (tabs.isEmpty()) {
+            list.firstNotNullOfOrNull { it.sessions.firstOrNull { s -> !s.archived } }?.let(tabs::add)
           }
           persistTabs()
-        } else {
-          // Refresh titles for open tabs.
-          for (i in tabs.indices) {
-            findSession(tabs[i].id)?.let { updated -> tabs[i] = updated }
-          }
         }
-
-        val target = initialSessionId?.takeIf { findSession(it) != null }
-          ?: activeSessionId?.takeIf { id -> tabs.any { it.id == id } }
-          ?: tabs.firstOrNull()?.id
-        if (target != null) {
-          findSession(target)?.let { summary ->
-            if (tabs.none { it.id == summary.id }) tabs.add(summary)
-          }
-          activeSessionId = target
-          api.subscribe(tabs.map { it.id })
-          loadMessages(target)
-          if (!modelBySession.containsKey(target)) {
-            api.fetchActiveModel(target) { mRes ->
-              mRes.getOrNull()?.let { modelBySession[target] = it }
-            }
-          }
+        val target = incomingSessionId?.let(::findSession)
+          ?: activeSessionId?.let { id -> tabs.firstOrNull { it.id == id } }
+          ?: tabs.firstOrNull()
+        target?.let {
+          selectSession(it)
+          if (incomingSessionId != null) onConsumeIncomingSession()
         }
       }.onFailure { err ->
-        errorText = err.message ?: "Failed to load projects."
-      }
-    }
-    if (availableModels.isEmpty() && !loadingModels) {
-      loadingModels = true
-      api.fetchModels { res ->
-        loadingModels = false
-        res.onSuccess { list ->
-          availableModels.clear()
-          availableModels.addAll(list)
+        val msg = err.message.orEmpty()
+        if (msg.contains("HTTP 401") || msg.contains("HTTP 403")) {
+          onRequireAuth()
+        } else {
+          errorText = msg.ifBlank { "Failed to load projects." }
         }
       }
     }
     api.fetchRunningSessions { res ->
-      res.onSuccess { ids ->
-        ids.forEach { runningSessions[it] = true }
-        runningSessions.keys.toList().forEach { id ->
-          if (id !in ids && streamingBySession[id].isNullOrEmpty()) {
-            runningSessions[id] = false
-          }
+      res.onSuccess { running ->
+        runningSessions.clear()
+        running.forEach { runningSessions[it] = true }
+      }
+    }
+  }
+
+  fun handleCreateSession(project: GajaeProject, useWorktree: Boolean) {
+    val api = clientRef ?: return
+    sessionActionBusy = true
+    api.createSession(project.id, project.name, project.path, useWorktree = useWorktree) { res ->
+      sessionActionBusy = false
+      res.onSuccess { created ->
+        val pIdx = projects.indexOfFirst { it.id == project.id }
+        if (pIdx >= 0) {
+          val current = projects[pIdx]
+          projects[pIdx] = current.copy(sessions = listOf(created) + current.sessions)
         }
+        selectSession(created)
+        scope.launch { drawerState.close() }
+      }.onFailure { err ->
+        errorText = err.message ?: "Failed to create session."
+      }
+    }
+  }
+
+  // Image picker launcher
+  val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val sid = activeSessionId ?: return@rememberLauncherForActivityResult
+    val api = clientRef ?: return@rememberLauncherForActivityResult
+    if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    uploadingImages = true
+    api.uploadImages(context, uris) { res ->
+      uploadingImages = false
+      res.onSuccess { uploaded ->
+        pendingImagesBySession[sid] = (pendingImagesBySession[sid] ?: emptyList()) + uploaded
+      }.onFailure { err ->
+        errorText = err.message ?: "Failed to upload image."
+      }
+    }
+  }
+
+  // Android native speech recognizer launcher
+  val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    if (result.resultCode == Activity.RESULT_OK) {
+      val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+      if (!spoken.isNullOrBlank()) {
+        draft = if (draft.isBlank()) spoken else "$draft $spoken"
       }
     }
   }
 
   DisposableEffect(savedServer.origin, savedServer.certificate) {
-    val api = GajaeApiClient(
-      server = savedServer,
-      userAgent = "GajaeMobile/${BuildConfig.VERSION_NAME}",
-      onEvent = { event ->
-        when (event) {
-          is GajaeWsEvent.Connected -> {
-            connected = true
-            errorText = null
+    val api = GajaeApiClient(savedServer, userAgent) { event ->
+      when (event) {
+        GajaeWsEvent.Connected -> {
+          connected = true
+          serverDraining = false
+          errorText = null
+          if (tabs.isNotEmpty()) {
+            clientRef?.subscribe(tabs.map { it.id })
           }
-          is GajaeWsEvent.Disconnected -> {
-            connected = false
-          }
-          is GajaeWsEvent.StreamDelta -> {
-            runningSessions[event.sessionId] = true
-            streamingBySession[event.sessionId] = (streamingBySession[event.sessionId] ?: "") + event.delta
-          }
-          is GajaeWsEvent.ThinkingDelta -> {
-            runningSessions[event.sessionId] = true
-            thinkingBySession[event.sessionId] = (thinkingBySession[event.sessionId] ?: "") + event.delta
-          }
-          is GajaeWsEvent.Message -> {
-            val msg = event.message
-            val list = messagesBySession[msg.sessionId] ?: emptyList()
-            if (list.none { it.id == msg.id }) {
-              messagesBySession[msg.sessionId] = list + msg
-            }
-            if (msg.kind == "text" && msg.role == "assistant") {
-              streamingBySession[msg.sessionId] = ""
-            }
-          }
-          is GajaeWsEvent.Complete -> {
-            val sid = event.sessionId
-            val streamed = streamingBySession.remove(sid).orEmpty()
-            thinkingBySession.remove(sid)
-            statusBySession.remove(sid)
-            if (streamed.isNotBlank()) {
-              val existing = messagesBySession[sid] ?: emptyList()
-              if (existing.lastOrNull()?.role != "assistant" || existing.lastOrNull()?.content != streamed) {
-                messagesBySession[sid] = existing + GajaeChatMessage(
-                  id = "stream-final-${System.nanoTime()}",
-                  sessionId = sid,
-                  kind = "text",
-                  role = "assistant",
-                  content = streamed,
-                )
-              }
-            }
-            runningSessions[sid] = false
-            val nextQueue = queuedBySession[sid].orEmpty()
-            if (!event.aborted && nextQueue.isNotEmpty()) {
-              val first = nextQueue.first()
-              queuedBySession[sid] = nextQueue.drop(1)
-              sendMessageNow(sid, first)
-            } else {
-              loadMessages(sid, force = true)
-            }
-          }
-          is GajaeWsEvent.ProtocolError -> {
-            errorText = event.message
-            event.sessionId?.let { runningSessions[it] = false }
-          }
-          is GajaeWsEvent.Status -> {
-            event.sessionId?.let { statusBySession[it] = event.text }
-          }
-          is GajaeWsEvent.PermissionRequest -> {
-            val req = event.request
-            val current = pendingPermissionsBySession[req.sessionId].orEmpty()
-            if (current.none { it.requestId == req.requestId }) {
-              pendingPermissionsBySession[req.sessionId] = current + req
-            }
-            runningSessions[req.sessionId] = true
-          }
-          is GajaeWsEvent.PermissionCancelled -> {
-            val sid = event.sessionId
-            if (sid != null) {
-              pendingPermissionsBySession[sid] = pendingPermissionsBySession[sid]
-                .orEmpty()
-                .filterNot { it.requestId == event.requestId }
-            } else {
-              pendingPermissionsBySession.keys.toList().forEach { key ->
-                pendingPermissionsBySession[key] = pendingPermissionsBySession[key]
-                  .orEmpty()
-                  .filterNot { it.requestId == event.requestId }
-              }
+          clientRef?.fetchRunningSessions { res ->
+            res.onSuccess { active ->
+              runningSessions.clear()
+              active.forEach { runningSessions[it] = true }
             }
           }
         }
-      },
-    )
+        is GajaeWsEvent.Disconnected -> {
+          connected = false
+        }
+        GajaeWsEvent.ServerDraining -> {
+          serverDraining = true
+          connected = false
+        }
+        is GajaeWsEvent.UiPreferencesChanged -> {
+          uiPrefs = event.preferences
+        }
+        is GajaeWsEvent.StreamDelta -> {
+          runningSessions[event.sessionId] = true
+          streamingBySession[event.sessionId] = (streamingBySession[event.sessionId] ?: "") + event.delta
+        }
+        is GajaeWsEvent.ThinkingDelta -> {
+          thinkingBySession[event.sessionId] = (thinkingBySession[event.sessionId] ?: "") + event.delta
+        }
+        is GajaeWsEvent.Message -> {
+          val sid = event.message.sessionId
+          val existing = messagesBySession[sid] ?: emptyList()
+          if (event.message.kind == "text" && event.message.role == "assistant") {
+            streamingBySession[sid] = ""
+          }
+          val withoutDup = if (event.message.role == "user") {
+            existing.filterNot {
+              it.id.startsWith("local-") && it.content == event.message.content
+            }
+          } else existing
+          messagesBySession[sid] = withoutDup + event.message
+        }
+        is GajaeWsEvent.Complete -> {
+          val sid = event.sessionId
+          runningSessions[sid] = false
+          streamingBySession.remove(sid)
+          thinkingBySession.remove(sid)
+          statusBySession.remove(sid)
+          pendingPermissionsBySession.remove(sid)
+          loadMessages(sid, force = true)
+          val queue = queuedBySession[sid].orEmpty()
+          if (!event.aborted && queue.isNotEmpty()) {
+            val next = queue.first()
+            queuedBySession[sid] = queue.drop(1)
+            sendMessageNow(sid, next)
+          }
+        }
+        is GajaeWsEvent.PermissionRequest -> {
+          val req = event.request
+          val existing = pendingPermissionsBySession[req.sessionId] ?: emptyList()
+          if (existing.none { it.requestId == req.requestId }) {
+            pendingPermissionsBySession[req.sessionId] = existing + req
+          }
+        }
+        is GajaeWsEvent.PermissionCancelled -> {
+          val sid = event.sessionId
+          if (sid != null) {
+            pendingPermissionsBySession[sid] = (pendingPermissionsBySession[sid] ?: emptyList())
+              .filterNot { it.requestId == event.requestId }
+          } else {
+            pendingPermissionsBySession.keys.toList().forEach { key ->
+              pendingPermissionsBySession[key] = (pendingPermissionsBySession[key] ?: emptyList())
+                .filterNot { it.requestId == event.requestId }
+            }
+          }
+        }
+        is GajaeWsEvent.ProtocolError -> {
+          errorText = event.message
+          event.sessionId?.let { runningSessions[it] = false }
+        }
+        is GajaeWsEvent.Status -> {
+          val sid = event.sessionId ?: activeSessionId
+          if (sid != null) statusBySession[sid] = event.text
+        }
+      }
+    }
     clientRef = api
     api.connectWebSocket()
-    refreshProjects(api)
+    refreshProjectsAndRunning(api)
+    api.fetchCurrentUser { res -> res.onSuccess { userInfo = it } }
+    api.fetchUiPreferences { res -> res.onSuccess { uiPrefs = it } }
+    api.fetchModels { res -> res.onSuccess { availableModels.clear(); availableModels.addAll(it) } }
+    api.fetchCommands { res ->
+      res.onSuccess { serverCmds ->
+        val merged = (BUILTIN_SLASH_COMMANDS + serverCmds).distinctBy { it.name.lowercase() }
+        slashCommands.clear()
+        slashCommands.addAll(merged)
+      }
+    }
     onDispose {
       api.close()
       clientRef = null
     }
   }
 
-  val drawerState = rememberDrawerState(DrawerValue.Closed)
-  val scope = rememberCoroutineScope()
-  val activeId = activeSessionId
-  val activeTab = tabs.firstOrNull { it.id == activeId }
-  val activeMessages = activeId?.let { messagesBySession[it] }.orEmpty()
-  val activeStream = activeId?.let { streamingBySession[it] }.orEmpty()
-  val activeThinking = activeId?.let { thinkingBySession[it] }.orEmpty()
-  val activeRunning = activeId?.let { runningSessions[it] == true } == true
-  val activeQueue = activeId?.let { queuedBySession[it] }.orEmpty()
-  val activeStatus = activeId?.let { statusBySession[it] }
-  val activePermissions = activeId?.let { pendingPermissionsBySession[it] }.orEmpty()
-  val activeModelId = activeId?.let { modelBySession[it] }
-  val activeModelOption = availableModels.firstOrNull { it.value == activeModelId }
-  val activeEffort = activeId?.let { effortBySession[it] } ?: activeModelOption?.effortDefault ?: "default"
-  val listState = rememberLazyListState()
+  LaunchedEffect(incomingSessionId, projects.size) {
+    val sid = incomingSessionId ?: return@LaunchedEffect
+    findSession(sid)?.let {
+      selectSession(it)
+      onConsumeIncomingSession()
+    }
+  }
 
-  val isNearBottom by remember {
+  val activeMessages = activeSessionId?.let { messagesBySession[it] }.orEmpty()
+  val activeStream = activeSessionId?.let { streamingBySession[it] }.orEmpty()
+  val activeThinking = activeSessionId?.let { thinkingBySession[it] }.orEmpty()
+  val activeStatus = activeSessionId?.let { statusBySession[it] }
+  val isRunning = activeSessionId?.let { runningSessions[it] == true } ?: false
+  val activeQueued = activeSessionId?.let { queuedBySession[it] }.orEmpty()
+  val activePendingImages = activeSessionId?.let { pendingImagesBySession[it] }.orEmpty()
+  val activePermissions = activeSessionId?.let { pendingPermissionsBySession[it] }.orEmpty()
+  val listState = rememberLazyListState()
+  val nearBottom by remember {
     derivedStateOf {
       val info = listState.layoutInfo
       val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-      info.totalItemsCount <= 1 || lastVisible >= info.totalItemsCount - 3
+      lastVisible >= info.totalItemsCount - 3
     }
   }
 
-  LaunchedEffect(activeId, activeMessages.size, activeStream.length / 40) {
-    val total = activeMessages.size + (if (activeStream.isNotEmpty() || activeRunning) 1 else 0)
-    if (total > 0 && isNearBottom) {
-      listState.animateScrollToItem(total - 1)
+  LaunchedEffect(activeSessionId, activeMessages.size, activeStream.length) {
+    val total = listState.layoutInfo.totalItemsCount
+    if (total > 0 && (nearBottom || activeMessages.size <= 2)) {
+      listState.scrollToItem((total - 1).coerceAtLeast(0))
     }
   }
 
-  ModalNavigationDrawer(
-    drawerState = drawerState,
-    drawerContent = {
-      ModalDrawerSheet(
-        drawerContainerColor = palette.sidebar,
-        drawerContentColor = palette.foreground,
-        modifier = Modifier.width(300.dp),
-      ) {
-        Column(modifier = Modifier.fillMaxHeight().statusBarsPadding()) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text("Sessions", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = palette.foreground)
-            TextButton(onClick = { clientRef?.let(::refreshProjects) }) {
-              Text("Refresh", color = palette.primary, fontSize = 13.sp)
-            }
-          }
-          HorizontalDivider(color = palette.border)
-          if (loadingProjects && projects.isEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-              CircularProgressIndicator(color = palette.primary, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-          } else {
-            LazyColumn(
-              modifier = Modifier.weight(1f),
-              contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-              projects.forEach { project ->
-                item(key = "header-${project.id}") {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      project.name,
-                      fontSize = 12.sp,
-                      fontWeight = FontWeight.SemiBold,
-                      color = palette.mutedForeground,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                      onClick = {
-                        val api = clientRef ?: return@TextButton
-                        api.createSession(
-                          projectId = project.id,
-                          projectName = project.name,
-                          projectPath = project.path,
-                        ) { res ->
-                          res.onSuccess { created ->
-                            val idx = projects.indexOfFirst { it.id == project.id }
-                            if (idx >= 0) {
-                              val existing = projects[idx]
-                              projects[idx] = existing.copy(sessions = listOf(created) + existing.sessions)
-                            }
-                            selectSession(created)
-                            scope.launch { drawerState.close() }
-                          }.onFailure { err ->
-                            errorText = err.message ?: "Failed to create session."
-                          }
-                        }
-                      },
-                      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                      Text("+", color = palette.primary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    }
-                  }
-                }
-                items(project.sessions, key = { "s-${it.id}" }) { session ->
-                  val selected = session.id == activeId
-                  val running = runningSessions[session.id] == true
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 8.dp, vertical = 2.dp)
-                      .clip(RoundedCornerShape(8.dp))
-                      .background(if (selected) palette.muted else palette.sidebar)
-                      .clickable {
-                        selectSession(session)
-                        scope.launch { drawerState.close() }
-                      }
-                      .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    if (running) {
-                      Box(
-                        modifier = Modifier
-                          .size(7.dp)
-                          .clip(CircleShape)
-                          .background(palette.primary)
-                      )
-                      Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                      session.title,
-                      color = if (selected) palette.foreground else palette.foreground.copy(alpha = 0.85f),
-                      fontSize = 14.sp,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                      onClick = {
-                        managingSession = session
-                        renameDraft = session.title
-                        sessionActionError = null
-                      },
-                      contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) {
-                      Text("⋯", color = palette.mutedForeground, fontSize = 15.sp)
-                    }
-                  }
-                }
-              }
-            }
-          }
-          HorizontalDivider(color = palette.border)
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .navigationBarsPadding()
-              .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              savedServer.origin.removePrefix("https://").removePrefix("http://"),
-              color = palette.mutedForeground,
-              fontSize = 11.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = {
-              showAdbDialog = true
-              adbError = null
-              clientRef?.fetchAdbTunnelStatus { res ->
-                res.onSuccess { adbStatus = it }.onFailure { adbError = it.message }
-              }
-            }) {
-              Text("ADB", color = palette.foreground, fontSize = 13.sp)
-            }
-            TextButton(onClick = onOpenWebView) {
-              Text("WebView", color = palette.primary, fontSize = 13.sp)
-            }
-          }
-        }
-      }
-    },
-  ) {
-    Scaffold(
-      containerColor = palette.background,
-      topBar = {
-        Surface(color = palette.sidebar, shadowElevation = 0.dp) {
-          Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              TextButton(onClick = { scope.launch { drawerState.open() } }) {
-                Text("≡", color = palette.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-              }
-              Box(
-                modifier = Modifier
-                  .size(8.dp)
-                  .clip(CircleShape)
-                  .background(if (connected) palette.success else palette.destructive)
-              )
-              Spacer(Modifier.width(8.dp))
-              Text(
-                activeTab?.title ?: "Gajae",
-                color = palette.foreground,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              TextButton(
-                onClick = {
-                  activeId?.let { loadMessages(it, force = true) }
-                  clientRef?.let(::refreshProjects)
-                },
-              ) {
-                Text("↻", color = palette.mutedForeground, fontSize = 18.sp)
-              }
-              TextButton(onClick = onOpenWebView) {
-                Text("Web", color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-              }
-            }
-            if (tabs.isNotEmpty()) {
-              SessionTabBar(
-                tabs = tabs,
-                activeId = activeId,
-                running = runningSessions,
-                onSelect = ::selectSession,
-                onClose = ::closeTab,
-                onReorder = { from, to ->
-                  if (from != to && from in tabs.indices && to in tabs.indices) {
-                    val moved = tabs.removeAt(from)
-                    tabs.add(to, moved)
-                    persistTabs()
-                  }
-                },
-              )
-            }
-            HorizontalDivider(color = palette.border)
-          }
-        }
+  Box(modifier = Modifier.fillMaxSize()) {
+    ModalNavigationDrawer(
+      drawerState = drawerState,
+      drawerContent = {
+        GajaeSessionDrawer(
+          serverOrigin = savedServer.origin,
+          projects = projects,
+          loadingProjects = loadingProjects,
+          activeSessionId = activeSessionId,
+          runningSessions = runningSessions,
+          defaultUseWorktree = uiPrefs.defaultUseWorktree,
+          onSelectSession = { s ->
+            selectSession(s)
+            scope.launch { drawerState.close() }
+          },
+          onCreateSession = { p, wt -> handleCreateSession(p, wt) },
+          onManageSession = { s ->
+            managingSession = s
+            renameDraft = s.title
+            sessionActionError = null
+          },
+          onRefresh = { clientRef?.let(::refreshProjectsAndRunning) },
+          onOpenGit = {
+            scope.launch { drawerState.close() }
+            showGit = true
+          },
+          onOpenJobs = {
+            scope.launch { drawerState.close() }
+            showJobs = true
+          },
+          onOpenSettings = {
+            scope.launch { drawerState.close() }
+            showSettings = true
+          },
+        )
       },
-      bottomBar = {
-        Surface(
-          color = palette.sidebar,
-          modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding(),
-        ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = palette.border)
-            if (activePermissions.isNotEmpty() && activeId != null) {
-              val req = activePermissions.first()
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = palette.card,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(start = 12.dp, end = 12.dp, top = 8.dp)
-                  .border(1.dp, palette.primary, RoundedCornerShape(10.dp)),
-              ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                      "Approval needed · ${req.toolName}",
-                      color = palette.primary,
-                      fontSize = 12.sp,
-                      fontWeight = FontWeight.SemiBold,
-                      modifier = Modifier.weight(1f),
-                    )
-                    if (activePermissions.size > 1) {
-                      Text(
-                        "+${activePermissions.size - 1} more",
-                        color = palette.mutedForeground,
-                        fontSize = 11.sp,
-                      )
-                    }
-                  }
-                  if (!req.context.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(req.context, color = palette.mutedForeground, fontSize = 12.sp)
-                  }
-                  if (req.inputSummary.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                      req.inputSummary,
-                      color = palette.foreground.copy(alpha = 0.9f),
-                      fontFamily = FontFamily.Monospace,
-                      fontSize = 11.sp,
-                      maxLines = 4,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
-                  Spacer(Modifier.height(8.dp))
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                  ) {
-                    TextButton(
-                      onClick = {
-                        clientRef?.respondPermission(req.requestId, allow = false, always = false)
-                        pendingPermissionsBySession[activeId] = activePermissions.filterNot { it.requestId == req.requestId }
-                      },
-                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                      Text("Deny", color = palette.destructive, fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                      onClick = {
-                        clientRef?.respondPermission(req.requestId, allow = true, always = true)
-                        pendingPermissionsBySession[activeId] = activePermissions.filterNot { it.requestId == req.requestId }
-                      },
-                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                      shape = RoundedCornerShape(8.dp),
-                    ) {
-                      Text("Always", color = palette.foreground, fontSize = 12.sp)
-                    }
-                    Button(
-                      onClick = {
-                        clientRef?.respondPermission(req.requestId, allow = true, always = false)
-                        pendingPermissionsBySession[activeId] = activePermissions.filterNot { it.requestId == req.requestId }
-                      },
-                      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                      shape = RoundedCornerShape(8.dp),
-                      colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.primary,
-                        contentColor = palette.primaryForeground,
-                      ),
-                    ) {
-                      Text("Allow", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                  }
-                }
-              }
-            }
-            if (activeId != null) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(start = 12.dp, end = 12.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Surface(
-                  shape = RoundedCornerShape(999.dp),
-                  color = palette.card,
-                  modifier = Modifier
-                    .border(1.dp, palette.border, RoundedCornerShape(999.dp))
-                    .clickable {
-                      showModelDialog = true
-                      if (availableModels.isEmpty() && !loadingModels) {
-                        loadingModels = true
-                        clientRef?.fetchModels { res ->
-                          loadingModels = false
-                          res.onSuccess { list ->
-                            availableModels.clear()
-                            availableModels.addAll(list)
-                          }
-                        }
-                      }
-                    },
-                ) {
-                  val modelLabel = activeModelOption?.label
-                    ?: activeModelId?.substringAfterLast('/')
-                    ?: "Default model"
-                  val effortLabel = if (activeEffort != "default") " · $activeEffort" else ""
-                  Text(
-                    "$modelLabel$effortLabel ▾",
-                    color = palette.mutedForeground,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                      .widthIn(max = 260.dp)
-                      .padding(horizontal = 10.dp, vertical = 5.dp),
-                  )
-                }
-              }
-            }
-            if (activeQueue.isNotEmpty() && activeId != null) {
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = palette.card,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(start = 12.dp, end = 12.dp, top = 8.dp)
-                  .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
-              ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                  Text(
-                    "Queued (${activeQueue.size})",
-                    color = palette.mutedForeground,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  activeQueue.forEachIndexed { idx, item ->
-                    Row(
-                      modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Text(
-                        item,
-                        color = palette.foreground,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                      )
-                      TextButton(
-                        onClick = {
-                          val next = queuedBySession[activeId].orEmpty().toMutableList()
-                          if (idx in next.indices) {
-                            val value = next.removeAt(idx)
-                            queuedBySession[activeId] = next
-                            sendMessageNow(activeId, value)
-                          }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                      ) {
-                        Text("Send", color = palette.primary, fontSize = 12.sp)
-                      }
-                      TextButton(
-                        onClick = {
-                          val next = queuedBySession[activeId].orEmpty().toMutableList()
-                          if (idx in next.indices) {
-                            next.removeAt(idx)
-                            queuedBySession[activeId] = next
-                          }
-                        },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                      ) {
-                        Text("×", color = palette.mutedForeground, fontSize = 15.sp)
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.Bottom,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                placeholder = { Text(if (activeRunning) "Queue a message..." else "Message Gajae...", color = palette.mutedForeground) },
-                maxLines = 5,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                  focusedContainerColor = palette.card,
-                  unfocusedContainerColor = palette.card,
-                  focusedBorderColor = palette.primary,
-                  unfocusedBorderColor = palette.border,
-                  focusedTextColor = palette.foreground,
-                  unfocusedTextColor = palette.foreground,
-                  cursorColor = palette.primary,
-                ),
-                modifier = Modifier.weight(1f),
-              )
-              if (activeRunning && draft.isBlank() && activeId != null) {
-                OutlinedButton(
-                  onClick = { clientRef?.abortSession(activeId) },
-                  contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                  shape = RoundedCornerShape(12.dp),
-                ) {
-                  Text("Stop", color = palette.destructive, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-              } else {
-                Button(
-                  onClick = {
-                    val sid = activeId ?: return@Button
-                    val text = draft.trim()
-                    if (text.isEmpty()) return@Button
-                    draft = ""
-                    if (activeRunning) {
-                      queuedBySession[sid] = (queuedBySession[sid] ?: emptyList()) + text
-                    } else {
-                      sendMessageNow(sid, text)
-                    }
-                  },
-                  enabled = activeId != null && draft.isNotBlank(),
-                  contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                  shape = RoundedCornerShape(12.dp),
-                  colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.primary,
-                    contentColor = palette.primaryForeground,
-                  ),
-                ) {
-                  Text(if (activeRunning) "Queue" else "Send", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-              }
-            }
-          }
-        }
-      },
-    ) { padding ->
+    ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(padding),
+          .background(palette.background),
       ) {
-        if (errorText != null) {
-          Surface(
-            color = palette.destructive.copy(alpha = 0.14f),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(8.dp),
+        // Top header bar
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.sidebar)
+            .statusBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          TextButton(onClick = { scope.launch { drawerState.open() } }) {
+            Text("Menu", color = palette.foreground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+          }
+          Box(
+            modifier = Modifier
+              .size(8.dp)
+              .clip(CircleShape)
+              .background(if (connected) palette.success else palette.destructive),
+          )
+          Text(
+            text = tabs.firstOrNull { it.id == activeSessionId }?.title ?: "Gajae",
+            color = palette.foreground,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(onClick = { showSettings = true }) {
+            Text("Settings", color = palette.primary, fontSize = 12.sp)
+          }
+        }
+        HorizontalDivider(color = palette.border)
+
+        if (tabs.isNotEmpty()) {
+          SessionTabBar(
+            tabs = tabs,
+            activeId = activeSessionId,
+            running = runningSessions,
+            onSelect = ::selectSession,
+            onClose = ::closeTab,
+            onReorder = { from, to ->
+              if (from != to && from in tabs.indices && to in tabs.indices) {
+                val moved = tabs.removeAt(from)
+                tabs.add(to, moved)
+                persistTabs()
+              }
+            },
+          )
+          HorizontalDivider(color = palette.border)
+        }
+
+        if (!errorText.isNullOrBlank()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(palette.destructive.copy(alpha = 0.12f))
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                errorText.orEmpty(),
-                color = palette.destructive,
-                fontSize = 12.sp,
-                modifier = Modifier.weight(1f),
-              )
-              TextButton(onClick = { errorText = null }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("Dismiss", color = palette.destructive, fontSize = 12.sp)
+            Text(errorText!!, color = palette.destructive, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(
+              "×",
+              color = palette.destructive,
+              fontSize = 16.sp,
+              modifier = Modifier
+                .clickable { errorText = null }
+                .padding(horizontal = 6.dp),
+            )
+          }
+        }
+
+        // Message list
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          when {
+            activeSessionId == null -> {
+              Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Text("Select or create a session", color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Spacer(Modifier.height(12.dp))
+                Button(
+                  onClick = { scope.launch { drawerState.open() } },
+                  colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.primaryForeground),
+                ) {
+                  Text("Browse sessions")
+                }
+              }
+            }
+            loadingSession[activeSessionId] == true && activeMessages.isEmpty() -> {
+              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = palette.primary)
+              }
+            }
+            else -> {
+              LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                items(activeMessages, key = { it.id }) { msg ->
+                  MessageRow(
+                    message = msg,
+                    serverOrigin = savedServer.origin,
+                    api = clientRef,
+                    showImagePreviews = uiPrefs.showImagePreviews,
+                    onImageClick = { lightboxBitmap = it },
+                  )
+                }
+                if (isRunning || activeStream.isNotBlank() || activeThinking.isNotBlank()) {
+                  item(key = "live-assistant") {
+                    LiveAssistantBubble(
+                      text = activeStream,
+                      thinking = activeThinking,
+                      status = activeStatus,
+                    )
+                  }
+                }
+                items(activePermissions, key = { "perm-${it.requestId}" }) { req ->
+                  PermissionApprovalCard(
+                    request = req,
+                    onRespond = { allow, always ->
+                      clientRef?.respondPermission(req.requestId, allow, always)
+                      val sid = req.sessionId
+                      pendingPermissionsBySession[sid] = (pendingPermissionsBySession[sid] ?: emptyList())
+                        .filterNot { it.requestId == req.requestId }
+                    },
+                  )
+                }
               }
             }
           }
         }
 
-        if (activeId == null) {
-          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (loadingProjects) {
-              CircularProgressIndicator(color = palette.primary)
-            } else {
-              Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Select a session", color = palette.foreground, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = { scope.launch { drawerState.open() } }) {
-                  Text("Open sessions", color = palette.primary)
+        // Composer
+        val activeModelValue = activeSessionId?.let { modelBySession[it] }
+        val activeModelLabel = availableModels.firstOrNull { it.value == activeModelValue }?.label
+          ?: activeModelValue?.substringAfterLast('/')
+          ?: "Model"
+        val activeEffort = activeSessionId?.let { effortBySession[it] }
+        val modelChipLabel = if (!activeEffort.isNullOrBlank()) "$activeModelLabel · $activeEffort" else activeModelLabel
+
+        ChatComposer(
+          draft = draft,
+          onDraftChange = { draft = it },
+          activeSessionId = activeSessionId,
+          isRunning = isRunning,
+          queuedMessages = activeQueued,
+          onRemoveQueued = { idx ->
+            val sid = activeSessionId ?: return@ChatComposer
+            val list = queuedBySession[sid].orEmpty().toMutableList()
+            if (idx in list.indices) {
+              list.removeAt(idx)
+              queuedBySession[sid] = list
+            }
+          },
+          pendingImages = activePendingImages,
+          uploadingImages = uploadingImages,
+          onPickImages = { imagePicker.launch(arrayOf("image/*")) },
+          onRemoveImage = { idx ->
+            val sid = activeSessionId ?: return@ChatComposer
+            val list = pendingImagesBySession[sid].orEmpty().toMutableList()
+            if (idx in list.indices) {
+              list.removeAt(idx)
+              pendingImagesBySession[sid] = list
+            }
+          },
+          voiceEnabled = uiPrefs.voiceEnabled,
+          voiceRecording = false,
+          onToggleVoice = {
+            runCatching {
+              val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message…")
+              }
+              voiceLauncher.launch(intent)
+            }.onFailure {
+              Toast.makeText(context, "Speech recognition unavailable on this device.", Toast.LENGTH_SHORT).show()
+            }
+          },
+          slashCommands = slashCommands,
+          onPickCommand = { cmd -> draft = "$cmd " },
+          modelLabel = modelChipLabel,
+          onOpenModelPicker = {
+            showModelDialog = true
+            if (availableModels.isEmpty() && !loadingModels) {
+              loadingModels = true
+              clientRef?.fetchModels { res ->
+                loadingModels = false
+                res.onSuccess {
+                  availableModels.clear()
+                  availableModels.addAll(it)
                 }
               }
             }
-          }
-        } else if (loadingSession[activeId] == true && activeMessages.isEmpty()) {
-          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = palette.primary)
-          }
-        } else {
-          LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            items(activeMessages, key = { it.id }) { message ->
-              MessageRow(message)
+          },
+          onSend = {
+            val sid = activeSessionId ?: return@ChatComposer
+            val text = draft
+            val images = pendingImagesBySession[sid].orEmpty()
+            if (text.trim() == "/new") {
+              draft = ""
+              activeProject()?.let { handleCreateSession(it, uiPrefs.defaultUseWorktree) }
+              return@ChatComposer
             }
-            if (activeStream.isNotEmpty() || activeRunning) {
-              item(key = "live-stream") {
-                LiveAssistantBubble(
-                  text = activeStream,
-                  thinking = activeThinking,
-                  status = activeStatus,
-                )
-              }
+            draft = ""
+            pendingImagesBySession.remove(sid)
+            if (isRunning && images.isEmpty()) {
+              queuedBySession[sid] = (queuedBySession[sid] ?: emptyList()) + text.trim()
+            } else {
+              sendMessageNow(sid, text, images)
             }
-          }
-        }
+          },
+          onAbort = {
+            activeSessionId?.let { clientRef?.abortSession(it) }
+          },
+        )
       }
+    }
+
+    if (serverDraining) {
+      ServerDrainingOverlay(onRetry = {
+        clientRef?.connectWebSocket()
+        clientRef?.let(::refreshProjectsAndRunning)
+      })
     }
   }
 
-  if (showAdbDialog) {
-    val clipboard = LocalClipboardManager.current
-    val status = adbStatus
-    val shellState = PhoneShell.state(context)
-    AlertDialog(
-      onDismissRequest = { if (!adbBusy) showAdbDialog = false },
-      containerColor = palette.card,
-      titleContentColor = palette.foreground,
-      textContentColor = palette.foreground,
-      title = { Text("Phone ADB Tunnel", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            "Forwards a loopback port on your server over /phone WebSocket to local adbd (127.0.0.1:5555) without a VPN.",
-            color = palette.mutedForeground,
-            fontSize = 13.sp,
-          )
-          Text(
-            "Phone control: ${if (PhoneLink.active) "enabled" else "off"} · Shizuku: $shellState",
-            fontSize = 12.sp,
-            color = palette.foreground,
-          )
-          if (status != null) {
-            Text(
-              if (status.running && status.listenPort != null) {
-                "Tunnel running: ${status.host}:${status.listenPort} → 127.0.0.1:${status.targetPort}\nStreams: ${status.activeStreams} · Phone connected: ${status.phoneConnected}"
-              } else {
-                "Tunnel stopped · Phone connected: ${status.phoneConnected}"
-              },
-              fontFamily = FontFamily.Monospace,
-              fontSize = 12.sp,
-              color = if (status.running) palette.primary else palette.mutedForeground,
-            )
-            if (status.running && status.listenPort != null) {
-              OutlinedButton(
-                onClick = { clipboard.setText(AnnotatedString("adb connect ${status.host}:${status.listenPort}")) },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-              ) {
-                Text("Copy adb connect", fontSize = 12.sp)
-              }
-            }
-          }
-          if (adbError != null) {
-            Text(adbError!!, color = palette.destructive, fontSize = 12.sp)
-          }
+  // Full-screen lightbox
+  lightboxBitmap?.let { bmp ->
+    ImageLightboxDialog(bitmap = bmp, onDismiss = { lightboxBitmap = null })
+  }
+
+  // Settings full-screen dialog
+  if (showSettings) {
+    SettingsFullScreenDialog(
+      server = savedServer,
+      userInfo = userInfo,
+      userAgent = userAgent,
+      api = clientRef,
+      themeMode = themeMode,
+      onThemeModeChange = onThemeModeChange,
+      uiPrefs = uiPrefs,
+      onUpdateUiPref = { key, value ->
+        uiPrefs = when (key) {
+          "defaultUseWorktree" -> uiPrefs.copy(defaultUseWorktree = value)
+          "showImagePreviews" -> uiPrefs.copy(showImagePreviews = value)
+          "voiceEnabled" -> uiPrefs.copy(voiceEnabled = value)
+          "voiceStreaming" -> uiPrefs.copy(voiceStreaming = value)
+          else -> uiPrefs
+        }
+        clientRef?.updateUiPreferences(mapOf(key to value)) { res ->
+          res.onSuccess { uiPrefs = it }.onFailure { errorText = it.message }
         }
       },
-      confirmButton = {
-        val running = status?.running == true
-        Button(
-          enabled = !adbBusy && clientRef != null,
-          onClick = {
-            adbBusy = true
-            adbError = null
-            if (running) {
-              clientRef?.stopAdbTunnel { res ->
-                adbBusy = false
-                res.onSuccess { adbStatus = it }.onFailure { adbError = it.message }
-              }
-            } else {
-              clientRef?.startAdbTunnel(listenPort = 0, targetPort = 5555) { res ->
-                adbBusy = false
-                res.onSuccess { adbStatus = it }.onFailure { adbError = it.message }
-              }
-            }
-          },
-          colors = ButtonDefaults.buttonColors(
-            containerColor = if (running) palette.destructive else palette.primary,
-            contentColor = palette.primaryForeground,
-          ),
-        ) {
-          Text(if (adbBusy) "Working…" else if (running) "Stop Tunnel" else "Start Tunnel")
-        }
+      onSwitchServer = {
+        showSettings = false
+        ServerConnectionStore.clear(context)
+        onSwitchServer()
       },
-      dismissButton = {
-        TextButton(onClick = { showAdbDialog = false }, enabled = !adbBusy) {
-          Text("Close", color = palette.mutedForeground)
-        }
+      onSignOut = {
+        showSettings = false
+        clientRef?.logout { onRequireAuth() }
       },
+      onOpenWebView = {
+        showSettings = false
+        onOpenWebView()
+      },
+      onDismiss = { showSettings = false },
     )
   }
 
-  val targetSession = managingSession
-  if (targetSession != null) {
-    AlertDialog(
-      onDismissRequest = { if (!sessionActionBusy) managingSession = null },
-      containerColor = palette.card,
-      titleContentColor = palette.foreground,
-      textContentColor = palette.foreground,
-      title = { Text("Manage Session", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(
-            value = renameDraft,
-            onValueChange = { renameDraft = it },
-            singleLine = true,
-            label = { Text("Title", color = palette.mutedForeground) },
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedContainerColor = palette.background,
-              unfocusedContainerColor = palette.background,
-              focusedBorderColor = palette.primary,
-              unfocusedBorderColor = palette.border,
-              focusedTextColor = palette.foreground,
-              unfocusedTextColor = palette.foreground,
-              cursorColor = palette.primary,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-          )
-          if (sessionActionError != null) {
-            Text(sessionActionError!!, color = palette.destructive, fontSize = 12.sp)
-          }
-          OutlinedButton(
-            enabled = !sessionActionBusy && clientRef != null,
-            onClick = {
-              sessionActionBusy = true
-              sessionActionError = null
-              clientRef?.archiveSession(targetSession.id) { res ->
-                sessionActionBusy = false
-                res.onSuccess {
-                  val pIdx = projects.indexOfFirst { it.id == targetSession.projectId }
-                  if (pIdx >= 0) {
-                    val p = projects[pIdx]
-                    projects[pIdx] = p.copy(sessions = p.sessions.filterNot { it.id == targetSession.id })
-                  }
-                  closeTab(targetSession.id)
-                  managingSession = null
-                }.onFailure { err ->
-                  sessionActionError = err.message ?: "Failed to archive session."
-                }
-              }
-            },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text("Archive Session", color = palette.destructive)
-          }
-        }
-      },
-      confirmButton = {
-        Button(
-          enabled = !sessionActionBusy && renameDraft.isNotBlank() && clientRef != null,
-          onClick = {
-            val nextTitle = renameDraft.trim()
-            sessionActionBusy = true
-            sessionActionError = null
-            clientRef?.renameSession(targetSession.id, nextTitle) { res ->
-              sessionActionBusy = false
-              res.onSuccess {
-                val pIdx = projects.indexOfFirst { it.id == targetSession.projectId }
-                if (pIdx >= 0) {
-                  val p = projects[pIdx]
-                  projects[pIdx] = p.copy(
-                    sessions = p.sessions.map { if (it.id == targetSession.id) it.copy(title = nextTitle) else it }
-                  )
-                }
-                val tIdx = tabs.indexOfFirst { it.id == targetSession.id }
-                if (tIdx >= 0) tabs[tIdx] = tabs[tIdx].copy(title = nextTitle)
-                managingSession = null
-              }.onFailure { err ->
-                sessionActionError = err.message ?: "Failed to rename session."
-              }
-            }
-          },
-          colors = ButtonDefaults.buttonColors(
-            containerColor = palette.primary,
-            contentColor = palette.primaryForeground,
-          ),
-        ) {
-          Text(if (sessionActionBusy) "Saving…" else "Save")
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { managingSession = null }, enabled = !sessionActionBusy) {
-          Text("Cancel", color = palette.mutedForeground)
-        }
-      },
-    )
+  // Git full-screen dialog
+  if (showGit) {
+    val proj = activeProject()
+    val api = clientRef
+    if (proj != null && api != null) {
+      GitStatusFullScreenDialog(project = proj, api = api, onDismiss = { showGit = false })
+    } else {
+      showGit = false
+    }
   }
 
-  if (showModelDialog && activeId != null) {
-    val effortChoices = activeModelOption?.effortValues?.takeIf { it.isNotEmpty() }
-      ?: listOf("default", "low", "medium", "high")
+  // Jobs full-screen dialog
+  if (showJobs) {
+    val api = clientRef
+    if (api != null) {
+      JobsFullScreenDialog(
+        projects = projects,
+        activeProject = activeProject(),
+        api = api,
+        onDismiss = { showJobs = false },
+      )
+    } else {
+      showJobs = false
+    }
+  }
+
+  // Model & effort picker dialog
+  if (showModelDialog && activeSessionId != null) {
+    val sid = activeSessionId!!
+    val currentModelValue = modelBySession[sid]
+    val selectedOption = availableModels.firstOrNull { it.value == currentModelValue }
+    val currentEffort = effortBySession[sid]
     AlertDialog(
       onDismissRequest = { showModelDialog = false },
       containerColor = palette.card,
       title = { Text("Model & Effort", color = palette.foreground, fontWeight = FontWeight.SemiBold) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text("Thinking effort", color = palette.mutedForeground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(effortChoices, key = { "eff-$it" }) { effort ->
-              val selected = activeEffort == effort
-              Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (selected) palette.primary else palette.background,
-                modifier = Modifier
-                  .border(1.dp, if (selected) palette.primary else palette.border, RoundedCornerShape(999.dp))
-                  .clickable { effortBySession[activeId] = effort },
-              ) {
-                Text(
-                  effort.replaceFirstChar { it.uppercase() },
-                  color = if (selected) palette.primaryForeground else palette.foreground,
-                  fontSize = 12.sp,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+          if (selectedOption != null && selectedOption.effortValues.isNotEmpty()) {
+            Text("Effort", color = palette.mutedForeground, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              items(selectedOption.effortValues, key = { it }) { eff ->
+                val active = (currentEffort ?: selectedOption.effortDefault) == eff
+                Surface(
+                  color = if (active) palette.primary else palette.muted,
+                  shape = RoundedCornerShape(999.dp),
+                  modifier = Modifier.clickable { effortBySession[sid] = eff },
+                ) {
+                  Text(
+                    eff,
+                    color = if (active) palette.primaryForeground else palette.foreground,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
               }
             }
+            HorizontalDivider(color = palette.border)
           }
-          HorizontalDivider(color = palette.border)
-          Text("Model", color = palette.mutedForeground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
           if (loadingModels && availableModels.isEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-              CircularProgressIndicator(color = palette.primary, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+              CircularProgressIndicator(color = palette.primary)
             }
-          } else if (availableModels.isEmpty()) {
-            Text("No models returned by server.", color = palette.mutedForeground, fontSize = 13.sp)
           } else {
-            LazyColumn(
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().height(260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
               items(availableModels, key = { it.value }) { option ->
-                val selected = activeModelId == option.value
-                Row(
+                val active = option.value == currentModelValue
+                Surface(
+                  color = if (active) palette.primary.copy(alpha = 0.14f) else palette.card,
+                  shape = RoundedCornerShape(8.dp),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) palette.muted else palette.card)
                     .clickable {
-                      modelBySession[activeId] = option.value
-                      if (option.effortDefault != null) {
-                        effortBySession[activeId] = option.effortDefault
-                      }
-                      clientRef?.changeActiveModel(activeId, option.value) { res ->
-                        res.onFailure { err ->
-                          errorText = err.message ?: "Failed to update session model."
-                        }
+                      modelBySession[sid] = option.value
+                      effortBySession[sid] = option.effortDefault.orEmpty()
+                      clientRef?.changeActiveModel(sid, option.value) { res ->
+                        res.onFailure { errorText = it.message }
                       }
                       showModelDialog = false
-                    }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
+                    },
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
+                  Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                     Text(
                       option.label,
-                      color = if (selected) palette.primary else palette.foreground,
+                      color = if (active) palette.primary else palette.foreground,
+                      fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                       fontSize = 13.sp,
-                      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
                     )
-                    if (!option.group.isNullOrBlank()) {
-                      Text(
-                        option.group,
-                        color = palette.mutedForeground,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
+                    option.group?.let { g ->
+                      Text(g, color = palette.mutedForeground, fontSize = 10.sp)
                     }
-                  }
-                  if (selected) {
-                    Text("✓", color = palette.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                   }
                 }
               }
@@ -1283,8 +1039,92 @@ private fun NativeChatRoot(
         }
       },
       confirmButton = {
-        TextButton(onClick = { showModelDialog = false }) {
-          Text("Done", color = palette.primary)
+        TextButton(onClick = { showModelDialog = false }) { Text("Close", color = palette.primary) }
+      },
+    )
+  }
+
+  // Session manage dialog (rename / archive / delete)
+  managingSession?.let { target ->
+    AlertDialog(
+      onDismissRequest = { if (!sessionActionBusy) managingSession = null },
+      containerColor = palette.card,
+      title = { Text("Manage session", color = palette.foreground, fontWeight = FontWeight.SemiBold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = renameDraft,
+            onValueChange = { renameDraft = it },
+            label = { Text("Session title") },
+            singleLine = true,
+            enabled = !sessionActionBusy,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          sessionActionError?.let {
+            Text(it, color = palette.destructive, fontSize = 12.sp)
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = {
+                sessionActionBusy = true
+                clientRef?.archiveSession(target.id) { res ->
+                  sessionActionBusy = false
+                  res.onSuccess {
+                    closeTab(target.id)
+                    managingSession = null
+                    clientRef?.let(::refreshProjectsAndRunning)
+                  }.onFailure { sessionActionError = it.message }
+                }
+              },
+              enabled = !sessionActionBusy,
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("Archive", color = palette.foreground, fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = {
+                sessionActionBusy = true
+                clientRef?.deleteSession(target.id) { res ->
+                  sessionActionBusy = false
+                  res.onSuccess {
+                    closeTab(target.id)
+                    managingSession = null
+                    clientRef?.let(::refreshProjectsAndRunning)
+                  }.onFailure { sessionActionError = it.message }
+                }
+              },
+              enabled = !sessionActionBusy,
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("Delete", color = palette.destructive, fontSize = 12.sp)
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            sessionActionBusy = true
+            clientRef?.renameSession(target.id, renameDraft) { res ->
+              sessionActionBusy = false
+              res.onSuccess {
+                val updated = renameDraft.trim()
+                val tIdx = tabs.indexOfFirst { it.id == target.id }
+                if (tIdx >= 0) tabs[tIdx] = tabs[tIdx].copy(title = updated)
+                managingSession = null
+                clientRef?.let(::refreshProjectsAndRunning)
+              }.onFailure { sessionActionError = it.message }
+            }
+          },
+          enabled = !sessionActionBusy && renameDraft.isNotBlank(),
+          colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.primaryForeground),
+        ) {
+          Text("Save")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { managingSession = null }, enabled = !sessionActionBusy) {
+          Text("Cancel", color = palette.mutedForeground)
         }
       },
     )
@@ -1301,59 +1141,57 @@ private fun SessionTabBar(
   onReorder: (Int, Int) -> Unit,
 ) {
   val palette = GajaeTheme.palette
-  var draggingIndex by remember { mutableIntStateOf(-1) }
-  var dragOffsetX by remember { mutableFloatStateOf(0f) }
   val density = LocalDensity.current
-  val swapThresholdPx = with(density) { 88.dp.toPx() }
+  val dragStepPx = with(density) { 120.dp.toPx() }
+  var draggedIndex by remember { mutableIntStateOf(-1) }
+  var dragOffsetX by remember { mutableFloatStateOf(0f) }
 
   LazyRow(
     modifier = Modifier
       .fillMaxWidth()
+      .background(palette.sidebar)
       .padding(horizontal = 8.dp, vertical = 6.dp),
     horizontalArrangement = Arrangement.spacedBy(6.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    userScrollEnabled = draggedIndex == -1,
   ) {
-    itemsIndexed(tabs, key = { _, tab -> tab.id }) { index, tab ->
-      val selected = tab.id == activeId
-      val isDragging = draggingIndex == index
+    itemsIndexed(tabs, key = { _, item -> item.id }) { index, tab ->
+      val isSelected = tab.id == activeId
+      val isRunning = running[tab.id] == true
+      val isDragging = draggedIndex == index
+
       Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) palette.card else palette.muted,
+        color = if (isSelected) palette.card else palette.muted,
+        shape = RoundedCornerShape(999.dp),
         modifier = Modifier
           .zIndex(if (isDragging) 1f else 0f)
           .offset { IntOffset(if (isDragging) dragOffsetX.roundToInt() else 0, 0) }
-          .shadow(if (isDragging) 6.dp else 0.dp, RoundedCornerShape(8.dp))
-          .border(
-            width = 1.dp,
-            color = if (selected || isDragging) palette.primary else palette.border,
-            shape = RoundedCornerShape(8.dp),
-          )
-          .pointerInput(tabs.size) {
+          .then(if (isDragging) Modifier.shadow(4.dp, RoundedCornerShape(999.dp)) else Modifier)
+          .border(1.dp, if (isSelected) palette.primary else palette.border, RoundedCornerShape(999.dp))
+          .pointerInput(tabs.size, index) {
             detectDragGesturesAfterLongPress(
               onDragStart = {
-                draggingIndex = tabs.indexOfFirst { it.id == tab.id }
+                draggedIndex = index
                 dragOffsetX = 0f
               },
               onDrag = { change, dragAmount ->
                 change.consume()
                 dragOffsetX += dragAmount.x
-                val cur = draggingIndex
-                if (cur >= 0 && dragOffsetX > swapThresholdPx && cur < tabs.lastIndex) {
-                  onReorder(cur, cur + 1)
-                  draggingIndex = cur + 1
-                  dragOffsetX -= swapThresholdPx
-                } else if (cur > 0 && dragOffsetX < -swapThresholdPx) {
-                  onReorder(cur, cur - 1)
-                  draggingIndex = cur - 1
-                  dragOffsetX += swapThresholdPx
+                if (dragOffsetX > dragStepPx && draggedIndex < tabs.lastIndex) {
+                  onReorder(draggedIndex, draggedIndex + 1)
+                  draggedIndex += 1
+                  dragOffsetX -= dragStepPx
+                } else if (dragOffsetX < -dragStepPx && draggedIndex > 0) {
+                  onReorder(draggedIndex, draggedIndex - 1)
+                  draggedIndex -= 1
+                  dragOffsetX += dragStepPx
                 }
               },
               onDragEnd = {
-                draggingIndex = -1
+                draggedIndex = -1
                 dragOffsetX = 0f
               },
               onDragCancel = {
-                draggingIndex = -1
+                draggedIndex = -1
                 dragOffsetX = 0f
               },
             )
@@ -1361,367 +1199,36 @@ private fun SessionTabBar(
           .clickable { onSelect(tab) },
       ) {
         Row(
-          modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+          modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
           verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-          if (running[tab.id] == true) {
+          if (isRunning) {
             Box(
               modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(palette.primary)
+                .background(palette.success),
             )
-            Spacer(Modifier.width(6.dp))
           }
           Text(
-            tab.title,
-            color = if (selected) palette.foreground else palette.mutedForeground,
+            text = tab.title,
+            color = palette.foreground,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 132.dp),
+            modifier = Modifier.widthIn(max = 140.dp),
           )
-          Spacer(Modifier.width(4.dp))
           Text(
-            "×",
+            text = "×",
             color = palette.mutedForeground,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             modifier = Modifier
-              .clip(CircleShape)
               .clickable { onClose(tab.id) }
-              .padding(horizontal = 4.dp),
+              .padding(horizontal = 3.dp),
           )
         }
       }
     }
   }
-}
-
-@Composable
-private fun MessageRow(message: GajaeChatMessage) {
-  val palette = GajaeTheme.palette
-  when (message.kind) {
-    "thinking" -> {
-      var expanded by remember { mutableStateOf(false) }
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = palette.muted.copy(alpha = 0.6f),
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { expanded = !expanded },
-      ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-          Text(
-            if (expanded) "Thinking (tap to collapse)" else "Thought…",
-            color = palette.mutedForeground,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-          )
-          if (expanded && message.content.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            SelectionContainer {
-              Text(message.content, color = palette.mutedForeground, fontSize = 12.sp)
-            }
-          }
-        }
-      }
-    }
-    "tool_use", "tool_result" -> {
-      var expanded by remember { mutableStateOf(false) }
-      val isResult = message.kind == "tool_result"
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = palette.card,
-        modifier = Modifier
-          .fillMaxWidth()
-          .border(1.dp, if (message.isError) palette.destructive else palette.border, RoundedCornerShape(8.dp))
-          .clickable { expanded = !expanded },
-      ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-              if (isResult) (if (message.isError) "✕ Result" else "✓ Result") else "▸ ${message.toolName ?: "Tool"}",
-              color = if (message.isError) palette.destructive else palette.mutedForeground,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.Medium,
-            )
-            if (message.content.isNotBlank() && !expanded) {
-              Spacer(Modifier.width(8.dp))
-              Text(
-                message.content.replace('\n', ' '),
-                color = palette.mutedForeground.copy(alpha = 0.75f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-            }
-          }
-          if (expanded && message.content.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            SelectionContainer {
-              Text(
-                message.content,
-                color = palette.foreground.copy(alpha = 0.9f),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-              )
-            }
-          }
-        }
-      }
-    }
-    "error" -> {
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = palette.destructive.copy(alpha = 0.14f),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        SelectionContainer {
-          Text(
-            message.content,
-            color = palette.destructive,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(10.dp),
-          )
-        }
-      }
-    }
-    else -> {
-      val isUser = message.role == "user"
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-      ) {
-        if (isUser) {
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = palette.chatBubble,
-            modifier = Modifier.widthIn(max = 310.dp),
-          ) {
-            SelectionContainer {
-              Text(
-                message.content,
-                color = palette.chatBubbleForeground,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-              )
-            }
-          }
-        } else {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = palette.card,
-            modifier = Modifier
-              .fillMaxWidth(0.96f)
-              .border(1.dp, palette.border, RoundedCornerShape(12.dp)),
-          ) {
-            FormattedAssistantText(
-              text = message.content,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun LiveAssistantBubble(
-  text: String,
-  thinking: String,
-  status: String?,
-) {
-  val palette = GajaeTheme.palette
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    color = palette.card,
-    modifier = Modifier
-      .fillMaxWidth(0.96f)
-      .border(1.dp, palette.primary.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
-  ) {
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-      if (text.isNotEmpty()) {
-        FormattedAssistantText(text = text)
-      } else {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          CircularProgressIndicator(
-            color = palette.primary,
-            modifier = Modifier.size(14.dp),
-            strokeWidth = 2.dp,
-          )
-          Text(
-            status ?: if (thinking.isNotEmpty()) "Thinking…" else "Working…",
-            color = palette.mutedForeground,
-            fontSize = 13.sp,
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun FormattedAssistantText(
-  text: String,
-  modifier: Modifier = Modifier,
-) {
-  val palette = GajaeTheme.palette
-  val clipboard = LocalClipboardManager.current
-  val parts = remember(text) { splitCodeFences(text) }
-  SelectionContainer {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      parts.forEach { (isCode, body) ->
-        if (isCode) {
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = palette.muted,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(start = 10.dp, end = 4.dp, top = 2.dp),
-                horizontalArrangement = Arrangement.End,
-              ) {
-                TextButton(
-                  onClick = { clipboard.setText(AnnotatedString(body)) },
-                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                  Text("Copy", color = palette.mutedForeground, fontSize = 11.sp)
-                }
-              }
-              Text(
-                body,
-                color = palette.foreground,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-              )
-            }
-          }
-        } else if (body.isNotBlank()) {
-          body.trim().split('\n').forEach { line ->
-            val trimmed = line.trimStart()
-            when {
-              trimmed.startsWith("### ") -> Text(
-                renderInlineMarkdown(trimmed.removePrefix("### "), palette.muted),
-                color = palette.foreground,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 20.sp,
-              )
-              trimmed.startsWith("## ") -> Text(
-                renderInlineMarkdown(trimmed.removePrefix("## "), palette.muted),
-                color = palette.foreground,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 21.sp,
-              )
-              trimmed.startsWith("# ") -> Text(
-                renderInlineMarkdown(trimmed.removePrefix("# "), palette.muted),
-                color = palette.foreground,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 22.sp,
-              )
-              trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Text(
-                renderInlineMarkdown("• ${trimmed.substring(2)}", palette.muted),
-                color = palette.foreground,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                modifier = Modifier.padding(start = 6.dp),
-              )
-              trimmed.isEmpty() -> Spacer(Modifier.height(2.dp))
-              else -> Text(
-                renderInlineMarkdown(line, palette.muted),
-                color = palette.foreground,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-              )
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private fun renderInlineMarkdown(
-  input: String,
-  codeBg: androidx.compose.ui.graphics.Color,
-): AnnotatedString = buildAnnotatedString {
-  var i = 0
-  while (i < input.length) {
-    when {
-      input.startsWith("`", i) -> {
-        val end = input.indexOf('`', i + 1)
-        if (end > i + 1) {
-          pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg))
-          append(input.substring(i + 1, end))
-          pop()
-          i = end + 1
-        } else {
-          append(input[i])
-          i++
-        }
-      }
-      input.startsWith("**", i) -> {
-        val end = input.indexOf("**", i + 2)
-        if (end > i + 2) {
-          pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-          append(input.substring(i + 2, end))
-          pop()
-          i = end + 2
-        } else {
-          append("**")
-          i += 2
-        }
-      }
-      input.startsWith("*", i) && !input.startsWith("* ", i) -> {
-        val end = input.indexOf('*', i + 1)
-        if (end > i + 1) {
-          pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-          append(input.substring(i + 1, end))
-          pop()
-          i = end + 1
-        } else {
-          append(input[i])
-          i++
-        }
-      }
-      else -> {
-        append(input[i])
-        i++
-      }
-    }
-  }
-}
-
-private fun splitCodeFences(raw: String): List<Pair<Boolean, String>> {
-  val result = mutableListOf<Pair<Boolean, String>>()
-  val lines = raw.split('\n')
-  var inCode = false
-  val buf = StringBuilder()
-  for (line in lines) {
-    if (line.trimStart().startsWith("```")) {
-      if (buf.isNotEmpty()) {
-        result.add(inCode to buf.toString().trimEnd('\n'))
-        buf.clear()
-      }
-      inCode = !inCode
-    } else {
-      buf.append(line).append('\n')
-    }
-  }
-  if (buf.isNotEmpty()) {
-    result.add(inCode to buf.toString().trimEnd('\n'))
-  }
-  return result
 }
