@@ -242,9 +242,11 @@ class FakeAgentSession {
   setSdkPermissionMode(mode: 'prompt' | 'allow' | 'deny'): void { this.sdkPermissionMode = mode; }
   setSdkPermissionProvider(provider: typeof this.sdkPermissionProvider): void { this.sdkPermissionProvider = provider; }
   readonly promptTexts: string[] = [];
-  async prompt(message: string, options?: { streamingBehavior?: 'steer' | 'followUp' }): Promise<void> {
+  readonly promptOptions: Array<{ streamingBehavior?: 'steer' | 'followUp'; images?: Array<{ type: string; data: string; mimeType: string }> } | undefined> = [];
+  async prompt(message: string, options?: { streamingBehavior?: 'steer' | 'followUp'; images?: Array<{ type: string; data: string; mimeType: string }> }): Promise<void> {
     this.promptCalls += 1;
     this.promptTexts.push(message);
+    this.promptOptions.push(options);
     // Mirrors the SDK: a busy agent refuses a bare prompt and requires the
     // caller to name the queue; a steer resolves as soon as it is queued rather
     // than waiting for the turn it joined.
@@ -1492,15 +1494,18 @@ test('OAuth callbacks finish immediately after persistence without awaiting mode
     await f.close();
   }
 });
-test('attached images reach the model as an images_input block while the title uses the bare text', async () => {
+test('attached images pass natively when readable and fall back to images_input otherwise', async () => {
   const titleCalls: Array<{ firstMessage: string }> = [];
   const f = await fixture(undefined, undefined, undefined, undefined, undefined, undefined, {
     generateSessionTitle: async (firstMessage: string) => { titleCalls.push({ firstMessage }); return 'A title'; },
   });
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  const realShot = join(f.options.cwd, 'shot.png');
+  await writeFile(realShot, pngBytes);
   try {
     const run = f.host.handle(request('session.start', 'images-first', {
       message: 'what is in this screenshot?',
-      options: { ...f.options, images: [{ path: '/assets/images/shot.png', name: 'shot.png', mimeType: 'image/png' }] },
+      options: { ...f.options, images: [{ path: realShot, name: 'shot.png', mimeType: 'image/png' }] },
     }));
     const session = await firstSession(f.sessions);
     await session.promptStarted.promise;
@@ -1508,14 +1513,35 @@ test('attached images reach the model as an images_input block while the title u
     await run;
 
     assert.equal(session.promptTexts.length, 1);
+    assert.equal(session.promptTexts[0], 'what is in this screenshot?');
+    assert.deepEqual(session.promptOptions[0]?.images, [{
+      type: 'image',
+      data: pngBytes.toString('base64'),
+      mimeType: 'image/png',
+    }]);
+    // The title generator saw the user's words, not attachment metadata.
+    assert.deepEqual(titleCalls.map((call) => call.firstMessage), ['what is in this screenshot?']);
+  } finally { await f.close(); }
+
+  const f2 = await fixture();
+  try {
+    const run = f2.host.handle(request('session.start', 'images-fallback', {
+      message: 'what is in this missing screenshot?',
+      options: { ...f2.options, images: [{ path: '/assets/images/shot.png', name: 'shot.png', mimeType: 'image/png' }] },
+    }));
+    const session = await firstSession(f2.sessions);
+    await session.promptStarted.promise;
+    session.complete();
+    await run;
+
+    assert.equal(session.promptTexts.length, 1);
     const prompt = session.promptTexts[0]!;
-    assert.match(prompt, /^what is in this screenshot\?/);
+    assert.match(prompt, /^what is in this missing screenshot\?/);
     assert.match(prompt, /<images_input>/);
     assert.match(prompt, /The user attached 1 image\(s\)/);
     assert.match(prompt, /0\. \/assets\/images\/shot\.png \(original name: shot\.png\)/);
-    // The title generator saw the user's words, not the attachment block.
-    assert.deepEqual(titleCalls.map((call) => call.firstMessage), ['what is in this screenshot?']);
-  } finally { await f.close(); }
+    assert.equal(session.promptOptions[0]?.images, undefined);
+  } finally { await f2.close(); }
 });
 
 test('OAuth background refresh failure never reverses a persisted successful login', async () => {

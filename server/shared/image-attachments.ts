@@ -1,9 +1,24 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 export type ImageAttachmentDescriptor = { path: string; name?: string; mimeType?: string };
+export type InlineImageContent = { type: 'image'; data: string; mimeType: string };
+export type PreparedVideoFrames = {
+  frames: InlineImageContent[];
+  durationSec?: number;
+  width?: number;
+  height?: number;
+};
+export type PreparedPromptAttachments = {
+  text: string;
+  images: InlineImageContent[];
+};
 type ParsedImageAttachment = { path: string; name?: string };
 export type ParsedImagesInput = {
   text: string;
@@ -15,6 +30,18 @@ const MEDIA_TYPES: Record<string, string> = Object.fromEntries([
   ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.png', 'image/png'],
   ['.gif', 'image/gif'], ['.webp', 'image/webp'], ['.svg', 'image/svg+xml'],
 ]);
+const INLINE_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+]);
+const VIDEO_MEDIA_TYPES: Record<string, string> = Object.fromEntries([
+  ['.mp4', 'video/mp4'], ['.m4v', 'video/mp4'], ['.mov', 'video/quicktime'],
+  ['.webm', 'video/webm'], ['.mkv', 'video/x-matroska'], ['.avi', 'video/x-msvideo'],
+  ['.3gp', 'video/3gpp'],
+]);
+const DEFAULT_MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_VIDEO_FRAMES = 4;
+const MAX_VIDEO_FRAME_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_VIDEO_FRAME_BYTES = 12 * 1024 * 1024;
 const TAG = /\s*<images_input>([\s\S]*?)<\/images_input>\s*/g;
 const ENTRY = /\d+\.\s+(.+?)(?=\s+\d+\.\s+|\s*$)/g;
 const RECORDED_NAME = /\(original name: ([^)]*)\)\s*$/;
@@ -78,7 +105,221 @@ export function isAllowedImageSourcePath(resolvedPath: string, cwd?: string): bo
 
 export function resolveImageMediaType(descriptor: ImageAttachmentDescriptor): string | null {
   const extension = path.extname(descriptor.path).toLowerCase();
-  return descriptor.mimeType || MEDIA_TYPES[extension] || null;
+  return descriptor.mimeType || MEDIA_TYPES[extension] || VIDEO_MEDIA_TYPES[extension] || null;
+}
+
+export function isVideoAttachment(descriptor: ImageAttachmentDescriptor): boolean {
+  const mime = descriptor.mimeType?.trim().toLowerCase();
+  if (mime?.startsWith('video/')) return true;
+  const extension = path.extname(descriptor.path).toLowerCase();
+  return extension in VIDEO_MEDIA_TYPES;
+}
+
+function resolveAllowedAttachmentPath(filePath: string, cwd?: string): string | null {
+  let resolved: string;
+  try {
+    resolved = realpathSync(filePath);
+  } catch {
+    return null;
+  }
+  return isAllowedImageSourcePath(resolved, cwd) ? resolved : null;
+}
+
+function cleanOriginalName(name: string | undefined): string | undefined {
+  const cleaned = name?.replace(/[()\r\n]/g, '').trim();
+  return cleaned || undefined;
+}
+
+async function probeVideoMetadata(filePath: string): Promise<{ durationSec?: number; width?: number; height?: number }> {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-show_entries', 'stream=width,height',
+        '-show_entries', 'format=duration',
+        '-of', 'json',
+        filePath,
+      ],
+      { timeout: 10_000, maxBuffer: 256 * 1024 },
+    );
+    const parsed = JSON.parse(stdout) as {
+      streams?: Array<{ width?: number; height?: number }>;
+      format?: { duration?: string | number };
+    };
+    const stream = parsed.streams?.[0];
+    const durationRaw = parsed.format?.duration;
+    const durationNum = typeof durationRaw === 'number' ? durationRaw : Number(durationRaw);
+    return {
+      durationSec: Number.isFinite(durationNum) && durationNum > 0 ? durationNum : undefined,
+      width: typeof stream?.width === 'number' && stream.width > 0 ? stream.width : undefined,
+      height: typeof stream?.height === 'number' && stream.height > 0 ? stream.height : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function defaultExtractVideoFrames(
+  filePath: string,
+  options: { maxFrames: number; maxBytes: number; includeFrames: boolean },
+): Promise<PreparedVideoFrames | null> {
+  const metadata = await probeVideoMetadata(filePath);
+  if (!options.includeFrames) {
+    return { frames: [], ...metadata };
+  }
+
+  const maxFrames = Math.max(1, options.maxFrames);
+  const frameCount = metadata.durationSec
+    ? Math.min(maxFrames, metadata.durationSec < 2 ? 1 : metadata.durationSec < 10 ? 3 : maxFrames)
+    : 1;
+  const timestamps = metadata.durationSec
+    ? Array.from({ length: frameCount }, (_, i) => (metadata.durationSec! * (i + 0.5)) / frameCount)
+    : [0];
+
+  const frames: InlineImageContent[] = [];
+  let totalBytes = 0;
+  for (const ts of timestamps) {
+    try {
+      const { stdout } = await execFileAsync(
+        'ffmpeg',
+        [
+          '-v', 'error',
+          '-ss', ts.toFixed(2),
+          '-i', filePath,
+          '-frames:v', '1',
+          '-vf', "scale='min(1280,iw)':-2",
+          '-q:v', '5',
+          '-f', 'image2pipe',
+          '-vcodec', 'mjpeg',
+          '-',
+        ],
+        { timeout: 15_000, maxBuffer: options.maxBytes + 1024, encoding: 'buffer' as const },
+      );
+      const buffer = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+      if (buffer.length === 0 || buffer.length > options.maxBytes) continue;
+      if (buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) continue;
+      if (totalBytes + buffer.length > MAX_TOTAL_VIDEO_FRAME_BYTES) break;
+      totalBytes += buffer.length;
+      frames.push({
+        type: 'image',
+        data: buffer.toString('base64'),
+        mimeType: 'image/jpeg',
+      });
+    } catch {
+      // Skip individual failed frames; fall back cleanly if none succeed.
+    }
+  }
+  return { frames, ...metadata };
+}
+
+function formatVideoEntry(
+  descriptor: ImageAttachmentDescriptor,
+  position: number,
+  info: PreparedVideoFrames | null,
+): string {
+  const originalName = cleanOriginalName(descriptor.name);
+  const details: string[] = [];
+  if (originalName) details.push(`original name: ${originalName}`);
+  if (info?.durationSec !== undefined) details.push(`${info.durationSec.toFixed(1)}s`);
+  if (info?.width && info?.height) details.push(`${info.width}x${info.height}`);
+  if (info && info.frames.length > 0) details.push(`${info.frames.length} key frame(s) attached inline`);
+  const base = `${position}. ${toPosixPath(descriptor.path)}`;
+  return details.length > 0 ? `${base} (${details.join(', ')})` : base;
+}
+
+/**
+ * Prepare user-attached images and videos for the SDK `prompt(text, { images })` API.
+ *
+ * - Supported raster images inside an allowed root are read and passed inline as
+ *   native `ImageContent` parts so the model sees them in the same turn without
+ *   needing `<images_input>` boilerplate or an extra file-read tool call.
+ * - Videos extract key frames with `ffmpeg`/`ffprobe` when available on vision
+ *   models and include a concise `<videos_input>` note with path/metadata.
+ * - Non-vision models, SVGs, oversized files, and unreadable/synthetic paths fall
+ *   back to the path-based `<images_input>` / `<videos_input>` blocks.
+ */
+export async function preparePromptAttachments(
+  prompt: string,
+  images: unknown,
+  options?: {
+    cwd?: string;
+    supportsVision?: boolean;
+    maxInlineBytes?: number;
+    maxVideoFrames?: number;
+    extractVideoFrames?: (
+      filePath: string,
+      opts: { maxFrames: number; maxBytes: number; includeFrames: boolean },
+    ) => Promise<PreparedVideoFrames | null>;
+  },
+): Promise<PreparedPromptAttachments> {
+  const attachments = normalizeImageDescriptors(images);
+  if (!attachments.length) return { text: prompt, images: [] };
+
+  const supportsVision = options?.supportsVision !== false;
+  const maxInlineBytes = options?.maxInlineBytes ?? DEFAULT_MAX_INLINE_IMAGE_BYTES;
+  const maxVideoFrames = options?.maxVideoFrames ?? DEFAULT_MAX_VIDEO_FRAMES;
+  const extractFrames = options?.extractVideoFrames ?? defaultExtractVideoFrames;
+
+  const inlineImages: InlineImageContent[] = [];
+  const fallbackImages: ImageAttachmentDescriptor[] = [];
+  const videoEntries: Array<{ descriptor: ImageAttachmentDescriptor; info: PreparedVideoFrames | null }> = [];
+
+  for (const descriptor of attachments) {
+    if (isVideoAttachment(descriptor)) {
+      const allowedPath = resolveAllowedAttachmentPath(descriptor.path, options?.cwd);
+      const info = allowedPath
+        ? await extractFrames(allowedPath, {
+          maxFrames: maxVideoFrames,
+          maxBytes: MAX_VIDEO_FRAME_BYTES,
+          includeFrames: supportsVision,
+        })
+        : null;
+      if (info?.frames.length) {
+        inlineImages.push(...info.frames);
+      }
+      videoEntries.push({ descriptor, info });
+      continue;
+    }
+
+    const mimeType = resolveImageMediaType(descriptor)?.toLowerCase() ?? null;
+    if (supportsVision && mimeType && INLINE_IMAGE_MIME_TYPES.has(mimeType)) {
+      const allowedPath = resolveAllowedAttachmentPath(descriptor.path, options?.cwd);
+      if (allowedPath) {
+        try {
+          const stat = lstatSync(allowedPath);
+          if (stat.isFile() && stat.size > 0 && stat.size <= maxInlineBytes) {
+            const bytes = readFileSync(allowedPath);
+            if (bytes.length > 0 && bytes.length <= maxInlineBytes) {
+              inlineImages.push({
+                type: 'image',
+                data: bytes.toString('base64'),
+                mimeType,
+              });
+              continue;
+            }
+          }
+        } catch {
+          // Fall through to path-based fallback.
+        }
+      }
+    }
+
+    fallbackImages.push(descriptor);
+  }
+
+  let text = fallbackImages.length > 0 ? appendImagesInputTag(prompt, fallbackImages) : prompt;
+  if (videoEntries.length > 0) {
+    const anyInlineFrames = videoEntries.some((entry) => (entry.info?.frames.length ?? 0) > 0);
+    const explanation = anyInlineFrames
+      ? `The user attached ${videoEntries.length} video(s) to this message. Key frames were extracted and attached inline as images where available; use them to answer the prompt above, and inspect the video file(s) below with ffmpeg or your file tools if you need more frames, timestamps, or audio.`
+      : `The user attached ${videoEntries.length} video(s) to this message. Inline video frames are unavailable for this message; inspect the video file(s) below with ffmpeg or your file tools if needed.`;
+    const entries = videoEntries.map((entry, idx) => formatVideoEntry(entry.descriptor, idx, entry.info));
+    text = [text, '', '<videos_input>', explanation, ...entries, '</videos_input>'].join('\n');
+  }
+
+  return { text, images: inlineImages };
 }
 
 function imageEntry(descriptor: ImageAttachmentDescriptor, position: number): string {

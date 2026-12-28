@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -6,8 +8,10 @@ import test from 'node:test';
 import {
   appendImagesInputTag,
   isAllowedImageSourcePath,
+  isVideoAttachment,
   normalizeImageDescriptors,
   parseImagesInputTag,
+  preparePromptAttachments,
   resolveImageMediaType,
   toImageAttachments,
 } from '@/shared/image-attachments.js';
@@ -131,5 +135,97 @@ test('attachment records infer supported media types and only expose approved so
   ] as const;
   for (const [candidate, permitted] of pathPolicy) {
     assert.equal(isAllowedImageSourcePath(candidate, projectRoot), permitted, candidate);
+  }
+});
+
+test('preparePromptAttachments passes allowed raster images inline and falls back when needed', async () => {
+  const workspace = mkdtempSync(path.join(os.tmpdir(), 'gajae-img-attach-'));
+  try {
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    const pngPath = path.join(workspace, 'shot.png');
+    const svgPath = path.join(workspace, 'diagram.svg');
+    writeFileSync(pngPath, pngBytes);
+    writeFileSync(svgPath, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+
+    // Raster image on a vision model rides inline with bare user text.
+    const inline = await preparePromptAttachments('What is this?', [{ path: pngPath, name: 'shot.png', mimeType: 'image/png' }], {
+      cwd: workspace,
+      supportsVision: true,
+    });
+    assert.equal(inline.text, 'What is this?');
+    assert.deepEqual(inline.images, [{
+      type: 'image',
+      data: pngBytes.toString('base64'),
+      mimeType: 'image/png',
+    }]);
+
+    // Non-vision model falls back to <images_input>.
+    const nonVision = await preparePromptAttachments('What is this?', [{ path: pngPath, name: 'shot.png', mimeType: 'image/png' }], {
+      cwd: workspace,
+      supportsVision: false,
+    });
+    assert.equal(nonVision.images.length, 0);
+    assert.match(nonVision.text, /<images_input>/);
+
+    // SVG falls back to <images_input> instead of inline ImageContent.
+    const svg = await preparePromptAttachments('Check svg', [{ path: svgPath, name: 'diagram.svg', mimeType: 'image/svg+xml' }], {
+      cwd: workspace,
+      supportsVision: true,
+    });
+    assert.equal(svg.images.length, 0);
+    assert.match(svg.text, /<images_input>/);
+
+    // Oversized raster image falls back to <images_input>.
+    const oversized = await preparePromptAttachments('Big image', [{ path: pngPath, name: 'shot.png', mimeType: 'image/png' }], {
+      cwd: workspace,
+      supportsVision: true,
+      maxInlineBytes: 4,
+    });
+    assert.equal(oversized.images.length, 0);
+    assert.match(oversized.text, /<images_input>/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('preparePromptAttachments extracts video key frames with ffmpeg and labels videos accurately', async () => {
+  assert.equal(isVideoAttachment({ path: 'clip.mp4' }), true);
+  assert.equal(isVideoAttachment({ path: 'blob.bin', mimeType: 'video/webm' }), true);
+  assert.equal(isVideoAttachment({ path: 'shot.png', mimeType: 'image/png' }), false);
+
+  const workspace = mkdtempSync(path.join(os.tmpdir(), 'gajae-vid-attach-'));
+  try {
+    const videoPath = path.join(workspace, 'clip.mp4');
+    execFileSync('ffmpeg', [
+      '-v', 'error',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=160x120:d=3',
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-y', videoPath,
+    ]);
+
+    const prepared = await preparePromptAttachments('What happens in this clip?', [{ path: videoPath, name: 'clip.mp4', mimeType: 'video/mp4' }], {
+      cwd: workspace,
+      supportsVision: true,
+    });
+    assert.ok(prepared.images.length >= 1, 'expected at least one extracted JPEG frame');
+    assert.equal(prepared.images[0]!.mimeType, 'image/jpeg');
+    assert.doesNotMatch(prepared.text, /<images_input>/);
+    assert.doesNotMatch(prepared.text, /attached 1 image\(s\)/);
+    assert.match(prepared.text, /<videos_input>/);
+    assert.match(prepared.text, /attached 1 video\(s\)/);
+    assert.match(prepared.text, /160x120/);
+
+    const nonVision = await preparePromptAttachments('Summarize', [{ path: videoPath, name: 'clip.mp4', mimeType: 'video/mp4' }], {
+      cwd: workspace,
+      supportsVision: false,
+    });
+    assert.equal(nonVision.images.length, 0);
+    assert.match(nonVision.text, /<videos_input>/);
+    assert.match(nonVision.text, /Inline video frames are unavailable/);
+    assert.doesNotMatch(nonVision.text, /attached 1 image\(s\)/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
   }
 });
