@@ -124,4 +124,23 @@ object UpdateLogic {
     if (!output.contains("Success", ignoreCase = true)) return null
     return SESSION_ID_PATTERN.find(output)?.groupValues?.get(1)
   }
+
+  /**
+   * Verifies that the downloaded APK matches both the installed app's signing
+   * certificates and the pinned official release certificate.
+   */
+  fun signingCertificateError(installedCerts: Set<String>, archiveCerts: Set<String>): String? {
+    if (installedCerts.isEmpty() || archiveCerts.isEmpty()) {
+      return "Could not verify APK signing certificate."
+    }
+    val installed = installedCerts.mapTo(mutableSetOf()) { it.lowercase() }
+    val archive = archiveCerts.mapTo(mutableSetOf()) { it.lowercase() }
+    if (installed != archive) {
+      return "Downloaded APK signing certificate does not match the installed app."
+    }
+    if (SIGNING_CERTIFICATE_SHA256 !in archive) {
+      return "Downloaded APK is not signed with the official Gajae release certificate."
+    }
+    return null
+  }
 }

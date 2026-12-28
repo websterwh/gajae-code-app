@@ -95,19 +95,20 @@ class PhoneShellService : IPhoneShell.Stub() {
         if (created.code != 0) {
           return failure(created.output.trim().ifEmpty { "Could not create install session." }).toString()
         }
-        sessionId = UpdateLogic.parseInstallSessionId(created.output)
+        val id = UpdateLogic.parseInstallSessionId(created.output)
           ?: return failure("Could not read install session id: ${created.output.trim()}").toString()
+        sessionId = id
 
-        val written = packageWrite(sessionId!!, sizeBytes, input)
+        val written = packageWrite(id, sizeBytes, input)
         if (written.code != 0) {
-          packageCmd("install-abandon", sessionId!!)
+          packageCmd("install-abandon", id)
           sessionId = null
           return failure(written.output.trim().ifEmpty { "Could not write APK to install session." }).toString()
         }
 
-        val committed = packageCmd("install-commit", sessionId!!)
+        val committed = packageCmd("install-commit", id)
         if (committed.code != 0) {
-          packageCmd("install-abandon", sessionId!!)
+          packageCmd("install-abandon", id)
           sessionId = null
           return failure(committed.output.trim().ifEmpty { "Package installation failed." }).toString()
         }

@@ -249,11 +249,8 @@ object AppUpdater {
     }
     val installedCerts = signingCertDigests(installed)
     val archiveCerts = signingCertDigests(archive)
-    if (installedCerts.isEmpty() || archiveCerts.isEmpty()) {
-      throw IOException("Could not verify APK signing certificate.")
-    }
-    if (installedCerts != archiveCerts) {
-      throw IOException("Downloaded APK signing certificate does not match the installed app.")
+    UpdateLogic.signingCertificateError(installedCerts, archiveCerts)?.let { message ->
+      throw IOException(message)
     }
   }
 

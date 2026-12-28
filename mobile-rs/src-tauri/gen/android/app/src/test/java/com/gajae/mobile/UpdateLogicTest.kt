@@ -116,4 +116,26 @@ class UpdateLogicTest {
     assertNull(UpdateLogic.parseInstallSessionId("Failure [INSTALL_FAILED_INTERNAL_ERROR]"))
     assertNull(UpdateLogic.parseInstallSessionId("Success: done"))
   }
+
+  @Test fun `verifies signing certificate matches installed app and pinned release key`() {
+    val official = UpdateLogic.SIGNING_CERTIFICATE_SHA256
+    val other = "0000000000000000000000000000000000000000000000000000000000000000"
+    assertNull(UpdateLogic.signingCertificateError(setOf(official), setOf(official.uppercase())))
+    assertEquals(
+      "Could not verify APK signing certificate.",
+      UpdateLogic.signingCertificateError(emptySet(), setOf(official)),
+    )
+    assertEquals(
+      "Could not verify APK signing certificate.",
+      UpdateLogic.signingCertificateError(setOf(official), emptySet()),
+    )
+    assertEquals(
+      "Downloaded APK signing certificate does not match the installed app.",
+      UpdateLogic.signingCertificateError(setOf(official), setOf(other)),
+    )
+    assertEquals(
+      "Downloaded APK is not signed with the official Gajae release certificate.",
+      UpdateLogic.signingCertificateError(setOf(other), setOf(other)),
+    )
+  }
 }
