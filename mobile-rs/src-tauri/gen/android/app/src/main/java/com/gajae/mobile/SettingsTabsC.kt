@@ -23,7 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,12 +40,14 @@ internal fun VoiceSettingsContent(
 ) {
   val palette = GajaeTheme.palette
   var serverVoiceReady by remember { mutableStateOf<Boolean?>(null) }
+  var error by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
-    api?.fetchVoiceHealth { res -> res.onSuccess { serverVoiceReady = it } }
+    api?.fetchVoiceHealth { res -> res.onSuccess { serverVoiceReady = it }.onFailure { error = it.message } }
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    error?.let { GajaeErrorBanner(it) { error = null } }
     GajaeSectionCard(title = "Voice Dictation & TTS") {
       SettingsSwitchRow("Enable voice input", "Shows microphone button in composer", uiPrefs.voiceEnabled) {
         onUpdateUiPref("voiceEnabled", it)
@@ -54,7 +58,7 @@ internal fun VoiceSettingsContent(
       }
       HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
       Text(
-        "Server voice backend: ${when (serverVoiceReady) { true -> "Configured"; false -> "Not configured (using Android speech)"; null -> "Checking…" }}",
+        "Server voice backend: ${when (serverVoiceReady) { true -> "Configured"; false -> "Not configured (using Android speech)"; null -> if (error == null) "Checking…" else "Unknown" }}",
         color = palette.mutedForeground,
         fontSize = 12.sp,
       )
@@ -73,9 +77,12 @@ internal fun AutomationSettingsContent(api: GajaeApiClient) {
   var error by remember { mutableStateOf<String?>(null) }
 
   fun refresh() {
-    api.fetchBrowserBackend { res -> res.onSuccess { backend = it } }
-    api.fetchEgoReadiness { res -> res.onSuccess { egoStatus = it } }
-    api.fetchRemoteComputers { res -> res.onSuccess { computers = it } }
+    api.fetchBrowserBackend { res -> res.onSuccess { backend = it }.onFailure { error = it.message } }
+    api.fetchEgoReadiness { res -> res.onSuccess { egoStatus = it }.onFailure { error = it.message } }
+    api.fetchRemoteComputers { res -> res.onSuccess { computers = it }.onFailure { error = it.message } }
+  }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
   }
   LaunchedEffect(Unit) { refresh() }
 
@@ -97,7 +104,11 @@ internal fun AutomationSettingsContent(api: GajaeApiClient) {
       }
       OutlinedButton(onClick = {
         api.testEgoReadiness { res ->
-          res.onSuccess { egoStatus = it; notice = "Ego test completed." }.onFailure { error = it.message }
+          res.onSuccess {
+            egoStatus = it
+            if (it.optBoolean("ok")) notice = "Ego is connected."
+            else error = it.optString("message").ifBlank { "Ego is not connected." }
+          }.onFailure { error = it.message }
         }
       }) { Text("Test Ego connection") }
     }
@@ -107,14 +118,14 @@ internal fun AutomationSettingsContent(api: GajaeApiClient) {
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Column(modifier = Modifier.weight(1f)) {
             Text(c.name, color = palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text("${c.platform} · ${if (c.online) "online" else "offline"}", color = palette.mutedForeground, fontSize = 10.sp)
+            Text("${c.platform} · ${if (!c.enabled) "needs approval in the web app" else if (c.online) "online" else "offline"}", color = palette.mutedForeground, fontSize = 10.sp)
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (c.selected) "Selected" else "Select", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.selectRemoteComputer(c.deviceId) { refresh() }
+              api.selectRemoteComputer(c.deviceId, ::applied)
             })
             Text("Delete", color = palette.destructive, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.deleteRemoteComputer(c.deviceId) { refresh() }
+              api.deleteRemoteComputer(c.deviceId, ::applied)
             })
           }
         }
@@ -139,13 +150,16 @@ internal fun AcpSettingsContent(api: GajaeApiClient) {
   LaunchedEffect(Unit) { api.fetchAcpSettings { res -> res.onSuccess { settings = it }.onFailure { error = it.message } } }
 
   GajaeSectionCard(title = "ACP Configuration") {
-    error?.let { GajaeErrorBanner(it) }
+    error?.let { GajaeErrorBanner(it) { error = null } }
     val s = settings
-    if (s == null) GajaeLoadingRow() else {
+    if (s == null) {
+      if (error == null) GajaeLoadingRow()
+    } else if (!s.optBoolean("supported")) {
+      Text("ACP is unavailable on this server.", color = palette.mutedForeground, fontSize = 12.sp)
+    } else {
       val enabled = s.optBoolean("enabled", false)
-      SettingsSwitchRow("Enable ACP runtime", "Allows running external ACP agents", enabled) { next ->
-        val updated = JSONObject(s.toString()).put("enabled", next)
-        api.saveAcpSettings(updated) { res -> res.onSuccess { settings = updated } }
+      SettingsSwitchRow("Enable ACP runtime", "Installed agents run with server privileges. Enable only agents you trust.", enabled) { next ->
+        api.saveAcpSettings(next) { res -> res.onSuccess { settings = it }.onFailure { error = it.message } }
       }
       SelectionContainer { Text(s.toString(2).take(1500), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
     }
@@ -160,15 +174,21 @@ internal fun HostControlSettingsContent(api: GajaeApiClient) {
   var error by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
-    api.fetchHostStatus { res -> res.onSuccess { status = it }.onFailure { error = it.message } }
-    api.fetchHostDiscovery { res -> res.onSuccess { discovery = it } }
+    api.fetchHostStatus { res ->
+      res.onSuccess { current ->
+        status = current
+        if (hostDiscoveryEnabled(current)) {
+          api.fetchHostDiscovery { found -> found.onSuccess { discovery = it }.onFailure { error = it.message } }
+        }
+      }.onFailure { error = it.message }
+    }
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     error?.let { GajaeErrorBanner(it) }
     GajaeSectionCard(title = "Host Control Status") {
       SelectionContainer {
-        Text(status?.toString(2)?.take(2000) ?: "Loading…", color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        Text(status?.toString(2)?.take(2000) ?: if (error == null) "Loading…" else "Unavailable", color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
       }
     }
     discovery?.let { d ->
@@ -176,6 +196,13 @@ internal fun HostControlSettingsContent(api: GajaeApiClient) {
         SelectionContainer { Text(d.toString(2).take(2000), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
       }
     }
+  }
+}
+
+@Composable
+internal fun PhoneServerSettingsContent(onSwitchServer: () -> Unit) {
+  GajaeSectionCard(title = "Server Connection") {
+    SettingsButton("Switch server", outline = true, onClick = onSwitchServer)
   }
 }
 
@@ -194,7 +221,7 @@ internal fun PhoneControlSettingsContent(api: GajaeApiClient?) {
     phoneActive = PhoneLink.active
     shizukuState = PhoneShell.state(context)
     accessibilityReady = PhoneControlService.available()
-    api?.fetchAdbTunnelStatus { res -> res.onSuccess { adbStatus = it } }
+    api?.fetchAdbTunnelStatus { res -> res.onSuccess { adbStatus = it }.onFailure { error = it.message } }
   }
   LaunchedEffect(Unit) { refresh() }
 
@@ -265,6 +292,7 @@ internal fun AboutAndUpdatesSettingsContent(
   onOpenWebView: () -> Unit,
 ) {
   val context = LocalContext.current
+  val clipboard = LocalClipboardManager.current
   val palette = GajaeTheme.palette
   var updateJson by remember { mutableStateOf<JSONObject?>(null) }
   var serverUpdate by remember { mutableStateOf<JSONObject?>(null) }
@@ -274,7 +302,7 @@ internal fun AboutAndUpdatesSettingsContent(
 
   LaunchedEffect(Unit) {
     updateJson = AppUpdater.status(context)
-    api?.fetchServerUpdates { res -> res.onSuccess { serverUpdate = it } }
+    api?.fetchServerUpdates { res -> res.onSuccess { serverUpdate = it }.onFailure { error = it.message } }
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -316,8 +344,8 @@ internal fun AboutAndUpdatesSettingsContent(
             }
           }) { Text("Check server") }
           OutlinedButton(onClick = {
-            api.downloadDebugBundle { res ->
-              res.onSuccess { (_, bytes) -> notice = "Debug bundle ready (${bytes.size} bytes)." }
+            api.fetchDebugBundle { res ->
+              res.onSuccess { clipboard.setText(AnnotatedString(it)); notice = "Debug bundle copied to the clipboard." }
                 .onFailure { error = it.message }
             }
           }) { Text("Debug bundle") }

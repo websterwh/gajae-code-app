@@ -62,6 +62,7 @@ internal fun CreateProjectWizardDialog(
   var newFolderName by remember { mutableStateOf("") }
   var fsEntries by remember { mutableStateOf<List<GajaeFsEntry>>(emptyList()) }
   var currentDir by remember { mutableStateOf("") }
+  var ghReposNote by remember { mutableStateOf<String?>(null) }
   var ghRepos by remember { mutableStateOf<List<GajaeGitHubRepo>>(emptyList()) }
   var cloneProgress by remember { mutableStateOf<String?>(null) }
   var busy by remember { mutableStateOf(false) }
@@ -69,9 +70,9 @@ internal fun CreateProjectWizardDialog(
 
   fun browse(dir: String? = null) {
     api.browseFilesystem(dir) { res ->
-      res.onSuccess { list ->
-        fsEntries = list.filter { it.isDirectory }
-        if (!dir.isNullOrBlank()) currentDir = dir
+      res.onSuccess { listing ->
+        fsEntries = listing.entries
+        currentDir = listing.path
       }.onFailure { error = it.message }
     }
   }
@@ -79,7 +80,7 @@ internal fun CreateProjectWizardDialog(
   LaunchedEffect(tab) {
     if (tab == 0 && fsEntries.isEmpty()) browse(null)
     if (tab == 1 && ghRepos.isEmpty()) {
-      api.fetchGitHubRepos { res -> res.onSuccess { ghRepos = it } }
+      api.fetchGitHubRepos { res -> res.onSuccess { ghRepos = it }.onFailure { ghReposNote = it.message } }
     }
   }
 
@@ -241,6 +242,7 @@ internal fun CreateProjectWizardDialog(
                 modifier = Modifier.fillMaxWidth(),
               ) { Text(if (busy) "Cloning…" else "Clone repository") }
 
+              ghReposNote?.let { Text("Repository list unavailable: $it", color = palette.mutedForeground, fontSize = 12.sp) }
               if (ghRepos.isNotEmpty()) {
                 Text("Your GitHub repositories", color = palette.mutedForeground, fontSize = 12.sp)
                 LazyColumn(
@@ -254,7 +256,7 @@ internal fun CreateProjectWizardDialog(
                         .fillMaxWidth()
                         .clickable {
                           githubUrl = repo.cloneUrl
-                          if (pathInput.isBlank()) pathInput = "/workspace/${repo.name}"
+                          if (pathInput.isBlank() && currentDir.isNotBlank()) pathInput = "${currentDir.trimEnd('/')}/${repo.name}"
                         }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     ) {
@@ -390,12 +392,12 @@ internal fun ProjectPermissionsDialog(
         error?.let { GajaeErrorBanner(it) }
         val r = rule
         if (r == null) {
-          GajaeLoadingRow()
+          if (error == null) GajaeLoadingRow()
         } else {
           Text("Mode", color = palette.mutedForeground, fontSize = 12.sp)
           Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("bypass", "default", "ask").forEach { mode ->
-              GajaeFilterChip(label = mode, selected = r.mode == mode) {
+            PERMISSION_MODES.forEach { mode ->
+              GajaeFilterChip(label = mode.replace('_', ' '), selected = r.mode == mode) {
                 busy = true
                 api.updateProjectPermissionMode(project.id, mode) { res ->
                   busy = false

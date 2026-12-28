@@ -55,23 +55,29 @@ internal fun CommandPaletteDialog(
   var branches by remember { mutableStateOf<List<String>>(emptyList()) }
   var commits by remember { mutableStateOf<List<GajaeGitCommit>>(emptyList()) }
   var searching by remember { mutableStateOf(false) }
+  var searchError by remember { mutableStateOf<String?>(null) }
+  var gitError by remember { mutableStateOf<String?>(null) }
   val messageHits = remember { mutableStateListOf<GajaeSearchHit>() }
 
   LaunchedEffect(activeProject?.id) {
     val pid = activeProject?.id ?: return@LaunchedEffect
-    api.fetchGitBranches(pid) { res -> res.onSuccess { branches = it } }
-    api.fetchGitCommits(pid, limit = 15) { res -> res.onSuccess { commits = it } }
+    api.fetchGitBranches(pid) { res -> res.onSuccess { branches = it }.onFailure { gitError = it.message } }
+    api.fetchGitCommits(pid, limit = 15) { res -> res.onSuccess { commits = it }.onFailure { gitError = it.message } }
   }
 
   LaunchedEffect(query, scope) {
     val q = query.trim()
+    searchError = null
     if ((scope == 0 || scope == 2) && q.length >= 2) {
       messageHits.clear()
       searching = true
       api.searchSessionsFullText(
         query = q,
         onHit = { hit -> if (messageHits.size < 40) messageHits.add(hit) },
-        onDone = { searching = false },
+        onDone = { res ->
+          searching = false
+          res.onFailure { searchError = it.message }
+        },
       )
     } else {
       searching = false
@@ -175,6 +181,7 @@ internal fun CommandPaletteDialog(
             item {
               PaletteSectionHeader(if (searching) "Full-text matches (searching…)" else "Full-text matches (${messageHits.size})")
             }
+            searchError?.let { item { GajaeErrorBanner(it) { searchError = null } } }
             if (messageHits.isEmpty() && q.length < 2) {
               item {
                 Text(
@@ -201,13 +208,15 @@ internal fun CommandPaletteDialog(
 
           if ((scope == 0 || scope == 3) && activeProject != null) {
             item { PaletteSectionHeader("Git branches (${filteredBranches.size})") }
+            gitError?.let { item { GajaeErrorBanner(it) { gitError = null } } }
             items(filteredBranches, key = { "br-$it" }) { br ->
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
                   .clickable {
-                    api.checkoutBranch(activeProject.id, br) { }
-                    onDismiss()
+                    api.checkoutBranch(activeProject.id, br) { res ->
+                      res.onSuccess { onDismiss() }.onFailure { gitError = it.message }
+                    }
                   }
                   .padding(vertical = 9.dp, horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,

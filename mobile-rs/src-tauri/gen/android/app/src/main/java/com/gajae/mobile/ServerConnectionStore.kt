@@ -161,4 +161,51 @@ object ServerConnectionStore {
     val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_THEME, null)
     return ThemeMode.fromId(raw)
   }
+
+  /** Session tabs are a per-device choice and off by default, as on the web. */
+  fun loadTabPreferences(context: Context): SessionTabPreferences {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    return SessionTabPreferences(
+      enabled = prefs.getBoolean("session_tabs_enabled", false),
+      sync = prefs.getBoolean("session_tabs_sync", true),
+    )
+  }
+
+  fun saveTabPreferences(context: Context, value: SessionTabPreferences) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+      .putBoolean("session_tabs_enabled", value.enabled)
+      .putBoolean("session_tabs_sync", value.sync)
+      .apply()
+  }
+
+  fun loadToolDensity(context: Context): ToolOutputDensity {
+    val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tool_density", null)
+    return ToolOutputDensity.entries.firstOrNull { it.name == saved } ?: ToolOutputDensity.NORMAL
+  }
+
+  fun saveToolDensity(context: Context, value: ToolOutputDensity) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("tool_density", value.name).apply()
+  }
+
+  /** Per device, as the web keeps it in localStorage. */
+  fun loadFontSize(context: Context): InterfaceFontSize {
+    val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("interface_font_size", null)
+    return InterfaceFontSize.entries.firstOrNull { it.id == saved } ?: InterfaceFontSize.MEDIUM
+  }
+
+  fun saveFontSize(context: Context, value: InterfaceFontSize) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("interface_font_size", value.id).apply()
+  }
+
+  /** Per device, as the web keeps it in localStorage. */
+  fun loadProjectSortOrder(context: Context): ProjectSortOrder {
+    val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("project_sort_order", null)
+    return ProjectSortOrder.entries.firstOrNull { it.id == saved } ?: ProjectSortOrder.DATE
+  }
+
+  fun saveProjectSortOrder(context: Context, value: ProjectSortOrder) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("project_sort_order", value.id).apply()
+  }
 }
+
+data class SessionTabPreferences(val enabled: Boolean = false, val sync: Boolean = true)

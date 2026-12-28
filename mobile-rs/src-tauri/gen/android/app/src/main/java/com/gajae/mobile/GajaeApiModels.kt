@@ -33,7 +33,7 @@ data class GajaeUiPreferences(
   val defaultUseWorktree: Boolean = true,
   val showImagePreviews: Boolean = true,
   val voiceEnabled: Boolean = false,
-  val voiceStreaming: Boolean = true,
+  val voiceStreaming: Boolean = false,
 )
 
 data class GajaeImageRef(
@@ -83,6 +83,17 @@ data class GajaeChatMessage(
   val toolInputJson: String? = null,
   val entryId: String? = null,
   val truncated: Boolean = false,
+  val toolResultContent: String? = null,
+)
+
+data class GajaeGoalSnapshot(
+  val supported: Boolean,
+  val canControl: Boolean,
+  val runId: String?,
+  val goalId: String?,
+  val objective: String?,
+  val status: String?,
+  val resumeRequired: Boolean,
 )
 
 data class GajaeMessagePage(
@@ -90,6 +101,7 @@ data class GajaeMessagePage(
   val hasMore: Boolean = false,
   val total: Int = 0,
   val offset: Int = 0,
+  val nextOffset: Int = offset + messages.size,
 )
 
 data class GajaeModelOption(
@@ -98,6 +110,9 @@ data class GajaeModelOption(
   val group: String? = null,
   val effortDefault: String? = null,
   val effortValues: List<String> = emptyList(),
+  val contextWindow: Long? = null,
+  /** The model a preset runs its default role on. */
+  val defaultSelector: String? = null,
 )
 
 data class GajaeSlashCommand(
@@ -237,11 +252,11 @@ data class GajaePermissionRule(
   val alwaysAllow: List<String> = emptyList(),
 )
 
+/** Null fields are unknown, not zero: the server reports only a token estimate, or nothing. */
 data class GajaeContextPreview(
-  val usedTokens: Long,
-  val maxTokens: Long,
-  val percent: Double,
-  val summary: String = "",
+  val usedTokens: Long?,
+  val maxTokens: Long?,
+  val percent: Double?,
 )
 
 data class GajaeStatsOverview(
@@ -253,6 +268,7 @@ data class GajaeStatsOverview(
   val rawJson: String = "",
   val byModel: List<GajaeModelUsage> = emptyList(),
   val byProject: List<GajaeProjectUsage> = emptyList(),
+  val totalTokens: Long = 0L,
 )
 
 data class GajaeModelUsage(
@@ -261,6 +277,7 @@ data class GajaeModelUsage(
   val outputTokens: Long,
   val costUsd: Double,
   val turns: Int = 0,
+  val totalTokens: Long = 0L,
 )
 
 data class GajaeProjectUsage(
@@ -281,6 +298,10 @@ data class GajaeMcpServer(
   val pinned: Boolean = false,
   val toolCount: Int = 0,
   val error: String? = null,
+  val args: List<String> = emptyList(),
+  /** The version a pin would keep; null when this server cannot be pinned. */
+  val pinnableVersion: String? = null,
+  val requiredEnv: List<String> = emptyList(),
 )
 
 data class GajaeSkillItem(
@@ -289,6 +310,7 @@ data class GajaeSkillItem(
   val source: String = "user",
   val enabled: Boolean = true,
   val path: String? = null,
+  val registryId: String? = null,
 )
 
 data class GajaePackageItem(
@@ -298,6 +320,9 @@ data class GajaePackageItem(
   val latestVersion: String? = null,
   val enabled: Boolean = true,
   val description: String = "",
+  val spec: String = "",
+  val status: String = "",
+  val error: String? = null,
 )
 
 data class GajaeApiKeyItem(
@@ -332,6 +357,8 @@ data class GajaeRemoteComputer(
   val selected: Boolean = false,
   val shellEnabled: Boolean = false,
   val lastSeen: String? = null,
+  /** False until the owner trusts a newly paired computer. */
+  val enabled: Boolean = true,
 )
 
 data class GajaeAcpAgent(
@@ -340,7 +367,13 @@ data class GajaeAcpAgent(
   val description: String = "",
   val installed: Boolean = true,
   val source: String = "",
+  val version: String = "",
+  val choices: List<GajaeAcpChoice> = emptyList(),
 )
+
+data class GajaeAcpChoice(val kind: String, val packageName: String)
+
+data class GajaeAcpPermission(val id: String, val title: String, val options: List<Pair<String, String>>)
 
 data class GajaeAcpSession(
   val id: String,
@@ -384,8 +417,19 @@ sealed interface GajaeWsEvent {
   data class UiPreferencesChanged(val preferences: GajaeUiPreferences) : GajaeWsEvent
   data class SessionTabsChanged(val revision: Int) : GajaeWsEvent
   data class SessionDraftChanged(val sessionId: String, val revision: Int, val updatedAt: Long) : GajaeWsEvent
-  data class ChatSubscribed(val sessionId: String, val isProcessing: Boolean, val pendingPermissions: List<GajaePermissionRequest>) : GajaeWsEvent
-  data class ChatSteered(val sessionId: String, val steered: Boolean, val reason: String?, val content: String) : GajaeWsEvent
-  data class ChatGoal(val sessionId: String?, val requestId: String, val resultJson: String?, val error: String?) : GajaeWsEvent
+  data class ChatSubscribed(
+    val sessionId: String,
+    val isProcessing: Boolean,
+    val pendingPermissions: List<GajaePermissionRequest>,
+    val resetReplay: Boolean = false,
+  ) : GajaeWsEvent
+  data class ChatSteered(val sessionId: String, val steered: Boolean, val reason: String?, val content: String, val requestId: String? = null) : GajaeWsEvent
+  data class ChatGoal(
+    val sessionId: String,
+    val requestId: String,
+    val snapshot: GajaeGoalSnapshot?,
+    val started: Boolean,
+    val error: String?,
+  ) : GajaeWsEvent
   data object ServerDraining : GajaeWsEvent
 }

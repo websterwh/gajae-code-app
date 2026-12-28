@@ -283,27 +283,27 @@ internal fun RichMarkdownText(
                 Text(
                   text = renderRichInlineMarkdown(trimmed.removePrefix("### "), palette.muted, palette.primary),
                   color = palette.foreground,
-                  fontSize = 15.sp,
+                  fontSize = 20.sp,
                   fontWeight = FontWeight.SemiBold,
-                  lineHeight = 20.sp,
+                  lineHeight = 32.sp,
                 )
               }
               trimmed.startsWith("## ") -> {
                 Text(
                   text = renderRichInlineMarkdown(trimmed.removePrefix("## "), palette.muted, palette.primary),
                   color = palette.foreground,
-                  fontSize = 16.sp,
+                  fontSize = 24.sp,
                   fontWeight = FontWeight.Bold,
-                  lineHeight = 22.sp,
+                  lineHeight = 32.sp,
                 )
               }
               trimmed.startsWith("# ") -> {
                 Text(
                   text = renderRichInlineMarkdown(trimmed.removePrefix("# "), palette.muted, palette.primary),
                   color = palette.foreground,
-                  fontSize = 18.sp,
+                  fontSize = 36.sp,
                   fontWeight = FontWeight.Bold,
-                  lineHeight = 24.sp,
+                  lineHeight = 40.sp,
                 )
               }
               trimmed.startsWith("> ") -> {
@@ -318,20 +318,20 @@ internal fun RichMarkdownText(
                   Text(
                     text = renderRichInlineMarkdown(trimmed.removePrefix("> "), palette.muted, palette.primary),
                     color = palette.mutedForeground,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 28.sp,
                     fontStyle = FontStyle.Italic,
                   )
                 }
               }
               trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                 Row {
-                  Text("• ", color = palette.mutedForeground, fontSize = 14.sp)
+                  Text("• ", color = palette.mutedForeground, fontSize = 16.sp, lineHeight = 28.sp)
                   Text(
                     text = renderRichInlineMarkdown(trimmed.substring(2), palette.muted, palette.primary),
-                    color = palette.foreground,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    color = palette.prose,
+                    fontSize = 16.sp,
+                    lineHeight = 28.sp,
                   )
                 }
               }
@@ -339,21 +339,21 @@ internal fun RichMarkdownText(
                 val marker = trimmed.substringBefore(". ")
                 val body = trimmed.substringAfter(". ")
                 Row {
-                  Text("$marker. ", color = palette.mutedForeground, fontSize = 14.sp)
+                  Text("$marker. ", color = palette.mutedForeground, fontSize = 16.sp, lineHeight = 28.sp)
                   Text(
                     text = renderRichInlineMarkdown(body, palette.muted, palette.primary),
-                    color = palette.foreground,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    color = palette.prose,
+                    fontSize = 16.sp,
+                    lineHeight = 28.sp,
                   )
                 }
               }
               else -> {
                 Text(
                   text = renderRichInlineMarkdown(line, palette.muted, palette.primary),
-                  color = palette.foreground,
-                  fontSize = 14.sp,
-                  lineHeight = 20.sp,
+                  color = palette.prose,
+                  fontSize = 16.sp,
+                  lineHeight = 28.sp,
                 )
               }
             }

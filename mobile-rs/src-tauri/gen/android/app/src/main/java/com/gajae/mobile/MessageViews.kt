@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,12 +33,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @Composable
 internal fun MessageRow(
@@ -59,51 +62,32 @@ internal fun MessageRow(
 
   when (message.kind) {
     "thinking" -> {
-      var expanded by remember(message.id) { mutableStateOf(toolDensity == ToolOutputDensity.VERBOSE) }
-      Surface(
-        color = palette.muted,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { expanded = !expanded },
-      ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-          Text(
-            text = if (expanded) "Thinking (tap to hide)" else "Thinking… (tap to expand)",
-            color = palette.mutedForeground,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-          )
-          if (expanded && message.content.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            SelectionContainer {
-              Text(
-                text = message.content,
-                color = palette.mutedForeground,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-              )
-            }
+      var expanded by remember(message.id, toolDensity) { mutableStateOf(toolDensity == ToolOutputDensity.VERBOSE) }
+      Column(Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier.clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text("Thinking", color = palette.mutedForeground, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+          DisclosureIcon(expanded)
+        }
+        if (expanded && message.content.isNotBlank()) {
+          SelectionContainer {
+            Text(message.content, color = palette.mutedForeground, fontSize = 14.sp, lineHeight = 20.sp)
           }
         }
       }
     }
-    "tool_use" -> {
-      var expanded by remember(message.id) { mutableStateOf(toolDensity == ToolOutputDensity.VERBOSE) }
-      val summary = remember(message.toolName, message.toolInputJson, message.content) {
-        toolCardSummary(message.toolName ?: "tool", message.toolInputJson ?: message.content)
-      }
-      Surface(
-        color = palette.card,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-          .clickable { expanded = !expanded },
-      ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    "tool_use", "tool_result" -> {
+      Column(Modifier.fillMaxWidth()) {
+        if (message.kind == "tool_use") {
+          var expanded by remember(message.id, toolDensity) { mutableStateOf(toolDensity == ToolOutputDensity.VERBOSE) }
+          val summary = remember(message.toolName, message.toolInputJson, message.content) {
+            toolCardSummary(message.toolName ?: "tool", message.toolInputJson ?: message.content)
+          }
           Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -112,35 +96,27 @@ internal fun MessageRow(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Surface(
-                color = palette.primary.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(5.dp),
-              ) {
-                Text(
-                  text = (message.toolName ?: "tool").lowercase(),
-                  color = palette.primary,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  fontFamily = FontFamily.Monospace,
-                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-              }
+              GajaeIcon(GajaeGlyph.Terminal, size = 14.dp, tint = palette.mutedForeground, contentDescription = "Tool")
+              Text(
+                text = (message.toolName ?: "tool").lowercase(),
+                color = palette.foreground,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
               if (summary.isNotBlank() && toolDensity != ToolOutputDensity.COMPACT) {
                 Text(
                   text = summary,
-                  color = palette.foreground,
-                  fontSize = 11.sp,
+                  color = palette.mutedForeground,
+                  fontSize = 12.sp,
                   fontFamily = FontFamily.Monospace,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
             }
-            Text(
-              text = if (expanded) "Hide" else "Details",
-              color = palette.mutedForeground,
-              fontSize = 10.sp,
-            )
+            DisclosureIcon(expanded)
           }
           if (expanded && (message.toolInputJson ?: message.content).isNotBlank()) {
             Spacer(Modifier.height(6.dp))
@@ -149,33 +125,24 @@ internal fun MessageRow(
                 Text(
                   text = message.toolInputJson ?: message.content,
                   color = palette.foreground,
-                  fontSize = 10.sp,
+                  fontSize = 12.sp,
                   fontFamily = FontFamily.Monospace,
-                  lineHeight = 14.sp,
+                  lineHeight = 18.sp,
                   modifier = Modifier.padding(8.dp),
                 )
               }
             }
           }
-          if (showImagePreviews && message.images.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            MessageImageStrip(message.images, serverOrigin, api, onImageClick)
-          }
         }
-      }
-    }
-    "tool_result" -> {
-      var expanded by remember(message.id) { mutableStateOf(message.isError || toolDensity == ToolOutputDensity.VERBOSE) }
-      Surface(
-        color = if (message.isError) palette.destructive.copy(alpha = 0.08f) else palette.muted,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { expanded = !expanded },
-      ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+        val output = if (message.kind == "tool_result") message.content else message.toolResultContent
+        if (output != null) {
+          var expanded by remember(message.id, message.isError, toolDensity) {
+            mutableStateOf(message.isError || toolDensity == ToolOutputDensity.VERBOSE)
+          }
           Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().clickable(enabled = output.isNotBlank(), role = Role.Button) {
+              expanded = !expanded
+            }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -183,178 +150,159 @@ internal fun MessageRow(
               text = if (message.isError) "Tool error${message.toolName?.let { " · $it" } ?: ""}"
               else "Result${message.toolName?.let { " · $it" } ?: ""}",
               color = if (message.isError) palette.destructive else palette.mutedForeground,
-              fontSize = 11.sp,
+              modifier = Modifier.weight(1f),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              fontSize = 12.sp,
               fontWeight = FontWeight.Medium,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
               if (message.truncated && onInspectFullToolResult != null) {
                 Text(
                   text = "Full output",
                   color = palette.primary,
-                  fontSize = 10.sp,
+                  fontSize = 12.sp,
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.clickable { onInspectFullToolResult(message) },
                 )
               }
-              if (message.content.isNotBlank()) {
-                Text(
-                  text = if (expanded) "Hide" else "Show",
-                  color = palette.mutedForeground,
-                  fontSize = 10.sp,
-                )
+              if (output.isNotBlank()) {
+                DisclosureIcon(expanded)
               }
             }
           }
-          if (expanded && message.content.isNotBlank()) {
+          if (expanded && output.isNotBlank()) {
             Spacer(Modifier.height(5.dp))
             SelectionContainer {
-              val isDiff = message.content.lineSequence().any { it.startsWith("@@ ") }
+              val isDiff = remember(output) { output.lineSequence().any { it.startsWith("@@ ") } }
               if (isDiff) {
-                UnifiedDiffText(message.content)
+                UnifiedDiffText(output)
               } else {
                 Text(
-                  text = message.content,
+                  text = output,
                   color = if (message.isError) palette.destructive else palette.foreground,
-                  fontSize = 11.sp,
+                  fontSize = 12.sp,
                   fontFamily = FontFamily.Monospace,
-                  lineHeight = 15.sp,
+                  lineHeight = 18.sp,
                 )
               }
             }
           }
-          if (showImagePreviews && message.images.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            MessageImageStrip(message.images, serverOrigin, api, onImageClick)
-          }
+        }
+        if (showImagePreviews && message.images.isNotEmpty()) {
+          Spacer(Modifier.height(6.dp))
+          MessageImageStrip(message.images, serverOrigin, api, onImageClick)
         }
       }
     }
-    "error" -> {
+    "error", "system" -> {
+      val isError = message.kind == "error"
+      val shape = RoundedCornerShape(8.dp)
+      val outline = if (isError) palette.destructive.copy(alpha = 0.3f) else palette.border.copy(alpha = 0.6f)
       Surface(
-        color = palette.destructive.copy(alpha = 0.1f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .border(1.dp, palette.destructive.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+        color = if (isError) palette.destructive.copy(alpha = 0.1f) else palette.muted.copy(alpha = 0.4f),
+        shape = shape,
+        modifier = Modifier.fillMaxWidth().border(1.dp, outline, shape),
       ) {
         SelectionContainer {
           Text(
             text = message.content,
-            color = palette.destructive,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(12.dp),
+            color = if (isError) palette.foreground else palette.mutedForeground,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
           )
         }
       }
     }
-    "system" -> {
-      Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text(
-          text = message.content,
-          color = palette.mutedForeground,
-          fontSize = 11.sp,
-          modifier = Modifier.padding(vertical = 4.dp),
-        )
-      }
-    }
     else -> {
       val isUser = message.role == "user"
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+      val time = remember(message.timestamp) { message.timestamp?.let(::messageTime) }
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
       ) {
-        if (isUser) {
-          Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 310.dp)) {
-            if (showImagePreviews && message.images.isNotEmpty()) {
-              MessageImageStrip(message.images, serverOrigin, api, onImageClick)
-              if (message.content.isNotBlank()) Spacer(Modifier.height(4.dp))
-            }
-            if (message.content.isNotBlank()) {
-              Surface(
-                color = palette.chatBubble,
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),
-              ) {
-                SelectionContainer {
-                  Text(
-                    text = message.content,
-                    color = palette.chatBubbleForeground,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                  )
-                }
-              }
-            }
-            if (message.content.isNotBlank()) {
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = 2.dp, end = 4.dp),
-              ) {
-                Text(
-                  "Copy",
-                  color = palette.mutedForeground,
-                  fontSize = 10.sp,
-                  modifier = Modifier.clickable { clipboard.setText(AnnotatedString(message.content)) },
-                )
-                if (!message.entryId.isNullOrBlank() && onBranchFromMessage != null) {
-                  Text(
-                    "Branch",
-                    color = palette.mutedForeground,
-                    fontSize = 10.sp,
-                    modifier = Modifier.clickable { onBranchFromMessage(message.entryId) },
-                  )
-                }
-              }
-            }
-          }
-        } else {
-          Column(horizontalAlignment = Alignment.Start, modifier = Modifier.widthIn(max = 345.dp)) {
+        if (showImagePreviews && message.images.isNotEmpty()) {
+          MessageImageStrip(message.images, serverOrigin, api, onImageClick)
+          if (message.content.isNotBlank()) Spacer(Modifier.height(8.dp))
+        }
+        if (message.content.isNotBlank()) {
+          if (isUser) {
             Surface(
-              color = palette.card,
-              shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp),
-              modifier = Modifier
-                .border(1.dp, palette.border, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)),
+              color = palette.chatBubble,
+              shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 6.dp),
+              shadowElevation = 1.dp,
             ) {
               SelectionContainer {
-                RichMarkdownText(
+                Text(
                   text = message.content,
-                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                  color = palette.chatBubbleForeground,
+                  fontSize = 16.sp,
+                  lineHeight = 24.sp,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
               }
             }
+          } else {
+            SelectionContainer {
+              RichMarkdownText(text = message.content, modifier = Modifier.fillMaxWidth())
+            }
+          }
+        }
+        if (message.content.isNotBlank() || time != null) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isUser) 4.dp else 8.dp),
+            modifier = Modifier.padding(top = if (isUser) 2.dp else 6.dp)
+              .then(if (isUser) Modifier else Modifier.fillMaxWidth()),
+          ) {
             if (message.content.isNotBlank()) {
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(top = 2.dp, start = 6.dp),
-              ) {
-                Text(
-                  "Copy",
-                  color = palette.mutedForeground,
-                  fontSize = 10.sp,
-                  modifier = Modifier.clickable { clipboard.setText(AnnotatedString(message.content)) },
-                )
-                if (onSpeakMessage != null) {
-                  Text(
-                    "Speak",
-                    color = palette.mutedForeground,
-                    fontSize = 10.sp,
-                    modifier = Modifier.clickable { onSpeakMessage(message.content) },
-                  )
-                }
-                if (!message.entryId.isNullOrBlank() && onBranchFromMessage != null) {
-                  Text(
-                    "Branch",
-                    color = palette.mutedForeground,
-                    fontSize = 10.sp,
-                    modifier = Modifier.clickable { onBranchFromMessage(message.entryId) },
-                  )
-                }
+              MessageAction(GajaeGlyph.Copy, "Copy") {
+                clipboard.setText(AnnotatedString(message.content))
               }
+              if (!isUser && onSpeakMessage != null) {
+                MessageAction(GajaeGlyph.Volume2, "Speak") { onSpeakMessage(message.content) }
+              }
+              if (!message.entryId.isNullOrBlank() && onBranchFromMessage != null) {
+                MessageAction(GajaeGlyph.GitBranch, "Branch") { onBranchFromMessage(message.entryId) }
+              }
+            }
+            if (time != null) {
+              if (!isUser) Spacer(Modifier.weight(1f))
+              Text(time, color = palette.mutedForeground.copy(alpha = 0.5f), fontSize = 11.sp)
             }
           }
         }
       }
     }
+  }
+}
+
+private fun messageTime(raw: String): String? = runCatching {
+  val instant = raw.toLongOrNull()?.let { millis ->
+    if (millis <= 0) return null
+    Instant.ofEpochMilli(millis)
+  } ?: Instant.parse(raw)
+  DateTimeFormatter.ofLocalizedTime(FormatStyle.MEDIUM).format(instant.atZone(ZoneId.systemDefault()))
+}.getOrNull()
+
+@Composable
+private fun DisclosureIcon(expanded: Boolean) {
+  GajaeIcon(
+    if (expanded) GajaeGlyph.ChevronDown else GajaeGlyph.ChevronRight,
+    size = 14.dp,
+    tint = GajaeTheme.palette.mutedForeground,
+    contentDescription = if (expanded) "Collapse" else "Expand",
+  )
+}
+
+@Composable
+private fun MessageAction(glyph: GajaeGlyph, label: String, onClick: () -> Unit) {
+  Box(
+    modifier = Modifier.size(28.dp).clickable(role = Role.Button, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    GajaeIcon(glyph, size = 14.dp, tint = GajaeTheme.palette.mutedForeground, contentDescription = label)
   }
 }
 
@@ -364,13 +312,13 @@ internal fun UnifiedDiffText(diff: String) {
   Column(modifier = Modifier.fillMaxWidth()) {
     diff.lineSequence().take(400).forEach { line ->
       val bg = when {
-        line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF10B981).copy(alpha = 0.16f)
+        line.startsWith("+") && !line.startsWith("+++") -> palette.success.copy(alpha = 0.16f)
         line.startsWith("-") && !line.startsWith("---") -> palette.destructive.copy(alpha = 0.16f)
         line.startsWith("@@") -> palette.primary.copy(alpha = 0.14f)
         else -> Color.Transparent
       }
       val fg = when {
-        line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF059669)
+        line.startsWith("+") && !line.startsWith("+++") -> palette.success
         line.startsWith("-") && !line.startsWith("---") -> palette.destructive
         line.startsWith("@@") -> palette.primary
         else -> palette.foreground
@@ -431,39 +379,27 @@ internal fun LiveAssistantBubble(
   status: String?,
 ) {
   val palette = GajaeTheme.palette
-  Surface(
-    color = palette.card,
-    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp),
-    modifier = Modifier
-      .fillMaxWidth()
-      .border(1.dp, palette.primary.copy(alpha = 0.4f), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)),
-  ) {
-    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = palette.primary)
-        Text(
-          text = status?.takeIf { it.isNotBlank() } ?: "Working…",
-          color = palette.mutedForeground,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Medium,
-        )
-      }
-      if (thinking.isNotBlank()) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-          text = thinking,
-          color = palette.mutedForeground,
-          fontSize = 11.sp,
-          lineHeight = 15.sp,
-          maxLines = 4,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      if (text.isNotBlank()) {
-        Spacer(Modifier.height(6.dp))
-        RichMarkdownText(text = text)
-      }
+  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = palette.primary)
+      Text(
+        text = status?.takeIf { it.isNotBlank() } ?: "Working…",
+        color = palette.mutedForeground,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+      )
     }
+    if (thinking.isNotBlank()) {
+      Text(
+        text = thinking,
+        color = palette.mutedForeground,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (text.isNotBlank()) RichMarkdownText(text = text)
   }
 }
 

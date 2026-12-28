@@ -105,8 +105,8 @@ internal fun AgentSidebarFullScreenDialog(
 
         Box(modifier = Modifier.weight(1f)) {
           when (tab) {
-            0 -> if (project != null) GitPanelContent(project, api) else GajaeEmptyState("No project selected")
-            1 -> JobsPanelContent(project, activeSession?.id, api)
+            0 -> if (project != null) GitPanelContent(project, activeSession, api) else GajaeEmptyState("No project selected")
+            1 -> JobsPanelContent(project, api)
             2 -> ExportsPanelContent(activeSession, api)
             3 -> EnvironmentPanelContent(project, activeSession, activeModel, serverOrigin, api)
             4 -> SessionStatsPanelContent(activeSession, api)
@@ -141,7 +141,9 @@ internal fun JobsFullScreenDialog(
 )
 
 @Composable
-private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
+private fun GitPanelContent(project: GajaeProject, session: GajaeSessionSummary?, api: GajaeApiClient) {
+  // The server refuses a session of another project, and ACP sessions have no worktree.
+  val sessionId = session?.takeIf { it.projectId == project.id && !isAcpSession(it.id) }?.id
   val palette = GajaeTheme.palette
   var status by remember { mutableStateOf<GajaeGitStatus?>(null) }
   var branches by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -158,15 +160,22 @@ private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
   fun refresh() {
     loading = true
     error = null
-    api.fetchGitStatus(project.id) { res ->
+    api.fetchGitStatus(project.id, sessionId) { res ->
       loading = false
-      res.onSuccess { status = it }.onFailure { error = it.message ?: "Failed to load git status." }
+      res.onSuccess { st ->
+        status = st
+        // Both fail in a folder that has nothing to list yet.
+        if (st.isRepository) {
+          api.fetchGitBranches(project.id) { r -> r.onSuccess { branches = it }.onFailure { error = it.message } }
+        }
+        if (st.hasCommits) {
+          api.fetchGitCommits(project.id, limit = 20) { r -> r.onSuccess { commits = it }.onFailure { error = it.message } }
+        }
+      }.onFailure { error = it.message ?: "Failed to load git status." }
     }
-    api.fetchGitBranches(project.id) { res -> res.onSuccess { branches = it } }
-    api.fetchGitCommits(project.id, limit = 20) { res -> res.onSuccess { commits = it } }
   }
 
-  LaunchedEffect(project.id) { refresh() }
+  LaunchedEffect(project.id, sessionId) { refresh() }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -181,28 +190,28 @@ private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
       GajaeFilterChip("Refresh", selected = false) { refresh() }
       GajaeFilterChip("Fetch", selected = false) {
         busy = true
-        api.gitAction(project.id, "fetch") { res ->
+        api.gitAction(project.id, "fetch", sessionId) { res ->
           busy = false
           res.onSuccess { notice = "Fetched."; refresh() }.onFailure { error = it.message }
         }
       }
       GajaeFilterChip("Pull", selected = false) {
         busy = true
-        api.gitAction(project.id, "pull") { res ->
+        api.gitAction(project.id, "pull", sessionId) { res ->
           busy = false
           res.onSuccess { notice = "Pulled."; refresh() }.onFailure { error = it.message }
         }
       }
       GajaeFilterChip("Push", selected = false) {
         busy = true
-        api.gitAction(project.id, "push") { res ->
+        api.gitAction(project.id, "push", sessionId) { res ->
           busy = false
           res.onSuccess { notice = "Pushed."; refresh() }.onFailure { error = it.message }
         }
       }
       GajaeFilterChip("Full diff", selected = false) {
         diffTitle = "All changes"
-        api.fetchGitDiff(project.id) { res -> res.onSuccess { diffText = it }.onFailure { error = it.message } }
+        api.fetchGitDiff(project.id, sessionId = sessionId) { res -> res.onSuccess { diffText = it }.onFailure { error = it.message } }
       }
     }
 
@@ -229,7 +238,7 @@ private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
                     .fillMaxWidth()
                     .clickable {
                       diffTitle = file.path
-                      api.fetchGitDiff(project.id, file.path) { res ->
+                      api.fetchGitDiff(project.id, file.path, sessionId) { res ->
                         res.onSuccess { diffText = it }.onFailure { error = it.message }
                       }
                     }
@@ -268,7 +277,7 @@ private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
                 onClick = {
                   if (commitMsg.isBlank()) return@Button
                   busy = true
-                  api.gitCommit(project.id, commitMsg) { res ->
+                  api.gitCommit(project.id, commitMsg, sessionId) { res ->
                     busy = false
                     res.onSuccess {
                       commitMsg = ""
@@ -280,7 +289,7 @@ private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
                 enabled = !busy && commitMsg.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
                 modifier = Modifier.fillMaxWidth(),
-              ) { Text("Commit changes") }
+              ) { Text("Commit staged changes") }
             }
           }
         }
@@ -372,7 +381,7 @@ private fun GitPanelContent(project: GajaeProject, api: GajaeApiClient) {
 }
 
 @Composable
-private fun JobsPanelContent(project: GajaeProject?, activeSessionId: String?, api: GajaeApiClient) {
+private fun JobsPanelContent(project: GajaeProject?, api: GajaeApiClient) {
   val palette = GajaeTheme.palette
   var jobs by remember { mutableStateOf<List<GajaeJob>>(emptyList()) }
   var showArchived by remember { mutableStateOf(false) }
@@ -390,6 +399,12 @@ private fun JobsPanelContent(project: GajaeProject?, activeSessionId: String?, a
     api.fetchJobs { res ->
       loading = false
       res.onSuccess { jobs = it }.onFailure { error = it.message }
+    }
+  }
+  fun act(job: GajaeJob, action: String) {
+    api.jobAction(job.id, action) { res ->
+      res.onFailure { error = it.message }
+      refresh()
     }
   }
   LaunchedEffect(Unit) { refresh() }
@@ -448,25 +463,29 @@ private fun JobsPanelContent(project: GajaeProject?, activeSessionId: String?, a
           GajaeFilterChip("Details", selected = false) {
             selectedJob = job
             jobDiff = null
-            api.fetchJobEvents(job.id) { res -> res.onSuccess { jobEvents = it } }
+            jobEvents = emptyList()
+            api.fetchJobEvents(job.id) { res ->
+              if (selectedJob?.id == job.id) res.onSuccess { jobEvents = it }.onFailure { error = it.message }
+            }
           }
           GajaeFilterChip("Diff", selected = false) {
-            selectedJob = job
-            api.fetchJobGitDiff(job.id) { res -> res.onSuccess { jobDiff = it }.onFailure { error = it.message } }
+            api.fetchJobGitDiff(job.id) { res ->
+              res.onSuccess { selectedJob = job; jobDiff = it }.onFailure { error = it.message }
+            }
           }
           if (job.status == "running") {
-            GajaeFilterChip("Abort", selected = false) { api.jobAction(job.id, "abort") { refresh() } }
+            GajaeFilterChip("Abort", selected = false) { act(job, "abort") }
           }
           if (job.archived) {
-            GajaeFilterChip("Unarchive", selected = false) { api.jobAction(job.id, "unarchive") { refresh() } }
+            GajaeFilterChip("Unarchive", selected = false) { act(job, "unarchive") }
           } else {
-            GajaeFilterChip("Archive", selected = false) { api.jobAction(job.id, "archive") { refresh() } }
+            GajaeFilterChip("Archive", selected = false) { act(job, "archive") }
           }
           GajaeFilterChip("Publish branch", selected = false) {
-            api.jobGitAction(job.id, "publish") { res -> res.onSuccess { notice = "Published." }.onFailure { error = it.message } }
+            api.publishJobBranch(job.id) { res -> res.onSuccess { notice = "Published." }.onFailure { error = it.message } }
           }
           GajaeFilterChip("Open PR", selected = false) {
-            api.jobGitAction(job.id, "pr") { res -> res.onSuccess { notice = "PR requested." }.onFailure { error = it.message } }
+            api.openJobPullRequest(job.id) { res -> res.onSuccess { notice = "Pull request opened: $it" }.onFailure { error = it.message } }
           }
         }
       }
@@ -493,23 +512,33 @@ private fun JobsPanelContent(project: GajaeProject?, activeSessionId: String?, a
               }
             }
           }
-          if (!activeSessionId.isNullOrBlank()) {
+          error?.let { GajaeErrorBanner(it) { error = null } }
+          // Only the job's own session may continue it: a ready job takes a turn, an interrupted one resumes.
+          val sessionId = job.sessionId
+          val resumes = job.status == "interrupted"
+          if (sessionId != null && (resumes || job.status == "ready")) {
             OutlinedTextField(
               value = turnMsg,
               onValueChange = { turnMsg = it },
-              placeholder = { Text("Send follow-up turn…", fontSize = 12.sp) },
+              placeholder = { Text(if (resumes) "Message (optional)…" else "Send follow-up turn…", fontSize = 12.sp) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
             Button(
               onClick = {
-                if (turnMsg.isBlank()) return@Button
-                api.sendJobTurn(job.id, activeSessionId, turnMsg) { res ->
-                  res.onSuccess { turnMsg = ""; notice = "Turn sent." }.onFailure { error = it.message }
+                val done: (Result<Unit>) -> Unit = { res ->
+                  res.onSuccess {
+                    turnMsg = ""
+                    notice = if (resumes) "Job resumed." else "Turn sent."
+                    selectedJob = null
+                    refresh()
+                  }.onFailure { error = it.message }
                 }
+                if (resumes) api.resumeJob(job.id, sessionId, turnMsg, done) else api.sendJobTurn(job.id, sessionId, turnMsg, done)
               },
+              enabled = resumes || turnMsg.isNotBlank(),
               modifier = Modifier.fillMaxWidth(),
-            ) { Text("Send turn") }
+            ) { Text(if (resumes) "Resume job" else "Send turn") }
           }
         }
       },
@@ -579,7 +608,8 @@ private fun EnvironmentPanelContent(
 ) {
   val palette = GajaeTheme.palette
   var hostStatus by remember { mutableStateOf<JSONObject?>(null) }
-  LaunchedEffect(Unit) { api.fetchHostStatus { res -> res.onSuccess { hostStatus = it } } }
+  var error by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(Unit) { api.fetchHostStatus { res -> res.onSuccess { hostStatus = it }.onFailure { error = it.message } } }
 
   LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     item {
@@ -593,6 +623,7 @@ private fun EnvironmentPanelContent(
         EnvRow("App Version", BuildConfig.VERSION_NAME)
       }
     }
+    error?.let { item { GajaeErrorBanner(it) } }
     hostStatus?.let { hs ->
       item {
         GajaeSectionCard(title = "Host Control") {
@@ -619,11 +650,13 @@ private fun SessionStatsPanelContent(session: GajaeSessionSummary?, api: GajaeAp
   val palette = GajaeTheme.palette
   var stats by remember { mutableStateOf<JSONObject?>(null) }
   var overview by remember { mutableStateOf<GajaeStatsOverview?>(null) }
+  var error by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(session?.id) {
-    session?.id?.let { sid -> api.fetchSessionStats(sid) { res -> res.onSuccess { stats = it } } }
-    api.fetchStatsOverview { res -> res.onSuccess { overview = it } }
+    session?.id?.let { sid -> api.fetchSessionStats(sid) { res -> res.onSuccess { stats = it }.onFailure { error = it.message } } }
+    api.fetchStatsOverview { res -> res.onSuccess { overview = it }.onFailure { error = it.message } }
   }
   LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    error?.let { item { GajaeErrorBanner(it) } }
     stats?.let { s ->
       item {
         GajaeSectionCard(title = "Current Session Usage") {
@@ -635,7 +668,7 @@ private fun SessionStatsPanelContent(session: GajaeSessionSummary?, api: GajaeAp
       item {
         GajaeSectionCard(title = "Lifetime Overview") {
           EnvRow("Sessions", ov.totalSessions.toString())
-          EnvRow("Messages", ov.totalMessages.toString())
+          EnvRow("Turns", ov.totalMessages.toString())
           EnvRow("Input Tokens", formatTokens(ov.totalInputTokens))
           EnvRow("Output Tokens", formatTokens(ov.totalOutputTokens))
           EnvRow("Estimated Cost", formatUsd(ov.totalCostUsd))
@@ -648,18 +681,20 @@ private fun SessionStatsPanelContent(session: GajaeSessionSummary?, api: GajaeAp
 @Composable
 private fun BrowserPanelContent(api: GajaeApiClient) {
   val palette = GajaeTheme.palette
-  var backend by remember { mutableStateOf("builtin") }
+  var backend by remember { mutableStateOf<String?>(null) }
   var readiness by remember { mutableStateOf<JSONObject?>(null) }
   var activity by remember { mutableStateOf<JSONObject?>(null) }
+  var error by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(Unit) {
-    api.fetchBrowserBackend { res -> res.onSuccess { backend = it } }
-    api.fetchEgoReadiness { res -> res.onSuccess { readiness = it } }
-    api.fetchEgoActivity { res -> res.onSuccess { activity = it } }
+    api.fetchBrowserBackend { res -> res.onSuccess { backend = it }.onFailure { error = it.message } }
+    api.fetchEgoReadiness { res -> res.onSuccess { readiness = it }.onFailure { error = it.message } }
+    api.fetchEgoActivity { res -> res.onSuccess { activity = it }.onFailure { error = it.message } }
   }
   LazyColumn(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    error?.let { item { GajaeErrorBanner(it) } }
     item {
       GajaeSectionCard(title = "Browser Backend") {
-        EnvRow("Active backend", backend)
+        EnvRow("Active backend", backend ?: "—")
         readiness?.let { r ->
           SelectionContainer { Text(r.toString(2).take(1000), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
         }
