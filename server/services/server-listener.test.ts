@@ -87,6 +87,7 @@ test('the actual index startup failure joins cleanup and removes only its owned 
     // path rejects before it can report its exit code.
     chatSchedules: { start() {}, stop() {} }, isDesktopMode: () => false,
     telegramInbound: { stop() {} }, unsubscribeTelegramTurnStream: () => {},
+    unsubscribeRunNotifications() {}, runNotifications: { stop() {} },
     acp: { shutdown: () => { acpShutdowns++; } },
     updatesService: { startAutomaticUpdates() { throw new Error('updates must not start before successful listen'); }, stopAutomaticUpdates() {} },
     setInterval: () => { throw new Error('unexpected incomplete cleanup'); },

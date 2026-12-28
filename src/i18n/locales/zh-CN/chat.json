@@ -134,7 +134,7 @@
       "reviewBeforeSending": "编辑并确认后发送",
       "recoveryNotice": "为避免重复发送，已暂停自动发送恢复的排队消息。请编辑消息，检查内容和附件后再发送。编辑排队消息时，当前草稿会被保留。",
       "sendNext": "添加另一个消息",
-      "label": "已加入队列",
+      "label": "在此设备上排队中",
       "willSend": "当前运行结束后发送",
       "willFollow": "在上面的消息之后发送",
       "awaitingSteer": "等待引导指令确认",

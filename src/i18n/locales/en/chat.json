@@ -135,7 +135,7 @@
       "reviewBeforeSending": "Edit and review before sending",
       "recoveryNotice": "Recovered queued messages are paused to avoid duplicate sending. Use Edit on a queued message, review its text and attachments, then Send. Your current draft is kept when you edit a queued message.",
       "sendNext": "Queue another message",
-      "label": "Queued",
+      "label": "Queued on this device",
       "willSend": "Sends when the current run finishes",
       "willFollow": "Sends after the messages above",
       "awaitingSteer": "Waiting for steering confirmation",

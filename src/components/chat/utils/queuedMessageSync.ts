@@ -20,6 +20,8 @@ export function notifyServerQueueChanged(): void {
 }
 
 export type QueuedFollowUpArgs = {
+  requestId: string;
+  stillQueued: () => boolean;
   sessionId: string | null;
   model: string;
   effort: string;
@@ -27,30 +29,51 @@ export type QueuedFollowUpArgs = {
   images?: unknown[];
 };
 
-/**
- * Returns true only when the server has durably accepted the message. Anything
- * else - no session, a quick chat, an older server - leaves it in the local
- * queue, which keeps working as before.
- */
-export async function queueFollowUpOnServer({ sessionId, model, effort, prompt, images }: QueuedFollowUpArgs): Promise<boolean> {
-  if (!sessionId || !prompt.trim()) return false;
-  try {
-    const response = await authenticatedFetch('/api/chat-schedules', {
-      method: 'POST',
-      body: JSON.stringify({
-        sessionId,
-        model: model || '',
-        effort: effort || 'default',
-        prompt,
-        mode: 'idle',
-        authorized: true,
-        ...(images?.length ? { images } : {}),
-      }),
-    });
-    if (!response.ok) return false;
-    notifyServerQueueChanged();
-    return true;
-  } catch {
-    return false;
-  }
+function retryAfter(ms: number) {
+  const page = window;
+  const doc = document;
+  return new Promise<void>((resolve) => {
+    const retry = () => {
+      clearTimeout(timer);
+      page.removeEventListener('online', retry);
+      page.removeEventListener('gajae:queue-retry', retry);
+      doc.removeEventListener('visibilitychange', retry);
+      resolve();
+    };
+    const timer = setTimeout(retry, ms);
+    window.addEventListener('online', retry);
+    window.addEventListener('gajae:queue-retry', retry);
+    document.addEventListener('visibilitychange', retry);
+  });
+}
+
+/** Only a definitive rejection permits fallback to local chat.send. A lost
+ * reply may mean the server already ran the message, so reuse the same id. */
+export async function queueFollowUpOnServer({ requestId, stillQueued, sessionId, model, effort, prompt, images }: QueuedFollowUpArgs) {
+  if (!sessionId || !prompt.trim() || prompt.trimStart().startsWith('/')) return 'local';
+  const body = JSON.stringify({
+    requestId, sessionId, model: model || '', effort: effort || 'default', prompt, mode: 'idle',
+    authorized: true, ...(images?.length ? { images } : {}),
+  });
+  let delay = 1000;
+  let uncertain = false;
+  do {
+    try {
+      const response = await authenticatedFetch('/api/chat-schedules', {
+        method: 'POST', body, keepalive: body.length < 16_000, signal: AbortSignal.timeout(20_000),
+      });
+      if (response.ok && typeof (await response.json())?.id === 'string') {
+        notifyServerQueueChanged();
+        return 'accepted';
+      }
+      if ([400, 403, 404, 413, 422].includes(response.status)) return uncertain ? 'review' : 'local';
+    } catch {
+      // The server may have committed the request before the connection failed.
+    }
+    uncertain = true;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return 'review';
+    await retryAfter(delay);
+    delay = Math.min(delay * 2, 60_000);
+  } while (stillQueued());
+  return 'review';
 }

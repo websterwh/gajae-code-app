@@ -32,7 +32,7 @@ object AcceptedCertificate {
     this.fingerprint = fingerprint
   }
 
-  /** The fingerprint to require for a download from the connected server. */
+  /** The fingerprint to require from the connected server outside the web view. */
   fun current(): String? = fingerprint
 
   /** Called by the generated RustWebViewClient; see `mobile-rs/.cargo/config.toml`. */
@@ -75,8 +75,8 @@ object AcceptedCertificate {
   }
 
   /** The same exception for the phone control socket; without one the normal checks stay. */
-  fun trust(client: OkHttpClient): OkHttpClient {
-    val accepted = fingerprint ?: return client
+  fun trust(client: OkHttpClient, accepted: String?): OkHttpClient {
+    if (accepted == null) return client
     val pinned = Pinned(accepted)
     val context = SSLContext.getInstance("TLS")
     context.init(null, arrayOf(pinned), null)

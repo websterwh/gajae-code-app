@@ -5,6 +5,7 @@ import { buildNotificationPayload, createNotificationEvent } from '@/modules/not
 import {
   CHANNEL_WEB_PUSH,
   getVapidPublicKey,
+  parseWebPushFeatures,
   parseWebPushSubscription,
   sendWebPushNotification,
 } from '@/modules/notifications/services/web-push.service.js';
@@ -185,18 +186,27 @@ router.post('/web-push/subscriptions', asyncHandler((request, response) => {
     { log: 'Error registering web push subscription:', body: 'Failed to register web push subscription' },
     () => {
       const userId = authenticatedUserId(request);
+      const refresh = request.body?.refresh === true;
+      if (refresh && !notificationChannelEndpointsDb.getEnabledEndpoints(userId, CHANNEL_WEB_PUSH)
+        .some((endpoint) => endpoint.endpoint_id === subscription.endpoint)) {
+        return response.status(404).json({ error: 'Subscription not active.' });
+      }
       const stored = notificationChannelEndpointsDb.upsertEndpoint({
         userId,
         channel: CHANNEL_WEB_PUSH,
         endpointId: subscription.endpoint,
         label: requiredText(request.body?.label) || null,
-        metadata: { keys: subscription.keys, expirationTime: subscription.expirationTime ?? null },
+        metadata: {
+          keys: subscription.keys,
+          expirationTime: subscription.expirationTime ?? null,
+          features: parseWebPushFeatures(request.body?.features),
+        },
         enabled: true,
       });
       return response.json({
         success: true,
         endpoint: endpointView(stored),
-        preferences: syncChannelPreference(userId, CHANNEL_WEB_PUSH),
+        preferences: refresh ? notificationPreferencesDb.getPreferences(userId) : syncChannelPreference(userId, CHANNEL_WEB_PUSH),
       });
     },
   );

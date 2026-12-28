@@ -28,4 +28,6 @@ export {
   sendToDesktop as sendDesktopNotification,
   unregisterClient as unregisterDesktopNotificationClient,
 };
+export { createRunNotifications } from './services/run-notifications.service.js';
+export { FEATURE_PHONE_WAKE, hasWebPushFeature, sendWebPushNotification } from './services/web-push.service.js';
 export { daemonOwnsTelegram, resolveTelegramOwner, workerNotificationsEnv } from './telegram-ownership.js';

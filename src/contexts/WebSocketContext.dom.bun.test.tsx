@@ -5,6 +5,8 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 
 import { AuthProvider } from '../components/auth/context/AuthContext';
+import { writeQueuedMessages } from '../components/chat/utils/chatStorage';
+import { beginComposerOperation } from '../shared/composerFreeze';
 
 import { useWebSocket, WebSocketProvider } from './WebSocketContext';
 
@@ -93,10 +95,30 @@ test('a job failure reaches its subscriber even before the subscription is confi
   assert.deepEqual(errors, ['authority_unavailable'], 'another job\u2019s failure is not this subscriber\u2019s');
 });
 
-function mountHidden(shell: boolean) {
+function mountHidden(shell: boolean, phone?: { features: string[]; refresh: boolean; disabled?: string }) {
   globalThis.WebSocket = TestSocket as unknown as typeof WebSocket;
-  globalThis.fetch = async () => new Response(JSON.stringify({ user: { id: 'owner', username: 'owner' } }));
-  if (shell) (window as { GajaeMobile?: unknown }).GajaeMobile = {};
+  const registrations: unknown[] = [];
+  const subscription = { endpoint: 'https://push.example/phone', keys: { p256dh: 'p', auth: 'a' }, features: phone?.features };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/web-push/subscriptions')) {
+      registrations.push([init?.method, JSON.parse(String(init?.body))]);
+      return Response.json({ success: phone?.refresh }, { status: phone?.refresh ? 200 : 404 });
+    }
+    if (String(input).endsWith('/notification-preferences')) {
+      const enabled = (key: string) => phone?.disabled !== key;
+      return Response.json({ success: true, preferences: { channels: { webPush: enabled('webPush') },
+        events: { actionRequired: enabled('actionRequired'), stop: enabled('stop'), error: enabled('error') } } });
+    }
+    return Response.json({ user: { id: 'owner', username: 'owner' } });
+  }) as typeof fetch;
+  let receive: (event: { data: string }) => void;
+  if (shell) (window as { GajaeMobile?: unknown }).GajaeMobile = {
+    addEventListener: (_type: string, listener: typeof receive) => { receive = listener; },
+    postMessage: (raw: string) => {
+      const { id, op } = JSON.parse(raw);
+      receive({ data: JSON.stringify({ id, value: phone && op === 'push.current' ? subscription : null }) });
+    },
+  };
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
   // Reconnect timers are held so the test sees their delays and decides when they fire.
   const pending = new Map<number, { callback: () => void; delay: number }>();
@@ -128,8 +150,79 @@ function mountHidden(shell: boolean) {
     pending.clear();
     due.forEach(([, { callback }]) => callback());
   });
-  return { view, events, open, dropped, retry, renders: () => renders };
+  const fire = (ms: number) => act(async () => {
+    const entry = [...pending].find(([, timer]) => timer.delay === ms);
+    assert.ok(entry);
+    pending.delete(entry[0]);
+    entry[1].callback();
+  });
+  return { view, events, open, dropped, retry, fire, registrations, subscription, renders: () => renders };
 }
+
+function changeVisibility(next: DocumentVisibilityState) {
+  visibility = next;
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+}
+
+test('Android refreshes once and hands off to push only after local work clears, then catches up', async () => {
+  const page = mountHidden(true, { features: ['run-progress'], refresh: true });
+  await waitFor(() => assert.equal(page.registrations.length, 1));
+  const [, registration] = page.registrations[0] as [string, { label: string }];
+  assert.ok(registration.label);
+  assert.deepEqual(page.registrations, [['POST', { label: registration.label, features: ['run-progress'], subscription: page.subscription, refresh: true }]]);
+  page.open();
+  changeVisibility('hidden');
+  const finish = beginComposerOperation('voice')!;
+  try {
+    await page.fire(120_000);
+    assert.equal(page.view.result.current.isConnected, true);
+  } finally { finish(); }
+  writeQueuedMessages('offscreen', [{ content: 'next' }]);
+  try {
+    await page.fire(30_000);
+    assert.equal(page.view.result.current.isConnected, true);
+  } finally { writeQueuedMessages('offscreen', []); }
+  await page.fire(30_000);
+  assert.equal(sockets[0].readyState, 3);
+  assert.equal(page.view.result.current.ws, null);
+  act(() => { window.dispatchEvent(new Event('online')); });
+  page.retry();
+  assert.equal(sockets.length, 1);
+  changeVisibility('visible');
+  assert.equal(sockets.length, 2);
+  page.open();
+  assert.deepEqual(page.events, ['websocket_reconnected']);
+  assert.equal(page.registrations.length, 1);
+});
+
+for (const missing of ['refresh', 'run-progress', 'webPush', 'actionRequired', 'stop', 'error']) {
+  test(`Android stays connected without ${missing}`, async () => {
+    const page = mountHidden(true, { features: missing === 'run-progress' ? [] : ['run-progress'], refresh: missing !== 'refresh', disabled: missing });
+    await waitFor(() => assert.equal(page.registrations.length, 1));
+    page.open();
+    changeVisibility('hidden');
+    await page.fire(120_000);
+    assert.equal(page.view.result.current.isConnected, true);
+  });
+}
+
+test('a late preference response cannot close a socket in a new hidden interval', async () => {
+  const page = mountHidden(true, { features: ['run-progress'], refresh: true });
+  await waitFor(() => assert.equal(page.registrations.length, 1));
+  page.open();
+  let respond!: (response: Response) => void;
+  globalThis.fetch = (() => new Promise<Response>(resolve => { respond = resolve; })) as typeof fetch;
+  changeVisibility('hidden');
+  await page.fire(120_000);
+  changeVisibility('visible');
+  changeVisibility('hidden');
+  await act(async () => {
+    respond(Response.json({ success: true, preferences: {
+      channels: { webPush: true }, events: { actionRequired: true, stop: true, error: true },
+    } }));
+  });
+  assert.equal(page.view.result.current.isConnected, true);
+});
 
 test('the Android app spreads out reconnects while hidden and reconnects at once when visible', async () => {
   const page = mountHidden(true);

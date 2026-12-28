@@ -40,8 +40,13 @@ private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "t
  * acts only between [startControl] and a stop. Everything runs on the main thread.
  */
 class PhoneControlService : AccessibilityService() {
-  /** [trusted] requests come from a session whose permission mode does not ask. */
-  private class Request(val shell: Boolean, val trusted: Boolean, val reply: (JSONObject) -> Unit) {
+  /**
+   * The session's permission mode decides. [trusted]: never ask. [each]: ask for
+   * this action, whatever was allowed before, but not to start a run.
+   */
+  private class Request(val shell: Boolean, approval: String, val reply: (JSONObject) -> Unit) {
+    val trusted = approval == "skip"
+    val each = approval == "each"
     val deadline = SystemClock.elapsedRealtime() + PROMPT_MS
   }
 
@@ -64,6 +69,7 @@ class PhoneControlService : AccessibilityService() {
     overlay = PhoneOverlay(this, screen) { end("The user stopped phone control.", notify = true) }
     service = this
     watchApps(false)
+    PhoneLink.restore(this)
   }
 
   /**
@@ -128,17 +134,18 @@ class PhoneControlService : AccessibilityService() {
     if (onStop == null) return reply(failure("Phone control is off. Ask the user to turn it on in the Gajae app."))
     if (name !in ACTIONS) return reply(failure("Unknown phone action."))
     if (current != null) return reply(failure("Another phone action is still running."))
-    val request = Request(name == "shell", action.optString("approval") == "skip", reply)
+    val request = Request(name == "shell", action.optString("approval"), reply)
     current = request
     main.removeCallbacks(endRun)
     if (steps == 0) watchApps(true)
     attempt(request) {
       requireAllowed(name)
-      if (approved || request.trusted) {
+      // A command always brings its own question.
+      if (request.trusted || if (request.each) request.shell else approved) {
         perform(request, name, action)
       } else {
         ask(request, getString(R.string.phone_allow_run)) {
-          approved = true
+          if (!request.each) approved = true
           requireAllowed(name)
           perform(request, name, action)
         }
@@ -383,6 +390,15 @@ class PhoneControlService : AccessibilityService() {
       val target = service
         ?: return reply(failure("Phone control is off. Ask the user to turn it on in Android's accessibility settings."))
       target.handle(action, reply)
+    }
+
+    /** No session needs the phone any more, so the bubble goes at once and a next run asks again. */
+    fun finishRun() {
+      val target = service ?: return
+      if (target.current != null) return
+      target.main.removeCallbacks(target.endRun)
+      target.endRun.run()
+      PhoneShell.release()
     }
 
     /** Drops the running request, for example when the agent's turn was cancelled. */

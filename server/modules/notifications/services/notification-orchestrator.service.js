@@ -17,6 +17,17 @@ const eventPreferences = new Map([
 const providerNames = { claude: 'Claude', cursor: 'Cursor', codex: 'Codex', gjc: 'GJC', system: 'System' };
 const deliveredRecently = new Map();
 const DEDUPE_WINDOW_MS = 20_000;
+const MAX_FINAL_SESSIONS = 200;
+/** Deduplicate within a turn, never across consecutive queued turns. */
+const finals = new Map();
+let runNumber = 0;
+function beginNotificationRun(sessionId) {
+  const entry = { number: ++runNumber, issued: false, pushed: false };
+  finals.delete(sessionId);
+  finals.set(sessionId, entry);
+  if (finals.size > MAX_FINAL_SESSIONS) finals.delete(finals.keys().next().value);
+  return entry;
+}
 
 function createNotificationEvent({
   provider, kind = 'info', code = 'generic.info', severity = 'info',
@@ -56,7 +67,11 @@ function sessionNameFor(event) {
 function textFor(event) {
   const meta = event.meta;
   switch (event.code) {
+    case 'run.progress':
+    case 'run.dismiss':
+      return meta?.status || 'Working';
     case 'permission.required':
+      if (meta?.toolName === 'ask') return 'The agent has a question for you';
       return meta?.toolName
         ? `Action Required: Tool "${meta.toolName}" needs approval`
         : 'Action Required: A tool needs your approval';
@@ -80,13 +95,15 @@ function buildNotificationPayload(event) {
   const sessionId = current.sessionId || 'none';
   return {
     title: sessionName || 'Gajae Code App',
-    body: `${providerNames[current.provider] || 'Assistant'}: ${textFor(current)}`,
+    body: current.kind === 'progress' ? textFor(current) : `${providerNames[current.provider] || 'Assistant'}: ${textFor(current)}`,
     data: {
       sessionId: current.sessionId || null,
       code: current.code,
       provider: current.provider || null,
       sessionName,
       tag: `${provider}:${sessionId}:${current.code}`,
+      // Pushes can arrive out of order; the phone ignores what is already outdated.
+      at: Date.now(),
     },
   };
 }
@@ -132,6 +149,8 @@ async function deliverTelegram(current, payload) {
       suppliedName: sessionNameFor(current),
     })
     : null;
+  // The topic's live transcript already carries the question.
+  if (topic && current.kind === 'action_required') return;
 
   const result = await sendTelegramMessage({
     botToken: credentials.botToken,
@@ -151,7 +170,12 @@ function notifyUserIfEnabled({ userId, event }) {
   const release = enterNotificationActivity();
   let pending;
   try {
-    const current = canonicalSession(event);
+    const current = { ...canonicalSession(event) };
+    const result = current.kind === 'stop' || current.kind === 'error' ? finals.get(current.sessionId) : null;
+    if (result) {
+      result.issued = true;
+      if (current.dedupeKey) current.dedupeKey += `:${result.number}`;
+    }
     const preferences = notificationPreferencesDb.getPreferences(userId);
     if (!eventIsAllowed(preferences, current) || wasDelivered(current)) return;
     const channels = preferences?.channels || {};
@@ -164,6 +188,7 @@ function notifyUserIfEnabled({ userId, event }) {
       deliveries.push(Promise.resolve(sendDesktopNotificationAndWait(userId, payload)).catch(reportChannelFailure('desktop')));
     }
     if (channels[CHANNEL_WEB_PUSH]) {
+      if (result) result.pushed = true;
       deliveries.push(sendWebPushNotification(userId, payload).catch(reportChannelFailure(CHANNEL_WEB_PUSH)));
     }
     if (telegram) {
@@ -203,4 +228,4 @@ function notifyRunFailed({ userId, provider, sessionId = null, error, sessionNam
   });
 }
 
-export { buildNotificationPayload, createNotificationEvent, notifyUserIfEnabled, notifyRunStopped, notifyRunFailed };
+export { beginNotificationRun, buildNotificationPayload, createNotificationEvent, notifyUserIfEnabled, notifyRunStopped, notifyRunFailed };

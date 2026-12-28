@@ -45,6 +45,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     acp: { shutdown() {} },
     updatesService: { stopAutomaticUpdates() {} },
     unsubscribeTelegramTurnStream: () => {},
+    unsubscribeRunNotifications() {}, runNotifications: { stop() {} },
     removeLocalServerMarker: async () => {},
     console: { error() {} }, process,
     setInterval: () => events.push('hold-unconfirmed-exit'),

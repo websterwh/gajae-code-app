@@ -135,7 +135,7 @@
       "reviewBeforeSending": "Vor dem Senden bearbeiten und prüfen",
       "recoveryNotice": "Wiederhergestellte Nachrichten warten auf Ihre Prüfung, um doppeltes Senden zu vermeiden. Bearbeiten Sie die Nachricht, prüfen Sie Text und Anhänge und senden Sie sie dann. Ihr aktueller Entwurf bleibt erhalten.",
       "sendNext": "Eine weitere Nachricht in die Warteschlange stellen",
-      "label": "In der Warteschlange",
+      "label": "Auf diesem Gerät vorgemerkt",
       "willSend": "Wird gesendet, wenn der aktuelle Lauf beendet ist",
       "willFollow": "Wird nach den oben genannten Nachrichten gesendet",
       "awaitingSteer": "Warten auf Bestätigung der Steuerungsanweisung",

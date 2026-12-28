@@ -678,14 +678,15 @@ test('an allow-edits run reads the phone without asking and cannot act on it', a
     }, { socketPath: bridge.socketPath, token: TEST_TOKEN }, 'auto_edits');
     await runPhone(phone, { action: 'status' });
     await runPhone(phone, { action: 'screen' });
+    await runPhone(phone, { action: 'shell', command: 'id' });
     for (const params of [
       { action: 'open', app: 'Clock' }, { action: 'tap', x: 1, y: 2 }, { action: 'swipe', x: 1, y: 2, endX: 3, endY: 4 },
       { action: 'back' }, { action: 'home' }, { action: 'type', text: 'x' },
-      { action: 'shell', command: 'id' },
     ]) await assert.rejects(runPhone(phone, params), /only read the phone/u);
     assert.deepEqual(bridge.requests.map(({ operation, payload }) => ({ operation, payload })), [
       { operation: 'command', payload: { action: 'status', approval: 'skip' } },
       { operation: 'command', payload: { action: 'screen', approval: 'skip' } },
+      { operation: 'command', payload: { action: 'shell', command: 'id', approval: 'each' } },
     ]);
   } finally { await bridge.close(); }
 });

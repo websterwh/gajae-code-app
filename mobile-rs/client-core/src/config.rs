@@ -42,6 +42,26 @@ impl Settings {
         Url::parse(address?).ok().filter(Url::has_host)
     }
 
+    /// The other address of the same server, if the app may use it without asking.
+    pub fn other_server(&self) -> Option<Url> {
+        let address = if self.using_local {
+            self.server_url.as_deref()
+        } else {
+            self.local_url.as_deref()
+        };
+        Url::parse(address?)
+            .ok()
+            .filter(Url::has_host)
+            .filter(|url| url.scheme() == "https" || self.allows_http(url))
+    }
+
+    /// Whether the address is one the user saved for this server.
+    pub fn includes(&self, server: &Url) -> bool {
+        [&self.server_url, &self.local_url]
+            .into_iter()
+            .any(|url| url.as_deref() == Some(server.as_str()))
+    }
+
     pub fn allow(&mut self, consent: Consent) {
         match consent.certificate {
             Some(certificate) => {
@@ -228,6 +248,32 @@ mod tests {
             assert_eq!(address.plain, None);
             assert_eq!(address.unresolved(), "https://gjc.local/");
         }
+    }
+
+    #[test]
+    fn both_addresses_belong_to_one_server() {
+        let mut settings = Settings {
+            server_url: Some("https://gjc.example.com/".into()),
+            local_url: Some("http://192.168.1.2:3001/".into()),
+            ..Settings::default()
+        };
+        let external = Url::parse("https://gjc.example.com").unwrap();
+        let local = Url::parse("http://192.168.1.2:3001").unwrap();
+        assert!(settings.includes(&external) && settings.includes(&local));
+        assert!(!settings.includes(&Url::parse("https://other.example").unwrap()));
+        // Plain HTTP needs the user's agreement first.
+        assert_eq!(settings.other_server(), None);
+        settings.allow(Consent {
+            address: local.to_string(),
+            certificate: None,
+        });
+        assert_eq!(settings.other_server(), Some(local));
+        settings.using_local = true;
+        assert_eq!(settings.other_server(), Some(external));
+        // A bare host that never connected has no known scheme.
+        settings.using_local = false;
+        settings.local_url = Some("gjc.local:8443".into());
+        assert_eq!(settings.other_server(), None);
     }
 
     #[test]

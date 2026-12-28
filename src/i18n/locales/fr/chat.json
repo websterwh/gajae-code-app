@@ -134,7 +134,7 @@
       "reviewBeforeSending": "Modifier et vérifier avant l’envoi",
       "recoveryNotice": "Les messages récupérés sont en attente pour éviter les envois en double. Modifiez un message, vérifiez son texte et ses pièces jointes, puis envoyez-le. Votre brouillon actuel est conservé.",
       "sendNext": "Mettre un autre message en file d'attente",
-      "label": "En file d'attente",
+      "label": "En attente sur cet appareil",
       "willSend": "Envoie lorsque l'exécution en cours se termine",
       "willFollow": "Envoie après les messages ci-dessus",
       "awaitingSteer": "En attente de confirmation de la consigne",

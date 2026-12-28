@@ -13,6 +13,7 @@ import { assignMessageKeys } from '../utils/messageKeys';
 
 import { useChatRealtimeHandlers } from './useChatRealtimeHandlers';
 import { normalizedToChatMessages } from './useChatMessages';
+import { normalizeLocalMessage } from './useChatSessionState';
 
 /*
  * The stream frames as the transcript sees them. `stream_delta` accumulates
@@ -203,6 +204,55 @@ test('repeated subscription replay finalizes an answer once and accepts a new ru
   send({ ...end, id: 'stream-end-2', replayGeneration: 'run-2', seq: 1, timestamp: '2026-01-01T00:01:01Z' });
   assert.equal(view.result.current.getMessages('visible').filter(row => row.content === 'The answer.').length, 2);
 });
+
+for (const replayed of [false, true]) {
+  test(`${replayed ? 'replayed' : 'live'} run rejection shows one error and retains the unpersisted prompt after completion`, async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderHook(useSessionStore, {
+      wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children),
+    });
+    const store = view.result.current;
+    const { send, calls } = mount(store);
+    const sessionId = 'visible';
+    const prompt = 'Please review this change.';
+    const failure = 'The session model could not be resolved.';
+    const common = { sessionId, provider: 'gjc', replayGeneration: 'run', timestamp: '2026-01-01T00:00:01Z' };
+    const subscribed = { ...common, kind: 'chat_subscribed', lastSeq: 2, isProcessing: false };
+    const error = { ...common, kind: 'error', id: 'failure', seq: 1, code: 'MODEL_UNAVAILABLE', content: failure };
+    const complete = { ...common, kind: 'complete', id: 'done', seq: 2, success: false, exitCode: 1 };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ messages: [], total: 0, hasMore: false })) as typeof fetch;
+    try {
+      act(() => store.appendRealtime(sessionId, normalizeLocalMessage({
+        type: 'user', content: prompt, timestamp: new Date('2026-01-01T00:00:00Z'),
+      }, sessionId)));
+      if (replayed) send(subscribed);
+      const idleCount = () => calls.filter(([name]) => name === 'onSessionIdle').length;
+      const beforeError = idleCount();
+      send(error);
+      assert.equal(idleCount(), beforeError, 'only complete settles the run');
+      send(complete);
+      assert.equal(idleCount(), beforeError + 1);
+      await waitFor(() => assert.ok(store.getSessionSlot(sessionId)?.fetchedAt));
+      send(subscribed);
+      const beforeDuplicates = idleCount();
+      send(error);
+      send(complete);
+      assert.equal(idleCount(), beforeDuplicates);
+      const messages = normalizedToChatMessages(store.getMessages(sessionId));
+      assert.deepEqual(messages.map(({ type, content }) => [type, content]), [['user', prompt], ['error', failure]]);
+      assert.equal(messages[1].id, error.id);
+      const transcript = render(<div>{messages.map(message => (
+        <MessageComponent key={String(message.id)} message={message} prevMessage={null} createDiff={() => []} density="detailed" provider="gjc" />
+      ))}</div>);
+      assert.equal(transcript.getAllByText(failure).length, 1);
+      assert.equal(transcript.getAllByText(prompt).length, 1);
+      assert.deepEqual(store.getReplayCursor(sessionId), { replayGeneration: 'run', lastSeq: 2 });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
 
 test('an idle subscription reconciles a completion missed while the socket was down', () => {
   const { calls, send } = mount();

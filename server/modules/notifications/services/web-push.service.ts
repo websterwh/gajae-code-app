@@ -18,8 +18,22 @@ export type WebPushSubscription = { endpoint: string; keys: { p256dh: string; au
 type VapidKeys = { publicKey: string; privateKey: string };
 type SendResult = { delivered: number; removed: number; failed: number };
 type SendError = Error & { statusCode?: number };
+type Urgency = 'high' | 'normal';
+
+/** What an endpoint can do beyond showing a notification. Browsers register none. */
+export const FEATURE_RUN_PROGRESS = 'run-progress';
+export const FEATURE_PHONE_WAKE = 'phone-wake';
+const FEATURES: readonly string[] = [FEATURE_RUN_PROGRESS, FEATURE_PHONE_WAKE];
+export type WebPushSendOptions = {
+  /** Send only to endpoints that registered this feature. */
+  feature?: string;
+  urgency?: Urgency;
+  ttl?: number;
+  /** A newer message with the same topic replaces one the device has not received. */
+  topic?: string;
+};
 export type WebPushTransport = {
-  sendNotification: (subscription: WebPushSubscription, payload: string, options: { TTL: number; urgency: 'high'; vapidDetails: VapidKeys & { subject: string } }) => Promise<unknown>;
+  sendNotification: (subscription: WebPushSubscription, payload: string, options: { TTL: number; urgency: Urgency; topic?: string; vapidDetails: VapidKeys & { subject: string } }) => Promise<unknown>;
 };
 
 let transport: WebPushTransport = webpush;
@@ -77,13 +91,28 @@ export function parseWebPushSubscription(value: unknown): WebPushSubscription | 
   };
 }
 
+export const parseWebPushFeatures = (value: unknown): string[] =>
+  Array.isArray(value) ? FEATURES.filter((feature) => value.includes(feature)) : [];
+
+function enabledEndpoints(userId: number, feature?: string) {
+  const endpoints = notificationChannelEndpointsDb.getEnabledEndpoints(userId, CHANNEL_WEB_PUSH);
+  return feature === undefined ? endpoints : endpoints.filter((endpoint) =>
+    parseWebPushFeatures(notificationChannelEndpointsDb.parseMetadata(endpoint.metadata_json).features).includes(feature));
+}
+
+export const hasWebPushFeature = (userId: number, feature: string): boolean => enabledEndpoints(userId, feature).length > 0;
+
 /**
  * Delivers one payload to every enabled web-push endpoint of the user. A
  * subscription the push service reports gone is removed; other failures are
  * counted and logged, never thrown, so one dead phone cannot block the rest.
  */
-export async function sendWebPushNotification(userId: number, payload: unknown): Promise<SendResult> {
-  const endpoints = notificationChannelEndpointsDb.getEnabledEndpoints(userId, CHANNEL_WEB_PUSH);
+export async function sendWebPushNotification(
+  userId: number,
+  payload: unknown,
+  { feature, urgency = 'high', ttl = NOTIFICATION_TTL_SECONDS, topic }: WebPushSendOptions = {},
+): Promise<SendResult> {
+  const endpoints = enabledEndpoints(userId, feature);
   if (endpoints.length === 0) return { delivered: 0, removed: 0, failed: 0 };
 
   const keys = getVapidKeys();
@@ -98,8 +127,9 @@ export async function sendWebPushNotification(userId: number, payload: unknown):
     }
     try {
       await transport.sendNotification(subscription, body, {
-        TTL: NOTIFICATION_TTL_SECONDS,
-        urgency: 'high',
+        TTL: ttl,
+        urgency,
+        ...(topic ? { topic } : {}),
         vapidDetails: { subject: ISSUES_URL, ...keys },
       });
       notificationChannelEndpointsDb.touchEndpoint(userId, CHANNEL_WEB_PUSH, endpoint.endpoint_id);

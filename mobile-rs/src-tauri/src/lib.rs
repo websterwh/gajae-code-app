@@ -71,17 +71,19 @@ async fn connect(
         server::Selection::Ask(prompt) => return Ok(Some(prompt)),
     };
     let url = next.active_server().ok_or("Invalid server address.")?;
-    if current_server(&app).is_some_and(|previous| previous != url) {
+    // Moving between the local and the external address is not a new server.
+    if current_server(&app).is_some_and(|previous| !next.includes(&previous)) {
         shell::forget_push(&app)?;
     }
     config::save(&state.path, &next)?;
-    let certificate = next.certificate(&url).map(str::to_owned);
+    let address = |url: &Url| shell::Address {
+        origin: url.origin().ascii_serialization(),
+        certificate: next.certificate(url).map(str::to_owned),
+    };
+    let current = address(&url);
+    let other = next.other_server().as_ref().map(address);
     *state.settings.lock().map_err(|e| e.to_string())? = next;
-    shell::attach(
-        &app,
-        &url.origin().ascii_serialization(),
-        certificate.as_deref(),
-    )?;
+    shell::attach(&app, &current, other.as_ref())?;
     navigate(&app, url).map(|()| None)
 }
 

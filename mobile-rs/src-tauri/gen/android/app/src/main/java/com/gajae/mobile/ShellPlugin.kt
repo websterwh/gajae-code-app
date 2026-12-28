@@ -41,9 +41,17 @@ private const val BRIDGE = "GajaeMobile"
 private const val CONNECT_SCREEN = "http://tauri.localhost/index.html"
 
 @InvokeArg
+class AddressArgs {
+  lateinit var origin: String
+  var certificate: String? = null
+}
+
+@InvokeArg
 class AttachArgs {
   lateinit var origin: String
   var certificate: String? = null
+  /** A second address of the same server. */
+  var other: AddressArgs? = null
 }
 
 @InvokeArg
@@ -66,6 +74,7 @@ private class Download(val uri: Uri, val stream: OutputStream)
 class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   private var webView: WebView? = null
   private var origin: String? = null
+  private var addresses = emptyList<PhoneLink.Address>()
   private var page: JavaScriptReplyProxy? = null
   private var dropHistory = false
   private var changeServer = false
@@ -173,7 +182,11 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       view.clearSslPreferences()
       origin = next
       dropHistory = true
-      PhoneLink.resume(activity, next, view.settings.userAgentString)
+      addresses = listOfNotNull(
+        PhoneLink.Address(next, args.certificate),
+        args.other?.let { PhoneLink.Address(it.origin, it.certificate) }
+      )
+      PhoneLink.resume(activity, addresses, view.settings.userAgentString)
       invoke.resolve()
     }
   }
@@ -181,9 +194,12 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   /** The previous server must stop reaching this phone. */
   @Command
   fun forgetPush(invoke: Invoke) {
-    if (PushStore.read(activity) != null) UnifiedPush.unregister(activity)
-    PushStore.write(activity, null)
-    invoke.resolve()
+    activity.runOnUiThread {
+      PhoneLink.stop(activity)
+      if (PushStore.read(activity) != null) UnifiedPush.unregister(activity)
+      PushStore.write(activity, null)
+      invoke.resolve()
+    }
   }
 
   @Command
@@ -238,15 +254,14 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         "phone.status" -> succeed(phoneStatus())
         "phone.start" -> {
           val view = webView
-          val server = origin
-          if (view != null && server != null && PhoneLink.start(activity, server, view.settings.userAgentString)) {
+          if (view != null && PhoneLink.start(activity, addresses, view.settings.userAgentString)) {
             succeed(phoneStatus())
           } else {
             fail("Turn on Gajae in Android's accessibility settings first.")
           }
         }
         "phone.stop" -> {
-          PhoneLink.stop()
+          PhoneLink.stop(activity)
           succeed(phoneStatus())
         }
         "phone.accessibility" -> {
@@ -269,7 +284,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
           voice.stop(request.getString("capture"))
           succeed(null)
         }
-        "push.current" -> succeed(PushStore.read(activity))
+        "push.current" -> succeed(PushStore.read(activity)?.let(PushStore::describe))
         "push.subscribe" -> subscribe(request.getString("publicKey"), succeed, fail)
         "push.unsubscribe" -> {
           UnifiedPush.unregister(activity)
@@ -311,7 +326,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         if (!found) UnifiedPush.saveDistributor(activity, activity.packageName)
         PushStore.onSettled = { subscription, error ->
           PushStore.onSettled = null
-          if (subscription != null) succeed(subscription) else fail(error ?: "Push registration failed.")
+          if (subscription != null) succeed(PushStore.describe(subscription)) else fail(error ?: "Push registration failed.")
         }
         try {
           UnifiedPush.register(activity, vapid = publicKey)

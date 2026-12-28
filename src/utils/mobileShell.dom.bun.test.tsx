@@ -10,7 +10,7 @@ import { isMobileShell, listenForMobileNavigation } from './mobileShell';
 
 type Request = { id: number; op: string; [field: string]: unknown };
 
-const SUBSCRIPTION = { endpoint: 'https://push.example/android', keys: { p256dh: 'p', auth: 'a' } };
+const SUBSCRIPTION = { endpoint: 'https://push.example/android', keys: { p256dh: 'p', auth: 'a' }, features: ['run-progress'] };
 const scope = window as Window & { GajaeMobile?: unknown };
 const originalFetch = globalThis.fetch;
 let requests: Request[];
@@ -95,6 +95,9 @@ test('push subscribes through the phone and stores it on the server', async () =
   assert.equal(result.current.subscribed, true);
   assert.equal(requests.find(({ op }) => op === 'push.subscribe')!.publicKey, 'server-key');
   assert.deepEqual((stored[0] as [string, { subscription: unknown }])[1].subscription, SUBSCRIPTION);
+  const body = (stored[0] as [string, Record<string, unknown>])[1];
+  assert.deepEqual(body.features, SUBSCRIPTION.features);
+  assert.equal('refresh' in body, false);
 
   answers['push.current'] = () => SUBSCRIPTION;
   await act(async () => { await result.current.unsubscribe(); });

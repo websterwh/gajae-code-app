@@ -134,7 +134,7 @@
       "reviewBeforeSending": "編輯並確認後傳送",
       "recoveryNotice": "為避免重複傳送，已暫停自動傳送還原的佇列訊息。請編輯訊息，檢查內容與附件後再傳送。編輯佇列訊息時，目前草稿會被保留。",
       "sendNext": "佇列另一則訊息",
-      "label": "已佇列",
+      "label": "在此裝置上排隊中",
       "willSend": "於當前執行結束後發送",
       "willFollow": "於上方訊息之後發送",
       "awaitingSteer": "等待引導指令確認",

@@ -10,6 +10,7 @@ import {
   type JobSnapshot,
 } from '../../shared/gjc-job-projection-protocol';
 import { useAuth } from '../components/auth/context/AuthContext';
+import { useMobileSocketSleep } from '../hooks/useMobileSocketSleep';
 import { useResumeSignal } from '../hooks/useResumeSignal';
 import { isMobileShell } from '../utils/mobileShell';
 
@@ -188,7 +189,10 @@ const useWebSocketConnection = (): WebSocketContextType => {
         if (!ownsSocket()) return;
         failedAttempts.current = 0;
         setIsConnected(true);
-        if (previouslyOpened.current) publish({ kind: 'websocket_reconnected', timestamp: Date.now() });
+        if (previouslyOpened.current) {
+          publish({ kind: 'websocket_reconnected', timestamp: Date.now() });
+          window.dispatchEvent(new Event('gajae:queue-retry'));
+        }
         previouslyOpened.current = true;
         subscribeJobs(socketGeneration);
       };
@@ -264,6 +268,19 @@ const useWebSocketConnection = (): WebSocketContextType => {
     };
   }, [cancelReconnect, connect, user]);
 
+  const suspend = useCallback(() => {
+    const socket = currentSocket.current;
+    if (socket?.bufferedAmount) return false;
+    cancelReconnect();
+    // Relinquish ownership before close so its event cannot start a retry.
+    currentSocket.current = null;
+    setWs(null);
+    setIsConnected(false);
+    socket?.close();
+    return true;
+  }, [cancelReconnect]);
+  const sleeping = useMobileSocketSleep(user?.id ?? user?.username ?? null, suspend);
+
   // A suspended page can keep a socket object after the connection underneath
   // it is gone, and no `close` event is guaranteed on wake. Without this, the
   // UI stayed "connected" while nothing was arriving: a run that finished
@@ -282,15 +299,14 @@ const useWebSocketConnection = (): WebSocketContextType => {
   }, [cancelReconnect, connect, user]);
   useResumeSignal(reconnectNow);
 
-  // The resume signal ignores a hidden page in the Android app, but the socket
-  // still announces approvals there, so it must not wait out a long delay.
+  // Until push takes over, the hidden socket still announces approvals.
   useEffect(() => {
     const onOnline = () => {
-      if (isMobileShell() && document.visibilityState === 'hidden') reconnectNow();
+      if (isMobileShell() && !sleeping.current && document.visibilityState === 'hidden') reconnectNow();
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [reconnectNow]);
+  }, [reconnectNow, sleeping]);
 
   useEffect(() => () => {
     isUnmounted.current = true;

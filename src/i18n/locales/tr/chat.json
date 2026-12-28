@@ -134,7 +134,7 @@
       "reviewBeforeSending": "Göndermeden önce düzenleyip kontrol edin",
       "recoveryNotice": "Yinelenen gönderimleri önlemek için kurtarılan iletiler bekletiliyor. İletiyi düzenleyin, metni ve ekleri kontrol edip gönderin. Mevcut taslağınız korunur.",
       "sendNext": "Başka bir mesajı sıraya koy",
-      "label": "Sıraya alındı",
+      "label": "Bu cihazda sıraya alındı",
       "willSend": "Geçerli çalıştırma bittiğinde gönderilir",
       "willFollow": "Yukarıdaki mesajlardan sonra gönderilir",
       "awaitingSteer": "Yönlendirme onayı bekleniyor",

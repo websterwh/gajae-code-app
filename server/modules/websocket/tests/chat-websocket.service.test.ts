@@ -477,8 +477,10 @@ test('chat.send refuses the turn when the session model cannot be resolved', asy
     await flushMessages();
 
     assert.equal(spawns, 0, 'no run starts on an unresolved model');
-    const failure = socket.sent.find((frame) => frame.kind === 'protocol_error');
+    const failure = socket.sent.find((frame) => frame.kind === 'error');
     assert.equal(failure?.code, 'MODEL_UNAVAILABLE');
+    // The run keeps it, so a viewer that was disconnected still learns of it.
+    assert.deepEqual(chatRunRegistry.replayEvents('pin-session', 0).map((event) => event.kind), ['error', 'complete']);
     assert.equal(chatRunRegistry.isProcessing('pin-session'), false, 'the run registry is released');
     socket.emit('close');
   });
