@@ -709,10 +709,23 @@
     "sessions": "L’agent peut agir sur ce téléphone depuis toutes vos sessions, y compris sur un ordinateur.",
     "privacy": "Le texte visible à l’écran est envoyé au modèle d’IA.",
     "approval": "Le mode d’autorisation de la session décide : « Demander » vous demande ici, « Approuver les modifications » lit seulement l’écran, « Contourner » ne demande jamais.",
-    "stop": "Pour arrêter à tout moment, utilisez Arrêter dans la superposition flottante.",
+    "stop": "Pour arrêter à tout moment, touchez la bulle flottante puis « Stop ».",
     "accessibility": "Accès à l’accessibilité requis",
     "accessibilityHint": "Activez Gajae dans les paramètres d’accessibilité d’Android, puis revenez ici.",
     "accessibilityAction": "Ouvrir les paramètres d’accessibilité",
+    "accessibilityShell": "Activer avec Shizuku",
+    "adb": "Accès ADB (facultatif)",
+    "adbState": {
+      "missing": "Avec l’application Shizuku, l’agent peut aussi exécuter des commandes shell ADB sur ce téléphone, sans root ni ordinateur.",
+      "stopped": "Shizuku est installé mais ne fonctionne pas. Ouvrez-le et démarrez-le. Il faut le redémarrer après chaque redémarrage du téléphone.",
+      "denied": "Shizuku fonctionne. Autorisez Gajae à l’utiliser.",
+      "ready": "L’agent peut exécuter des commandes shell ADB sur ce téléphone. Cela va plus loin que les touches, jusqu’aux réglages système et aux autres applications."
+    },
+    "adbAction": {
+      "missing": "Obtenir Shizuku",
+      "stopped": "Ouvrir Shizuku",
+      "denied": "Autoriser l’accès"
+    },
     "http": "Ce serveur utilise HTTP. Le contenu de l’écran et les commandes circulent sans chiffrement et peuvent être lus ou modifiés sur le réseau.",
     "outdated": "Cette version de l’application Android ne prend pas en charge ces réglages. Mettez l’application à jour pour les utiliser.",
     "failed": "Le téléphone n’a pas pu traiter la demande : {{reason}}"

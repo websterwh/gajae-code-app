@@ -2,6 +2,7 @@ import { CalendarClock, Paperclip, Pencil, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 import { useResumeSignal } from '../../../hooks/useResumeSignal';
 import { subscribeServerQueue } from '../utils/queuedMessageSync';
 
@@ -101,8 +102,9 @@ export default function ScheduledMessageQueue({
     };
     void refresh();
     const pollMs = hasRunning ? 2_000 : 10_000;
-    const timer = window.setInterval(() => { void refresh(); }, pollMs);
-    return () => { active = false; window.clearInterval(timer); };
+    // The resume signal below already refreshes a page that becomes visible.
+    const stopPolling = pollWhileVisible(() => { void refresh(); }, pollMs, { catchUp: false });
+    return () => { active = false; stopPolling(); };
   }, [sessionId, refreshKey, revision, hasRunning]);
 
   useEffect(() => subscribeServerQueue(() => setRevision(value => value + 1)), []);

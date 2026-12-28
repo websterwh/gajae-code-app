@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../../shared/view/ui/Collapsible';
 import { cn } from '../../../utils/cn';
+import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 import { egoFrameUrl, type EgoActivityPage, type EgoActivitySpace } from '../hooks/useEgoActivity';
 
 /** Display cadence of the frame; the server serves one capture per page per window. */
@@ -33,10 +34,7 @@ function BrowserFrame({ sessionId, spaceId, label }: { sessionId: string; spaceI
   const [tick, setTick] = useState(0);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    const timer = setInterval(() => setTick((value) => value + 1), FRAME_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => pollWhileVisible(() => setTick((value) => value + 1), FRAME_INTERVAL_MS), []);
 
   if (failed) return null;
   return (

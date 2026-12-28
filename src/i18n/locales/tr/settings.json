@@ -709,10 +709,23 @@
     "sessions": "Ajan, bilgisayardakiler dahil tüm oturumlarınızdan bu telefonda işlem yapabilir.",
     "privacy": "Ekranda görünen metin yapay zekâ modeline gönderilir.",
     "approval": "Oturumun izin modu belirler: “Sor” burada sorar, “Düzenlemeleri otomatik onayla” yalnızca ekranı okur, “Atla” hiç sormaz.",
-    "stop": "İstediğiniz zaman durdurmak için kayan penceredeki Durdur düğmesini kullanın.",
+    "stop": "İstediğiniz an durdurmak için kayan baloncuğa dokunup “Stop” düğmesine basın.",
     "accessibility": "Erişilebilirlik izni gerekli",
     "accessibilityHint": "Android erişilebilirlik ayarlarında Gajae’yi açın, ardından buraya dönün.",
     "accessibilityAction": "Erişilebilirlik ayarlarını aç",
+    "accessibilityShell": "Shizuku ile aç",
+    "adb": "ADB erişimi (isteğe bağlı)",
+    "adbState": {
+      "missing": "Shizuku uygulamasıyla ajan bu telefonda ADB kabuk komutları da çalıştırabilir. Root veya bilgisayar gerekmez.",
+      "stopped": "Shizuku yüklü ama çalışmıyor. Açıp başlatın. Telefon yeniden başlatıldığında tekrar başlatılması gerekir.",
+      "denied": "Shizuku çalışıyor. Gajae’nin kullanmasına izin verin.",
+      "ready": "Ajan bu telefonda ADB kabuk komutları çalıştırabilir. Bu, dokunmalardan daha geniştir; sistem ayarlarını ve diğer uygulamaları da kapsar."
+    },
+    "adbAction": {
+      "missing": "Shizuku’yu edinin",
+      "stopped": "Shizuku’yu aç",
+      "denied": "Erişime izin ver"
+    },
     "http": "Bu sunucu HTTP kullanıyor. Ekran içeriği ve komutlar şifrelenmeden iletilir; ağ yolunda okunabilir veya değiştirilebilir.",
     "outdated": "Android uygulamasının bu sürümü bu ayarları desteklemiyor. Kullanmak için uygulamayı güncelleyin.",
     "failed": "Telefon isteği tamamlayamadı: {{reason}}"

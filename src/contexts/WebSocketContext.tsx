@@ -11,6 +11,7 @@ import {
 } from '../../shared/gjc-job-projection-protocol';
 import { useAuth } from '../components/auth/context/AuthContext';
 import { useResumeSignal } from '../hooks/useResumeSignal';
+import { isMobileShell } from '../utils/mobileShell';
 
 export type ServerEvent = { kind?: string; type?: string; sessionId?: string; seq?: number; replayGeneration?: string | null; [key: string]: unknown };
 type JobSubscription = {
@@ -28,10 +29,22 @@ type WebSocketContextType = {
   sendMessage: (message: unknown) => boolean;
   subscribe: (listener: ServerEventListener) => () => void;
   registerJobSubscription: (subscription: JobSubscription) => () => void;
-  latestMessage: ServerEvent | null;
   isConnected: boolean;
   isServerDraining: boolean;
 };
+
+const RECONNECT_DELAY_MS = 3_000;
+const MAX_HIDDEN_RECONNECT_DELAY_MS = 60_000;
+
+/**
+ * The Android app keeps running behind other apps, so an unreachable server
+ * would be tried every three seconds for hours. Hidden there, the attempts
+ * spread out; becoming visible or getting the network back reconnects at once.
+ */
+const reconnectDelay = (failedAttempts: number): number =>
+  isMobileShell() && document.visibilityState === 'hidden'
+    ? Math.min(RECONNECT_DELAY_MS * 2 ** failedAttempts, MAX_HIDDEN_RECONNECT_DELAY_MS)
+    : RECONNECT_DELAY_MS;
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
 
@@ -88,6 +101,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
   const currentSocket = useRef<WebSocket | null>(null);
   const generation = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failedAttempts = useRef(0);
   const isUnmounted = useRef(false);
   const previouslyOpened = useRef(false);
   const eventListeners = useRef(new Set<ServerEventListener>());
@@ -96,7 +110,6 @@ const useWebSocketConnection = (): WebSocketContextType => {
   const lastUser = useRef(user);
   const draining = useRef(false);
   const [ws, setWs] = useState<WebSocket | null>(null);
-  const [latestMessage, setLatestMessage] = useState<ServerEvent | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isServerDraining, setIsServerDraining] = useState(false);
 
@@ -108,7 +121,6 @@ const useWebSocketConnection = (): WebSocketContextType => {
         console.error('WebSocket listener error:', error);
       }
     });
-    setLatestMessage(message);
   }, []);
 
   const cancelReconnect = useCallback(() => {
@@ -174,6 +186,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
 
       socket.onopen = () => {
         if (!ownsSocket()) return;
+        failedAttempts.current = 0;
         setIsConnected(true);
         if (previouslyOpened.current) publish({ kind: 'websocket_reconnected', timestamp: Date.now() });
         previouslyOpened.current = true;
@@ -203,7 +216,8 @@ const useWebSocketConnection = (): WebSocketContextType => {
         reconnectTimer.current = setTimeout(() => {
           reconnectTimer.current = null;
           if (!isUnmounted.current && generation.current === socketGeneration && !draining.current) connect(socketGeneration, authenticated);
-        }, 3000);
+        }, reconnectDelay(failedAttempts.current));
+        failedAttempts.current += 1;
       };
       socket.onerror = (event) => {
         if (ownsSocket()) console.error('WebSocket error:', event);
@@ -255,7 +269,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
   // UI stayed "connected" while nothing was arriving: a run that finished
   // during the sleep never delivered its terminal event, and the row sat on a
   // timer that had been counting wall-clock hours.
-  useResumeSignal(() => {
+  const reconnectNow = useCallback(() => {
     if (isUnmounted.current || draining.current || !user) return;
     const socket = currentSocket.current;
     if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
@@ -265,7 +279,18 @@ const useWebSocketConnection = (): WebSocketContextType => {
       try { socket.close(); } catch { /* already gone */ }
     }
     connect(generation.current, true);
-  });
+  }, [cancelReconnect, connect, user]);
+  useResumeSignal(reconnectNow);
+
+  // The resume signal ignores a hidden page in the Android app, but the socket
+  // still announces approvals there, so it must not wait out a long delay.
+  useEffect(() => {
+    const onOnline = () => {
+      if (isMobileShell() && document.visibilityState === 'hidden') reconnectNow();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [reconnectNow]);
 
   useEffect(() => () => {
     isUnmounted.current = true;
@@ -312,7 +337,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
     };
   }, [sendFrame]);
 
-  return useMemo(() => ({ ws, sendMessage, subscribe, registerJobSubscription, latestMessage, isConnected, isServerDraining }), [isConnected, isServerDraining, latestMessage, registerJobSubscription, sendMessage, subscribe, ws]);
+  return useMemo(() => ({ ws, sendMessage, subscribe, registerJobSubscription, isConnected, isServerDraining }), [isConnected, isServerDraining, registerJobSubscription, sendMessage, subscribe, ws]);
 };
 
 export const WebSocketProvider = ({ children }: { children: React.ReactNode }) => {

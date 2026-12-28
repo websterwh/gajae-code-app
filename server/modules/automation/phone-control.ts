@@ -9,6 +9,8 @@ import type { WebSocket } from 'ws';
 const ACTION_TIMEOUT_MS = 90_000;
 const MAX_FRAME_BYTES = 256 * 1024;
 const OPEN = 1;
+/** The phone closes with this code when it is locked, and reconnects once unlocked. */
+const CLOSE_LOCKED = 4001;
 
 type Reply = { id?: unknown; ok?: unknown; result?: unknown; error?: unknown };
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
@@ -20,6 +22,7 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
  */
 export class PhoneControlHub {
   private phone: WebSocket | null = null;
+  private locked = false;
   private readonly pending = new Map<string, Pending>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -29,6 +32,7 @@ export class PhoneControlHub {
     // The newest phone wins: a reconnect must not wait for the old socket to die.
     const previous = this.phone;
     this.phone = socket;
+    this.locked = false;
     if (previous) {
       this.failAll('Another phone connection replaced this one.');
       previous.close(4000, 'Replaced');
@@ -37,16 +41,17 @@ export class PhoneControlHub {
       if (this.phone === socket) this.receive(socket, raw.toString());
     });
     socket.on('error', () => socket.terminate());
-    socket.on('close', () => {
+    socket.on('close', (code?: number) => {
       if (this.phone !== socket) return;
       this.phone = null;
+      this.locked = code === CLOSE_LOCKED;
       this.failAll('The phone disconnected or control was stopped.');
     });
   }
 
   async run(appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
     if ((action as { action?: unknown } | null)?.action === 'status') {
-      return { connected: this.connected() };
+      return { connected: this.connected(), ...(this.locked ? { locked: true } : {}) };
     }
     // Sessions share one screen, so their actions run one at a time.
     const next = this.queue.then(() => this.send(appSessionId, action, signal));
@@ -61,6 +66,9 @@ export class PhoneControlHub {
   private send(appSessionId: string, action: unknown, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const phone = this.phone;
+    if (this.locked) {
+      throw new Error('The phone is locked or its screen is off. Ask the user to unlock it; it reconnects by itself within a few seconds.');
+    }
     if (!phone || !this.connected()) {
       throw new Error('No phone is connected. Turn on phone control in the Gajae Android app: Settings > Allow phone control.');
     }

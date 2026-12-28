@@ -709,10 +709,23 @@
     "sessions": "Der Agent kann dieses Telefon aus jeder deiner Sitzungen bedienen, auch von einem Computer aus.",
     "privacy": "Auf dem Bildschirm sichtbarer Text wird an das KI-Modell gesendet.",
     "approval": "Der Berechtigungsmodus der Sitzung entscheidet: „Fragen“ fragt dich hier, „Bearbeitungen automatisch freigeben“ liest nur den Bildschirm, „Umgehen“ fragt nie.",
-    "stop": "Mit „Stopp“ im schwebenden Overlay kannst du jederzeit abbrechen.",
+    "stop": "Zum Stoppen tippe jederzeit auf die schwebende Blase und dann auf „Stop“.",
     "accessibility": "Bedienungshilfen-Zugriff erforderlich",
     "accessibilityHint": "Aktiviere Gajae in den Android-Bedienungshilfen und kehre dann hierher zurück.",
     "accessibilityAction": "Bedienungshilfen öffnen",
+    "accessibilityShell": "Mit Shizuku einschalten",
+    "adb": "ADB-Zugriff (optional)",
+    "adbState": {
+      "missing": "Mit der App Shizuku kann der Agent auf diesem Telefon auch ADB-Shell-Befehle ausführen. Root oder ein Computer sind nicht nötig.",
+      "stopped": "Shizuku ist installiert, läuft aber nicht. Öffne und starte es. Nach einem Neustart des Telefons muss es erneut gestartet werden.",
+      "denied": "Shizuku läuft. Erlaube Gajae, es zu verwenden.",
+      "ready": "Der Agent kann auf diesem Telefon ADB-Shell-Befehle ausführen. Das reicht weiter als Tippen, auch bis zu Systemeinstellungen und anderen Apps."
+    },
+    "adbAction": {
+      "missing": "Shizuku holen",
+      "stopped": "Shizuku öffnen",
+      "denied": "Zugriff erlauben"
+    },
     "http": "Dieser Server verwendet HTTP. Bildschirminhalte und Befehle werden unverschlüsselt übertragen und können auf dem Netzwerkweg gelesen oder verändert werden.",
     "outdated": "Diese Version der Android-App unterstützt diese Einstellungen nicht. Aktualisiere die App, um sie zu verwenden.",
     "failed": "Das Telefon konnte die Anfrage nicht ausführen: {{reason}}"

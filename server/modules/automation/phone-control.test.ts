@@ -64,6 +64,17 @@ test('a disconnect or a replacement fails the running action', async () => {
   await assert.rejects(stopped, /stopped/);
 });
 
+test('a locked phone is reported as locked until it reconnects', async () => {
+  const hub = new PhoneControlHub();
+  const phone = connect(hub);
+  phone.readyState = 3;
+  phone.emit('close', 4001);
+  assert.deepEqual(await hub.run('one', { action: 'status' }), { connected: false, locked: true });
+  await assert.rejects(hub.run('one', { action: 'home' }), /locked/);
+  connect(hub);
+  assert.deepEqual(await hub.run('one', { action: 'status' }), { connected: true });
+});
+
 test('timeouts and aborts cancel the action on the phone', async () => {
   const hub = new PhoneControlHub(20);
   const phone = connect(hub);

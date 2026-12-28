@@ -3,36 +3,58 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <title>Connect to Gajae</title>
     <link rel="stylesheet" href="connect.css" />
     <script src="connect.js" defer></script>
   </head>
   <body>
     <main>
-      <img src="mark.svg" width="96" height="96" alt="" />
-      <h1>Connect to Gajae</h1>
-      <p>Enter a hostname or URL. HTTPS is tried first, then HTTP.</p>
-      <form id="connect">
-        <label for="address">Primary server (prefer local)</label>
-        <input id="address" type="text" inputmode="url" autocomplete="url" autocapitalize="none"
-          spellcheck="false" placeholder="gjc.local:8443" required />
-        <label for="fallbackAddress">External address (optional)</label>
-        <input id="fallbackAddress" type="text" inputmode="url" autocomplete="url" autocapitalize="none"
-          spellcheck="false" placeholder="gjc.example.com" aria-describedby="fallbackHint" />
-        <small id="fallbackHint">Use this address for the same server if the primary is unreachable or incompatible.</small>
+      <header>
+        <img src="mark.svg" width="88" height="88" alt="" />
+        <h1>Connect to Gajae</h1>
+      </header>
+      <form id="connect" class="card" novalidate>
+        <div class="field">
+          <input id="address" type="text" inputmode="url" enterkeyhint="go" autocomplete="url"
+            autocapitalize="none" spellcheck="false" placeholder="gjc.example.com" required
+            aria-describedby="addressError" />
+          <label for="address">Server address</label>
+          <p id="addressError" class="support invalid" role="alert"></p>
+        </div>
+        <button id="addLocal" class="text" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z" /></svg>
+          Add local address
+        </button>
+        <div id="local" class="field" hidden>
+          <input id="localAddress" type="text" inputmode="url" enterkeyhint="go" autocomplete="url"
+            autocapitalize="none" spellcheck="false" placeholder="192.168.1.20:3001"
+            aria-describedby="localHint" />
+          <label for="localAddress">Local address (optional)</label>
+          <p id="localHint" class="support">Used first when you are at home.</p>
+        </div>
         <p id="error" role="alert"></p>
-        <button type="submit">Connect</button>
+        <button id="submit" class="filled" type="submit">
+          <svg class="progress" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" /></svg>
+          <span id="submitLabel">Connect</span>
+        </button>
+        <p id="status" role="status"></p>
+        <button id="password" class="tonal" type="button" hidden>Use a password instead</button>
       </form>
-      <section id="risk" role="alertdialog" aria-labelledby="riskTitle" aria-describedby="riskText" hidden>
+    </main>
+    <dialog id="risk" role="alertdialog" aria-labelledby="riskTitle"
+      aria-describedby="riskAddress riskText fingerprint">
+      <div class="content">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1 21h22zm0 4 7.5 13h-15zm-1 4v5h2v-5zm0 6v2h2v-2z" /></svg>
         <h2 id="riskTitle"></h2>
         <p id="riskAddress"></p>
         <p id="riskText"></p>
         <p id="fingerprint"></p>
-        <button id="decline" type="button">Do not connect</button>
-        <button id="accept" type="button">Connect anyway</button>
-      </section>
-      <p id="status" role="status"></p>
-      <button id="password" type="button" hidden>Use a password instead</button>
-    </main>
+      </div>
+      <div class="actions">
+        <button id="decline" class="filled" type="button" autofocus>Do not connect</button>
+        <button id="accept" class="text danger" type="button">Connect anyway</button>
+      </div>
+    </dialog>
   </body>
 </html>

@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
 
+import { isMobileShell } from '../utils/mobileShell';
+import { pollWhileVisible } from '../utils/pollWhileVisible';
+
 /**
  * The events that mean "this page just came back": a laptop lid opened, a
  * phone unlocked, a bfcache restore, or the network returning. Browsers pause
@@ -9,6 +12,10 @@ import { useEffect, useRef } from 'react';
  * A wall-clock gap catches the wakes no event covers: some browsers deliver no
  * `visibilitychange`, `focus`, `pageshow` or `online` when the page was visible
  * the whole time the machine was suspended.
+ *
+ * The Android app stays alive behind other apps, where every network change and
+ * every doze would count as a return and refetch everything for nobody. There a
+ * hidden page has not come back: becoming visible is what reports it.
  */
 const WAKE_GAP_MS = 60_000;
 const HEARTBEAT_MS = 15_000;
@@ -19,8 +26,10 @@ export function useResumeSignal(onResume: () => void): void {
 
   useEffect(() => {
     let lastTick = Date.now();
+    const mobileShell = isMobileShell();
 
     const resume = () => {
+      if (mobileShell && document.visibilityState === 'hidden') return;
       lastTick = Date.now();
       callback.current();
     };
@@ -35,11 +44,13 @@ export function useResumeSignal(onResume: () => void): void {
 
     // Timers are throttled while hidden but still fire eventually; the gap is
     // what says whether the machine actually slept.
-    const heartbeat = window.setInterval(() => {
+    const beat = () => {
       const now = Date.now();
       if (now - lastTick > WAKE_GAP_MS) resume();
       lastTick = now;
-    }, HEARTBEAT_MS);
+    };
+    const heartbeat = mobileShell ? undefined : window.setInterval(beat, HEARTBEAT_MS);
+    const stopVisibleHeartbeat = mobileShell ? pollWhileVisible(beat, HEARTBEAT_MS, { catchUp: false }) : undefined;
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
@@ -47,6 +58,7 @@ export function useResumeSignal(onResume: () => void): void {
       window.removeEventListener('online', resume);
       window.removeEventListener('focus', resume);
       window.clearInterval(heartbeat);
+      stopVisibleHeartbeat?.();
     };
   }, []);
 }

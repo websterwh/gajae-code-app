@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { authenticatedFetch } from '../../../utils/api';
 import { cn } from '../../../utils/cn';
+import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 
 type Task = { id: string; sessionId: string; model: string; prompt: string; dueAt: number; state: string; intervalMs: number | null; lastOutcome: string | null; attempt: number };
 
@@ -42,8 +43,7 @@ export default function ScheduledTasksControl() {
   useEffect(() => {
     if (!open) return;
     void reload();
-    const interval = setInterval(() => { void reload(); }, 10_000);
-    return () => clearInterval(interval);
+    return pollWhileVisible(() => { void reload(); }, 10_000);
   }, [open, reload]);
   async function control(id: string, action: string) {
     try {

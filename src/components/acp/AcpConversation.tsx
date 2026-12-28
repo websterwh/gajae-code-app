@@ -17,10 +17,18 @@ import ModelAndReasoningPicker from '../chat/view/ModelAndReasoningPicker';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { isTouchOrMobileDevice } from '../../hooks/useDeviceSettings';
 import { useDurableComposerDraft } from '../chat/hooks/useDurableComposerDraft';
+import { isMobileShell } from '../../utils/mobileShell';
 import { PROJECTS_QUERY_KEY } from '../../hooks/useProjectsQuery';
 
 import { acpMessages } from './acpMessages';
 import { acpRequest, type AcpEvent, type SessionView } from './acpClient';
+
+/**
+ * Behind another app on the phone nobody sees the answer arrive. The server
+ * keeps the events, and an occasional read keeps it from retiring the session.
+ */
+const HIDDEN_POLL_MS = 60_000;
+const pollDelay = (ms: number) => isMobileShell() && document.visibilityState === 'hidden' ? HIDDEN_POLL_MS : ms;
 
 export default function AcpConversation({ session, project, density }: { session: ProjectSession; project: Project; density?: ToolOutputDensity }) {
   const id = session.id.slice(4);
@@ -85,13 +93,21 @@ export default function AcpConversation({ session, project, density }: { session
   }, [client, route]);
   useEffect(() => {
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
-      try { const next = await refresh(); if (alive) timer = setTimeout(poll, next.busy ? 250 : 2500); }
-      catch (cause) { if (alive) { setError(cause instanceof Error ? cause.message : 'Could not load conversation.'); timer = setTimeout(poll, 5000); } }
+      timer = undefined;
+      try { const next = await refresh(); if (alive) timer = setTimeout(poll, pollDelay(next.busy ? 250 : 2500)); }
+      catch (cause) { if (alive) { setError(cause instanceof Error ? cause.message : 'Could not load conversation.'); timer = setTimeout(poll, pollDelay(5000)); } }
     }
+    // No timer means a read is in flight, and it picks its own next delay.
+    const pollOnReturn = () => {
+      if (!isMobileShell() || document.visibilityState === 'hidden' || timer === undefined) return;
+      clearTimeout(timer);
+      void poll();
+    };
     void poll();
-    return () => { alive = false; clearTimeout(timer); };
+    document.addEventListener('visibilitychange', pollOnReturn);
+    return () => { alive = false; clearTimeout(timer); document.removeEventListener('visibilitychange', pollOnReturn); };
   }, [refresh]);
   const messages = useMemo(() => acpMessages(events, Boolean(view?.busy)), [events, view?.busy]);
   const followTail = useRef(true);

@@ -709,10 +709,23 @@
     "sessions": "代理可以從你的任何工作階段操作此手機，包括電腦上的工作階段。",
     "privacy": "畫面上可見的文字會傳送給 AI 模型。",
     "approval": "由工作階段的權限模式決定：「詢問」會在此詢問，「自動核准編輯」只讀取螢幕，「略過」從不詢問。",
-    "stop": "可隨時使用懸浮視窗中的「停止」來終止操作。",
+    "stop": "若要隨時停止，請點一下浮動泡泡，再按「Stop」。",
     "accessibility": "需要無障礙權限",
     "accessibilityHint": "請在 Android 無障礙設定中開啟 Gajae，然後返回此處。",
     "accessibilityAction": "開啟無障礙設定",
+    "accessibilityShell": "透過 Shizuku 開啟",
+    "adb": "ADB 存取（選用）",
+    "adbState": {
+      "missing": "使用 Shizuku 應用程式，代理也能在這支手機上執行 ADB shell 命令，不需要 root 或電腦。",
+      "stopped": "Shizuku 已安裝但未執行。請開啟並啟動它。手機重新開機後需要再次啟動 Shizuku。",
+      "denied": "Shizuku 正在執行。請允許 Gajae 使用它。",
+      "ready": "代理可以在這支手機上執行 ADB shell 命令。影響範圍比點按更廣，包括系統設定和其他應用程式。"
+    },
+    "adbAction": {
+      "missing": "取得 Shizuku",
+      "stopped": "開啟 Shizuku",
+      "denied": "允許存取"
+    },
     "http": "此伺服器使用 HTTP。畫面內容和指令以未加密方式傳輸，可能在網路途中遭讀取或竄改。",
     "outdated": "此版本的 Android 應用程式不支援這些設定。請更新應用程式後使用。",
     "failed": "手機無法完成要求：{{reason}}"

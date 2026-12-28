@@ -10,6 +10,7 @@ import { useRenameSession } from '../../../hooks/useRenameSession';
 import { api, authenticatedFetch } from '../../../utils/api';
 import { copyTextToClipboard } from '../../../utils/clipboard';
 import { downloadBlob, filenameFromContentDisposition } from '../../../utils/download';
+import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ProjectDeleteConfirmation, ProjectSortOrder, SessionDeleteConfirmation, SessionWithProvider } from '../types/types';
 import { clearLegacyStarredProjectIds, getAllSessions, readLegacyStarredProjectIds, readProjectSortOrder, sortProjects } from '../utils/utils';
 
@@ -59,10 +60,7 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
   const migrated = useRef(false);
   const refreshRef = useRef(onRefresh);
 
-  useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 60_000);
-    return () => clearInterval(interval);
-  }, []);
+  useEffect(() => pollWhileVisible(() => setCurrentTime(new Date()), 60_000), []);
 
   useEffect(() => setInitialSessionsLoaded(new Set()), [projects]);
 
@@ -82,10 +80,10 @@ export function useSidebarController(args: UseSidebarControllerArgs) {
     const onStorage = (event: StorageEvent) => { if (event.key === 'claude-settings') syncSort(); };
     syncSort();
     window.addEventListener('storage', onStorage);
-    const interval = setInterval(() => { if (document.hasFocus()) syncSort(); }, 1000);
+    const stopPolling = pollWhileVisible(() => { if (document.hasFocus()) syncSort(); }, 1000);
     return () => {
       window.removeEventListener('storage', onStorage);
-      clearInterval(interval);
+      stopPolling();
     };
   }, []);
 

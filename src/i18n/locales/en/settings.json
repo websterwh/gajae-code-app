@@ -709,10 +709,23 @@
     "sessions": "The agent can act on this phone from any of your sessions, including ones on a computer.",
     "privacy": "Text visible on the screen is sent to the AI model.",
     "approval": "The session’s permission mode decides: Ask asks you here, Auto-approve edits only reads the screen, and Bypass never asks.",
-    "stop": "To stop at any time, use Stop in the floating overlay.",
+    "stop": "To stop at any time, tap the floating bubble and press Stop.",
     "accessibility": "Accessibility access needed",
     "accessibilityHint": "Turn on Gajae in Android’s accessibility settings, then come back here.",
     "accessibilityAction": "Open accessibility settings",
+    "accessibilityShell": "Turn on with Shizuku",
+    "adb": "ADB access (optional)",
+    "adbState": {
+      "missing": "With the Shizuku app, the agent can also run ADB shell commands on this phone. No root or computer is needed.",
+      "stopped": "Shizuku is installed but not running. Open it and start it. After a restart of the phone it must be started again.",
+      "denied": "Shizuku is running. Allow Gajae to use it.",
+      "ready": "The agent can run ADB shell commands on this phone. This reaches further than taps, including system settings and other apps."
+    },
+    "adbAction": {
+      "missing": "Get Shizuku",
+      "stopped": "Open Shizuku",
+      "denied": "Allow access"
+    },
     "http": "This server uses HTTP. Screen content and commands travel unencrypted, so anyone on the network path can read or change them.",
     "outdated": "This version of the Android app does not support these settings. Update the app to use them.",
     "failed": "The phone could not complete the request: {{reason}}"

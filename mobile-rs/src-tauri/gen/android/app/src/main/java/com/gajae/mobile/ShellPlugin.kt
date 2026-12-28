@@ -9,6 +9,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
@@ -251,6 +253,16 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
           activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
           succeed(null)
         }
+        "phone.enable" -> PhoneShell.enableAccessibility(activity) { enabled ->
+          if (enabled) whenAvailable { succeed(phoneStatus()) } else fail("Shizuku could not turn on accessibility access.")
+        }
+        "phone.shell" ->
+          if (PhoneShell.state(activity) == "denied") {
+            PhoneShell.requestPermission(activity) { succeed(phoneStatus()) }
+          } else {
+            PhoneShell.open(activity)
+            succeed(phoneStatus())
+          }
         "voice.start" ->
           voice.start(request.getString("capture"), { reply.postMessage(it.toString()) }, { succeed(null) }, fail)
         "voice.stop" -> {
@@ -284,6 +296,13 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   private fun phoneStatus() = JSONObject()
     .put("active", PhoneLink.active)
     .put("available", PhoneControlService.available())
+    .put("shell", PhoneShell.state(activity))
+
+  /** Android connects a service shortly after it is turned on. */
+  private fun whenAvailable(attempts: Int = 20, then: () -> Unit) {
+    if (attempts == 0 || PhoneControlService.available()) return then()
+    Handler(Looper.getMainLooper()).postDelayed({ whenAvailable(attempts - 1, then) }, 150)
+  }
 
   private fun subscribe(publicKey: String, succeed: (Any?) -> Unit, fail: (String) -> Unit) {
     val register = {

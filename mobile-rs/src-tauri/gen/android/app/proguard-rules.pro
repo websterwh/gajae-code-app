@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Shizuku creates this class by name in another process.
+-keep class com.gajae.mobile.PhoneShellService {
+  public <init>();
+}

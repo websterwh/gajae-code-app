@@ -16,7 +16,7 @@ await i18n.init({ lng: 'en', resources: { en: { settings: english } }, interpola
 const copy = english.phone;
 const scope = window as unknown as Window & { GajaeMobile?: unknown; happyDOM: { setURL: (url: string) => void } };
 const originalUrl = window.location.href;
-let status: { active: boolean; available: boolean };
+let status: { active: boolean; available: boolean; shell?: keyof typeof copy.adbState };
 let ops: string[];
 let failures: Record<string, string>;
 
@@ -34,6 +34,8 @@ beforeEach(() => {
       const failure = failures[op];
       if (!failure && op === 'phone.start') status = { ...status, active: true };
       if (!failure && op === 'phone.stop') status = { ...status, active: false };
+      if (op === 'phone.enable') status = { ...status, available: true };
+      if (op === 'phone.shell') status = { ...status, shell: 'ready' };
       const answer = failure ? { id, error: failure } : { id, value: op === 'phone.status' ? status : null };
       queueMicrotask(() => listener({ data: JSON.stringify(answer) }));
     },
@@ -86,6 +88,23 @@ test('missing accessibility access opens Android settings and is rechecked on re
   assert.equal(screen.queryByRole('button', { name: copy.accessibilityAction }), null);
 });
 
+test('Shizuku can be set up and then turns on accessibility access', async () => {
+  status = { active: false, available: false, shell: 'denied' };
+  const toggle = await mount();
+  assert.ok(screen.getByText(copy.adbState.denied));
+  assert.equal(screen.queryByRole('button', { name: copy.accessibilityShell }), null);
+  await click(copy.adbAction.denied);
+  assert.ok(await screen.findByText(copy.adbState.ready));
+  await click(copy.accessibilityShell);
+  await waitFor(() => assert.equal(toggle.disabled, false));
+  assert.deepEqual(ops, ['phone.status', 'phone.shell', 'phone.status', 'phone.enable', 'phone.status']);
+});
+
+test('an app without ADB support does not mention it', async () => {
+  await mount();
+  assert.equal(screen.queryByText(copy.adb), null);
+});
+
 test('running phone control can be stopped even after accessibility access is lost', async () => {
   status = { active: true, available: false };
   const toggle = await mount();
@@ -136,6 +155,8 @@ test('every locale has the complete phone copy', () => {
     assert.ok(translated.mainTabs.phone, locale);
     assert.deepEqual(Object.keys(translated.phone), Object.keys(copy), locale);
     assert.ok(Object.values(translated.phone).every(Boolean), locale);
+    assert.deepEqual(Object.keys(translated.phone.adbState), Object.keys(copy.adbState), locale);
+    assert.deepEqual(Object.keys(translated.phone.adbAction), Object.keys(copy.adbAction), locale);
     assert.match(translated.phone.failed, /\{\{reason\}\}/u, locale);
   }
 });

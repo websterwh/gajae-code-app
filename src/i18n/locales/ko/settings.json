@@ -709,10 +709,23 @@
     "sessions": "에이전트는 컴퓨터의 세션을 포함한 모든 내 세션에서 이 휴대폰을 조작할 수 있습니다.",
     "privacy": "화면에 보이는 텍스트는 AI 모델로 전송됩니다.",
     "approval": "세션의 권한 모드를 따릅니다. ‘확인’은 여기에서 묻고, ‘편집 자동 승인’은 화면 읽기만 하며, ‘우회’는 묻지 않습니다.",
-    "stop": "언제든지 플로팅 오버레이의 중지를 눌러 멈출 수 있습니다.",
+    "stop": "언제든지 멈추려면 떠 있는 버블을 탭한 다음 ‘Stop’을 누르세요.",
     "accessibility": "접근성 권한 필요",
     "accessibilityHint": "Android 접근성 설정에서 Gajae를 켠 다음 여기로 돌아오세요.",
     "accessibilityAction": "접근성 설정 열기",
+    "accessibilityShell": "Shizuku로 켜기",
+    "adb": "ADB 접근(선택 사항)",
+    "adbState": {
+      "missing": "Shizuku 앱을 사용하면 에이전트가 이 휴대전화에서 ADB 셸 명령도 실행할 수 있습니다. 루팅이나 컴퓨터는 필요 없습니다.",
+      "stopped": "Shizuku가 설치되어 있지만 실행 중이 아닙니다. 앱을 열고 시작하세요. 휴대전화를 다시 시작하면 Shizuku도 다시 시작해야 합니다.",
+      "denied": "Shizuku가 실행 중입니다. Gajae의 사용을 허용하세요.",
+      "ready": "에이전트가 이 휴대전화에서 ADB 셸 명령을 실행할 수 있습니다. 시스템 설정과 다른 앱까지, 탭보다 넓은 범위에 영향을 줍니다."
+    },
+    "adbAction": {
+      "missing": "Shizuku 받기",
+      "stopped": "Shizuku 열기",
+      "denied": "접근 허용"
+    },
     "http": "이 서버는 HTTP를 사용합니다. 화면 내용과 명령이 암호화되지 않은 채 전송되어 네트워크 경로에서 읽히거나 변경될 수 있습니다.",
     "outdated": "이 버전의 Android 앱은 이 설정을 지원하지 않습니다. 사용하려면 앱을 업데이트하세요.",
     "failed": "휴대폰이 요청을 완료하지 못했습니다: {{reason}}"

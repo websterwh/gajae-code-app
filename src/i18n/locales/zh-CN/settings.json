@@ -709,10 +709,23 @@
     "sessions": "代理可以从你的任何会话操作此手机，包括电脑上的会话。",
     "privacy": "屏幕上可见的文字会发送给 AI 模型。",
     "approval": "由会话的权限模式决定：“询问”会在此询问，“自动批准编辑”只读取屏幕，“绕过”从不询问。",
-    "stop": "可随时使用悬浮窗中的“停止”来终止操作。",
+    "stop": "要随时停止，请点按悬浮气泡，然后按“Stop”。",
     "accessibility": "需要无障碍权限",
     "accessibilityHint": "请在 Android 无障碍设置中开启 Gajae，然后返回此处。",
     "accessibilityAction": "打开无障碍设置",
+    "accessibilityShell": "通过 Shizuku 开启",
+    "adb": "ADB 访问（可选）",
+    "adbState": {
+      "missing": "借助 Shizuku 应用，代理还可以在此手机上运行 ADB shell 命令，无需 root 或电脑。",
+      "stopped": "Shizuku 已安装但未运行。请打开并启动它。手机重启后需要重新启动 Shizuku。",
+      "denied": "Shizuku 正在运行。请允许 Gajae 使用它。",
+      "ready": "代理可以在此手机上运行 ADB shell 命令。其作用范围比点按更广，包括系统设置和其他应用。"
+    },
+    "adbAction": {
+      "missing": "获取 Shizuku",
+      "stopped": "打开 Shizuku",
+      "denied": "允许访问"
+    },
     "http": "此服务器使用 HTTP。屏幕内容和命令以未加密方式传输，可能在网络途中被读取或篡改。",
     "outdated": "此版本的 Android 应用不支持这些设置。请更新应用后使用。",
     "failed": "手机无法完成请求：{{reason}}"
