@@ -17,11 +17,21 @@ const copy = english.phone;
 const scope = window as unknown as Window & { GajaeMobile?: unknown; happyDOM: { setURL: (url: string) => void } };
 const originalUrl = window.location.href;
 let status: { active: boolean; available: boolean; shell?: keyof typeof copy.adbState };
+let updateStatus: {
+  version: string;
+  state: string;
+  progress: number;
+  error: string | null;
+  shizukuReady: boolean;
+  method: 'shizuku' | 'system';
+  latest: { version: string; tag: string; name: string; notes: string; publishedAt: string; apkName: string; apkSize: number } | null;
+} | null;
 let ops: string[];
 let failures: Record<string, string>;
 
 beforeEach(() => {
   status = { active: false, available: true };
+  updateStatus = null;
   ops = [];
   failures = {};
   scope.happyDOM.setURL('https://gajae.example/');
@@ -36,7 +46,32 @@ beforeEach(() => {
       if (!failure && op === 'phone.stop') status = { ...status, active: false };
       if (op === 'phone.enable') status = { ...status, available: true };
       if (op === 'phone.shell') status = { ...status, shell: 'ready' };
-      const answer = failure ? { id, error: failure } : { id, value: op === 'phone.status' ? status : null };
+      if (!failure && op === 'update.check' && updateStatus) {
+        updateStatus = {
+          ...updateStatus,
+          state: 'available',
+          latest: {
+            version: '0.5.0',
+            tag: 'mobile-v0.5.0',
+            name: 'Gajae 0.5.0',
+            notes: 'notes',
+            publishedAt: '2026-12-28T06:00:00Z',
+            apkName: 'gajae-mobile-0.5.0-android-arm64.apk',
+            apkSize: 1024,
+          },
+        };
+      }
+      if (!failure && op === 'update.install' && updateStatus) {
+        updateStatus = { ...updateStatus, state: 'installing' };
+      }
+      const value = op === 'phone.status'
+        ? status
+        : op === 'update.status' || op === 'update.check' || op === 'update.install'
+          ? updateStatus
+          : null;
+      const answer = failure || (op === 'update.status' && updateStatus === null)
+        ? { id, error: failure ?? 'Unknown request.' }
+        : { id, value };
       queueMicrotask(() => listener({ data: JSON.stringify(answer) }));
     },
   };
@@ -71,7 +106,7 @@ test('the switch starts and stops phone control and the server button opens the 
   await act(async () => { fireEvent.click(toggle); });
   await waitFor(() => assert.equal(toggle.getAttribute('aria-checked'), 'false'));
   await click(copy.changeAction);
-  assert.deepEqual(ops, ['phone.status', 'phone.start', 'phone.status', 'phone.stop', 'phone.status', 'server.change']);
+  assert.deepEqual(ops, ['phone.status', 'update.status', 'phone.start', 'phone.status', 'update.status', 'phone.stop', 'phone.status', 'update.status', 'server.change']);
   for (const line of [copy.sessions, copy.privacy, copy.approval, copy.stop]) assert.ok(screen.getByText(line));
   assert.equal(screen.queryByText(copy.http), null);
 });
@@ -97,7 +132,7 @@ test('Shizuku can be set up and then turns on accessibility access', async () =>
   assert.ok(await screen.findByText(copy.adbState.ready));
   await click(copy.accessibilityShell);
   await waitFor(() => assert.equal(toggle.disabled, false));
-  assert.deepEqual(ops, ['phone.status', 'phone.shell', 'phone.status', 'phone.enable', 'phone.status']);
+  assert.deepEqual(ops, ['phone.status', 'update.status', 'phone.shell', 'phone.status', 'update.status', 'phone.enable', 'phone.status', 'update.status']);
 });
 
 test('an app without ADB support does not mention it', async () => {
@@ -148,6 +183,24 @@ test('an HTTP server shows a warning without blocking control', async () => {
   assert.equal(toggle.disabled, false);
 });
 
+test('app updates check and prefer Shizuku when ready', async () => {
+  updateStatus = {
+    version: '0.4.0',
+    state: 'idle',
+    progress: 0,
+    error: null,
+    shizukuReady: true,
+    method: 'shizuku',
+    latest: null,
+  };
+  await mount();
+  assert.ok(screen.getByText('Installed version 0.4.0'));
+  await click(copy.update.check);
+  assert.ok(await screen.findByText(/Version 0\.5\.0 is available\./u));
+  await click(copy.update.installShizuku);
+  assert.ok(ops.includes('update.install'));
+});
+
 test('every locale has the complete phone copy', () => {
   for (const locale of ['en', 'ko', 'de', 'fr', 'it', 'ja', 'ru', 'tr', 'zh-CN', 'zh-TW']) {
     const file = new URL(`../../../../i18n/locales/${locale}/settings.json`, import.meta.url);
@@ -157,6 +210,8 @@ test('every locale has the complete phone copy', () => {
     assert.ok(Object.values(translated.phone).every(Boolean), locale);
     assert.deepEqual(Object.keys(translated.phone.adbState), Object.keys(copy.adbState), locale);
     assert.deepEqual(Object.keys(translated.phone.adbAction), Object.keys(copy.adbAction), locale);
+    assert.deepEqual(Object.keys(translated.phone.update), Object.keys(copy.update), locale);
+    assert.ok(Object.values(translated.phone.update).every(Boolean), locale);
     assert.match(translated.phone.failed, /\{\{reason\}\}/u, locale);
   }
 });

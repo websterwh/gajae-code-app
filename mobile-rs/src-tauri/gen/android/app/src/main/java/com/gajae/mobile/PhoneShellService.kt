@@ -3,6 +3,7 @@ package com.gajae.mobile
 import android.content.ComponentName
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
@@ -21,6 +22,8 @@ private const val MAX_OUTPUT_BYTES = 48 * 1024
 // Android may freeze the app before it stops this process, so it also stops itself.
 private const val IDLE_EXIT_MS = 60_000L
 private const val SETTINGS_TIMEOUT_MS = 5_000L
+private const val INSTALL_TIMEOUT_MS = 120_000L
+private const val MAX_APK_BYTES = 150L * 1024L * 1024L
 private const val ENABLED_SERVICES = "enabled_accessibility_services"
 private const val MARK = "GAJAE_COMMAND"
 private val NOTHING = File("/dev/null")
@@ -78,6 +81,81 @@ class PhoneShellService : IPhoneShell.Stub() {
       settings("put", "--user", user, "secure", ENABLED_SERVICES, value) ?: return false
     }
     return settings("put", "--user", user, "secure", "accessibility_enabled", "1") != null
+  }
+
+  override fun installApk(apk: ParcelFileDescriptor, sizeBytes: Long, userId: Int): String {
+    if (sizeBytes <= 0L || sizeBytes > MAX_APK_BYTES) {
+      runCatching { apk.close() }
+      return failure("Invalid APK size.").toString()
+    }
+    var sessionId: String? = null
+    try {
+      ParcelFileDescriptor.AutoCloseInputStream(apk).use { input ->
+        val created = packageCmd("install-create", "-r", "--user", userId.toString(), "-S", sizeBytes.toString())
+        if (created.code != 0) {
+          return failure(created.output.trim().ifEmpty { "Could not create install session." }).toString()
+        }
+        val id = UpdateLogic.parseInstallSessionId(created.output)
+          ?: return failure("Could not read install session id: ${created.output.trim()}").toString()
+        sessionId = id
+
+        val written = packageWrite(id, sizeBytes, input)
+        if (written.code != 0) {
+          packageCmd("install-abandon", id)
+          sessionId = null
+          return failure(written.output.trim().ifEmpty { "Could not write APK to install session." }).toString()
+        }
+
+        val committed = packageCmd("install-commit", id)
+        if (committed.code != 0) {
+          packageCmd("install-abandon", id)
+          sessionId = null
+          return failure(committed.output.trim().ifEmpty { "Package installation failed." }).toString()
+        }
+        sessionId = null
+        return JSONObject().put("ok", true).toString()
+      }
+    } catch (error: Exception) {
+      sessionId?.let { runCatching { packageCmd("install-abandon", it) } }
+      return failure(error.message ?: "Shizuku installation failed.").toString()
+    }
+  }
+
+  private fun packageCmd(vararg arguments: String): Outcome.Exited {
+    val command = listOf("/system/bin/cmd", "package") + arguments
+    val outcome = execute(UUID.randomUUID().toString(), command, INSTALL_TIMEOUT_MS, mergeErrors = true)
+    return when (outcome) {
+      is Outcome.Exited -> outcome
+      Outcome.TimedOut -> Outcome.Exited(1, "Package installer timed out.", truncated = false)
+      Outcome.Stopped -> Outcome.Exited(1, "Package installation was cancelled.", truncated = false)
+    }
+  }
+
+  private fun packageWrite(sessionId: String, sizeBytes: Long, input: InputStream): Outcome.Exited {
+    val command = listOf("/system/bin/cmd", "package", "install-write", "-S", sizeBytes.toString(), sessionId, "base", "-")
+    val builder = ProcessBuilder(command).redirectErrorStream(true)
+    builder.environment().remove("CLASSPATH")
+    val process = builder.start()
+    val output = Output(process.inputStream)
+    val writer = thread(name = "apk-write") {
+      try {
+        process.outputStream.use { out -> input.copyTo(out, bufferSize = 32 * 1024) }
+      } catch (_: IOException) {
+        // Process exited early; its output carries the reason.
+      }
+    }
+    val exited = try {
+      process.waitFor(INSTALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    } finally {
+      if (process.isAlive) process.destroyForcibly()
+      writer.join(2_000)
+    }
+    output.finish()
+    return if (exited) {
+      Outcome.Exited(process.exitValue(), output.text(), output.truncated)
+    } else {
+      Outcome.Exited(1, "Timed out writing APK to install session.", truncated = false)
+    }
   }
 
   override fun destroy() {

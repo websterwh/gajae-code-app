@@ -1,8 +1,9 @@
 //! Rust side of the Android `ShellPlugin`.
+use gajae_client_core::server::ProbeResult;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
-    AppHandle, Manager, Wry,
+    AppHandle, Manager, Url, Wry,
 };
 
 struct Shell(PluginHandle<Wry>);
@@ -15,6 +16,17 @@ struct ChangeServer {
 #[derive(Deserialize)]
 struct SignedIn {
     url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum NativeProbeReply {
+    Ready { trusted: bool },
+    PlainReady,
+    Untrusted { fingerprint: String },
+    Unreachable { detail: String },
+    RedirectsToHttps,
+    Refused { detail: String },
 }
 
 pub fn init() -> TauriPlugin<Wry> {
@@ -85,4 +97,50 @@ pub fn show_message(app: &AppHandle, text: &str) {
     {
         eprintln!("Could not show a message: {error}");
     }
+}
+
+/// Probes a server origin via Android's native OkHttp network stack.
+pub async fn probe_server(app: &AppHandle, url: &Url, certificate: Option<&str>) -> ProbeResult {
+    let payload = serde_json::json!({
+        "origin": url.origin().ascii_serialization(),
+        "certificate": certificate,
+    });
+    match app
+        .state::<Shell>()
+        .0
+        .run_mobile_plugin_async::<NativeProbeReply>("probeServer", payload)
+        .await
+    {
+        Ok(NativeProbeReply::Ready { trusted }) => ProbeResult::Ready { trusted },
+        Ok(NativeProbeReply::PlainReady) => ProbeResult::PlainReady,
+        Ok(NativeProbeReply::Untrusted { fingerprint }) => ProbeResult::Untrusted(fingerprint),
+        Ok(NativeProbeReply::Unreachable { detail }) => ProbeResult::Unreachable(Some(detail)),
+        Ok(NativeProbeReply::RedirectsToHttps) => ProbeResult::RedirectsToHttps,
+        Ok(NativeProbeReply::Refused { detail }) => ProbeResult::Refused(detail),
+        Err(error) => ProbeResult::Unreachable(Some(error.to_string())),
+    }
+}
+
+pub async fn update_status(app: &AppHandle) -> Result<serde_json::Value, String> {
+    app.state::<Shell>()
+        .0
+        .run_mobile_plugin_async("updateStatus", ())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn check_update(app: &AppHandle) -> Result<serde_json::Value, String> {
+    app.state::<Shell>()
+        .0
+        .run_mobile_plugin_async("checkUpdate", ())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn install_update(app: &AppHandle) -> Result<serde_json::Value, String> {
+    app.state::<Shell>()
+        .0
+        .run_mobile_plugin_async("installUpdate", ())
+        .await
+        .map_err(|e| e.to_string())
 }

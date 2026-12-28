@@ -728,6 +728,21 @@
     },
     "http": "このサーバーは HTTP を使用しています。画面の内容とコマンドは暗号化されずに送信され、通信経路上で読み取られたり変更されたりする可能性があります。",
     "outdated": "このバージョンの Android アプリはこれらの設定に対応していません。使用するにはアプリを更新してください。",
-    "failed": "スマートフォンで要求を完了できませんでした: {{reason}}"
+    "failed": "スマートフォンで要求を完了できませんでした: {{reason}}",
+    "update": {
+      "title": "アプリのアップデート",
+      "version": "インストール済みバージョン {{version}}",
+      "check": "アップデートを確認",
+      "checking": "アップデートを確認中…",
+      "upToDate": "最新バージョンです。",
+      "available": "バージョン {{version}} が利用可能です。",
+      "shizukuHint": "Shizuku でサイレントインストールします。",
+      "systemHint": "ダウンロードして SHA-256 と署名を検証し、Android インストーラーを開きます。",
+      "installShizuku": "Shizuku でインストール",
+      "installSystem": "アップデートをインストール",
+      "downloading": "ダウンロード中… {{progress}}%",
+      "verifying": "アップデートを検証中…",
+      "installing": "アップデートをインストール中…"
+    }
   }
 }

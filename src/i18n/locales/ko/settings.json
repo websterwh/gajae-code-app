@@ -728,6 +728,21 @@
     },
     "http": "이 서버는 HTTP를 사용합니다. 화면 내용과 명령이 암호화되지 않은 채 전송되어 네트워크 경로에서 읽히거나 변경될 수 있습니다.",
     "outdated": "이 버전의 Android 앱은 이 설정을 지원하지 않습니다. 사용하려면 앱을 업데이트하세요.",
-    "failed": "휴대폰이 요청을 완료하지 못했습니다: {{reason}}"
+    "failed": "휴대폰이 요청을 완료하지 못했습니다: {{reason}}",
+    "update": {
+      "title": "앱 업데이트",
+      "version": "설치된 버전 {{version}}",
+      "check": "업데이트 확인",
+      "checking": "업데이트 확인 중…",
+      "upToDate": "최신 버전입니다.",
+      "available": "버전 {{version}}을(를) 사용할 수 있습니다.",
+      "shizukuHint": "Shizuku로 조용히 설치합니다.",
+      "systemHint": "다운로드 후 SHA-256과 서명을 확인하고 Android 설치 프로그램을 엽니다.",
+      "installShizuku": "Shizuku로 설치",
+      "installSystem": "업데이트 설치",
+      "downloading": "다운로드 중… {{progress}}%",
+      "verifying": "업데이트 확인 중…",
+      "installing": "업데이트 설치 중…"
+    }
   }
 }

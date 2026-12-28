@@ -41,6 +41,20 @@
         <p id="status" role="status"></p>
         <button id="password" class="tonal" type="button" hidden>Use a password instead</button>
       </form>
+      <section id="updater" class="updater" aria-label="App updates" hidden>
+        <div class="updater-row">
+          <span id="appVersion" class="updater-version"></span>
+          <button id="checkUpdate" class="text" type="button">Check for updates</button>
+        </div>
+        <div id="updateCard" class="updater-card" hidden>
+          <p id="updateTitle" class="updater-title"></p>
+          <p id="updateHint" class="updater-hint"></p>
+          <progress id="updateProgress" max="100" value="0" hidden></progress>
+          <p id="updateError" class="updater-error" role="alert"></p>
+          <button id="installUpdate" class="tonal" type="button">Install update</button>
+        </div>
+        <p id="updateNote" class="updater-note" role="status"></p>
+      </section>
     </main>
     <dialog id="risk" role="alertdialog" aria-labelledby="riskTitle"
       aria-describedby="riskAddress riskText fingerprint">

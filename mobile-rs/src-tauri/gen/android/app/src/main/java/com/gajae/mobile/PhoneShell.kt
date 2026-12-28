@@ -11,7 +11,9 @@ import android.os.DeadObjectException
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.Process
+import java.io.File
 import java.util.UUID
 import kotlin.concurrent.thread
 import org.json.JSONObject
@@ -26,6 +28,7 @@ private const val IDLE_MS = 30_000L
 private const val BIND_TIMEOUT_MS = 30_000L
 private const val REPLY_GRACE_MS = 10_000L
 private const val ACCESSIBILITY_TIMEOUT_MS = 15_000L
+private const val INSTALL_TIMEOUT_MS = 120_000L
 
 /**
  * Runs commands as the shell user through Shizuku. [PhoneShellService] does the
@@ -133,6 +136,35 @@ object PhoneShell {
     val job = Job(UUID.randomUUID().toString(), ACCESSIBILITY_TIMEOUT_MS, {
       it.enableAccessibility(component, userId)
     }) { result -> done(result.getOrDefault(false)) }
+    submit(context, job)
+  }
+
+  fun installApk(context: Context, apkFile: File, done: (Result<Unit>) -> Unit) {
+    val descriptor = try {
+      ParcelFileDescriptor.open(apkFile, ParcelFileDescriptor.MODE_READ_ONLY)
+    } catch (error: Exception) {
+      main.post { done(Result.failure(error)) }
+      return
+    }
+    val sizeBytes = apkFile.length()
+    val userId = Process.myUid() / 100_000
+    val job = Job(UUID.randomUUID().toString(), INSTALL_TIMEOUT_MS, { service ->
+      service.installApk(descriptor, sizeBytes, userId)
+    }) { result ->
+      runCatching { descriptor.close() }
+      val outcome = result.fold(
+        onSuccess = { raw ->
+          val reply = runCatching { JSONObject(raw) }.getOrNull()
+          if (reply?.optBoolean("ok") == true) {
+            Result.success(Unit)
+          } else {
+            Result.failure(ShellException(reply?.optString("error").orEmpty().ifEmpty { "Shizuku installation failed." }))
+          }
+        },
+        onFailure = { error -> Result.failure(error) }
+      )
+      done(outcome)
+    }
     submit(context, job)
   }
 

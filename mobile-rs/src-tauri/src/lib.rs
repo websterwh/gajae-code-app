@@ -66,7 +66,15 @@ async fn connect(
     attempt: server::Attempt,
 ) -> Result<Option<server::Prompt>, String> {
     let saved = state.settings.lock().map_err(|e| e.to_string())?.clone();
-    let next = match server::select(&attempt, &saved).await? {
+    let probe_app = app.clone();
+    let next = match server::select_with_probe(&attempt, &saved, |url, accepted| {
+        let probe_app = probe_app.clone();
+        let url = url.clone();
+        let accepted = accepted.map(str::to_owned);
+        async move { shell::probe_server(&probe_app, &url, accepted.as_deref()).await }
+    })
+    .await?
+    {
         server::Selection::Connected(settings) => settings,
         server::Selection::Ask(prompt) => return Ok(Some(prompt)),
     };
@@ -92,6 +100,21 @@ async fn connect(
 async fn password_sign_in(app: AppHandle) -> Result<(), String> {
     let server = current_server(&app).ok_or("Connect to a server first.")?;
     navigate(&app, server.join("/login").map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+async fn update_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    shell::update_status(&app).await
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<serde_json::Value, String> {
+    shell::check_update(&app).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<serde_json::Value, String> {
+    shell::install_update(&app).await
 }
 
 async fn sign_in(app: &AppHandle, server: &Url, target: &Url) -> Result<(), String> {
@@ -143,7 +166,14 @@ fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
 pub fn run() {
     tauri::Builder::default()
         .plugin(shell::init())
-        .invoke_handler(tauri::generate_handler![startup, connect, password_sign_in])
+        .invoke_handler(tauri::generate_handler![
+            startup,
+            connect,
+            password_sign_in,
+            update_status,
+            check_update,
+            install_update
+        ])
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("settings.json");
             app.manage(AppState {

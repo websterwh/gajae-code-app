@@ -728,6 +728,21 @@
     },
     "http": "Ce serveur utilise HTTP. Le contenu de l’écran et les commandes circulent sans chiffrement et peuvent être lus ou modifiés sur le réseau.",
     "outdated": "Cette version de l’application Android ne prend pas en charge ces réglages. Mettez l’application à jour pour les utiliser.",
-    "failed": "Le téléphone n’a pas pu traiter la demande : {{reason}}"
+    "failed": "Le téléphone n’a pas pu traiter la demande : {{reason}}",
+    "update": {
+      "title": "Mises à jour de l’application",
+      "version": "Version installée {{version}}",
+      "check": "Rechercher des mises à jour",
+      "checking": "Recherche de mises à jour…",
+      "upToDate": "Vous disposez de la dernière version.",
+      "available": "La version {{version}} est disponible.",
+      "shizukuHint": "Installation silencieuse avec Shizuku.",
+      "systemHint": "Télécharge, vérifie le SHA-256 et la signature, puis ouvre l’installateur Android.",
+      "installShizuku": "Installer avec Shizuku",
+      "installSystem": "Installer la mise à jour",
+      "downloading": "Téléchargement… {{progress}}%",
+      "verifying": "Vérification de la mise à jour…",
+      "installing": "Installation de la mise à jour…"
+    }
   }
 }
