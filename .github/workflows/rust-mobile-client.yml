@@ -88,6 +88,7 @@ jobs:
       - name: Test Android logic, chat layout and provider history
         working-directory: .
         run: |
+          node scripts/release/prime-ripgrep-cache.mjs
           npm ci --include=dev
           node mobile-rs/test-android.mjs
 
