@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import java.io.IOException
-import java.net.URLEncoder
+import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +21,11 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val READ_TIMEOUT_SECONDS = 45L
+
+/** Git, uploads, side chats and title generation answer only when their own work ends. */
+internal const val PROCESS_TIMEOUT_SECONDS = 600L
+
 class GajaeApiClient(
   internal val server: SavedServer,
   private val userAgent: String,
@@ -30,7 +35,7 @@ class GajaeApiClient(
   val httpClient: OkHttpClient = AcceptedCertificate.trust(
     OkHttpClient.Builder()
       .connectTimeout(15, TimeUnit.SECONDS)
-      .readTimeout(45, TimeUnit.SECONDS)
+      .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .pingInterval(25, TimeUnit.SECONDS)
       .followRedirects(false)
       .followSslRedirects(false)
@@ -42,6 +47,10 @@ class GajaeApiClient(
   @Volatile private var closed = false
   @Volatile private var retryMs = 1_500L
   private var subscribedSessions: Set<String> = emptySet()
+  private val replay = ChatReplay()
+
+  /** Steers without an answer yet; the server repeats their results on subscribe. */
+  var pendingSteers: (String) -> List<String> = { emptyList() }
 
   fun requestBuilder(url: String): Request.Builder {
     val builder = Request.Builder()
@@ -61,257 +70,109 @@ class GajaeApiClient(
     }
   }
 
-  // ---- Auth ----
+  // ---- Requests ----
 
-  fun fetchAuthStatus(onResult: (Result<GajaeAuthStatus>) -> Unit) {
-    thread(name = "gajae-auth-status") {
-      val result = runCatching {
-        val statusReq = requestBuilder("${server.origin}/api/auth/oidc/status")
-          .header("Accept", "application/json")
-          .get()
-          .build()
-        val statusJson = httpClient.newCall(statusReq).execute().use { resp ->
-          captureCookies(resp)
-          if (!resp.isSuccessful) throw IOException("Auth status HTTP ${resp.code}")
-          JSONObject(resp.body?.string().orEmpty())
-        }
-        val data = statusJson.optJSONObject("data") ?: statusJson
-        val enforced = data.optBoolean("enabled", data.optBoolean("oidcEnabled", false))
-        val ssoEnabled = data.optBoolean("ssoEnabled", data.optBoolean("configured", enforced))
-        val localEnabled = data.optBoolean("localEnabled", data.optBoolean("localLogin", false))
-        val mobileSignIn = data.optBoolean("mobileSignIn", false)
-        val userCheck = runCatching {
-          val userReq = requestBuilder("${server.origin}/api/auth/user")
-            .header("Accept", "application/json")
-            .get()
-            .build()
-          httpClient.newCall(userReq).execute().use { resp ->
-            captureCookies(resp)
-            resp.isSuccessful
-          }
-        }.getOrDefault(false)
-        val localInfo = if (!userCheck && enforced) {
-          runCatching {
-            val req = requestBuilder("${server.origin}/api/auth/local/status")
-              .header("Accept", "application/json")
-              .get()
-              .build()
-            httpClient.newCall(req).execute().use { resp ->
-              if (!resp.isSuccessful) null
-              else JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-            }
-          }.getOrNull()
-        } else null
-        val resolvedLocal = localEnabled || (localInfo?.optBoolean("hasPassword", false) == true)
-        GajaeAuthStatus(
-          oidcEnforced = enforced,
-          ssoEnabled = ssoEnabled || data.optString("loginUrl").isNotEmpty(),
-          localEnabled = resolvedLocal,
-          mobileSignIn = mobileSignIn,
-          signedIn = userCheck,
-          username = localInfo?.optString("username")?.takeIf { it.isNotBlank() },
-        )
-      }
+  /** Returns the response body; a refusal fails with the server's own message. */
+  internal fun executeText(request: Request, readTimeoutSeconds: Long = READ_TIMEOUT_SECONDS): String =
+    clientFor(readTimeoutSeconds).newCall(request).execute().use { resp ->
+      captureCookies(resp)
+      val body = resp.body?.string().orEmpty()
+      if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(body)}")
+      body
+    }
+
+  internal fun clientFor(readTimeoutSeconds: Long): OkHttpClient =
+    if (readTimeoutSeconds == READ_TIMEOUT_SECONDS) httpClient
+    else httpClient.newBuilder().readTimeout(readTimeoutSeconds, TimeUnit.SECONDS).build()
+
+  internal fun getText(path: String): String = executeText(requestBuilder("${server.origin}$path").get().build())
+
+  /** Runs [block] off the main thread and reports its outcome on it. */
+  internal fun <T> background(threadName: String, onResult: (Result<T>) -> Unit, block: () -> T) {
+    thread(name = threadName) {
+      val result = runCatching(block)
       mainHandler.post { onResult(result) }
     }
   }
 
-  fun fetchCurrentUser(onResult: (Result<GajaeUserInfo>) -> Unit) {
-    thread(name = "gajae-user") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/auth/user").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          if (!resp.isSuccessful) throw IOException("Not signed in (HTTP ${resp.code}).")
-          val obj = JSONObject(resp.body?.string().orEmpty())
-          val u = obj.optJSONObject("user") ?: obj.optJSONObject("data")?.optJSONObject("user") ?: obj
-          GajaeUserInfo(
-            id = u.optString("id").ifBlank { u.optString("sub", "user") },
-            email = u.optString("email").takeIf { it.isNotBlank() },
-            name = u.optString("name").ifBlank { u.optString("username") }.takeIf { it.isNotBlank() },
-          )
-        }
+  // ---- Auth ----
+
+  fun fetchAuthStatus(onResult: (Result<GajaeAuthStatus>) -> Unit) = background("gajae-auth-status", onResult) {
+    val raw = getText("/api/auth/oidc/status")
+    // Every /api/auth route answers without a session, so only a gated route
+    // tells whether the server admits this client.
+    val probe = requestBuilder("${server.origin}/api/user/ui-preferences").get().build()
+    val admitted = httpClient.newCall(probe).execute().use { resp ->
+      captureCookies(resp)
+      if (!resp.isSuccessful && resp.code != 401) {
+        throw IOException("HTTP ${resp.code}: ${extractErrorMessage(resp.body?.string().orEmpty())}")
       }
-      mainHandler.post { onResult(result) }
+      resp.isSuccessful
     }
+    val status = parseAuthStatus(raw, admitted)
+    if (!admitted && !status.oidcEnforced) throw IOException("This server requires an API key, which the app cannot send.")
+    status
+  }
+
+  fun fetchCurrentUser(onResult: (Result<GajaeUserInfo>) -> Unit) = background("gajae-user", onResult) {
+    val user = JSONObject(getText("/api/auth/user")).getJSONObject("user")
+    GajaeUserInfo(id = user.get("id").toString(), email = null, name = user.stringField("username"))
   }
 
   fun loginLocalPassword(
     username: String,
     password: String,
     onResult: (Result<Unit>) -> Unit,
-  ) {
-    thread(name = "gajae-local-login") {
-      val result = runCatching {
-        val payload = JSONObject()
-          .put("username", username.trim())
-          .put("password", password)
-          .toString()
-        val req = requestBuilder("${server.origin}/api/auth/local/login")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) {
-            val msg = runCatching {
-              JSONObject(body).optJSONObject("error")?.optString("message")
-                ?: JSONObject(body).optString("error")
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Sign-in failed (HTTP ${resp.code})."
-            throw IOException(msg)
-          }
-        }
-      }
-      mainHandler.post { onResult(result) }
+  ) = sendJsonAsync(
+    "gajae-local-login", "POST", "/api/auth/local/login",
+    JSONObject().put("username", username.trim()).put("password", password),
+  ) { res -> onResult(res.map { }) }
+
+  fun redeemOidcCode(code: String, verifier: String, onResult: (Result<Unit>) -> Unit) = background("gajae-oidc-finish", onResult) {
+    val path = "/api/auth/oidc/mobile/finish?code=${encodeSegment(code)}&verifier=${encodeSegment(verifier)}"
+    httpClient.newCall(requestBuilder("${server.origin}$path").get().build()).execute().use { resp ->
+      oidcFinishError(resp.code, resp.header("Location"))?.let { throw IOException(it) }
+      captureCookies(resp)
     }
   }
 
-  fun redeemOidcCode(code: String, verifier: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-oidc-finish") {
-      val result = runCatching {
-        val ec = URLEncoder.encode(code, "UTF-8")
-        val ev = URLEncoder.encode(verifier, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/auth/oidc/mobile/finish?code=$ec&verifier=$ev")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          if (resp.code !in 200..399) {
-            val body = resp.body?.string().orEmpty()
-            throw IOException("Sign-in verification failed (HTTP ${resp.code}): ${body.take(140)}")
-          }
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
-
-  fun logout(onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-logout") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/auth/logout")
-          .post("{}".toRequestBody("application/json".toMediaType()))
-          .build()
-        runCatching { httpClient.newCall(req).execute().close() }
-        ServerConnectionStore.clearCookies(server.origin)
-      }
-      mainHandler.post { onResult(result) }
+  /** The local session is dropped even when the server could not be told. */
+  fun logout(onResult: (Result<Unit>) -> Unit) = background("gajae-logout", onResult) {
+    try {
+      executeText(
+        requestBuilder("${server.origin}/api/auth/oidc/logout").post("{}".toRequestBody("application/json".toMediaType())).build()
+      )
+      Unit
+    } finally {
+      ServerConnectionStore.clearCookies(server.origin)
     }
   }
 
   // ---- UI Preferences ----
 
-  fun fetchUiPreferences(onResult: (Result<GajaeUiPreferences>) -> Unit) {
-    thread(name = "gajae-ui-prefs-get") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/ui-preferences").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          parseUiPreferences(resp.body?.string().orEmpty())
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  fun fetchUiPreferences(onResult: (Result<GajaeUiPreferences>) -> Unit) =
+    getTextAsync("gajae-ui-prefs-get", "/api/user/ui-preferences") { res -> onResult(res.mapCatching(::parseUiPreferences)) }
 
   fun updateUiPreferences(patch: Map<String, Boolean>, onResult: (Result<GajaeUiPreferences>) -> Unit) {
-    thread(name = "gajae-ui-prefs-put") {
-      val result = runCatching {
-        val payload = JSONObject()
-        patch.forEach { (k, v) -> payload.put(k, v) }
-        val req = requestBuilder("${server.origin}/api/ui-preferences")
-          .put(payload.toString().toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(140)}")
-          parseUiPreferences(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
+    val payload = JSONObject()
+    patch.forEach { (k, v) -> payload.put(k, v) }
+    sendJsonAsync("gajae-ui-prefs-put", "PUT", "/api/user/ui-preferences", payload) { res ->
+      onResult(res.mapCatching(::parseUiPreferences))
     }
   }
 
   // ---- Projects & Sessions ----
 
-  fun fetchProjects(onResult: (Result<List<GajaeProject>>) -> Unit) {
-    thread(name = "gajae-projects") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/projects?skipSync=1&sessionsLimit=40")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) {
-            throw IOException(
-              if (resp.code == 401 || resp.code == 403) "HTTP ${resp.code}"
-              else "HTTP ${resp.code}: ${body.take(180)}"
-            )
-          }
-          parseProjects(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  fun fetchProjects(onResult: (Result<List<GajaeProject>>) -> Unit) =
+    getTextAsync("gajae-projects", "/api/projects?skipSync=1&sessionsLimit=40") { res -> onResult(res.mapCatching(::parseProjects)) }
 
-  fun fetchMessages(
-    sessionId: String,
-    limit: Int = 100,
-    includeImages: Boolean = true,
-    onResult: (Result<List<GajaeChatMessage>>) -> Unit,
-  ) {
-    thread(name = "gajae-messages") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val req = requestBuilder(
-          "${server.origin}/api/providers/sessions/$encoded/messages?limit=$limit&offset=0&includeImages=$includeImages"
-        )
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-          parseMessages(sessionId, body)
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  fun fetchRunningSessions(onResult: (Result<Set<String>>) -> Unit) =
+    getTextAsync("gajae-running", "/api/providers/sessions/running") { res -> onResult(res.mapCatching(::parseRunningSessions)) }
 
-  fun fetchRunningSessions(onResult: (Result<Set<String>>) -> Unit) {
-    thread(name = "gajae-running") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/providers/sessions/running")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          val obj = JSONObject(body)
-          val data = obj.optJSONObject("data") ?: obj
-          val arr = data.optJSONArray("sessions")
-            ?: data.optJSONArray("running")
-            ?: JSONArray()
-          buildSet {
-            for (i in 0 until arr.length()) {
-              val item = arr.opt(i)
-              when (item) {
-                is String -> if (item.isNotBlank()) add(item)
-                is JSONObject -> {
-                  val sid = item.optString("sessionId").ifBlank { item.optString("id") }
-                  if (sid.isNotBlank()) add(sid)
-                }
-              }
-            }
-          }
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
-
+  /**
+   * [useWorktree] is a preference: like the web client, a folder that cannot
+   * host a worktree (not a repository root, or no commit yet) runs in place.
+   */
   fun createSession(
     projectId: String,
     projectName: String,
@@ -319,91 +180,39 @@ class GajaeApiClient(
     provider: String = "gjc",
     useWorktree: Boolean = false,
     onResult: (Result<GajaeSessionSummary>) -> Unit,
-  ) {
-    thread(name = "gajae-create-session") {
-      val result = runCatching {
-        val payload = JSONObject()
-          .put("provider", provider)
-          .put("projectPath", projectPath)
-          .toString()
-        val endpoint = if (useWorktree) "/api/providers/worktree-sessions" else "/api/providers/sessions"
-        val req = requestBuilder("${server.origin}$endpoint")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-          val obj = JSONObject(body)
-          val data = obj.optJSONObject("data") ?: obj
-          val sessionObj = data.optJSONObject("session") ?: data
-          val sid = sessionObj.optString("sessionId")
-            .ifBlank { sessionObj.optString("id") }
-            .ifBlank { throw IOException("Server did not return a session id.") }
-          val title = sessionObj.optString("summary")
-            .ifBlank { sessionObj.optString("title") }
-            .ifBlank { "New session" }
-          GajaeSessionSummary(
-            id = sid,
-            title = title,
-            projectId = projectId,
-            projectName = projectName,
-            provider = sessionObj.optString("provider", provider),
-            updatedAt = sessionObj.optString("lastActivity").ifBlank { null },
-          )
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+  ) = background("gajae-create-session", onResult) {
+    val worktree = useWorktree && runCatching {
+      parseGitStatus(getText("/api/git/status?project=${encodeSegment(projectId)}")).worktreeEligible
+    }.getOrDefault(false)
+    val endpoint = if (worktree) "/api/providers/worktree-sessions" else "/api/providers/sessions"
+    val payload = JSONObject().put("provider", provider).put("projectPath", projectPath).toString()
+    val raw = executeText(
+      requestBuilder("${server.origin}$endpoint").post(payload.toRequestBody("application/json".toMediaType())).build()
+    )
+    GajaeSessionSummary(
+      id = extractSessionId(raw),
+      title = "New session",
+      projectId = projectId,
+      projectName = projectName,
+      provider = provider,
+      updatedAt = null,
+    )
   }
 
-  fun renameSession(sessionId: String, summary: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-rename-session") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val payload = JSONObject().put("summary", summary.trim()).toString()
-        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
-          .put(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
+  fun renameSession(sessionId: String, summary: String, onResult: (Result<Unit>) -> Unit) =
+    sendJsonAsync("gajae-rename-session", "PUT", sessionPath(sessionId), JSONObject().put("summary", summary.trim())) { res ->
+      onResult(res.map { })
     }
-  }
 
   fun archiveSession(sessionId: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-archive-session") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
-          .delete()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+    val (method, path) = archiveSessionRequest(sessionId)
+    sendJsonAsync("gajae-archive-session", method, path) { res -> onResult(res.map { }) }
   }
 
   fun deleteSession(sessionId: String, force: Boolean = true, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-delete-session") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val qs = if (force) "?force=true" else ""
-        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded$qs")
-          .delete()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+    if (!force) return archiveSession(sessionId, onResult)
+    val query = if (isAcpSession(sessionId)) "" else "?force=true"
+    sendJsonAsync("gajae-delete-session", "DELETE", sessionPath(sessionId) + query) { res -> onResult(res.map { }) }
   }
 
   // ---- Images & Slash Commands ----
@@ -412,380 +221,152 @@ class GajaeApiClient(
     context: Context,
     uris: List<Uri>,
     onResult: (Result<List<GajaeImageRef>>) -> Unit,
-  ) {
-    thread(name = "gajae-upload-images") {
-      val result = runCatching {
-        val bodyBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
-        val resolver = context.contentResolver
-        var added = 0
-        for (uri in uris.take(5)) {
-          val mimeType = resolver.getType(uri) ?: "image/png"
-          var displayName = "image-${added + 1}.png"
-          resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-              c.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
-            }
-          }
-          val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IOException("Could not read $displayName")
-          bodyBuilder.addFormDataPart(
-            "images",
-            displayName,
-            bytes.toRequestBody(mimeType.toMediaTypeOrNull()),
-          )
-          added++
-        }
-        if (added == 0) throw IOException("No images selected.")
-        val req = requestBuilder("${server.origin}/api/assets/images")
-          .post(bodyBuilder.build())
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val raw = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("Upload failed (HTTP ${resp.code}): ${raw.take(160)}")
-          parseImageRefs(JSONObject(raw).optJSONArray("images"))
-        }
+  ) = background("gajae-upload-images", onResult) {
+    val resolver = context.contentResolver
+    // The route refuses a request with more than five files.
+    uris.chunked(5).flatMap { batch ->
+      val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+      batch.forEachIndexed { index, uri ->
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+          ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+          ?.takeIf { it.isNotBlank() } ?: "image-${index + 1}.png"
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Could not read $name")
+        form.addFormDataPart("images", name, bytes.toRequestBody((resolver.getType(uri) ?: "image/png").toMediaTypeOrNull()))
       }
-      mainHandler.post { onResult(result) }
+      val raw = executeText(
+        requestBuilder("${server.origin}/api/assets/images").post(form.build()).build(), PROCESS_TIMEOUT_SECONDS,
+      )
+      parseImageRefs(JSONObject(raw).getJSONArray("images"))
     }
   }
 
+  /** The provider's commands followed by its skills, as the web slash menu lists them. */
   fun fetchCommands(
     projectId: String? = null,
     sessionId: String? = null,
     provider: String = "gjc",
     onResult: (Result<List<GajaeSlashCommand>>) -> Unit,
-  ) {
-    thread(name = "gajae-commands") {
-      val result = runCatching {
-        val qs = buildList {
-          if (!projectId.isNullOrBlank()) add("projectId=${URLEncoder.encode(projectId, "UTF-8")}")
-          if (!sessionId.isNullOrBlank()) add("sessionId=${URLEncoder.encode(sessionId, "UTF-8")}")
-        }.joinToString("&").let { if (it.isEmpty()) "" else "?$it" }
-        val req = requestBuilder("${server.origin}/api/providers/$provider/commands$qs")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          val obj = JSONObject(resp.body?.string().orEmpty())
-          val data = obj.optJSONObject("data") ?: obj
-          val arr = data.optJSONArray("commands") ?: obj.optJSONArray("commands") ?: JSONArray()
-          buildList {
-            for (i in 0 until arr.length()) {
-              val c = arr.optJSONObject(i) ?: continue
-              val name = c.optString("name").trimStart('/').ifBlank { continue }
-              add(
-                GajaeSlashCommand(
-                  name = "/$name",
-                  description = c.optString("description").ifBlank { c.optString("summary") },
-                  source = c.optString("source").ifBlank { null },
-                )
-              )
-            }
-          }
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+  ) = background("gajae-commands", onResult) {
+    val query = commandQuery(projectId, sessionId)
+    parseCommands(getText("/api/providers/$provider/commands$query")) +
+      parseSkillCommands(getText("/api/providers/$provider/skills$query"))
   }
 
   // ---- Models & Effort ----
 
-  fun fetchModels(provider: String = "gjc", onResult: (Result<List<GajaeModelOption>>) -> Unit) {
-    thread(name = "gajae-models") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/providers/$provider/models")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-          parseModels(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  /** The last catalog the server returned; context previews need its window sizes. */
+  @Volatile internal var modelOptions: List<GajaeModelOption> = emptyList()
 
-  fun fetchActiveModel(sessionId: String, provider: String = "gjc", onResult: (Result<String?>) -> Unit) {
-    thread(name = "gajae-active-model") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/providers/$provider/sessions/$encoded/active-model")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          val data = JSONObject(body).optJSONObject("data") ?: JSONObject(body)
-          data.optString("model").ifBlank { data.optString("value") }.ifBlank { null }
-        }
-      }
-      mainHandler.post { onResult(result) }
+  fun fetchModels(provider: String = "gjc", onResult: (Result<List<GajaeModelOption>>) -> Unit) =
+    getTextAsync("gajae-models", "/api/providers/$provider/models") { res ->
+      onResult(res.mapCatching(::parseModels).onSuccess { modelOptions = it })
     }
-  }
+
+  /** The model pinned to the session, or null when it follows the default. */
+  fun fetchActiveModel(sessionId: String, provider: String = "gjc", onResult: (Result<String?>) -> Unit) =
+    getTextAsync("gajae-active-model", activeModelPath(sessionId, provider)) { res ->
+      onResult(res.mapCatching(::parseActiveModel))
+    }
 
   fun changeActiveModel(
     sessionId: String,
     model: String,
     provider: String = "gjc",
     onResult: (Result<String?>) -> Unit,
-  ) {
-    thread(name = "gajae-change-model") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val payload = JSONObject().put("model", model).toString()
-        val req = requestBuilder("${server.origin}/api/providers/$provider/sessions/$encoded/active-model")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-          val data = JSONObject(body).optJSONObject("data") ?: JSONObject(body)
-          data.optString("model").ifBlank { model }
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+  ) = sendJsonAsync("gajae-change-model", "POST", activeModelPath(sessionId, provider), JSONObject().put("model", model)) { res ->
+    onResult(res.mapCatching { parseActiveModel(it) ?: throw IOException("The server did not save the model.") })
   }
 
   // ---- Git ----
 
-  fun fetchGitStatus(projectId: String, onResult: (Result<GajaeGitStatus>) -> Unit) {
-    thread(name = "gajae-git-status") {
-      val result = runCatching {
-        val encoded = URLEncoder.encode(projectId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/git/status?project=$encoded").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-          parseGitStatus(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
+  /** With [sessionId] the session's own worktree is read instead of the project checkout. */
+  fun fetchGitStatus(projectId: String, sessionId: String? = null, onResult: (Result<GajaeGitStatus>) -> Unit) =
+    getTextAsync("gajae-git-status", "/api/git/status${gitQuery(projectId, sessionId)}") { res ->
+      onResult(res.mapCatching(::parseGitStatus))
     }
-  }
 
-  fun fetchGitDiff(projectId: String, filePath: String? = null, onResult: (Result<String>) -> Unit) {
-    thread(name = "gajae-git-diff") {
-      val result = runCatching {
-        val ep = URLEncoder.encode(projectId, "UTF-8")
-        val fileQuery = if (!filePath.isNullOrBlank()) "&file=${URLEncoder.encode(filePath, "UTF-8")}" else ""
-        val req = requestBuilder("${server.origin}/api/git/diff?project=$ep$fileQuery").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          parseGitDiff(body, filePath)
-        }
-      }
-      mainHandler.post { onResult(result) }
+  /** The route always returns every changed file; [filePath] selects one of them here. */
+  fun fetchGitDiff(projectId: String, filePath: String? = null, sessionId: String? = null, onResult: (Result<String>) -> Unit) =
+    getTextAsync("gajae-git-diff", "/api/git/diff${gitQuery(projectId, sessionId)}") { res ->
+      onResult(res.mapCatching { parseGitDiff(it, filePath) })
     }
-  }
 
-  fun fetchGitBranches(projectId: String, onResult: (Result<List<String>>) -> Unit) {
-    thread(name = "gajae-git-branches") {
-      val result = runCatching {
-        val ep = URLEncoder.encode(projectId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/git/branches?project=$ep").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          val arr = JSONObject(body).optJSONArray("branches") ?: JSONArray()
-          buildList {
-            for (i in 0 until arr.length()) {
-              when (val item = arr.opt(i)) {
-                is String -> add(item)
-                is JSONObject -> item.optString("name").ifBlank { null }?.let(::add)
-              }
-            }
-          }
-        }
-      }
-      mainHandler.post { onResult(result) }
+  fun fetchGitBranches(projectId: String, onResult: (Result<List<String>>) -> Unit) =
+    getTextAsync("gajae-git-branches", "/api/git/branches${gitQuery(projectId)}") { res ->
+      onResult(res.mapCatching(::parseGitBranches))
     }
-  }
 
-  fun checkoutBranch(projectId: String, branch: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-git-checkout") {
-      val result = runCatching {
-        val payload = JSONObject().put("project", projectId).put("branch", branch).toString()
-        val req = requestBuilder("${server.origin}/api/git/checkout")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  fun checkoutBranch(projectId: String, branch: String, onResult: (Result<Unit>) -> Unit) =
+    sendJsonAsync(
+      "gajae-git-checkout", "POST", "/api/git/checkout", JSONObject().put("project", projectId).put("branch", branch),
+    ) { res -> onResult(res.map { }) }
 
-  fun fetchGitCommits(projectId: String, limit: Int = 12, onResult: (Result<List<GajaeGitCommit>>) -> Unit) {
-    thread(name = "gajae-git-commits") {
-      val result = runCatching {
-        val ep = URLEncoder.encode(projectId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/git/commits?project=$ep&limit=$limit").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          val arr = JSONObject(body).optJSONArray("commits") ?: JSONArray()
-          buildList {
-            for (i in 0 until arr.length()) {
-              val c = arr.optJSONObject(i) ?: continue
-              val hash = c.optString("hash").ifBlank { c.optString("sha") }
-              add(
-                GajaeGitCommit(
-                  hash = hash,
-                  shortHash = hash.take(7),
-                  message = c.optString("message").ifBlank { c.optString("subject") },
-                  author = c.optString("author"),
-                  date = c.optString("date"),
-                )
-              )
-            }
-          }
-        }
-      }
-      mainHandler.post { onResult(result) }
+  fun fetchGitCommits(projectId: String, limit: Int = 12, onResult: (Result<List<GajaeGitCommit>>) -> Unit) =
+    getTextAsync("gajae-git-commits", "/api/git/commits${gitQuery(projectId)}&limit=$limit") { res ->
+      onResult(res.mapCatching(::parseGitCommits))
     }
-  }
 
-  fun gitCommit(projectId: String, message: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-git-commit") {
-      val result = runCatching {
-        val payload = JSONObject().put("project", projectId).put("message", message.trim()).toString()
-        val req = requestBuilder("${server.origin}/api/git/commit")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  /** Commits what is already staged; the server never stages files itself. */
+  fun gitCommit(projectId: String, message: String, sessionId: String? = null, onResult: (Result<Unit>) -> Unit) =
+    sendJsonAsync(
+      "gajae-git-commit", "POST", "/api/git/commit", gitPayload(projectId, sessionId).put("message", message.trim()),
+      PROCESS_TIMEOUT_SECONDS,
+    ) { res -> onResult(res.map { }) }
 
-  fun gitAction(projectId: String, action: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-git-$action") {
-      val result = runCatching {
-        val payload = JSONObject().put("project", projectId).toString()
-        val req = requestBuilder("${server.origin}/api/git/$action")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  /** [action] is `fetch`, `pull` or `push`. */
+  fun gitAction(projectId: String, action: String, sessionId: String? = null, onResult: (Result<Unit>) -> Unit) =
+    sendJsonAsync(
+      "gajae-git-$action", "POST", "/api/git/$action", gitPayload(projectId, sessionId), PROCESS_TIMEOUT_SECONDS,
+    ) { res -> onResult(res.map { }) }
 
   // ---- Jobs ----
 
-  fun fetchJobs(onResult: (Result<List<GajaeJob>>) -> Unit) {
-    thread(name = "gajae-jobs-list") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/gjc/jobs?archived=include").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-          parseJobs(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+  /** A job record does not say whether it is archived; only the list filter does. */
+  fun fetchJobs(onResult: (Result<List<GajaeJob>>) -> Unit) = background("gajae-jobs-list", onResult) {
+    (listJobs("exclude") + listJobs("only")).distinctBy { it.id }.sortedByDescending { it.createdAt }
   }
 
-  fun createJob(projectPath: String, message: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-jobs-create") {
-      val result = runCatching {
-        val payload = JSONObject()
-          .put("projectPath", projectPath)
-          .put("message", message.trim())
-          .toString()
-        val req = requestBuilder("${server.origin}/api/gjc/jobs")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+  private fun listJobs(archived: String): List<GajaeJob> {
+    val jobs = mutableListOf<GajaeJob>()
+    var cursor: String? = null
+    do {
+      val after = cursor?.let { "&cursor=${encodeSegment(it)}" }.orEmpty()
+      val raw = getText("/api/gjc/jobs?archived=$archived&limit=100$after")
+      jobs += parseJobs(raw, archived = archived == "only")
+      cursor = JSONObject(raw).stringField("nextCursor")
+    } while (cursor != null)
+    return jobs
   }
 
-  fun jobAction(jobId: String, action: String, onResult: (Result<Unit>) -> Unit) {
-    thread(name = "gajae-job-$action") {
-      val result = runCatching {
-        val ej = URLEncoder.encode(jobId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/gjc/jobs/$ej/$action")
-          .post("{}".toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-        }
-      }
-      mainHandler.post { onResult(result) }
+  fun createJob(projectPath: String, message: String, onResult: (Result<Unit>) -> Unit) =
+    sendJsonAsync(
+      "gajae-jobs-create", "POST", "/api/gjc/jobs",
+      JSONObject().put("projectPath", projectPath).put("message", message.trim()), PROCESS_TIMEOUT_SECONDS,
+    ) { res -> onResult(res.map { }) }
+
+  /** [action] is `abort`, `archive` or `unarchive`. */
+  fun jobAction(jobId: String, action: String, onResult: (Result<Unit>) -> Unit) =
+    sendJsonAsync("gajae-job-$action", "POST", "/api/gjc/jobs/${encodeSegment(jobId)}/$action") { res ->
+      onResult(res.mapCatching { raw ->
+        if (action == "abort" && !JSONObject(raw).getBoolean("aborted")) throw IOException("The job is no longer running.")
+      })
     }
-  }
 
   // ---- ADB Tunnel ----
 
-  fun fetchAdbTunnelStatus(onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) {
-    thread(name = "gajae-adb-status") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/automation/phone/adb-tunnel")
-          .get()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-          parseAdbTunnelStatus(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  fun fetchAdbTunnelStatus(onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) =
+    getTextAsync("gajae-adb-status", "/api/automation/phone/adb-tunnel") { res -> onResult(res.mapCatching(::parseAdbTunnelStatus)) }
 
-  fun startAdbTunnel(listenPort: Int = 0, targetPort: Int = 5555, onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) {
-    thread(name = "gajae-adb-start") {
-      val result = runCatching {
-        val payload = JSONObject()
-          .put("listenPort", listenPort)
-          .put("targetPort", targetPort)
-          .toString()
-        val req = requestBuilder("${server.origin}/api/automation/phone/adb-tunnel")
-          .post(payload.toRequestBody("application/json".toMediaType()))
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(180)}")
-          parseAdbTunnelStatus(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  fun startAdbTunnel(listenPort: Int = 0, targetPort: Int = 5555, onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) =
+    sendJsonAsync(
+      "gajae-adb-start", "POST", "/api/automation/phone/adb-tunnel",
+      JSONObject().put("listenPort", listenPort).put("targetPort", targetPort),
+    ) { res -> onResult(res.mapCatching(::parseAdbTunnelStatus)) }
 
-  fun stopAdbTunnel(onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) {
-    thread(name = "gajae-adb-stop") {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/automation/phone/adb-tunnel")
-          .delete()
-          .build()
-        httpClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
-          parseAdbTunnelStatus(body)
-        }
-      }
-      mainHandler.post { onResult(result) }
+  fun stopAdbTunnel(onResult: (Result<GajaeAdbTunnelStatus>) -> Unit) =
+    sendJsonAsync("gajae-adb-stop", "DELETE", "/api/automation/phone/adb-tunnel") { res ->
+      onResult(res.mapCatching(::parseAdbTunnelStatus))
     }
-  }
 
   // ---- WebSocket ----
 
@@ -807,8 +388,9 @@ class GajaeApiClient(
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        val event = parseWsEvent(text) ?: return
-        mainHandler.post { onEvent(event) }
+        if (closed || socket !== webSocket) return
+        val event = parseWsEvent(text, replay) ?: return
+        mainHandler.post { if (!closed) onEvent(event) }
       }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -843,9 +425,7 @@ class GajaeApiClient(
   }
 
   private fun sendSubscribe(sessionIds: Set<String>) {
-    val arr = JSONArray()
-    sessionIds.forEach { id -> arr.put(JSONObject().put("sessionId", id)) }
-    sendFrame(JSONObject().put("type", "chat.subscribe").put("sessions", arr))
+    sendFrame(replay.subscribeFrame(sessionIds, pendingSteers))
   }
 
   fun sendChat(
@@ -855,7 +435,7 @@ class GajaeApiClient(
     effort: String? = null,
     images: List<GajaeImageRef> = emptyList(),
   ): Boolean {
-    val options = JSONObject()
+    val options = JSONObject().put("goalUiVersion", 1)
     if (!model.isNullOrBlank()) options.put("model", model)
     if (!effort.isNullOrBlank()) options.put("effort", effort)
     if (images.isNotEmpty()) {
@@ -901,74 +481,31 @@ class GajaeApiClient(
     return sendFrame(frame)
   }
 
-  fun sendGoal(sessionId: String, op: String, objective: String? = null, requestId: String = "goal-${System.currentTimeMillis()}"): Boolean {
-    val frame = JSONObject()
-      .put("type", "chat.goal")
-      .put("sessionId", sessionId)
-      .put("requestId", requestId)
-      .put("op", op)
-    if (!objective.isNullOrBlank()) frame.put("objective", objective)
-    return sendFrame(frame)
-  }
+  internal fun sendGoal(
+    sessionId: String, projectId: String, requestId: String, operation: String,
+    snapshot: GajaeGoalSnapshot?, objective: String?,
+  ): Boolean = sendFrame(goalFrame(sessionId, projectId, requestId, operation, snapshot, objective))
 
-  internal fun getTextAsync(threadName: String, path: String, onResult: (Result<String>) -> Unit) {
-    thread(name = threadName) {
-      val result = runCatching {
-        val req = requestBuilder("${server.origin}$path").get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(body)}")
-          body
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
-  }
+  internal fun getTextAsync(threadName: String, path: String, onResult: (Result<String>) -> Unit) =
+    background(threadName, onResult) { getText(path) }
 
   internal fun sendJsonAsync(
     threadName: String,
     method: String,
     path: String,
     payload: JSONObject? = null,
+    readTimeoutSeconds: Long = READ_TIMEOUT_SECONDS,
     onResult: (Result<String>) -> Unit,
-  ) {
-    thread(name = threadName) {
-      val result = runCatching {
-        val body = (payload?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
-        val builder = requestBuilder("${server.origin}$path")
-        val req = when (method.uppercase()) {
-          "POST" -> builder.post(body).build()
-          "PUT" -> builder.put(body).build()
-          "PATCH" -> builder.patch(body).build()
-          "DELETE" -> if (payload != null) builder.delete(body).build() else builder.delete().build()
-          else -> builder.get().build()
-        }
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          val text = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(text)}")
-          text
-        }
-      }
-      mainHandler.post { onResult(result) }
+  ) = background(threadName, onResult) {
+    val body = (payload?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
+    val builder = requestBuilder("${server.origin}$path")
+    val request = when (method) {
+      "POST" -> builder.post(body)
+      "PUT" -> builder.put(body)
+      "DELETE" -> builder.delete()
+      else -> throw IllegalArgumentException("Unsupported method $method")
     }
-  }
-
-  internal fun downloadBytesAsync(threadName: String, path: String, method: String = "GET", onResult: (Result<Pair<String, ByteArray>>) -> Unit) {
-    thread(name = threadName) {
-      val result = runCatching {
-        val builder = requestBuilder("${server.origin}$path")
-        val req = if (method == "POST") builder.post("{}".toRequestBody("application/json".toMediaType())).build() else builder.get().build()
-        httpClient.newCall(req).execute().use { resp ->
-          captureCookies(resp)
-          if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          val mime = resp.header("Content-Type") ?: "application/octet-stream"
-          mime to (resp.body?.bytes() ?: ByteArray(0))
-        }
-      }
-      mainHandler.post { onResult(result) }
-    }
+    executeText(request.build(), readTimeoutSeconds)
   }
 
   fun abortSession(sessionId: String): Boolean {
@@ -990,6 +527,158 @@ class GajaeApiClient(
 
 // ---- Pure JSON parsers (unit-testable on the JVM) ----
 
+/** `optString` turns JSON null into the text "null"; this returns null for it. */
+internal fun JSONObject.stringField(key: String): String? = (opt(key) as? String)?.takeIf { it.isNotBlank() }
+
+private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
+
+internal fun parseAuthStatus(raw: String, admitted: Boolean): GajaeAuthStatus {
+  val data = JSONObject(raw).getJSONObject("data")
+  // `enabled` alone is a half-filled form; the gate acts on `configured`.
+  val enforced = data.getBoolean("configured") && !data.optBoolean("noAuth")
+  return GajaeAuthStatus(
+    oidcEnforced = enforced,
+    ssoEnabled = enforced,
+    // The server does not tell a signed-out client whether a password is set;
+    // its login route answers that with a message of its own.
+    localEnabled = enforced,
+    mobileSignIn = data.optBoolean("mobileSignIn"),
+    signedIn = admitted,
+  )
+}
+
+/** Success is a 303 to the app; an expired or unknown code is a 302 to the login page. */
+internal fun oidcFinishError(code: Int, location: String?): String? = when {
+  code == 303 -> null
+  location != null && "error=" in location ->
+    URLDecoder.decode(location.substringAfter("error=").substringBefore('&'), "UTF-8")
+  else -> "Sign-in verification failed (HTTP $code)."
+}
+
+internal fun isAcpSession(sessionId: String): Boolean = sessionId.startsWith("acp:")
+
+/** ACP conversations share the session lists but have their own routes. */
+internal fun sessionPath(sessionId: String): String =
+  if (isAcpSession(sessionId)) "/api/acp/sessions/${encodeSegment(sessionId.removePrefix("acp:"))}"
+  else "/api/providers/sessions/${encodeSegment(sessionId)}"
+
+internal fun archiveSessionRequest(sessionId: String): Pair<String, String> =
+  if (isAcpSession(sessionId)) "POST" to "${sessionPath(sessionId)}/hide" else "DELETE" to sessionPath(sessionId)
+
+internal fun activeModelPath(sessionId: String, provider: String): String =
+  "/api/providers/$provider/sessions/${encodeSegment(sessionId)}/active-model"
+
+internal fun gitQuery(projectId: String, sessionId: String? = null): String =
+  "?project=${encodeSegment(projectId)}" + sessionId?.let { "&sessionId=${encodeSegment(it)}" }.orEmpty()
+
+private fun gitPayload(projectId: String, sessionId: String?): JSONObject =
+  JSONObject().put("project", projectId).apply { sessionId?.let { put("sessionId", it) } }
+
+/** The server refuses a session without its project. */
+internal fun commandQuery(projectId: String?, sessionId: String?): String {
+  if (projectId.isNullOrBlank()) return ""
+  return "?projectId=${encodeSegment(projectId)}" +
+    if (sessionId.isNullOrBlank()) "" else "&sessionId=${encodeSegment(sessionId)}"
+}
+
+internal fun parseRunningSessions(raw: String): Set<String> =
+  JSONObject(raw).getJSONObject("data").getJSONArray("sessions").objects().mapTo(mutableSetOf()) { it.getString("sessionId") }
+
+internal fun parseCommands(raw: String): List<GajaeSlashCommand> =
+  JSONObject(raw).getJSONObject("data").getJSONArray("commands").objects().map {
+    GajaeSlashCommand(it.getString("name"), it.optString("description"), it.stringField("namespace"))
+  }
+
+internal fun parseSkillCommands(raw: String): List<GajaeSlashCommand> =
+  JSONObject(raw).getJSONObject("data").getJSONArray("skills").objects().map {
+    GajaeSlashCommand(it.getString("command"), it.optString("description"), it.stringField("scope"))
+  }
+
+internal fun parseActiveModel(raw: String): String? = JSONObject(raw).getJSONObject("data").stringField("model")
+
+internal fun goalFrame(
+  sessionId: String, projectId: String, requestId: String, operation: String,
+  snapshot: GajaeGoalSnapshot? = null, objective: String? = null,
+): JSONObject {
+  val frame = JSONObject().put("type", "chat.goal").put("sessionId", sessionId)
+    .put("projectId", projectId).put("requestId", requestId).put("operation", operation)
+  if (operation == "get") return frame
+  require(snapshot != null && snapshot.supported && snapshot.canControl)
+  frame.put("runId", snapshot.runId ?: JSONObject.NULL)
+  if (operation == "create") {
+    val text = objective.orEmpty().trim()
+    require(text.length in 1..8_000)
+    frame.put("goalId", JSONObject.NULL).put("objective", text)
+  } else {
+    frame.put("goalId", requireNotNull(snapshot.goalId))
+  }
+  return frame
+}
+
+private fun parseGoalSnapshot(result: JSONObject): GajaeGoalSnapshot? {
+  if (!result.has("supported")) return null
+  val goal = result.optJSONObject("goal")
+  return GajaeGoalSnapshot(
+    supported = result.optBoolean("supported"),
+    canControl = result.optBoolean("canControl"),
+    runId = result.stringField("runId"),
+    goalId = goal?.stringField("id"),
+    objective = goal?.stringField("objective"),
+    status = goal?.stringField("status"),
+    resumeRequired = result.optBoolean("resumeRequired"),
+  )
+}
+
+// OkHttp receives frames on its reader thread; the activity subscribes on main.
+internal class ChatReplay {
+  private class Cursor {
+    var generation: String? = null
+    var lastSeq = 0L
+    val retired = mutableSetOf<String>()
+  }
+  private val cursors = mutableMapOf<String, Cursor>()
+
+  @Synchronized fun subscribeFrame(
+    sessionIds: Set<String>, pendingSteers: (String) -> List<String> = { emptyList() },
+  ): JSONObject {
+    val sessions = JSONArray()
+    for (id in sessionIds) {
+      val cursor = cursors[id]
+      val session = JSONObject().put("sessionId", id)
+        .put("replayGeneration", cursor?.generation ?: JSONObject.NULL)
+        .put("lastSeq", cursor?.lastSeq ?: 0L)
+      pendingSteers(id).takeIf { it.isNotEmpty() }?.let { session.put("pendingSteers", JSONArray(it)) }
+      sessions.put(session)
+    }
+    return JSONObject().put("type", "chat.subscribe").put("sessions", sessions)
+  }
+
+  enum class Decision { ACCEPT, RESET, IGNORE }
+
+  @Synchronized fun track(sessionId: String, subscribed: Boolean, frame: JSONObject): Decision {
+    val generation = frame.stringField("replayGeneration")
+    val seq = frame.optLong("seq", 0L)
+    if (!subscribed && seq <= 0 && generation == null) return Decision.ACCEPT
+    val cursor = cursors.getOrPut(sessionId) { Cursor() }
+    if (generation != null && generation in cursor.retired) return Decision.IGNORE
+    if (!subscribed && seq <= 0) return Decision.ACCEPT
+    if (!subscribed && generation == null) {
+      return if (cursor.generation == null) Decision.ACCEPT else Decision.IGNORE
+    }
+    val reset = cursor.generation != null && generation != cursor.generation
+    if (generation != cursor.generation) {
+      cursor.generation?.let { cursor.retired.add(it) }
+      cursor.generation = generation
+      cursor.lastSeq = 0
+    }
+    // lastSeq on an acknowledgement advertises the replay end, not receipt.
+    if (subscribed) return if (reset) Decision.RESET else Decision.ACCEPT
+    if (seq <= cursor.lastSeq) return Decision.IGNORE
+    cursor.lastSeq = seq
+    return Decision.ACCEPT
+  }
+}
+
 internal fun parseUiPreferences(raw: String): GajaeUiPreferences {
   val obj = JSONObject(raw)
   val prefs = obj.optJSONObject("preferences") ?: obj
@@ -998,7 +687,7 @@ internal fun parseUiPreferences(raw: String): GajaeUiPreferences {
     defaultUseWorktree = prefs.optBoolean("defaultUseWorktree", true),
     showImagePreviews = prefs.optBoolean("showImagePreviews", true),
     voiceEnabled = prefs.optBoolean("voiceEnabled", false),
-    voiceStreaming = prefs.optBoolean("voiceStreaming", true),
+    voiceStreaming = prefs.optBoolean("voiceStreaming", false),
   )
 }
 
@@ -1014,43 +703,22 @@ internal fun parseAdbTunnelStatus(raw: String): GajaeAdbTunnelStatus {
   )
 }
 
+/** Presets come first, then the models themselves; a cold runtime answers without `MODELS`. */
 internal fun parseModels(raw: String): List<GajaeModelOption> {
-  val obj = JSONObject(raw)
-  val arr = obj.optJSONObject("data")?.optJSONArray("models")
-    ?: obj.optJSONArray("models")
-    ?: return emptyList()
-  val out = ArrayList<GajaeModelOption>(arr.length())
-  for (i in 0 until arr.length()) {
-    val item = arr.optJSONObject(i) ?: continue
-    val value = item.optString("value").ifBlank { item.optString("id") }.ifBlank { continue }
-    val label = item.optString("label").ifBlank { item.optString("name") }.ifBlank { value }
-    val group = item.optString("group").ifBlank { item.optString("provider") }.ifBlank { null }
-    val effortObj = item.optJSONObject("effort")
-    val effortDefault = effortObj?.optString("default")?.ifBlank { null }
-    val effortValues = mutableListOf<String>()
-    val optionsArr = effortObj?.optJSONArray("options")
-    if (optionsArr != null) {
-      for (j in 0 until optionsArr.length()) {
-        when (val opt = optionsArr.opt(j)) {
-          is String -> if (opt.isNotBlank()) effortValues.add(opt)
-          is JSONObject -> {
-            val v = opt.optString("value").ifBlank { opt.optString("id") }
-            if (v.isNotBlank()) effortValues.add(v)
-          }
-        }
-      }
-    }
-    out.add(
-      GajaeModelOption(
-        value = value,
-        label = label,
-        group = group,
-        effortDefault = effortDefault,
-        effortValues = effortValues,
-      )
+  val catalog = JSONObject(raw).getJSONObject("data").getJSONObject("models")
+  val entries = catalog.getJSONArray("OPTIONS").objects() + catalog.optJSONArray("MODELS")?.objects().orEmpty()
+  return entries.map { item ->
+    val effort = item.optJSONObject("effort")
+    GajaeModelOption(
+      value = item.getString("value"),
+      label = item.getString("label"),
+      group = item.stringField("group"),
+      effortDefault = effort?.stringField("default"),
+      effortValues = effort?.optJSONArray("values")?.objects().orEmpty().map { it.getString("value") },
+      contextWindow = item.optLong("contextWindow").takeIf { it > 0L },
+      defaultSelector = item.optJSONObject("roles")?.stringField("default"),
     )
-  }
-  return out
+  }.distinctBy { it.value }
 }
 
 internal fun parseProjects(raw: String): List<GajaeProject> {
@@ -1137,6 +805,8 @@ internal fun parseImageRefs(arr: JSONArray?): List<GajaeImageRef> {
   return out
 }
 
+private val persistedTextPart = Regex("""(.+):[0-9]+:text""")
+
 internal fun parseMessages(sessionId: String, raw: String): List<GajaeChatMessage> {
   val obj = JSONObject(raw)
   val data = obj.optJSONObject("data") ?: obj
@@ -1144,26 +814,30 @@ internal fun parseMessages(sessionId: String, raw: String): List<GajaeChatMessag
   val out = ArrayList<GajaeChatMessage>(arr.length())
   for (i in 0 until arr.length()) {
     val m = arr.optJSONObject(i) ?: continue
-    parseMessageObject(m, sessionId)?.let(out::add)
+    parseMessageObject(m, sessionId, persisted = true)?.let(out::add)
   }
   return out
 }
 
-internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): GajaeChatMessage? {
+internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String, persisted: Boolean = false): GajaeChatMessage? {
   val kind = m.optString("kind").ifBlank { m.optString("type") }.ifBlank { return null }
   val sessionId = m.optString("sessionId").ifBlank { fallbackSessionId }
   val role = m.optString("role").ifBlank { null }
   val content = extractMessageContent(m.opt("content"))
   val toolName = m.optString("toolName").ifBlank { null }
   val toolId = m.optString("toolId").ifBlank { m.optString("toolCallId") }.ifBlank { null }
-  val id = m.optString("id").ifBlank { "$kind-$sessionId-${System.nanoTime()}" }
+  val wireId = m.stringField("id")
+  val id = wireId ?: "$kind-$sessionId-${System.nanoTime()}"
   val ts = m.optString("timestamp").ifBlank { null }
+  val result = m.optJSONObject("toolResult")
   val images = parseImageRefs(m.optJSONArray("images"))
-    .ifEmpty { parseImageRefs(m.optJSONObject("toolResult")?.optJSONArray("images")) }
+    .ifEmpty { parseImageRefs(result?.optJSONArray("images")) }
 
-  val entryId = m.optString("entryId").ifBlank { m.optString("uuid") }.ifBlank { null }
+  val entryId = if (persisted && kind == "text" && role == "user") {
+    m.stringField("entryId") ?: wireId?.let { persistedTextPart.matchEntire(it)?.groupValues?.get(1) }
+  } else null
   val toolInputJson = m.opt("toolInput")?.toString()?.ifBlank { null }
-  val truncated = m.optBoolean("truncated", false)
+  val truncated = m.optBoolean("toolResultTruncated") || m.optBoolean("truncated")
 
   return when (kind) {
     "text", "thinking", "error", "system" -> {
@@ -1181,6 +855,7 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
     }
     "tool_use" -> {
       val inputSummary = toolInputJson?.take(240).orEmpty()
+      val output = result?.let { extractMessageContent(it.opt("content")) }
       GajaeChatMessage(
         id = id,
         sessionId = sessionId,
@@ -1192,7 +867,9 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
         timestamp = ts,
         images = images,
         toolInputJson = toolInputJson,
-        entryId = entryId,
+        toolResultContent = output?.take(8_000),
+        isError = result?.optBoolean("isError") == true || m.optBoolean("isError"),
+        truncated = truncated || result?.optBoolean("truncated") == true || (output?.length ?: 0) > 8_000,
       )
     }
     "tool_result" -> GajaeChatMessage(
@@ -1206,113 +883,92 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
       isError = m.optBoolean("isError", false),
       timestamp = ts,
       images = images,
-      entryId = entryId,
       truncated = truncated || content.length > 8_000,
     )
     else -> null
   }
 }
 
+/** Git reads report a failed command as `{error, details}` with status 200. */
+private fun gitResponse(raw: String): JSONObject {
+  val obj = JSONObject(raw)
+  if (obj.stringField("error") != null) throw IOException(extractErrorMessage(raw))
+  return obj
+}
+
 internal fun parseGitDiff(raw: String, filePath: String? = null): String {
-  return runCatching {
-    val obj = JSONObject(raw)
-    obj.optString("diff").takeIf { it.isNotBlank() }?.let { return it }
-    val files = obj.optJSONArray("files") ?: return obj.optString("error").ifBlank { "No diff available." }
-    val matching = buildList {
-      for (i in 0 until files.length()) {
-        val f = files.optJSONObject(i) ?: continue
-        val path = f.optString("path")
-        if (filePath.isNullOrBlank() || path == filePath) add(f)
-      }
+  val files = gitResponse(raw).getJSONArray("files").objects()
+    .filter { filePath.isNullOrBlank() || it.optString("path") == filePath }
+  if (files.isEmpty()) return if (filePath.isNullOrBlank()) "No changes." else "No diff for $filePath."
+  return files.joinToString("\n\n") { f ->
+    val path = f.optString("path")
+    val patch = f.stringField("patch")
+    when {
+      patch != null -> if (files.size == 1) patch else "=== $path ===\n$patch"
+      f.optBoolean("binary", false) -> "=== $path ===\n(binary file)"
+      f.optBoolean("tooLarge", false) -> "=== $path ===\n(diff too large)"
+      f.optBoolean("patchOmitted", false) -> "=== $path ===\n(diff omitted)"
+      else -> "=== $path ===\n(no patch)"
     }
-    if (matching.isEmpty()) return if (filePath.isNullOrBlank()) "No changes." else "No diff for $filePath."
-    matching.joinToString("\n\n") { f ->
-      val path = f.optString("path")
-      val patch = if (f.isNull("patch")) null else f.optString("patch")
-      when {
-        !patch.isNullOrBlank() -> if (matching.size == 1) patch else "=== $path ===\n$patch"
-        f.optBoolean("binary", false) -> "=== $path ===\n(binary file)"
-        f.optBoolean("tooLarge", false) -> "=== $path ===\n(diff too large)"
-        f.optBoolean("patchOmitted", false) -> "=== $path ===\n(diff omitted)"
-        else -> "=== $path ===\n(no patch)"
-      }
-    }
-  }.getOrDefault(raw)
+  }
 }
 
 internal fun parseGitStatus(raw: String): GajaeGitStatus {
-  val obj = JSONObject(raw)
-  val files = mutableListOf<GajaeGitFileChange>()
-  val stagedSet = buildSet {
-    val stagedArr = obj.optJSONArray("staged") ?: JSONArray()
-    for (i in 0 until stagedArr.length()) {
-      stagedArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
-    }
-  }
-  val modified = obj.optJSONArray("modified") ?: JSONArray()
-  val added = obj.optJSONArray("added") ?: JSONArray()
-  val deleted = obj.optJSONArray("deleted") ?: JSONArray()
-  val untracked = obj.optJSONArray("untracked") ?: JSONArray()
-  fun addArr(arr: JSONArray, status: String, defaultStaged: Boolean) {
-    for (i in 0 until arr.length()) {
-      val item = arr.opt(i)
-      when (item) {
-        is String -> if (item.isNotBlank()) files.add(GajaeGitFileChange(item, status, defaultStaged || item in stagedSet))
-        is JSONObject -> {
-          val p = item.optString("path").ifBlank { continue }
-          files.add(GajaeGitFileChange(p, item.optString("status", status), item.optBoolean("staged", defaultStaged || p in stagedSet)))
-        }
-      }
-    }
-  }
-  addArr(modified, "M", false)
-  addArr(added, "A", true)
-  addArr(deleted, "D", false)
-  addArr(untracked, "?", false)
-  val branch = if (obj.isNull("branch")) "" else obj.optString("branch", "HEAD")
-  val err = obj.optString("error").ifBlank {
-    if (obj.has("isRepository") && !obj.optBoolean("isRepository", true)) "Not a git repository" else null
+  val obj = gitResponse(raw)
+  val isRepository = obj.optBoolean("isRepository", true)
+  fun paths(key: String): List<String> = obj.getJSONArray(key).let { arr -> List(arr.length()) { arr.getString(it) } }
+  val staged = paths("staged").toSet()
+  val files = listOf("modified" to "M", "added" to "A", "deleted" to "D", "untracked" to "?").flatMap { (key, status) ->
+    paths(key).map { GajaeGitFileChange(it, status, it in staged) }
   }
   return GajaeGitStatus(
-    branch = branch.ifBlank { "No repository" },
-    ahead = obj.optInt("ahead", 0),
-    behind = obj.optInt("behind", 0),
+    branch = obj.stringField("branch") ?: "No repository",
     files = files,
-    error = err,
+    error = if (isRepository) null else "Not a git repository",
+    worktreeEligible = obj.optBoolean("worktreeEligible"),
+    hasCommits = obj.optBoolean("hasCommits"),
+    hasRemotes = obj.optBoolean("hasRemotes"),
+    isRepository = isRepository,
   )
 }
 
-internal fun parseJobs(raw: String): List<GajaeJob> {
-  val obj = JSONObject(raw)
-  val arr = obj.optJSONArray("items")
-    ?: obj.optJSONArray("jobs")
-    ?: obj.optJSONObject("data")?.optJSONArray("items")
-    ?: obj.optJSONObject("data")?.optJSONArray("jobs")
-    ?: JSONArray()
-  return buildList {
-    for (i in 0 until arr.length()) {
-      val j = arr.optJSONObject(i) ?: continue
-      val id = j.optString("jobId").ifBlank { j.optString("id") }.ifBlank { continue }
-      add(
-        GajaeJob(
-          id = id,
-          status = j.optString("status", "unknown"),
-          message = j.optString("message").ifBlank { j.optString("prompt") },
-          projectPath = j.optString("projectPath").ifBlank { j.optString("repoPath") },
-          branch = j.optString("branch").ifBlank { null },
-          createdAt = j.optString("createdAt").ifBlank { null },
-          updatedAt = j.optString("updatedAt").ifBlank { null },
-          archived = j.optBoolean("archived", false),
-        )
-      )
-    }
-  }
-}
+internal fun parseGitBranches(raw: String): List<String> =
+  gitResponse(raw).getJSONArray("branches").let { arr -> List(arr.length()) { arr.getString(it) } }
 
-internal fun parseWsEvent(raw: String): GajaeWsEvent? {
+internal fun parseGitCommits(raw: String): List<GajaeGitCommit> =
+  gitResponse(raw).getJSONArray("commits").objects().map { c ->
+    val hash = c.getString("hash")
+    GajaeGitCommit(
+      hash = hash,
+      shortHash = hash.take(7),
+      message = c.optString("message"),
+      author = c.optString("author"),
+      date = c.optString("date"),
+      stats = c.optString("stats"),
+      refs = c.optJSONArray("refs")?.let { arr -> List(arr.length()) { arr.getString(it) } }.orEmpty(),
+    )
+  }
+
+internal fun parseJobs(raw: String, archived: Boolean = false): List<GajaeJob> =
+  JSONObject(raw).getJSONArray("items").objects().map { parseJob(it, archived) }
+
+internal fun parseJob(job: JSONObject, archived: Boolean = false): GajaeJob = GajaeJob(
+  id = job.getString("jobId"),
+  status = job.getString("state"),
+  message = job.stringField("prompt").orEmpty(),
+  projectPath = job.stringField("repositoryRoot").orEmpty(),
+  branch = job.stringField("branch"),
+  createdAt = job.stringField("createdAt"),
+  archived = archived,
+  sessionId = job.optJSONObject("currentRun")?.stringField("appSessionId"),
+)
+
+internal fun parseWsEvent(raw: String, replay: ChatReplay? = null): GajaeWsEvent? {
   val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
   val kind = obj.optString("kind").ifBlank { obj.optString("type") }
-  val sessionId = obj.optString("sessionId").ifBlank { obj.optString("actualSessionId") }.ifBlank { null }
+  val sessionId = obj.stringField("sessionId") ?: obj.stringField("actualSessionId")
+  val decision = sessionId?.let { replay?.track(it, kind == "chat_subscribed", obj) }
+  if (decision == ChatReplay.Decision.IGNORE) return null
   return when (kind) {
     "stream_delta" -> {
       val delta = obj.optString("content")
@@ -1380,7 +1036,7 @@ internal fun parseWsEvent(raw: String): GajaeWsEvent? {
     }
     "permission_always_failed" -> {
       val requestId = obj.optString("requestId").ifBlank { return null }
-      GajaeWsEvent.PermissionAlwaysFailed(sessionId, requestId, obj.optString("error", "Failed to save always-allow rule."))
+      GajaeWsEvent.PermissionAlwaysFailed(sessionId, requestId, obj.stringField("message") ?: "Failed to save always-allow rule.")
     }
     "session_tabs_changed" -> GajaeWsEvent.SessionTabsChanged(obj.optInt("revision", 0))
     "session_draft_changed" -> {
@@ -1405,18 +1061,20 @@ internal fun parseWsEvent(raw: String): GajaeWsEvent? {
           )
         }
       }
-      GajaeWsEvent.ChatSubscribed(sid, obj.optBoolean("isProcessing", false), pending)
+      GajaeWsEvent.ChatSubscribed(sid, obj.optBoolean("isProcessing", false), pending, decision == ChatReplay.Decision.RESET)
     }
     "chat_steered" -> {
       val sid = sessionId ?: return null
-      GajaeWsEvent.ChatSteered(sid, obj.optBoolean("steered", false), obj.optString("reason").ifBlank { null }, obj.optString("content"))
+      GajaeWsEvent.ChatSteered(sid, obj.optBoolean("steered", false), obj.optString("reason").ifBlank { null }, obj.optString("content"), obj.stringField("requestId"))
     }
     "chat_goal" -> {
+      val result = obj.optJSONObject("result")
       GajaeWsEvent.ChatGoal(
-        sessionId = sessionId,
-        requestId = obj.optString("requestId"),
-        resultJson = obj.opt("result")?.toString(),
-        error = obj.optString("error").ifBlank { null },
+        sessionId = sessionId ?: return null,
+        requestId = obj.stringField("requestId") ?: return null,
+        snapshot = result?.let(::parseGoalSnapshot),
+        started = result?.optBoolean("started") == true,
+        error = obj.stringField("error"),
       )
     }
     "text", "thinking", "tool_use", "tool_result", "system" -> {
@@ -1427,14 +1085,14 @@ internal fun parseWsEvent(raw: String): GajaeWsEvent? {
   }
 }
 
+/** Routes answer `{error: "text", details?}`; the global handler answers `{error: {code, message}}`. */
 internal fun extractErrorMessage(raw: String): String {
   if (raw.isBlank()) return "Request failed."
-  return runCatching {
-    val obj = JSONObject(raw)
-    obj.optString("error")
-      .ifBlank { obj.optString("message") }
-      .ifBlank { raw.take(180) }
-  }.getOrDefault(raw.take(180))
+  val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return raw.take(180)
+  val message = obj.optJSONObject("error")?.stringField("message")
+    ?: obj.stringField("error") ?: obj.stringField("message") ?: return raw.take(180)
+  val details = obj.stringField("details")
+  return if (details == null || details in message) message else "$message: $details"
 }
 
 internal fun extractMessageContent(value: Any?): String {

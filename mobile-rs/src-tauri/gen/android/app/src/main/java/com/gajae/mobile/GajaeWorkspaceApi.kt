@@ -3,14 +3,16 @@ package com.gajae.mobile
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import java.io.BufferedReader
 import java.io.IOException
-import java.io.InputStreamReader
+import java.io.InputStream
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.time.Instant
 import kotlin.concurrent.thread
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,7 +22,7 @@ private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 // ---- Projects & Workspaces ----
 
 fun GajaeApiClient.fetchArchivedProjects(onResult: (Result<List<GajaeProject>>) -> Unit) {
-  getTextAsync("gajae-archived-projects", "/api/projects/archived") { res ->
+  getTextAsync("gajae-archived-projects", "/api/projects/archived?skipSynchronization=1") { res ->
     onResult(res.mapCatching { parseProjects(it) })
   }
 }
@@ -32,36 +34,13 @@ fun GajaeApiClient.fetchProjectSessionsPage(
   onResult: (Result<Pair<List<GajaeSessionSummary>, Boolean>>) -> Unit,
 ) {
   getTextAsync("gajae-proj-sessions", "/api/projects/${enc(projectId)}/sessions?limit=$limit&offset=$offset") { res ->
-    onResult(
-      res.mapCatching { raw ->
-        val obj = JSONObject(raw)
-        val data = obj.optJSONObject("data") ?: obj
-        val arr = data.optJSONArray("sessions") ?: obj.optJSONArray("sessions") ?: JSONArray()
-        val hasMore = data.optBoolean("hasMore", obj.optBoolean("hasMore", false))
-        val items = buildList {
-          for (i in 0 until arr.length()) {
-            val s = arr.optJSONObject(i) ?: continue
-            val sid = s.optString("id").ifBlank { s.optString("sessionId") }.ifBlank { continue }
-            add(
-              GajaeSessionSummary(
-                id = sid,
-                title = s.optString("summary").ifBlank { s.optString("title") }.ifBlank { "Untitled session" },
-                projectId = projectId,
-                projectName = s.optString("projectName").ifBlank { projectId },
-                provider = s.optString("provider", "gjc"),
-                updatedAt = s.optString("lastActivity").ifBlank { s.optString("updated_at") }.ifBlank { null },
-                archived = s.optBoolean("archived", false),
-                isStarred = s.optBoolean("isStarred", false),
-                messageCount = s.optInt("messageCount", 0),
-                worktreePath = s.optString("worktreePath").ifBlank { null },
-              )
-            )
-          }
-        }
-        items to hasMore
-      }
-    )
+    onResult(res.mapCatching { parseProjectSessionsPage(it) })
   }
+}
+
+internal fun parseProjectSessionsPage(raw: String): Pair<List<GajaeSessionSummary>, Boolean> {
+  val project = parseProjects("[$raw]").single()
+  return project.sessions to project.hasMoreSessions
 }
 
 fun GajaeApiClient.createProject(path: String, onResult: (Result<JSONObject>) -> Unit) {
@@ -84,45 +63,61 @@ fun GajaeApiClient.cloneProject(
 ) {
   val payload = JSONObject().put("githubUrl", githubUrl.trim()).put("path", path.trim())
   sendJsonAsync("gajae-clone", "POST", "/api/projects/clone", payload) { res ->
-    res.onFailure { onResult(Result.failure(it)) }
-    res.onSuccess { raw ->
-      val obj = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-      val cloneId = obj.optString("cloneId").ifBlank { obj.optJSONObject("data")?.optString("cloneId").orEmpty() }
-      if (cloneId.isBlank()) {
-        onResult(Result.success(obj))
-        return@onSuccess
-      }
-      thread(name = "gajae-clone-sse") {
+    thread(name = "gajae-clone-sse") {
+      runCatching {
+        val cloneId = JSONObject(res.getOrThrow()).getJSONObject("data").getString("cloneId")
+        if (cloneId.isBlank()) throw IOException("Missing clone ID")
         val req = requestBuilder("${server.origin}/api/projects/clone-progress?cloneId=${enc(cloneId)}").get().build()
-        runCatching {
-          httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("Clone progress HTTP ${resp.code}")
-            val stream = resp.body?.byteStream() ?: throw IOException("Empty progress stream")
-            BufferedReader(InputStreamReader(stream)).useLines { lines ->
-              lines.forEach { line ->
-                if (line.startsWith("data:")) {
-                  val data = line.removePrefix("data:").trim()
-                  if (data.isNotEmpty()) {
-                    mainHandler.post { onProgress(data) }
-                  }
-                }
-              }
-            }
+        httpClient.newCall(req).execute().use { resp ->
+          if (!resp.isSuccessful) throw IOException("Clone progress HTTP ${resp.code}")
+          val stream = resp.body?.charStream() ?: throw IOException("Empty progress stream")
+          stream.useLines { lines ->
+            readCloneProgress(lines) { message -> mainHandler.post { onProgress(message) } }
           }
-          obj
-        }.also { done -> mainHandler.post { onResult(done) } }
-      }
+        }
+      }.also { done -> mainHandler.post { onResult(done) } }
     }
   }
 }
 
-fun GajaeApiClient.renameProject(projectId: String, displayName: String, onResult: (Result<Unit>) -> Unit) {
-  sendJsonAsync(
-    "gajae-rename-proj",
-    "PUT",
-    "/api/projects/${enc(projectId)}/rename",
-    JSONObject().put("displayName", displayName.trim()),
-  ) { res -> onResult(res.map { }) }
+internal fun readCloneProgress(lines: Sequence<String>, onProgress: (String) -> Unit): JSONObject {
+  for (line in lines) {
+    if (!line.startsWith("data:")) continue
+    val event = JSONObject(line.substringAfter(':').trim())
+    when (event.getString("type")) {
+      "progress" -> onProgress(event.getString("message"))
+      "complete" -> return event.getJSONObject("project")
+      "error" -> throw IOException(event.optString("message", "Clone failed"))
+    }
+  }
+  throw IOException("Clone stream ended before completion")
+}
+
+/**
+ * The rename route saves the name but sends no response when it succeeds, so a
+ * timeout is settled by reading the name back.
+ */
+fun GajaeApiClient.renameProject(projectId: String, displayName: String, onResult: (Result<Unit>) -> Unit) =
+  background("gajae-rename-proj", onResult) {
+    val name = displayName.trim()
+    val body = JSONObject().put("displayName", name).toString().toRequestBody("application/json".toMediaType())
+    val request = requestBuilder("${server.origin}/api/projects/${enc(projectId)}/rename").put(body).build()
+    try {
+      executeText(request, readTimeoutSeconds = 3L)
+      Unit
+    } catch (timeout: SocketTimeoutException) {
+      if (!projectHasName(getText("/api/projects?summary=1"), projectId, name)) {
+        throw IOException("The server did not confirm the new name.", timeout)
+      }
+    }
+  }
+
+/** A blank name resets the project to its folder name. */
+internal fun projectHasName(raw: String, projectId: String, name: String): Boolean {
+  val projects = JSONObject(raw).getJSONObject("data").getJSONArray("projects")
+  val project = (0 until projects.length()).map(projects::getJSONObject).firstOrNull { it.getString("projectId") == projectId }
+    ?: return false
+  return project.getString("displayName") == name.ifBlank { project.getString("path").substringAfterLast('/') }
 }
 
 fun GajaeApiClient.toggleProjectStar(projectId: String, onResult: (Result<Boolean>) -> Unit) {
@@ -149,33 +144,23 @@ fun GajaeApiClient.deleteProject(projectId: String, deleteFiles: Boolean = false
   }
 }
 
-fun GajaeApiClient.browseFilesystem(path: String? = null, onResult: (Result<List<GajaeFsEntry>>) -> Unit) {
+/** The folder the server listed, resolved, with its subfolders. */
+data class GajaeFsListing(val path: String, val entries: List<GajaeFsEntry>)
+
+fun GajaeApiClient.browseFilesystem(path: String? = null, onResult: (Result<GajaeFsListing>) -> Unit) {
   val qs = if (!path.isNullOrBlank()) "?path=${enc(path)}" else ""
   getTextAsync("gajae-browse-fs", "/api/browse-filesystem$qs") { res ->
-    onResult(res.mapCatching { parseFsEntries(it) })
+    onResult(res.mapCatching(::parseFsListing))
   }
 }
 
+/** Suggestions are relative to the server's home directory. */
 fun GajaeApiClient.fetchDirSuggestions(query: String, onResult: (Result<List<String>>) -> Unit) {
   getTextAsync("gajae-dir-suggest", "/api/providers/fs/dir-suggestions?prefix=${enc(query)}") { res ->
-    onResult(
-      res.mapCatching { raw ->
-        val obj = JSONObject(raw)
-        val arr = obj.optJSONObject("data")?.optJSONArray("suggestions")
-          ?: obj.optJSONArray("suggestions")
-          ?: obj.optJSONArray("directories")
-          ?: JSONArray()
-        buildList {
-          for (i in 0 until arr.length()) {
-            val item = arr.opt(i)
-            when (item) {
-              is String -> if (item.isNotBlank()) add(item)
-              is JSONObject -> item.optString("path").ifBlank { item.optString("name") }.ifBlank { null }?.let(::add)
-            }
-          }
-        }
-      }
-    )
+    onResult(res.mapCatching { raw ->
+      val arr = JSONObject(raw).getJSONObject("data").getJSONArray("suggestions")
+      List(arr.length()) { arr.getString(it) }
+    })
   }
 }
 
@@ -185,6 +170,9 @@ fun GajaeApiClient.createFolder(path: String, onResult: (Result<Unit>) -> Unit) 
   }
 }
 
+/** The permission modes the server accepts, in the order the web picker shows them. */
+internal val PERMISSION_MODES = listOf("ask", "auto_edits", "bypass")
+
 fun GajaeApiClient.fetchAllProjectPermissions(onResult: (Result<List<GajaePermissionRule>>) -> Unit) {
   getTextAsync("gajae-all-perms", "/api/projects/permissions") { res ->
     onResult(res.mapCatching { parsePermissionRules(it) })
@@ -193,18 +181,7 @@ fun GajaeApiClient.fetchAllProjectPermissions(onResult: (Result<List<GajaePermis
 
 fun GajaeApiClient.fetchProjectPermissions(projectId: String, onResult: (Result<GajaePermissionRule>) -> Unit) {
   getTextAsync("gajae-proj-perms", "/api/projects/${enc(projectId)}/permissions") { res ->
-    onResult(res.mapCatching { raw ->
-      val d = JSONObject(raw).let { it.optJSONObject("data") ?: it }
-      val allow = mutableListOf<String>()
-      val arr = d.optJSONArray("alwaysAllow") ?: JSONArray()
-      for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(allow::add)
-      GajaePermissionRule(
-        projectId = projectId,
-        projectName = d.optString("displayName").ifBlank { projectId },
-        mode = d.optString("mode", "bypass"),
-        alwaysAllow = allow,
-      )
-    })
+    onResult(res.mapCatching { parsePermissionRule(JSONObject(it).getJSONObject("data")) })
   }
 }
 
@@ -233,6 +210,9 @@ fun GajaeApiClient.resetProjectPermissions(projectId: String, onResult: (Result<
 
 // ---- Sessions (Full Parity) ----
 
+internal fun messagePagePath(sessionId: String, limit: Int, offset: Int): String =
+  "/api/providers/sessions/${enc(sessionId).replace("+", "%20")}/messages?limit=$limit&offset=$offset&includeImages=true"
+
 fun GajaeApiClient.fetchMessagePage(
   sessionId: String,
   limit: Int = 80,
@@ -241,16 +221,33 @@ fun GajaeApiClient.fetchMessagePage(
 ) {
   getTextAsync(
     "gajae-msg-page",
-    "/api/providers/sessions/${enc(sessionId)}/messages?limit=$limit&offset=$offset&includeImages=1",
+    messagePagePath(sessionId, limit, offset),
   ) { res ->
     onResult(res.mapCatching { parseMessagePage(sessionId, it) })
   }
 }
 
-fun GajaeApiClient.createQuickChatSession(onResult: (Result<String>) -> Unit) {
-  sendJsonAsync("gajae-quick-chat", "POST", "/api/providers/quick-chat-sessions", JSONObject()) { res ->
-    onResult(res.mapCatching { extractSessionId(it) })
+fun GajaeApiClient.createQuickChatSession(onResult: (Result<GajaeSessionSummary>) -> Unit) {
+  val body = JSONObject().put("provider", "gjc")
+  sendJsonAsync("gajae-quick-chat", "POST", "/api/providers/quick-chat-sessions", body) { res ->
+    onResult(res.mapCatching { parseQuickChatSession(it) })
   }
+}
+
+internal fun parseQuickChatSession(raw: String): GajaeSessionSummary {
+  val data = JSONObject(raw).getJSONObject("data")
+  val project = data.getJSONObject("project")
+  val projectId = (project.opt("projectId") as? String).orEmpty()
+  val sessionId = (data.opt("sessionId") as? String).orEmpty()
+  if (projectId.isBlank() || sessionId.isBlank()) throw IOException("Missing Quick Chat session or project ID")
+  return GajaeSessionSummary(
+    id = sessionId,
+    title = "Quick chat",
+    projectId = projectId,
+    projectName = project.optString("displayName").ifBlank { projectId },
+    provider = data.getString("provider"),
+    updatedAt = null,
+  )
 }
 
 fun GajaeApiClient.createWorktreeSession(projectPath: String, provider: String = "gjc", onResult: (Result<String>) -> Unit) {
@@ -277,26 +274,41 @@ fun GajaeApiClient.branchSessionFromEntry(sessionId: String, entryId: String, on
   ) { res -> onResult(res.mapCatching { extractSessionId(it) }) }
 }
 
+/** The answer arrives as an event stream; cancelling the call stops the run on the server. */
 fun GajaeApiClient.askBtw(
   sessionId: String,
   question: String,
   exchanges: List<GajaeBtwExchange>,
   onResult: (Result<String>) -> Unit,
-) {
+): Call {
   val arr = JSONArray()
   exchanges.forEach { ex ->
     arr.put(JSONObject().put("question", ex.question).put("answer", ex.answer))
   }
-  val payload = JSONObject().put("question", question).put("exchanges", arr)
-  sendJsonAsync("gajae-btw", "POST", "/api/providers/sessions/${enc(sessionId)}/btw", payload) { res ->
-    onResult(
-      res.mapCatching { raw ->
-        val obj = JSONObject(raw)
-        val data = obj.optJSONObject("data") ?: obj
-        data.optString("answer").ifBlank { data.optString("text") }.ifBlank { data.optString("content") }
-      }
-    )
+  val body = JSONObject().put("question", question).put("exchanges", arr).toString().toRequestBody("application/json".toMediaType())
+  val call = clientFor(PROCESS_TIMEOUT_SECONDS).newCall(
+    requestBuilder("${server.origin}/api/providers/sessions/${enc(sessionId)}/btw").post(body).build()
+  )
+  background("gajae-btw", onResult) {
+    call.execute().use { resp ->
+      if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(resp.body?.string().orEmpty())}")
+      val stream = resp.body?.charStream() ?: throw IOException("Empty side-chat stream")
+      stream.useLines(::readBtwAnswer)
+    }
   }
+  return call
+}
+
+internal fun readBtwAnswer(lines: Sequence<String>): String {
+  for (line in lines) {
+    if (!line.startsWith("data:")) continue
+    val event = JSONObject(line.substringAfter(':').trim())
+    when (event.getString("type")) {
+      "done" -> return event.getString("text")
+      "error" -> throw IOException(event.getString("message"))
+    }
+  }
+  throw IOException("Side chat ended before an answer")
 }
 
 fun GajaeApiClient.moveSession(sessionId: String, destinationPath: String, onResult: (Result<Unit>) -> Unit) {
@@ -309,13 +321,18 @@ fun GajaeApiClient.moveSession(sessionId: String, destinationPath: String, onRes
 }
 
 fun GajaeApiClient.restoreSession(sessionId: String, onResult: (Result<Unit>) -> Unit) {
-  sendJsonAsync("gajae-restore-session", "POST", "/api/providers/sessions/${enc(sessionId)}/restore") { res ->
+  sendJsonAsync("gajae-restore-session", "POST", "${sessionPath(sessionId)}/restore") { res ->
     onResult(res.map { })
   }
 }
 
-fun GajaeApiClient.archiveIdleSessions(onResult: (Result<Int>) -> Unit) {
-  sendJsonAsync("gajae-archive-idle", "POST", "/api/providers/sessions/archive-idle") { res ->
+fun GajaeApiClient.archiveIdleSessions(olderThanDays: Int, onResult: (Result<Int>) -> Unit) {
+  if (olderThanDays < 1) {
+    onResult(Result.failure(IllegalArgumentException("Enter a positive number of days")))
+    return
+  }
+  val body = JSONObject().put("olderThanDays", olderThanDays)
+  sendJsonAsync("gajae-archive-idle", "POST", "/api/providers/sessions/archive-idle", body) { res ->
     onResult(res.mapCatching { raw ->
       val d = JSONObject(raw).let { it.optJSONObject("data") ?: it }
       d.optInt("archived", d.optInt("count", 0))
@@ -323,26 +340,19 @@ fun GajaeApiClient.archiveIdleSessions(onResult: (Result<Int>) -> Unit) {
   }
 }
 
-fun GajaeApiClient.toggleSessionStar(sessionId: String, onResult: (Result<Boolean>) -> Unit) {
-  sendJsonAsync("gajae-star-session", "POST", "/api/providers/sessions/${enc(sessionId)}/toggle-star") { res ->
-    onResult(res.mapCatching { raw ->
-      val d = JSONObject(raw).let { it.optJSONObject("data") ?: it }
-      d.optBoolean("isStarred", false)
-    })
-  }
+fun GajaeApiClient.toggleSessionStar(sessionId: String, onResult: (Result<Unit>) -> Unit) {
+  sendJsonAsync("gajae-star-session", "POST", "${sessionPath(sessionId)}/toggle-star") { res -> onResult(res.map { }) }
 }
 
-fun GajaeApiClient.regenerateSessionTitle(sessionId: String, onResult: (Result<String>) -> Unit) {
-  sendJsonAsync("gajae-regen-title", "POST", "/api/providers/sessions/${enc(sessionId)}/regenerate-title") { res ->
-    onResult(res.mapCatching { raw ->
-      val d = JSONObject(raw).let { it.optJSONObject("data") ?: it }
-      d.optString("summary").ifBlank { d.optString("title") }
-    })
-  }
+fun GajaeApiClient.regenerateSessionTitle(sessionId: String, onResult: (Result<Unit>) -> Unit) {
+  sendJsonAsync(
+    "gajae-regen-title", "POST", "${sessionPath(sessionId)}/regenerate-title", readTimeoutSeconds = PROCESS_TIMEOUT_SECONDS,
+  ) { res -> onResult(res.map { }) }
 }
 
+/** The transcript as Markdown, not JSON. */
 fun GajaeApiClient.exportSession(sessionId: String, onResult: (Result<String>) -> Unit) {
-  getTextAsync("gajae-export", "/api/providers/sessions/${enc(sessionId)}/export", onResult)
+  getTextAsync("gajae-export", "${sessionPath(sessionId)}/export", onResult)
 }
 
 fun GajaeApiClient.fetchToolResultFull(
@@ -354,23 +364,26 @@ fun GajaeApiClient.fetchToolResultFull(
     "gajae-tool-result",
     "/api/providers/sessions/${enc(sessionId)}/tool-result?toolId=${enc(toolId)}",
   ) { res ->
-    onResult(res.mapCatching { raw ->
-      runCatching {
-        val d = JSONObject(raw).let { it.optJSONObject("data") ?: it }
-        d.optString("content").ifBlank { raw }
-      }.getOrDefault(raw)
-    })
+    onResult(res.mapCatching { parseFullToolResult(it) })
   }
 }
 
+internal fun parseFullToolResult(raw: String): String =
+  JSONObject(raw).getJSONObject("data").getJSONObject("toolResult").getString("content")
+
+/** The server estimates tokens only; the limit comes from the model the session runs on. */
 fun GajaeApiClient.fetchContextPreview(
   sessionId: String,
   provider: String = "gjc",
   onResult: (Result<GajaeContextPreview>) -> Unit,
-) {
-  getTextAsync("gajae-ctx-preview", "/api/providers/$provider/sessions/${enc(sessionId)}/context-preview") { res ->
-    onResult(res.mapCatching { parseContextPreview(it) })
+) = background("gajae-ctx-preview", onResult) {
+  val tokens = parseContextTokens(getText("/api/providers/$provider/sessions/${enc(sessionId)}/context-preview"))
+  val window = tokens?.let {
+    val selection = parseActiveModel(getText(activeModelPath(sessionId, provider))) ?: "default"
+    val models = modelOptions.ifEmpty { parseModels(getText("/api/providers/$provider/models")).also { modelOptions = it } }
+    contextWindowFor(models, selection)
   }
+  contextPreview(tokens, window)
 }
 
 fun GajaeApiClient.fetchArchivedSessions(onResult: (Result<List<GajaeSessionSummary>>) -> Unit) {
@@ -391,16 +404,9 @@ fun GajaeApiClient.searchSessionsFullText(
         .build()
       httpClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) throw IOException("Search HTTP ${resp.code}")
-        val stream = resp.body?.byteStream() ?: return@use
-        BufferedReader(InputStreamReader(stream)).useLines { lines ->
-          lines.forEach { line ->
-            if (line.startsWith("data:")) {
-              val data = line.removePrefix("data:").trim()
-              if (data.isNotEmpty() && data != "[DONE]") {
-                parseSearchHits(data).forEach { hit -> mainHandler.post { onHit(hit) } }
-              }
-            }
-          }
+        val stream = resp.body?.charStream() ?: throw IOException("Empty search stream")
+        stream.useLines { lines ->
+          readSearchResults(lines) { hit -> mainHandler.post { onHit(hit) } }
         }
       }
     }
@@ -408,14 +414,33 @@ fun GajaeApiClient.searchSessionsFullText(
   }
 }
 
-fun GajaeApiClient.reloadModels(provider: String = "gjc", onResult: (Result<List<GajaeModelOption>>) -> Unit) {
-  sendJsonAsync("gajae-reload-models", "POST", "/api/providers/$provider/models/reload") { res ->
-    onResult(res.mapCatching { parseModels(it) })
+internal fun readSearchResults(lines: Sequence<String>, onHit: (GajaeSearchHit) -> Unit) {
+  var event = ""
+  for (line in lines) {
+    when {
+      line.isBlank() -> event = ""
+      line.startsWith("event:") -> event = line.substringAfter(':').trim()
+      line.startsWith("data:") -> {
+        val data = line.substringAfter(':').trim()
+        when (event) {
+          "done" -> return
+          "error" -> throw IOException(JSONObject(data).optString("error", "Search failed"))
+          "result" -> parseSearchHits(data).forEach(onHit)
+        }
+      }
+    }
   }
+  throw IOException("Search stream ended before completion")
+}
+
+fun GajaeApiClient.reloadModels(provider: String = "gjc", onResult: (Result<List<GajaeModelOption>>) -> Unit) {
+  sendJsonAsync(
+    "gajae-reload-models", "POST", "/api/providers/$provider/models/reload", readTimeoutSeconds = PROCESS_TIMEOUT_SECONDS,
+  ) { res -> onResult(res.mapCatching(::parseModels).onSuccess { modelOptions = it }) }
 }
 
 fun GajaeApiClient.fetchProviderQuota(refresh: Boolean = false, onResult: (Result<List<GajaeProviderQuota>>) -> Unit) {
-  val qs = if (refresh) "?refresh=1" else ""
+  val qs = if (refresh) "?refresh=true" else ""
   getTextAsync("gajae-quota", "/api/providers/quota$qs") { res ->
     onResult(res.mapCatching { parseProviderQuotas(it) })
   }
@@ -447,7 +472,7 @@ fun GajaeApiClient.saveSessionTabs(state: GajaeSessionTabsState, onResult: (Resu
       httpClient.newCall(req).execute().use { resp ->
         val body = resp.body?.string().orEmpty()
         if (resp.code == 409) {
-          return@use parseSessionTabs(body)
+          throw SessionTabsConflict(parseSessionTabs(body))
         }
         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(body)}")
         val rev = JSONObject(body).optInt("revision", state.revision + 1)
@@ -462,71 +487,102 @@ fun GajaeApiClient.saveSessionTabs(state: GajaeSessionTabsState, onResult: (Resu
 
 fun GajaeApiClient.fetchJobDetail(jobId: String, onResult: (Result<GajaeJob>) -> Unit) {
   getTextAsync("gajae-job-detail", "/api/gjc/jobs/${enc(jobId)}") { res ->
-    onResult(res.mapCatching { parseJobs("{\"items\":[$it]}").first() })
+    onResult(res.mapCatching { parseJob(JSONObject(it)) })
   }
 }
 
-fun GajaeApiClient.fetchJobEvents(jobId: String, onResult: (Result<List<GajaeJobEvent>>) -> Unit) {
-  getTextAsync("gajae-job-events", "/api/gjc/jobs/${enc(jobId)}/events") { res ->
-    onResult(res.mapCatching { parseJobEvents(it) })
+/** Replays the whole log, which the server pages, and keeps its newest [keep] events. */
+fun GajaeApiClient.fetchJobEvents(jobId: String, keep: Int = 300, onResult: (Result<List<GajaeJobEvent>>) -> Unit) =
+  background("gajae-job-events", onResult) {
+    var events = emptyList<GajaeJobEvent>()
+    var cursor: Long? = 0L
+    while (cursor != null) {
+      val raw = getText("/api/gjc/jobs/${enc(jobId)}/events?cursor=$cursor")
+      events = (events + parseJobEvents(raw)).takeLast(keep)
+      cursor = JSONObject(raw).let { if (it.isNull("nextCursor")) null else it.getLong("nextCursor") }
+    }
+    events
   }
-}
 
+/** [sessionId] is the job's own session, and the job must be `ready`. */
 fun GajaeApiClient.sendJobTurn(jobId: String, sessionId: String, message: String, onResult: (Result<Unit>) -> Unit) {
   val payload = JSONObject().put("appSessionId", sessionId).put("message", message.trim())
-  sendJsonAsync("gajae-job-turn", "POST", "/api/gjc/jobs/${enc(jobId)}/turns", payload) { res ->
+  sendJsonAsync("gajae-job-turn", "POST", "/api/gjc/jobs/${enc(jobId)}/turns", payload, PROCESS_TIMEOUT_SECONDS) { res ->
     onResult(res.map { })
   }
 }
 
+/** [sessionId] is the job's own session, and the job must be `interrupted`. */
 fun GajaeApiClient.resumeJob(jobId: String, sessionId: String, message: String = "", onResult: (Result<Unit>) -> Unit) {
-  val payload = JSONObject().put("appSessionId", sessionId).put("message", message)
-  sendJsonAsync("gajae-job-resume", "POST", "/api/gjc/jobs/${enc(jobId)}/resume", payload) { res ->
+  val payload = JSONObject().put("appSessionId", sessionId).put("message", message.trim())
+  sendJsonAsync("gajae-job-resume", "POST", "/api/gjc/jobs/${enc(jobId)}/resume", payload, PROCESS_TIMEOUT_SECONDS) { res ->
     onResult(res.map { })
   }
 }
 
 fun GajaeApiClient.fetchJobGitDiff(jobId: String, onResult: (Result<String>) -> Unit) {
   getTextAsync("gajae-job-diff", "/api/gjc/jobs/${enc(jobId)}/git/diff") { res ->
-    onResult(res.mapCatching { parseGitDiff(it) })
+    onResult(res.mapCatching(::parseJobDiff))
   }
 }
 
-fun GajaeApiClient.jobGitAction(jobId: String, action: String, message: String? = null, onResult: (Result<String>) -> Unit) {
-  val payload = JSONObject().apply { if (!message.isNullOrBlank()) put("message", message.trim()) }
-  sendJsonAsync("gajae-job-git-$action", "POST", "/api/gjc/jobs/${enc(jobId)}/git/$action", payload, onResult)
+internal fun parseJobDiff(raw: String): String = JSONObject(raw).getString("text").ifBlank { "No changes." }
+
+fun GajaeApiClient.publishJobBranch(jobId: String, onResult: (Result<Unit>) -> Unit) {
+  sendJsonAsync(
+    "gajae-job-publish", "POST", "/api/gjc/jobs/${enc(jobId)}/git/publish", readTimeoutSeconds = PROCESS_TIMEOUT_SECONDS,
+  ) { res -> onResult(res.map { }) }
+}
+
+/** Returns the pull request's address. */
+fun GajaeApiClient.openJobPullRequest(jobId: String, onResult: (Result<String>) -> Unit) {
+  sendJsonAsync(
+    "gajae-job-pr", "POST", "/api/gjc/jobs/${enc(jobId)}/git/pr", readTimeoutSeconds = PROCESS_TIMEOUT_SECONDS,
+  ) { res -> onResult(res.mapCatching { JSONObject(it).getString("url") }) }
 }
 
 // ---- Chat Schedules ----
 
-fun GajaeApiClient.fetchSchedules(onResult: (Result<List<GajaeScheduleItem>>) -> Unit) {
-  getTextAsync("gajae-schedules", "/api/chat-schedules") { res ->
-    onResult(res.mapCatching { parseSchedules(it) })
+fun GajaeApiClient.fetchSchedules(onResult: (Result<List<GajaeScheduleItem>>) -> Unit) =
+  background("gajae-schedules", onResult) {
+    val items = mutableListOf<GajaeScheduleItem>()
+    var after: String? = ""
+    while (after != null) {
+      val raw = getText("/api/chat-schedules?after=${enc(after)}")
+      items += parseSchedules(raw)
+      after = JSONObject(raw).stringField("next")
+    }
+    items
   }
-}
 
+/** Returns the new schedule's id, which is all the server sends back. */
 fun GajaeApiClient.createSchedule(
   sessionId: String,
   prompt: String,
   model: String = "",
-  effort: String = "medium",
+  effort: String = "default",
   mode: String = "time",
   dueAtMillis: Long = System.currentTimeMillis() + 3_600_000L,
-  onResult: (Result<GajaeScheduleItem>) -> Unit,
+  onResult: (Result<String>) -> Unit,
 ) {
-  val payload = JSONObject()
-    .put("sessionId", sessionId)
-    .put("prompt", prompt.trim())
-    .put("model", model)
-    .put("effort", effort.ifBlank { "medium" })
-    .put("mode", mode)
-    .put("dueAt", dueAtMillis)
-    .put("authorized", true)
-  sendJsonAsync("gajae-schedule-create", "POST", "/api/chat-schedules", payload) { res ->
-    onResult(res.mapCatching { raw -> parseSchedules("{\"items\":[$raw]}").first() })
-  }
+  sendJsonAsync(
+    "gajae-schedule-create", "POST", "/api/chat-schedules", schedulePayload(sessionId, prompt, model, effort, mode, dueAtMillis),
+  ) { res -> onResult(res.mapCatching { JSONObject(it).getString("id") }) }
 }
 
+internal fun schedulePayload(
+  sessionId: String, prompt: String, model: String, effort: String, mode: String, dueAtMillis: Long,
+): JSONObject = JSONObject()
+  .put("sessionId", sessionId)
+  .put("prompt", prompt.trim())
+  // Presets are refused here; an empty model means the session's own.
+  .put("model", if ('/' in model) model else "")
+  .put("effort", effort.ifBlank { "default" })
+  .put("mode", mode)
+  .put("authorized", true)
+  .apply { if (mode == "time") put("dueAt", dueAtMillis) }
+
+/** [action] is `pause`, `resume` or `cancel`. */
 fun GajaeApiClient.scheduleAction(id: String, action: String, onResult: (Result<Unit>) -> Unit) {
   sendJsonAsync("gajae-schedule-$action", "POST", "/api/chat-schedules/${enc(id)}/$action") { res ->
     onResult(res.map { })
@@ -535,91 +591,80 @@ fun GajaeApiClient.scheduleAction(id: String, action: String, onResult: (Result<
 
 // ---- Generic File Upload & Shell Run ----
 
+private const val UPLOAD_CHUNK_BYTES = 5 * 1024 * 1024
+
 fun GajaeApiClient.uploadFiles(
   context: Context,
   uris: List<Uri>,
   onResult: (Result<List<GajaeImageRef>>) -> Unit,
-) {
-  thread(name = "gajae-upload-files") {
-    val result = runCatching {
-      val resolver = context.contentResolver
-      val uploaded = mutableListOf<GajaeImageRef>()
-      uris.forEachIndexed { idx, uri ->
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-          ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-          ?: "attachment-$idx"
-        val mime = resolver.getType(uri) ?: "application/octet-stream"
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-          ?: throw IOException("Unable to read $name")
+) = background("gajae-upload-files", onResult) {
+  val resolver = context.contentResolver
+  uris.mapIndexed { idx, uri ->
+    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+      ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+      ?: "attachment-$idx"
+    val open = { resolver.openInputStream(uri) ?: throw IOException("Unable to read $name") }
+    uploadChunked(name, resolver.getType(uri) ?: "application/octet-stream", open)
+  }
+}
 
-        // Step 1: init chunked upload session
-        val initPayload = JSONObject()
-          .put("name", name)
-          .put("mimeType", mime)
-          .put("size", bytes.size.toLong())
-        val initReq = requestBuilder("${server.origin}/api/assets/uploads/init")
-          .post(initPayload.toString().toRequestBody("application/json".toMediaType()))
-          .build()
-        val uploadId = httpClient.newCall(initReq).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("Upload init HTTP ${resp.code}: ${extractErrorMessage(body)}")
-          JSONObject(body).optString("uploadId").ifBlank { throw IOException("Missing uploadId") }
-        }
+private fun GajaeApiClient.uploadChunked(name: String, mimeType: String, open: () -> InputStream): GajaeImageRef {
+  val json = "application/json".toMediaType()
+  fun post(path: String, body: RequestBody): JSONObject =
+    JSONObject(executeText(requestBuilder("${server.origin}$path").post(body).build(), PROCESS_TIMEOUT_SECONDS))
 
-        // Step 2: send chunk (single chunk for typical phone attachments)
-        val chunkBody = MultipartBody.Builder()
-          .setType(MultipartBody.FORM)
-          .addFormDataPart("chunk", name, bytes.toRequestBody(mime.toMediaTypeOrNull()))
-          .build()
-        val chunkReq = requestBuilder("${server.origin}/api/assets/uploads/${enc(uploadId)}/chunk")
-          .header("Content-Range", "bytes 0-${(bytes.size - 1).coerceAtLeast(0)}/${bytes.size}")
-          .post(chunkBody)
-          .build()
-        httpClient.newCall(chunkReq).execute().use { resp ->
-          if (!resp.isSuccessful) {
-            val body = resp.body?.string().orEmpty()
-            throw IOException("Upload chunk HTTP ${resp.code}: ${extractErrorMessage(body)}")
-          }
+  // The size is declared up front, and a provider's own size column can be missing or wrong.
+  val buffer = ByteArray(UPLOAD_CHUNK_BYTES)
+  val size = open().use { input -> generateSequence { input.read(buffer).takeIf { it >= 0 } }.sumOf { it.toLong() } }
+  val init = JSONObject().put("name", name).put("mimeType", mimeType).put("size", size)
+  val upload = "/api/assets/uploads/${enc(post("/api/assets/uploads/init", init.toString().toRequestBody(json)).getString("uploadId"))}"
+  try {
+    open().use { input ->
+      var offset = 0L
+      while (offset < size) {
+        var filled = 0
+        while (filled < buffer.size) {
+          val read = input.read(buffer, filled, buffer.size - filled)
+          if (read < 0) break
+          filled += read
         }
-
-        // Step 3: complete upload
-        val completeReq = requestBuilder("${server.origin}/api/assets/uploads/${enc(uploadId)}/complete")
-          .post("{}".toRequestBody("application/json".toMediaType()))
+        if (filled == 0) throw IOException("$name changed while it was being uploaded")
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+          .addFormDataPart("chunk", "chunk.bin", buffer.toRequestBody("application/octet-stream".toMediaType(), 0, filled))
           .build()
-        httpClient.newCall(completeReq).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) throw IOException("Upload complete HTTP ${resp.code}: ${extractErrorMessage(body)}")
-          val imageObj = JSONObject(body).optJSONObject("image")
-          if (imageObj != null) {
-            parseImageRefs(JSONArray().put(imageObj)).firstOrNull()?.let(uploaded::add)
-          }
-        }
+        post("$upload/chunk?offset=$offset", form)
+        offset += filled
       }
-      uploaded
     }
-    mainHandler.post { onResult(result) }
+    val image = post("$upload/complete", "{}".toRequestBody(json)).getJSONObject("image")
+    return parseImageRefs(JSONArray().put(image)).single()
+  } catch (failure: Throwable) {
+    runCatching { executeText(requestBuilder("${server.origin}$upload").delete().build()) }
+    throw failure
   }
 }
 
 fun GajaeApiClient.runOneShotShell(cwd: String, command: String, onResult: (Result<String>) -> Unit) {
   val payload = JSONObject().put("cwd", cwd).put("command", command)
   sendJsonAsync("gajae-shell-run", "POST", "/api/shell/run", payload) { res ->
-    onResult(res.mapCatching { raw ->
-      val obj = JSONObject(raw)
-      val d = obj.optJSONObject("data") ?: obj
-      val stdout = d.optString("stdout")
-      val stderr = d.optString("stderr")
-      val exit = d.optInt("exitCode", 0)
-      buildString {
-        if (stdout.isNotEmpty()) append(stdout)
-        if (stderr.isNotEmpty()) {
-          if (isNotEmpty()) append("\n")
-          append("[stderr]\n").append(stderr)
-        }
-        if (isEmpty()) append("(exit $exit)")
-      }
-    })
+    onResult(res.mapCatching(::parseShellRun))
   }
+}
+
+/** Output carries stdout and stderr together; a killed command has no exit code. */
+internal fun parseShellRun(raw: String): String {
+  val data = JSONObject(raw).getJSONObject("data")
+  val exit = if (data.isNull("exitCode")) null else data.getInt("exitCode")
+  val notes = listOfNotNull(
+    "(output truncated)".takeIf { data.optBoolean("truncated") },
+    when {
+      data.optBoolean("timedOut") -> "(timed out)"
+      exit == null -> "(terminated)"
+      exit != 0 -> "(exit $exit)"
+      else -> null
+    },
+  )
+  return (listOf(data.getString("output").trimEnd()) + notes).filter { it.isNotEmpty() }.joinToString("\n").ifEmpty { "(exit 0)" }
 }
 
 // ---- Pure JSON Parsers ----
@@ -631,7 +676,9 @@ internal fun parseMessagePage(sessionId: String, raw: String): GajaeMessagePage 
   val hasMore = data.optBoolean("hasMore", obj.optBoolean("hasMore", false))
   val total = data.optInt("total", obj.optInt("total", messages.size))
   val offset = data.optInt("offset", obj.optInt("offset", 0))
-  return GajaeMessagePage(messages = messages, hasMore = hasMore, total = total, offset = offset)
+  // The server counts wire rows, including those the renderer filters out.
+  val count = data.getJSONArray("messages").length()
+  return GajaeMessagePage(messages, hasMore && count > 0, total, offset, offset + count)
 }
 
 internal fun parseSessionTabs(raw: String): GajaeSessionTabsState {
@@ -660,56 +707,38 @@ internal fun parseSessionTabs(raw: String): GajaeSessionTabsState {
   return GajaeSessionTabsState(revision = revision, tabs = tabs, closed = closed)
 }
 
-internal fun parseFsEntries(raw: String): List<GajaeFsEntry> {
-  val trimmed = raw.trim()
-  val arr = if (trimmed.startsWith("[")) JSONArray(trimmed) else {
-    val obj = JSONObject(trimmed)
-    obj.optJSONArray("suggestions")
-      ?: obj.optJSONArray("items")
-      ?: obj.optJSONArray("entries")
-      ?: obj.optJSONArray("files")
-      ?: obj.optJSONArray("directories")
-      ?: JSONArray()
-  }
-  return buildList {
-    for (i in 0 until arr.length()) {
-      val item = arr.optJSONObject(i) ?: continue
-      val path = item.optString("path").ifBlank { continue }
-      val name = item.optString("name").ifBlank { path.substringAfterLast('/') }
-      val isDir = item.optBoolean("isDirectory", item.optString("type") == "directory")
-      add(GajaeFsEntry(name = name, path = path, isDirectory = isDir, size = item.optLong("size", 0L)))
-    }
-  }
+internal fun parseFsListing(raw: String): GajaeFsListing {
+  val obj = JSONObject(raw)
+  val arr = obj.getJSONArray("suggestions")
+  return GajaeFsListing(obj.getString("path"), List(arr.length()) {
+    val item = arr.getJSONObject(it)
+    GajaeFsEntry(name = item.getString("name"), path = item.getString("path"), isDirectory = item.getString("type") == "directory")
+  })
 }
 
 internal fun parseSearchHits(raw: String): List<GajaeSearchHit> {
-  return runCatching {
-    val obj = JSONObject(raw)
-    val projectResult = obj.optJSONObject("projectResult")
-    if (projectResult != null) {
-      val pid = projectResult.optString("projectId")
-      val pname = projectResult.optString("projectName").ifBlank { projectResult.optString("project") }
-      val matches = projectResult.optJSONArray("matches") ?: return emptyList()
-      return buildList {
-        for (i in 0 until matches.length()) {
-          val m = matches.optJSONObject(i) ?: continue
-          val sid = m.optString("sessionId").ifBlank { m.optString("id") }.ifBlank { continue }
-          add(
-            GajaeSearchHit(
-              sessionId = sid,
-              projectId = pid,
-              projectName = pname,
-              title = m.optString("sessionSummary").ifBlank { m.optString("summary") }.ifBlank { m.optString("title") }.ifBlank { "Untitled session" },
-              provider = m.optString("provider", "gjc"),
-              snippet = m.optString("snippet").ifBlank { m.optString("match") }.ifBlank { m.optString("excerpt") },
-              matchCount = m.optInt("matchCount", 1),
-            )
-          )
-        }
-      }
+  val project = JSONObject(raw).optJSONObject("projectResult") ?: return listOfNotNull(parseSearchHit(raw))
+  val projectId = (project.opt("projectId") as? String).orEmpty()
+  val name = project.optString("projectDisplayName").ifBlank { project.optString("projectName") }
+  val sessions = project.optJSONArray("sessions") ?: project.getJSONArray("matches")
+  return buildList {
+    for (i in 0 until sessions.length()) {
+      val session = sessions.getJSONObject(i)
+      val matches = session.optJSONArray("matches")
+      if (matches != null && matches.length() == 0) continue
+      add(
+        GajaeSearchHit(
+          sessionId = session.getString("sessionId"),
+          projectId = projectId,
+          projectName = name,
+          title = session.optString("sessionSummary").ifBlank { "Untitled session" },
+          provider = session.optString("provider", "gjc"),
+          snippet = matches?.getJSONObject(0)?.getString("snippet") ?: session.optString("snippet"),
+          matchCount = matches?.length() ?: session.optInt("matchCount", 1),
+        )
+      )
     }
-    listOfNotNull(parseSearchHit(raw))
-  }.getOrDefault(emptyList())
+  }
 }
 
 internal fun parseSearchHit(raw: String): GajaeSearchHit? {
@@ -736,14 +765,15 @@ internal fun parseArchivedSessions(raw: String): List<GajaeSessionSummary> {
     for (i in 0 until arr.length()) {
       val s = arr.optJSONObject(i) ?: continue
       val sid = s.optString("id").ifBlank { s.optString("sessionId") }.ifBlank { continue }
+      val projectId = (s.opt("projectId") as? String).orEmpty()
       add(
         GajaeSessionSummary(
           id = sid,
-          title = s.optString("summary").ifBlank { s.optString("title") }.ifBlank { "Untitled session" },
-          projectId = s.optString("projectId"),
-          projectName = s.optString("projectName").ifBlank { s.optString("projectId") },
+          title = s.optString("sessionTitle").ifBlank { s.optString("summary") }.ifBlank { "Untitled session" },
+          projectId = projectId,
+          projectName = s.optString("projectDisplayName").ifBlank { s.optString("projectName") }.ifBlank { projectId },
           provider = s.optString("provider", "gjc"),
-          updatedAt = s.optString("lastActivity").ifBlank { s.optString("updated_at") }.ifBlank { null },
+          updatedAt = (s.opt("lastActivity") as? String) ?: (s.opt("updatedAt") as? String),
           archived = true,
           isStarred = s.optBoolean("isStarred", false),
           messageCount = s.optInt("messageCount", 0),
@@ -753,120 +783,105 @@ internal fun parseArchivedSessions(raw: String): List<GajaeSessionSummary> {
   }
 }
 
+/** Providers without a measurable window are left out: a ring at 0% would claim unused quota. */
 internal fun parseProviderQuotas(raw: String): List<GajaeProviderQuota> {
-  val obj = JSONObject(raw)
-  val d = obj.optJSONObject("data") ?: obj
-  val arr = d.optJSONArray("providers") ?: JSONArray()
-  return buildList {
-    for (i in 0 until arr.length()) {
-      val p = arr.optJSONObject(i) ?: continue
-      val provider = p.optString("provider").ifBlank { continue }
-      val windows = p.optJSONArray("windows")
-      val firstWin = windows?.optJSONObject(0)
-      val remaining = firstWin?.optDouble("remainingPercent", Double.NaN) ?: Double.NaN
-      val used = if (!remaining.isNaN()) (100.0 - remaining).coerceIn(0.0, 100.0)
-      else p.optDouble("usedPercent", 0.0).coerceIn(0.0, 100.0)
-      val summary = firstWin?.optString("label").orEmpty().ifBlank { p.optString("summary") }
-      add(
-        GajaeProviderQuota(
-          provider = provider,
-          label = p.optString("label").ifBlank { provider.uppercase() },
-          usedPercent = used,
-          resetAt = firstWin?.optString("resetAt")?.ifBlank { null } ?: p.optString("resetAt").ifBlank { null },
-          summary = summary,
-          status = p.optString("status", "ok"),
-        )
-      )
-    }
+  val arr = JSONObject(raw).getJSONObject("data").getJSONArray("providers")
+  return (0 until arr.length()).map(arr::getJSONObject).mapNotNull { p ->
+    val windows = p.getJSONArray("windows")
+    val (window, used) = (0 until windows.length()).map(windows::getJSONObject)
+      .firstNotNullOfOrNull { w -> quotaUsedPercent(w)?.let { w to it } } ?: return@mapNotNull null
+    GajaeProviderQuota(
+      provider = p.getString("provider"),
+      label = p.getString("providerName"),
+      usedPercent = used,
+      resetAt = window.stringField("resetAt"),
+      summary = window.optString("label"),
+      status = p.getString("status"),
+    )
   }
+}
+
+private fun quotaUsedPercent(window: JSONObject): Double? {
+  val remaining = window.optDouble("remainingPercent")
+  val limit = window.optDouble("limit")
+  val percent = if (!remaining.isNaN()) 100.0 - remaining
+  else if (limit > 0.0) window.optDouble("used") / limit * 100.0
+  else return null
+  return percent.takeIf { !it.isNaN() }?.coerceIn(0.0, 100.0)
 }
 
 internal fun parsePermissionRules(raw: String): List<GajaePermissionRule> {
-  val obj = JSONObject(raw)
-  val d = obj.optJSONObject("data") ?: obj
-  val arr = d.optJSONArray("projects") ?: JSONArray()
-  return buildList {
-    for (i in 0 until arr.length()) {
-      val p = arr.optJSONObject(i) ?: continue
-      val pid = p.optString("projectId").ifBlank { continue }
-      val allow = mutableListOf<String>()
-      val allowArr = p.optJSONArray("alwaysAllow") ?: JSONArray()
-      for (j in 0 until allowArr.length()) allowArr.optString(j).takeIf { it.isNotBlank() }?.let(allow::add)
-      add(
-        GajaePermissionRule(
-          projectId = pid,
-          projectName = p.optString("displayName").ifBlank { pid },
-          mode = p.optString("mode", "bypass"),
-          alwaysAllow = allow,
-        )
-      )
-    }
-  }
+  val arr = JSONObject(raw).getJSONObject("data").getJSONArray("projects")
+  return List(arr.length()) { parsePermissionRule(arr.getJSONObject(it)) }
 }
 
-internal fun parseContextPreview(raw: String): GajaeContextPreview {
-  val obj = JSONObject(raw)
-  val d = obj.optJSONObject("data") ?: obj
-  val used = d.optLong("usedTokens", d.optLong("tokens", 0L))
-  val max = d.optLong("maxTokens", d.optLong("contextWindow", 200_000L)).coerceAtLeast(1L)
-  val pct = d.optDouble("percent", (used.toDouble() / max.toDouble()) * 100.0).coerceIn(0.0, 100.0)
-  return GajaeContextPreview(
-    usedTokens = used,
-    maxTokens = max,
-    percent = pct,
-    summary = d.optString("summary"),
+/** The policy names its project by path only. */
+internal fun parsePermissionRule(rule: JSONObject): GajaePermissionRule {
+  val allowed = rule.getJSONArray("allowAlways")
+  return GajaePermissionRule(
+    projectId = rule.getString("projectId"),
+    projectName = rule.getString("projectPath").let { it.trimEnd('/').substringAfterLast('/').ifBlank { it } },
+    mode = rule.getString("mode"),
+    alwaysAllow = List(allowed.length()) { allowed.getString(it) },
   )
 }
 
-internal fun parseJobEvents(raw: String): List<GajaeJobEvent> {
+/** Null when the server has no estimate, for example before the first turn. */
+internal fun parseContextTokens(raw: String): Long? {
   val obj = JSONObject(raw)
-  val arr = obj.optJSONArray("events") ?: obj.optJSONArray("items") ?: JSONArray()
-  return buildList {
-    for (i in 0 until arr.length()) {
-      val e = arr.optJSONObject(i) ?: continue
-      add(
-        GajaeJobEvent(
-          seq = e.optLong("seq", i.toLong()),
-          type = e.optString("type", e.optString("kind", "event")),
-          summary = e.optString("summary").ifBlank { e.optString("message") }.ifBlank { e.toString().take(240) },
-          timestamp = e.optString("timestamp").ifBlank { null },
-        )
-      )
+  return if (obj.isNull("data")) null else obj.getJSONObject("data").getLong("tokens")
+}
+
+private val effortSuffix = Regex(":(off|minimal|low|medium|high|xhigh|max)$")
+
+/** A preset resolves to the model behind its default role, which may carry an effort suffix. */
+internal fun contextWindowFor(models: List<GajaeModelOption>, selection: String): Long? {
+  val selector = models.firstOrNull { it.value == selection }?.defaultSelector ?: selection
+  return (models.firstOrNull { it.value == selector }
+    ?: models.firstOrNull { it.value == selector.replace(effortSuffix, "") })?.contextWindow
+}
+
+internal fun contextPreview(tokens: Long?, window: Long?): GajaeContextPreview = GajaeContextPreview(
+  usedTokens = tokens,
+  maxTokens = window,
+  percent = if (tokens == null || window == null) null else (tokens * 100.0 / window).coerceIn(0.0, 100.0),
+)
+
+internal fun parseJobEvents(raw: String): List<GajaeJobEvent> {
+  val arr = JSONObject(raw).getJSONArray("events")
+  return List(arr.length()) { index ->
+    val event = arr.getJSONObject(index)
+    val payload = event.optJSONObject("payload")
+    val text = payload?.let { p ->
+      listOf("content", "text", "error", "reason", "toolName").firstNotNullOfOrNull(p::stringField)
     }
+    GajaeJobEvent(
+      seq = event.getLong("sequence"),
+      type = payload?.stringField("kind") ?: "event",
+      summary = (text ?: event.get("payload").toString()).take(240),
+      timestamp = payload?.stringField("timestamp"),
+    )
   }
 }
 
 internal fun parseSchedules(raw: String): List<GajaeScheduleItem> {
-  val obj = JSONObject(raw)
-  val arr = obj.optJSONArray("items") ?: obj.optJSONArray("schedules") ?: JSONArray()
-  return buildList {
-    for (i in 0 until arr.length()) {
-      val s = arr.optJSONObject(i) ?: continue
-      val id = s.optString("id").ifBlank { continue }
-      add(
-        GajaeScheduleItem(
-          id = id,
-          sessionId = s.optString("sessionId").ifBlank { null },
-          projectId = s.optString("projectId").ifBlank { null },
-          prompt = s.optString("message").ifBlank { s.optString("prompt") },
-          status = s.optString("status", "scheduled"),
-          runAt = s.optString("runAt").ifBlank { null },
-          cron = s.optString("cron").ifBlank { null },
-          lastError = s.optString("lastError").ifBlank { null },
-        )
-      )
-    }
+  val arr = JSONObject(raw).getJSONArray("items")
+  return List(arr.length()) {
+    val s = arr.getJSONObject(it)
+    val state = s.getString("state")
+    GajaeScheduleItem(
+      id = s.getString("id"),
+      sessionId = s.getString("sessionId"),
+      projectId = null,
+      prompt = s.getString("prompt"),
+      status = state,
+      runAt = Instant.ofEpochMilli(s.getLong("dueAt")).toString(),
+      lastError = if (state == "failed" || state == "uncertain") s.stringField("lastOutcome") else null,
+    )
   }
 }
 
-internal fun extractSessionId(raw: String): String {
-  val obj = JSONObject(raw)
-  val d = obj.optJSONObject("data") ?: obj
-  return d.optString("sessionId")
-    .ifBlank { d.optString("id") }
-    .ifBlank { d.optJSONObject("session")?.optString("id").orEmpty() }
-    .ifBlank { obj.optString("sessionId") }
-}
+internal fun extractSessionId(raw: String): String = JSONObject(raw).getJSONObject("data").getString("sessionId")
 
 // ---- Server-Synced Session Drafts ----
 
@@ -928,7 +943,7 @@ fun GajaeApiClient.saveSessionDraft(
         if (resp.code == 409) {
           throw IOException("409:${raw}")
         }
-        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${raw.take(200)}")
+        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${extractErrorMessage(raw)}")
         parseSessionDraft(raw, sessionId)
       }
     }

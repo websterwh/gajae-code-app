@@ -1,52 +1,64 @@
 package com.gajae.mobile
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 
-private val SETTINGS_CATEGORIES = listOf(
-  "Appearance",
-  "Account & Auth",
-  "Git & GitHub",
-  "Permissions",
-  "Notifications",
-  "MCP Servers",
-  "Skills",
-  "Packages",
-  "Memory",
-  "Voice",
-  "Automation",
-  "ACP",
-  "Host Control",
-  "Phone Control",
-  "About & Updates",
-)
+private const val DESKTOP_RELEASES_URL = "https://github.com/websterwh/gajae-code-app/releases?q=Gajae%20Desktop"
 
-/**
- * Full 15-tab Settings shell mirroring every tab under src/components/settings/view/tabs/.
- */
+/** Order and names of the web SettingsSidebar. Host control is a section of Automation there. */
+private enum class SettingsTab(val label: String) {
+  PHONE("Phone"),
+  APPEARANCE("Appearance"),
+  PERMISSIONS("Permissions"),
+  GIT("Git"),
+  VOICE("Voice"),
+  NOTIFICATIONS("Notifications"),
+  AUTOMATION("Automation"),
+  MEMORY("Memory"),
+  MCP("MCP"),
+  SKILLS("Skills"),
+  PACKAGES("Packages"),
+  ACP("ACP agents"),
+  AUTHENTICATION("Authentication"),
+  ABOUT("About"),
+}
+
 @Composable
 internal fun SettingsFullScreenDialog(
   server: SavedServer,
@@ -57,64 +69,92 @@ internal fun SettingsFullScreenDialog(
   onThemeModeChange: (ThemeMode) -> Unit,
   uiPrefs: GajaeUiPreferences,
   onUpdateUiPref: (String, Boolean) -> Unit,
+  tabPreferences: SessionTabPreferences,
+  onTabPreferencesChange: (SessionTabPreferences) -> Unit,
+  toolDensity: ToolOutputDensity,
+  onToolDensityChange: (ToolOutputDensity) -> Unit,
+  fontSize: InterfaceFontSize,
+  onFontSizeChange: (InterfaceFontSize) -> Unit,
+  projectSortOrder: ProjectSortOrder,
+  onProjectSortOrderChange: (ProjectSortOrder) -> Unit,
   onSwitchServer: () -> Unit,
   onSignOut: () -> Unit,
   onOpenWebView: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val palette = GajaeTheme.palette
-  var selectedTab by remember { mutableStateOf(0) }
+  val uriHandler = LocalUriHandler.current
+  var tab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
+  var linkError by remember { mutableStateOf<String?>(null) }
+  var saves by remember { mutableIntStateOf(0) }
+  var showSaved by remember { mutableStateOf(false) }
+  LaunchedEffect(saves) {
+    if (saves == 0) return@LaunchedEffect
+    showSaved = true
+    delay(2_000)
+    showSaved = false
+  }
 
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .statusBarsPadding()
-          .navigationBarsPadding(),
-      ) {
-        androidx.compose.foundation.layout.Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.sidebar)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
+      Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column {
-            Text("Settings", color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text(SETTINGS_CATEGORIES[selectedTab], color = palette.mutedForeground, fontSize = 11.sp)
-          }
-          TextButton(onClick = onDismiss) {
-            Text("Done", color = palette.primary, fontSize = 13.sp)
-          }
+          Text(
+            "Settings", color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+            modifier = Modifier.weight(1f),
+          )
+          if (showSaved) SettingsNote("Settings saved.", Modifier.padding(end = 8.dp), small = true)
+          Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+          ) { GajaeIcon(GajaeGlyph.X, size = 20.dp, contentDescription = "Close settings") }
         }
-        GajaePillTabs(SETTINGS_CATEGORIES, selectedTab) { selectedTab = it }
+        HorizontalDivider(color = palette.border)
+        GajaePillTabs(SettingsTab.entries.map { it.label } + "Download desktop app", tab.ordinal) { index ->
+          linkError = null
+          val next = SettingsTab.entries.getOrNull(index)
+          if (next != null) tab = next
+          else runCatching { uriHandler.openUri(DESKTOP_RELEASES_URL) }
+            .onFailure { linkError = "Could not open the download page: ${settingsFailure(it)}" }
+        }
         HorizontalDivider(color = palette.border)
 
-        LazyColumn(
-          modifier = Modifier
-            .weight(1f)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          item {
-            when (selectedTab) {
-              0 -> AppearanceSettingsContent(themeMode, onThemeModeChange, uiPrefs, onUpdateUiPref)
-              1 -> AccountAuthSettingsContent(server, userInfo, api, onSwitchServer, onSignOut)
-              2 -> if (api != null) GitSettingsContent(api) else GajaeEmptyState("Not connected")
-              3 -> if (api != null) PermissionsSettingsContent(api) else GajaeEmptyState("Not connected")
-              4 -> if (api != null) NotificationsSettingsContent(api) else GajaeEmptyState("Not connected")
-              5 -> if (api != null) McpSettingsContent(api) else GajaeEmptyState("Not connected")
-              6 -> if (api != null) SkillsSettingsContent(api) else GajaeEmptyState("Not connected")
-              7 -> if (api != null) PackagesSettingsContent(api) else GajaeEmptyState("Not connected")
-              8 -> if (api != null) MemorySettingsContent(api) else GajaeEmptyState("Not connected")
-              9 -> VoiceSettingsContent(api, uiPrefs, onUpdateUiPref)
-              10 -> if (api != null) AutomationSettingsContent(api) else GajaeEmptyState("Not connected")
-              11 -> if (api != null) AcpSettingsContent(api) else GajaeEmptyState("Not connected")
-              12 -> if (api != null) HostControlSettingsContent(api) else GajaeEmptyState("Not connected")
-              13 -> PhoneControlSettingsContent(api)
-              14 -> AboutAndUpdatesSettingsContent(api, onOpenWebView)
+        key(tab) {
+          Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(32.dp),
+          ) {
+            linkError?.let { GajaeErrorBanner(it) { linkError = null } }
+            when (tab) {
+              SettingsTab.PHONE -> {
+                PhoneServerSettingsContent(onSwitchServer)
+                PhoneControlSettingsContent(api)
+              }
+              SettingsTab.APPEARANCE -> AppearanceSettingsContent(
+                themeMode, onThemeModeChange, uiPrefs, onUpdateUiPref, tabPreferences, onTabPreferencesChange,
+                toolDensity, onToolDensityChange, fontSize, onFontSizeChange, projectSortOrder,
+                onProjectSortOrderChange = { onProjectSortOrderChange(it); saves++ },
+              )
+              SettingsTab.VOICE -> VoiceSettingsContent(api, uiPrefs, onUpdateUiPref)
+              SettingsTab.ABOUT -> AboutAndUpdatesSettingsContent(api, onOpenWebView)
+              else -> if (api == null) GajaeEmptyState("Not connected") else when (tab) {
+                SettingsTab.PERMISSIONS -> PermissionsSettingsContent(api)
+                SettingsTab.GIT -> GitSettingsContent(api, uiPrefs, onUpdateUiPref)
+                SettingsTab.NOTIFICATIONS -> NotificationsSettingsContent(api, onSaved = { saves++ })
+                SettingsTab.AUTOMATION -> {
+                  AutomationSettingsContent(api)
+                  HostControlSettingsContent(api)
+                }
+                SettingsTab.MEMORY -> MemorySettingsContent(api)
+                SettingsTab.MCP -> McpSettingsContent(api)
+                SettingsTab.SKILLS -> SkillsSettingsContent(api)
+                SettingsTab.PACKAGES -> PackagesSettingsContent(api)
+                SettingsTab.ACP -> AcpSettingsContent(api)
+                else -> AuthenticationSettingsContent(api, onSignOut)
+              }
             }
           }
         }

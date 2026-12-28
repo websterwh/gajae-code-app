@@ -142,7 +142,7 @@ class GajaeNativeLogicTest {
   }
 
   @Test fun `parses git status, git diff, and jobs using server shapes`() {
-    val git = parseGitStatus("""{"branch":"main","modified":["a.kt"],"untracked":["b.kt"],"staged":["a.kt"]}""")
+    val git = parseGitStatus("""{"branch":"main","modified":["a.kt"],"added":[],"deleted":[],"untracked":["b.kt"],"staged":["a.kt"]}""")
     assertEquals("main", git.branch)
     assertEquals(2, git.files.size)
     assertTrue(git.files.first { it.path == "a.kt" }.staged)
@@ -158,7 +158,7 @@ class GajaeNativeLogicTest {
     )
     assertEquals("@@ -1 +1 @@\n-old\n+new", diff)
 
-    val jobs = parseJobs("""{"items":[{"jobId":"j1","status":"running","message":"Fix bug","projectPath":"/repo"}],"nextCursor":null}""")
+    val jobs = parseJobs("""{"items":[{"jobId":"j1","state":"running","prompt":"Fix bug","repositoryRoot":"/repo"}],"nextCursor":null}""")
     assertEquals(1, jobs.size)
     assertEquals("j1", jobs[0].id)
     assertEquals("running", jobs[0].status)

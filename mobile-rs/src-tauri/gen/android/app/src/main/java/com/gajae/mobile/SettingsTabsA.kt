@@ -16,7 +16,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,26 +33,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONObject
 
-@Composable
-internal fun SettingsSwitchRow(
-  title: String,
-  subtitle: String? = null,
-  checked: Boolean,
-  onCheckedChange: (Boolean) -> Unit,
-) {
-  val palette = GajaeTheme.palette
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-      Text(title, color = palette.foreground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-      if (!subtitle.isNullOrBlank()) Text(subtitle, color = palette.mutedForeground, fontSize = 11.sp)
-    }
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
-  }
-}
+internal fun settingsFailure(error: Throwable): String =
+  error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName ?: "Unknown error"
 
 @Composable
 internal fun AppearanceSettingsContent(
@@ -61,6 +42,14 @@ internal fun AppearanceSettingsContent(
   onThemeModeChange: (ThemeMode) -> Unit,
   uiPrefs: GajaeUiPreferences,
   onUpdateUiPref: (String, Boolean) -> Unit,
+  tabPreferences: SessionTabPreferences = SessionTabPreferences(),
+  onTabPreferencesChange: (SessionTabPreferences) -> Unit = {},
+  toolDensity: ToolOutputDensity = ToolOutputDensity.NORMAL,
+  onToolDensityChange: (ToolOutputDensity) -> Unit = {},
+  fontSize: InterfaceFontSize = InterfaceFontSize.MEDIUM,
+  onFontSizeChange: (InterfaceFontSize) -> Unit = {},
+  projectSortOrder: ProjectSortOrder = ProjectSortOrder.DATE,
+  onProjectSortOrderChange: (ProjectSortOrder) -> Unit = {},
 ) {
   val palette = GajaeTheme.palette
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -73,6 +62,42 @@ internal fun AppearanceSettingsContent(
           ) { onThemeModeChange(mode) }
         }
       }
+      SettingsSegmented(
+        options = InterfaceFontSize.entries.map { it to it.label },
+        selected = fontSize,
+        onSelect = onFontSizeChange,
+      )
+      SettingsSegmented(
+        options = ProjectSortOrder.entries.map { it to it.label },
+        selected = projectSortOrder,
+        onSelect = onProjectSortOrderChange,
+      )
+      SettingsSegmented(
+        options = ToolOutputDensity.entries.map {
+          it to when (it) {
+            ToolOutputDensity.COMPACT -> "Compact"
+            ToolOutputDensity.NORMAL -> "Balanced"
+            ToolOutputDensity.VERBOSE -> "Detailed"
+          }
+        },
+        selected = toolDensity,
+        onSelect = onToolDensityChange,
+      )
+    }
+    GajaeSectionCard(title = "Session Tabs") {
+      SettingsSwitchRow(
+        title = "Show session tabs",
+        subtitle = "Keep open session tabs in the header",
+        checked = tabPreferences.enabled,
+        onCheckedChange = { onTabPreferencesChange(tabPreferences.copy(enabled = it)) },
+      )
+      HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
+      SettingsSwitchRow(
+        title = "Sync open tabs",
+        subtitle = "Sync tab bar state across devices",
+        checked = tabPreferences.sync,
+        onCheckedChange = { onTabPreferencesChange(tabPreferences.copy(sync = it)) },
+      )
     }
     GajaeSectionCard(title = "Synced UI Preferences") {
       SettingsSwitchRow(
@@ -107,6 +132,112 @@ internal fun AppearanceSettingsContent(
 }
 
 @Composable
+internal fun AuthenticationSettingsContent(
+  api: GajaeApiClient,
+  onSignOut: () -> Unit,
+) {
+  val palette = GajaeTheme.palette
+  var apiKeys by remember { mutableStateOf<List<GajaeApiKeyItem>>(emptyList()) }
+  var creds by remember { mutableStateOf<List<GajaeCredentialItem>>(emptyList()) }
+  var newKeyName by remember { mutableStateOf("") }
+  var createdKey by remember { mutableStateOf<String?>(null) }
+  var error by remember { mutableStateOf<String?>(null) }
+
+  fun refresh() {
+    api.fetchApiKeys { res -> res.onSuccess { apiKeys = it }.onFailure { error = it.message } }
+    api.fetchCredentials { res -> res.onSuccess { creds = it }.onFailure { error = it.message } }
+  }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
+  }
+  LaunchedEffect(Unit) { refresh() }
+
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    error?.let { GajaeErrorBanner(it) { error = null } }
+    GajaeSectionCard(title = "Session") {
+      Text(api.server.origin, color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+      Button(
+        onClick = onSignOut,
+        colors = ButtonDefaults.buttonColors(containerColor = palette.destructive),
+      ) { Text("Sign out") }
+    }
+    GajaeSectionCard(title = "API Keys (${apiKeys.size})") {
+      createdKey?.let { key ->
+        GajaeNoticeBanner("Copy this key now (shown once):")
+        SelectionContainer { Text(key, color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          value = newKeyName,
+          onValueChange = { newKeyName = it },
+          label = { Text("New key name") },
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        Button(onClick = {
+          if (newKeyName.isBlank()) return@Button
+          api.createApiKey(newKeyName) { res ->
+            res.onSuccess { createdKey = it; newKeyName = ""; refresh() }.onFailure { error = it.message }
+          }
+        }) { Text("Create") }
+      }
+      apiKeys.forEach { k ->
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(k.name, color = palette.foreground, fontSize = 12.sp)
+            if (k.prefix.isNotBlank()) Text(k.prefix, color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              if (k.enabled) "Disable" else "Enable",
+              color = palette.primary,
+              fontSize = 11.sp,
+              modifier = Modifier.clickable { api.toggleApiKey(k.id, !k.enabled, ::applied) },
+            )
+            Text(
+              "Delete",
+              color = palette.destructive,
+              fontSize = 11.sp,
+              modifier = Modifier.clickable { api.deleteApiKey(k.id, ::applied) },
+            )
+          }
+        }
+        HorizontalDivider(color = palette.border.copy(alpha = 0.35f))
+      }
+    }
+    GajaeSectionCard(title = "Credentials (${creds.size})") {
+      if (creds.isEmpty()) Text("No stored credentials.", color = palette.mutedForeground, fontSize = 12.sp)
+      creds.forEach { c ->
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text("${c.name} (${c.type})", color = palette.foreground, fontSize = 12.sp, modifier = Modifier.weight(1f))
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              if (c.enabled) "Disable" else "Enable",
+              color = palette.primary,
+              fontSize = 11.sp,
+              modifier = Modifier.clickable { api.toggleCredential(c.id, !c.enabled, ::applied) },
+            )
+            Text(
+              "Delete",
+              color = palette.destructive,
+              fontSize = 11.sp,
+              modifier = Modifier.clickable { api.deleteCredential(c.id, ::applied) },
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 internal fun AccountAuthSettingsContent(
   server: SavedServer,
   userInfo: GajaeUserInfo?,
@@ -122,8 +253,11 @@ internal fun AccountAuthSettingsContent(
   var error by remember { mutableStateOf<String?>(null) }
 
   fun refresh() {
-    api?.fetchApiKeys { res -> res.onSuccess { apiKeys = it } }
-    api?.fetchCredentials { res -> res.onSuccess { creds = it } }
+    api?.fetchApiKeys { res -> res.onSuccess { apiKeys = it }.onFailure { error = it.message } }
+    api?.fetchCredentials { res -> res.onSuccess { creds = it }.onFailure { error = it.message } }
+  }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
   }
   LaunchedEffect(Unit) { refresh() }
 
@@ -179,13 +313,13 @@ internal fun AccountAuthSettingsContent(
                 if (k.enabled) "Disable" else "Enable",
                 color = palette.primary,
                 fontSize = 11.sp,
-                modifier = Modifier.clickable { api.toggleApiKey(k.id) { refresh() } },
+                modifier = Modifier.clickable { api.toggleApiKey(k.id, !k.enabled, ::applied) },
               )
               Text(
                 "Delete",
                 color = palette.destructive,
                 fontSize = 11.sp,
-                modifier = Modifier.clickable { api.deleteApiKey(k.id) { refresh() } },
+                modifier = Modifier.clickable { api.deleteApiKey(k.id, ::applied) },
               )
             }
           }
@@ -200,13 +334,21 @@ internal fun AccountAuthSettingsContent(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Text("${c.name} (${c.provider.ifBlank { c.type }})", color = palette.foreground, fontSize = 12.sp)
-            Text(
-              "Delete",
-              color = palette.destructive,
-              fontSize = 11.sp,
-              modifier = Modifier.clickable { api.deleteCredential(c.id) { refresh() } },
-            )
+            Text("${c.name} (${c.type})", color = palette.foreground, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                if (c.enabled) "Disable" else "Enable",
+                color = palette.primary,
+                fontSize = 11.sp,
+                modifier = Modifier.clickable { api.toggleCredential(c.id, !c.enabled, ::applied) },
+              )
+              Text(
+                "Delete",
+                color = palette.destructive,
+                fontSize = 11.sp,
+                modifier = Modifier.clickable { api.deleteCredential(c.id, ::applied) },
+              )
+            }
           }
         }
       }
@@ -215,18 +357,22 @@ internal fun AccountAuthSettingsContent(
 }
 
 @Composable
-internal fun GitSettingsContent(api: GajaeApiClient) {
+internal fun GitSettingsContent(
+  api: GajaeApiClient,
+  uiPrefs: GajaeUiPreferences = GajaeUiPreferences(),
+  onUpdateUiPref: (String, Boolean) -> Unit = { _, _ -> },
+) {
   val palette = GajaeTheme.palette
   var gitName by remember { mutableStateOf("") }
   var gitEmail by remember { mutableStateOf("") }
   var ghToken by remember { mutableStateOf("") }
-  var ghStatus by remember { mutableStateOf<JSONObject?>(null) }
+  var ghConnected by remember { mutableStateOf<Boolean?>(null) }
   var notice by remember { mutableStateOf<String?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
-    api.fetchGitConfig { res -> res.onSuccess { (n, e) -> gitName = n; gitEmail = e } }
-    api.fetchGitHubTokenStatus { res -> res.onSuccess { ghStatus = it } }
+    api.fetchGitConfig { res -> res.onSuccess { (n, e) -> gitName = n; gitEmail = e }.onFailure { error = it.message } }
+    api.fetchGitHubTokenStatus { res -> res.onSuccess { ghConnected = it }.onFailure { error = it.message } }
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -242,9 +388,9 @@ internal fun GitSettingsContent(api: GajaeApiClient) {
       }) { Text("Save git identity") }
     }
     GajaeSectionCard(title = "GitHub Token") {
-      ghStatus?.let { s ->
+      ghConnected?.let { connected ->
         Text(
-          if (s.optBoolean("configured", s.optBoolean("hasToken", false))) "Token configured" else "No token configured",
+          if (connected) "Token configured" else "No token configured",
           color = palette.mutedForeground,
           fontSize = 12.sp,
         )
@@ -257,7 +403,7 @@ internal fun GitSettingsContent(api: GajaeApiClient) {
             res.onSuccess {
               ghToken = ""
               notice = "GitHub token saved."
-              api.fetchGitHubTokenStatus { r -> r.onSuccess { ghStatus = it } }
+              ghConnected = true
             }.onFailure { error = it.message }
           }
         }) { Text("Save token") }
@@ -265,7 +411,7 @@ internal fun GitSettingsContent(api: GajaeApiClient) {
           api.deleteGitHubToken { res ->
             res.onSuccess {
               notice = "GitHub token removed."
-              api.fetchGitHubTokenStatus { r -> r.onSuccess { ghStatus = it } }
+              ghConnected = false
             }.onFailure { error = it.message }
           }
         }) { Text("Remove") }
@@ -283,42 +429,51 @@ internal fun PermissionsSettingsContent(api: GajaeApiClient) {
   fun refresh() {
     api.fetchAllProjectPermissions { res -> res.onSuccess { rules = it }.onFailure { error = it.message } }
   }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
+  }
   LaunchedEffect(Unit) { refresh() }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    error?.let { GajaeErrorBanner(it) }
+    error?.let { GajaeErrorBanner(it) { error = null } }
     if (rules.isEmpty()) GajaeEmptyState("No per-project overrides", "Projects default to bypass mode.")
     rules.forEach { r ->
       GajaeSectionCard(title = r.projectName) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          listOf("bypass", "default", "ask").forEach { mode ->
+          listOf("bypass", "auto_edits", "ask").forEach { mode ->
             GajaeFilterChip(mode, selected = r.mode == mode) {
-              api.updateProjectPermissionMode(r.projectId, mode) { refresh() }
+              api.updateProjectPermissionMode(r.projectId, mode, ::applied)
             }
           }
         }
         if (r.alwaysAllow.isNotEmpty()) {
           Text("Always allow: ${r.alwaysAllow.joinToString(", ")}", color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
         }
-        OutlinedButton(onClick = { api.resetProjectPermissions(r.projectId) { refresh() } }) { Text("Reset") }
+        OutlinedButton(onClick = { api.resetProjectPermissions(r.projectId, ::applied) }) { Text("Reset") }
       }
     }
   }
 }
 
 @Composable
-internal fun NotificationsSettingsContent(api: GajaeApiClient) {
+internal fun NotificationsSettingsContent(
+  api: GajaeApiClient,
+  onSaved: () -> Unit = {},
+) {
   val context = LocalContext.current
   val palette = GajaeTheme.palette
   val androidEnabled = remember { NotificationManagerCompat.from(context).areNotificationsEnabled() }
-  var endpoints by remember { mutableStateOf<List<GajaeNotificationEndpoint>>(emptyList()) }
+  var webPush by remember { mutableStateOf<List<GajaeNotificationEndpoint>>(emptyList()) }
+  var desktop by remember { mutableStateOf<List<GajaeNotificationEndpoint>>(emptyList()) }
+  val endpoints = webPush + desktop
   var gjcNotifs by remember { mutableStateOf<JSONObject?>(null) }
   var notice by remember { mutableStateOf<String?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
 
   fun refresh() {
-    api.fetchNotificationEndpoints { res -> res.onSuccess { endpoints = it } }
-    api.fetchGjcNotifications { res -> res.onSuccess { gjcNotifs = it } }
+    api.fetchNotificationEndpoints("webPush") { res -> res.onSuccess { webPush = it }.onFailure { error = it.message } }
+    api.fetchNotificationEndpoints("desktop") { res -> res.onSuccess { desktop = it }.onFailure { error = it.message } }
+    api.fetchGjcNotifications { res -> res.onSuccess { gjcNotifs = it }.onFailure { error = it.message } }
   }
   LaunchedEffect(Unit) { refresh() }
 
@@ -342,7 +497,7 @@ internal fun NotificationsSettingsContent(api: GajaeApiClient) {
             if (ep.detail.isNotBlank()) Text(ep.detail, color = palette.mutedForeground, fontSize = 10.sp)
           }
           Text("Remove", color = palette.destructive, fontSize = 11.sp, modifier = Modifier.clickable {
-            api.deleteNotificationEndpoint(ep.channel, ep.id) { refresh() }
+            api.deleteNotificationEndpoint(ep.channel, ep.id) { res -> res.onSuccess { refresh(); onSaved() }.onFailure { error = it.message } }
           })
         }
       }
@@ -354,7 +509,7 @@ internal fun NotificationsSettingsContent(api: GajaeApiClient) {
       Spacer(Modifier.height(4.dp))
       OutlinedButton(onClick = {
         api.testTelegramNotification { res ->
-          res.onSuccess { notice = "Test notification sent." }.onFailure { error = it.message }
+          res.onSuccess { notice = "Test notification sent."; onSaved() }.onFailure { error = it.message }
         }
       }) { Text("Test Telegram notification") }
     }

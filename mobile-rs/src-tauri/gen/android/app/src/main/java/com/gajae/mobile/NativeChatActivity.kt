@@ -15,7 +15,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,12 +29,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -56,8 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -263,7 +259,14 @@ private fun NativeChatWorkspace(
   var errorText by remember { mutableStateOf<String?>(null) }
   var userInfo by remember { mutableStateOf<GajaeUserInfo?>(null) }
   var uiPrefs by remember { mutableStateOf(GajaeUiPreferences()) }
-  var toolDensity by remember { mutableStateOf(ToolOutputDensity.NORMAL) }
+  var toolDensity by remember { mutableStateOf(ServerConnectionStore.loadToolDensity(context)) }
+  var tabPrefs by remember { mutableStateOf(ServerConnectionStore.loadTabPreferences(context)) }
+  var fontSize by remember { mutableStateOf(ServerConnectionStore.loadFontSize(context)) }
+  var projectSortOrder by remember { mutableStateOf(ServerConnectionStore.loadProjectSortOrder(context)) }
+  fun changeToolDensity(value: ToolOutputDensity) {
+    toolDensity = value
+    ServerConnectionStore.saveToolDensity(context, value)
+  }
   var permissionMode by remember { mutableStateOf("bypass") }
 
   val projects = remember { mutableStateListOf<GajaeProject>() }
@@ -273,7 +276,9 @@ private fun NativeChatWorkspace(
   val schedules = remember { mutableStateListOf<GajaeScheduleItem>() }
   val skills = remember { mutableStateListOf<GajaeSkillItem>() }
 
-  var tabsRevision by remember { mutableStateOf(0) }
+  var tabsBase by remember { mutableStateOf<GajaeSessionTabsState?>(null) }
+  var savingTabs by remember { mutableStateOf(false) }
+  var announcedTabsRevision by remember { mutableStateOf(0) }
   val sessionTabs = remember { mutableStateListOf<GajaeSessionTab>() }
   val closedTabIds = remember { mutableStateListOf<String>() }
   var activeSessionId by remember { mutableStateOf<String?>(null) }
@@ -285,7 +290,7 @@ private fun NativeChatWorkspace(
   val thinkingBySession = remember { mutableStateMapOf<String, String>() }
   val runningSessions = remember { mutableStateMapOf<String, Boolean>() }
   val attentionSessions = remember { mutableStateListOf<String>() }
-  val queuedBySession = remember { mutableStateMapOf<String, List<String>>() }
+  val queuedBySession = remember { mutableStateMapOf<String, List<QueuedMessage>>() }
   val statusBySession = remember { mutableStateMapOf<String, String>() }
   val pendingImagesBySession = remember { mutableStateMapOf<String, List<GajaeImageRef>>() }
   val contextBySession = remember { mutableStateMapOf<String, GajaeContextPreview>() }
@@ -296,7 +301,7 @@ private fun NativeChatWorkspace(
   val modelBySession = remember { mutableStateMapOf<String, String>() }
   val effortBySession = remember { mutableStateMapOf<String, String>() }
   val pendingPermissionsBySession = remember { mutableStateMapOf<String, List<GajaePermissionRequest>>() }
-  var lastGoalResult by remember { mutableStateOf<String?>(null) }
+  var lastGoalResult by remember { mutableStateOf<GajaeWsEvent.ChatGoal?>(null) }
 
   var draft by remember { mutableStateOf("") }
   val draftBySession = remember { mutableStateMapOf<String, String>() }
@@ -346,44 +351,78 @@ private fun NativeChatWorkspace(
     return projects.firstOrNull { it.id == active?.projectId } ?: projects.firstOrNull()
   }
 
-  fun syncTabsToServer() {
+  fun localTabs() = GajaeSessionTabsState(
+    tabsBase?.revision ?: 0, sessionTabs.toList(),
+    closedTabIds.distinct().filterNot { id -> sessionTabs.any { it.id == id } }.takeLast(300),
+  )
+
+  fun applyTabs(api: GajaeApiClient, state: GajaeSessionTabsState) {
+    sessionTabs.clear()
+    sessionTabs.addAll(state.tabs)
+    closedTabIds.clear()
+    closedTabIds.addAll(state.closed)
+    val ids = state.tabs.map { it.id }
+    if (activeSessionId !in ids) activeSessionId = ids.firstOrNull()
+    ServerConnectionStore.saveOpenTabs(context, savedServer.origin, ids)
+    api.subscribe(ids)
+  }
+
+  fun syncTabsToServer(retries: Int = 2) {
     val api = clientRef ?: return
-    val state = GajaeSessionTabsState(tabsRevision, sessionTabs.toList(), closedTabIds.toList())
     ServerConnectionStore.saveOpenTabs(context, savedServer.origin, sessionTabs.map { it.id })
+    if (savingTabs || !tabPrefs.enabled || !tabPrefs.sync) return
+    val state = localTabs()
+    savingTabs = true
     api.saveSessionTabs(state) { res ->
-      res.onSuccess { updated ->
-        tabsRevision = updated.revision
-        if (updated.tabs.isNotEmpty() && updated.tabs != sessionTabs.toList()) {
-          sessionTabs.clear()
-          sessionTabs.addAll(updated.tabs)
-        }
+      savingTabs = false
+      val conflict = res.exceptionOrNull() as? SessionTabsConflict
+      val remote = conflict?.current ?: res.getOrElse {
+        errorText = it.message ?: "Could not save tabs."
+        return@saveSessionTabs
+      }
+      val merged = mergeSessionTabs(if (conflict != null) tabsBase else state, localTabs(), remote)
+      tabsBase = remote
+      applyTabs(api, merged)
+      if (merged != remote) {
+        if (conflict == null) syncTabsToServer()
+        else if (retries > 0) syncTabsToServer(retries - 1)
+        else errorText = conflict.message
       }
     }
   }
 
   fun loadTabsFromServer(api: GajaeApiClient) {
+    if (!tabPrefs.enabled || !tabPrefs.sync) return
     api.fetchSessionTabs { res ->
       res.onSuccess { state ->
-        tabsRevision = state.revision
-        if (state.tabs.isNotEmpty()) {
-          sessionTabs.clear()
-          sessionTabs.addAll(state.tabs)
-          closedTabIds.clear()
-          closedTabIds.addAll(state.closed)
-          if (activeSessionId == null) activeSessionId = state.tabs.first().id
+        if (savingTabs || state.revision <= (tabsBase?.revision ?: -1)) return@onSuccess
+        // A device joining keeps the shared tabs plus the session it is showing.
+        val merged = if (tabsBase == null && state.revision > 0) {
+          val showing = sessionTabs.firstOrNull { it.id == activeSessionId && state.tabs.none { tab -> tab.id == it.id } }
+          state.copy(tabs = state.tabs + listOfNotNull(showing), closed = state.closed - setOfNotNull(showing?.id))
         }
+          else mergeSessionTabs(tabsBase, localTabs(), state)
+        tabsBase = state
+        applyTabs(api, merged)
+        if (merged != state) syncTabsToServer()
       }
     }
   }
 
+  val pageOffsets = remember { mutableMapOf<String, Int>() }
+  val pageRequests = remember { mutableMapOf<String, Long>() }
   fun loadMessages(sessionId: String, force: Boolean = false) {
     val api = clientRef ?: return
-    if (!force && messagesBySession.containsKey(sessionId)) return
+    if (!force && (pageOffsets.containsKey(sessionId) || loadingSession[sessionId] == true)) return
+    val ticket = (pageRequests[sessionId] ?: 0L) + 1
+    pageRequests[sessionId] = ticket
     loadingSession[sessionId] = true
     api.fetchMessagePage(sessionId, limit = 80, offset = 0) { res ->
+      if (pageRequests[sessionId] != ticket) return@fetchMessagePage
       loadingSession[sessionId] = false
       res.onSuccess { page ->
-        messagesBySession[sessionId] = page.messages
+        messagesBySession[sessionId] = page.messages.distinctBy { it.id }
+        pageOffsets[sessionId] = page.nextOffset
         hasMoreBySession[sessionId] = page.hasMore
       }.onFailure { err -> errorText = err.message ?: "Failed to load messages." }
     }
@@ -395,14 +434,20 @@ private fun NativeChatWorkspace(
 
   fun loadMoreMessages(sessionId: String) {
     val api = clientRef ?: return
-    val existing = messagesBySession[sessionId].orEmpty()
+    if (loadingSession[sessionId] == true) return
+    val offset = pageOffsets[sessionId] ?: return
+    val ticket = pageRequests[sessionId]
     loadingSession[sessionId] = true
-    api.fetchMessagePage(sessionId, limit = 80, offset = existing.size) { res ->
+    api.fetchMessagePage(sessionId, limit = 80, offset = offset) { res ->
+      if (pageRequests[sessionId] != ticket) return@fetchMessagePage
       loadingSession[sessionId] = false
       res.onSuccess { page ->
-        messagesBySession[sessionId] = page.messages + existing
-        hasMoreBySession[sessionId] = page.hasMore
-      }
+        val current = messagesBySession[sessionId].orEmpty()
+        val seen = current.mapTo(mutableSetOf()) { it.id }
+        messagesBySession[sessionId] = page.messages.filter { seen.add(it.id) } + current
+        pageOffsets[sessionId] = page.nextOffset
+        hasMoreBySession[sessionId] = page.hasMore && page.nextOffset > offset
+      }.onFailure { errorText = it.message ?: "Failed to load older messages." }
     }
   }
 
@@ -497,7 +542,7 @@ private fun NativeChatWorkspace(
       res.onSuccess { list ->
         projects.clear()
         projects.addAll(list)
-        if (sessionTabs.isEmpty()) {
+        if (sessionTabs.isEmpty() && (tabsBase?.revision ?: 0) == 0) {
           val savedIds = ServerConnectionStore.loadOpenTabs(context, savedServer.origin)
           val restored = savedIds.mapNotNull { id -> list.flatMap { it.sessions }.firstOrNull { it.id == id } }
           if (restored.isNotEmpty()) {
@@ -534,13 +579,35 @@ private fun NativeChatWorkspace(
     }
   }
 
-  fun sendQueuedNext(sessionId: String) {
-    val q = queuedBySession[sessionId].orEmpty()
-    if (q.isEmpty()) return
-    val next = q.first()
-    queuedBySession[sessionId] = q.drop(1)
-    clientRef?.sendChat(sessionId, next, modelBySession[sessionId], effortBySession[sessionId])
+  fun echoUserMessage(sessionId: String, text: String, images: List<GajaeImageRef> = emptyList()) {
+    messagesBySession[sessionId] = messagesBySession[sessionId].orEmpty() + GajaeChatMessage(
+      id = "local-${System.nanoTime()}",
+      sessionId = sessionId,
+      kind = "text",
+      role = "user",
+      content = text,
+      images = images,
+    )
+  }
+
+  /** Starts a turn. False means nothing was sent and the caller must keep the message. */
+  fun startTurn(sessionId: String, text: String, images: List<GajaeImageRef>): Boolean {
+    val sent = connected && clientRef?.sendChat(
+      sessionId, text, modelBySession[sessionId], effortBySession[sessionId], images,
+    ) == true
+    if (!sent) {
+      toast("Not connected. Your message was kept.")
+      return false
+    }
+    echoUserMessage(sessionId, text, images)
     runningSessions[sessionId] = true
+    return true
+  }
+
+  fun sendQueued(sessionId: String, message: QueuedMessage) {
+    if (startTurn(sessionId, message.content, message.images)) {
+      queuedBySession[sessionId] = queuedBySession[sessionId].orEmpty().filterNot { it.id == message.id }
+    }
   }
 
   // Image & generic file upload pickers
@@ -585,13 +652,14 @@ private fun NativeChatWorkspace(
         GajaeWsEvent.Connected -> {
           connected = true
           serverDraining = false
+          activeSessionId?.takeIf { pageOffsets.containsKey(it) }?.let { loadMessages(it, force = true) }
           pullDraftForSession(activeSessionId)
         }
         is GajaeWsEvent.Disconnected -> connected = false
         GajaeWsEvent.ServerDraining -> serverDraining = true
         is GajaeWsEvent.UiPreferencesChanged -> uiPrefs = event.preferences
         is GajaeWsEvent.SessionTabsChanged -> {
-          if (event.revision > tabsRevision) clientRef?.let(::loadTabsFromServer)
+          announcedTabsRevision = maxOf(announcedTabsRevision, event.revision)
         }
         is GajaeWsEvent.SessionDraftChanged -> {
           val known = draftRevisionBySession[event.sessionId]
@@ -603,8 +671,11 @@ private fun NativeChatWorkspace(
         }
         is GajaeWsEvent.ChatSubscribed -> {
           runningSessions[event.sessionId] = event.isProcessing
-          if (event.pendingPermissions.isNotEmpty()) {
-            pendingPermissionsBySession[event.sessionId] = event.pendingPermissions
+          pendingPermissionsBySession[event.sessionId] = event.pendingPermissions
+          if (event.resetReplay) {
+            streamingBySession.remove(event.sessionId)
+            thinkingBySession.remove(event.sessionId)
+            loadMessages(event.sessionId, force = true)
           }
         }
         is GajaeWsEvent.StreamDelta -> {
@@ -617,7 +688,10 @@ private fun NativeChatWorkspace(
         is GajaeWsEvent.Status -> statusBySession[event.sessionId ?: activeSessionId ?: ""] = event.text
         is GajaeWsEvent.Message -> {
           val msg = event.message
-          messagesBySession[msg.sessionId] = messagesBySession[msg.sessionId].orEmpty() + msg
+          val current = messagesBySession[msg.sessionId].orEmpty()
+          val index = current.indexOfFirst { it.id == msg.id }
+          messagesBySession[msg.sessionId] = if (index < 0) current + msg
+            else current.toMutableList().apply { set(index, msg) }
           if (msg.kind == "text" && msg.role == "assistant") streamingBySession.remove(msg.sessionId)
         }
         is GajaeWsEvent.Complete -> {
@@ -636,7 +710,8 @@ private fun NativeChatWorkspace(
           }
           thinkingBySession.remove(sid)
           if (sid != activeSessionId && sid !in attentionSessions) attentionSessions.add(sid)
-          if (!event.aborted && !queuedBySession[sid].isNullOrEmpty()) sendQueuedNext(sid)
+          val next = queuedBySession[sid].orEmpty().nextToSend()
+          if (!event.aborted && next != null) sendQueued(sid, next)
           else clientRef?.let { loadMessages(sid, force = true) }
         }
         is GajaeWsEvent.ProtocolError -> errorText = event.message
@@ -653,10 +728,19 @@ private fun NativeChatWorkspace(
           }
         }
         is GajaeWsEvent.PermissionAlwaysFailed -> toast(event.message)
-        is GajaeWsEvent.ChatSteered -> toast(if (event.steered) "Steered live run." else "Could not steer (${event.reason}).")
-        is GajaeWsEvent.ChatGoal -> lastGoalResult = event.error ?: event.resultJson
+        is GajaeWsEvent.ChatSteered -> {
+          val queue = queuedBySession[event.sessionId].orEmpty()
+          // The answer can arrive twice: once live and once after a reconnect.
+          if (event.requestId != null && event.requestId in queue.pendingSteers()) {
+            queuedBySession[event.sessionId] = queue.settleSteer(event.requestId, event.steered)
+            if (event.steered) echoUserMessage(event.sessionId, event.content)
+            else toast("The agent did not take it (${event.reason}). It is still queued.")
+          }
+        }
+        is GajaeWsEvent.ChatGoal -> lastGoalResult = event
       }
     }
+    api.pendingSteers = { queuedBySession[it].orEmpty().pendingSteers() }
     clientRef = api
     api.fetchAuthStatus { authRes ->
       authRes.onSuccess { status ->
@@ -678,9 +762,16 @@ private fun NativeChatWorkspace(
     }
   }
 
+  LaunchedEffect(tabPrefs) { clientRef?.let(::loadTabsFromServer) }
+
+  LaunchedEffect(announcedTabsRevision, savingTabs) {
+    if (!savingTabs && announcedTabsRevision > (tabsBase?.revision ?: 0)) clientRef?.let(::loadTabsFromServer)
+  }
+
   LaunchedEffect(activeSessionId) {
     draft = activeSessionId?.let { draftBySession[it] }.orEmpty()
     pullDraftForSession(activeSessionId)
+    activeSessionId?.let { loadMessages(it) }
   }
 
   LaunchedEffect(incomingSessionId, projects.size) {
@@ -692,7 +783,7 @@ private fun NativeChatWorkspace(
     }
   }
 
-  val listState = rememberLazyListState()
+  val listState = remember(activeSessionId) { LazyListState() }
   val activeMessages = activeSessionId?.let { messagesBySession[it] }.orEmpty()
   val activeStreaming = activeSessionId?.let { streamingBySession[it] }.orEmpty()
   val activeThinking = activeSessionId?.let { thinkingBySession[it] }.orEmpty()
@@ -701,7 +792,8 @@ private fun NativeChatWorkspace(
   val activePermissions = activeSessionId?.let { pendingPermissionsBySession[it] }.orEmpty()
   val activeCtx = activeSessionId?.let { contextBySession[it] }
 
-  val isNearBottom by remember {
+  var initialScroll by remember(activeSessionId) { mutableStateOf(true) }
+  val isNearBottom by remember(listState) {
     derivedStateOf {
       val info = listState.layoutInfo
       val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -709,8 +801,9 @@ private fun NativeChatWorkspace(
     }
   }
   LaunchedEffect(activeMessages.size, activeStreaming.length, activeSessionId) {
-    if (isNearBottom && (activeMessages.isNotEmpty() || activeStreaming.isNotBlank())) {
-      listState.scrollToItem((activeMessages.size + if (activeStreaming.isNotBlank()) 1 else 0).coerceAtLeast(0))
+    if ((initialScroll || isNearBottom) && (activeMessages.isNotEmpty() || activeStreaming.isNotBlank())) {
+      listState.scrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(activeMessages.size))
+      initialScroll = false
     }
   }
 
@@ -736,22 +829,12 @@ private fun NativeChatWorkspace(
       text == "/clear" -> { updateDraftForSession(sid, "", immediate = true); return }
     }
 
+    if (activeRunning) {
+      queuedBySession[sid] = queuedBySession[sid].orEmpty() +
+        QueuedMessage(java.util.UUID.randomUUID().toString(), text, imgs)
+    } else if (!startTurn(sid, text, imgs)) return
     updateDraftForSession(sid, "", immediate = true)
     pendingImagesBySession[sid] = emptyList()
-    if (activeRunning) {
-      queuedBySession[sid] = queuedBySession[sid].orEmpty() + text
-    } else {
-      messagesBySession[sid] = messagesBySession[sid].orEmpty() + GajaeChatMessage(
-        id = "local-${System.nanoTime()}",
-        sessionId = sid,
-        kind = "text",
-        role = "user",
-        content = text,
-        images = imgs,
-      )
-      runningSessions[sid] = true
-      api.sendChat(sid, text, modelBySession[sid], effortBySession[sid], imgs)
-    }
   }
 
   fun speakText(text: String) {
@@ -810,9 +893,9 @@ private fun NativeChatWorkspace(
         onQuickChat = {
           clientRef?.let { api ->
             api.createQuickChatSession { res ->
-              res.onSuccess { id ->
+              res.onSuccess { session ->
                 refreshAll(api)
-                openSession(GajaeSessionSummary(id, "Quick chat", "quick", "Quick Chat", "gjc", null))
+                openSession(session)
               }.onFailure { toast(it.message ?: "Quick chat failed.") }
             }
           }
@@ -871,10 +954,11 @@ private fun NativeChatWorkspace(
             "delete" -> confirmDeleteSession = session
           }
         },
-        onArchiveIdle = {
+        onArchiveIdle = { days ->
           clientRef?.let { api ->
-            api.archiveIdleSessions { res ->
+            api.archiveIdleSessions(days) { res ->
               res.onSuccess { count -> toast("Archived $count idle sessions."); refreshAll(api) }
+                .onFailure { toast(it.message ?: "Archiving idle sessions failed.") }
             }
           }
         },
@@ -891,68 +975,21 @@ private fun NativeChatWorkspace(
   ) {
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
       Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        // Header bar
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.sidebar)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ChatHeader(
+          connected = connected,
+          density = toolDensity,
+          onOpenMenu = { scope.launch { drawerState.open() } },
+          onCycleDensity = { changeToolDensity(toolDensity.next()) },
+          onOpenPanel = { agentSidebarTab = 0 },
         ) {
-          TextButton(
-            onClick = { scope.launch { drawerState.open() } },
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-          ) {
-            Text("☰", color = palette.foreground, fontSize = 18.sp)
-          }
-          activeSession()?.let { ProviderBadge(it.provider, size = 18.dp) }
-          Column(
-            modifier = Modifier
-              .weight(1f)
-              .clickable {
-                activeSession()?.let { s ->
-                  renameSessionTarget = s
-                  renameDraft = s.title
-                }
-              },
-          ) {
-            Text(
-              text = activeSession()?.title ?: "Gajae",
-              color = palette.foreground,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 14.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-              StatusDot(if (connected) palette.success else palette.mutedForeground, 6.dp)
-              Text(
-                text = activeProject()?.name ?: if (connected) "Connected" else "Connecting…",
-                color = palette.mutedForeground,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-          activeCtx?.let { ctx ->
-            GajaeProgressRing(percent = ctx.percent, size = 18.dp, strokeWidth = 2.dp)
-          }
-          TextButton(
-            onClick = { showCommandPalette = true },
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-          ) { Text("⌘K", color = palette.foreground, fontSize = 11.sp) }
-          TextButton(
-            onClick = { agentSidebarTab = 0 },
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-          ) { Text("Panel", color = palette.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium) }
-        }
-        HorizontalDivider(color = palette.border)
-
-        // Server-synced drag-to-reorder session tabs bar
-        GajaeSessionTabsBar(
+        val shownSession = activeSession()
+        if (!tabPrefs.enabled) ChatTitle(
+          title = activeSessionId?.let { id -> shownSession?.title ?: sessionTabs.firstOrNull { it.id == id }?.title ?: "New Session" },
+          project = if (shownSession?.projectId == "quick") "" else activeProject()?.name.orEmpty(),
+          onRename = { shownSession?.let { renameSessionTarget = it; renameDraft = it.title } },
+        ) else GajaeSessionTabsBar(
           tabs = sessionTabs,
+          projectLabel = { id -> projects.firstOrNull { it.id == id }?.name ?: id },
           activeSessionId = activeSessionId,
           runningSessions = runningSessions,
           attentionSessions = attentionSessions.toSet(),
@@ -971,6 +1008,7 @@ private fun NativeChatWorkspace(
             }
           },
           onCloseOtherTabs = { keepId ->
+            closedTabIds.addAll(sessionTabs.filter { it.id != keepId && !it.pinned }.map { it.id })
             sessionTabs.removeAll { it.id != keepId && !it.pinned }
             activeSessionId = keepId
             syncTabsToServer()
@@ -1003,6 +1041,7 @@ private fun NativeChatWorkspace(
           },
         )
 
+        }
         errorText?.let { err ->
           Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             GajaeErrorBanner(err) { errorText = null }
@@ -1013,8 +1052,8 @@ private fun NativeChatWorkspace(
         LazyColumn(
           state = listState,
           modifier = Modifier.weight(1f).fillMaxWidth(),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          contentPadding = PaddingValues(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
           val sid = activeSessionId
           if (sid == null) {
@@ -1028,7 +1067,7 @@ private fun NativeChatWorkspace(
             if (hasMoreBySession[sid] == true) {
               item(key = "load-more") {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                  TextButton(onClick = { loadMoreMessages(sid) }) {
+                  TextButton(enabled = loadingSession[sid] != true, onClick = { loadMoreMessages(sid) }) {
                     Text("Load older messages", color = palette.primary, fontSize = 12.sp)
                   }
                 }
@@ -1092,17 +1131,19 @@ private fun NativeChatWorkspace(
           activeSessionId = activeSessionId,
           isRunning = activeRunning,
           queuedMessages = activeSessionId?.let { queuedBySession[it] }.orEmpty(),
-          onRemoveQueued = { idx ->
+          onRemoveQueued = { message ->
             val sid = activeSessionId ?: return@ChatComposer
-            queuedBySession[sid] = queuedBySession[sid].orEmpty().filterIndexed { i, _ -> i != idx }
+            queuedBySession[sid] = queuedBySession[sid].orEmpty().filterNot { it.id == message.id }
           },
-          onSteerQueued = { idx ->
+          onSteerQueued = { message ->
             val sid = activeSessionId ?: return@ChatComposer
-            val list = queuedBySession[sid].orEmpty()
-            val text = list.getOrNull(idx) ?: return@ChatComposer
-            queuedBySession[sid] = list.filterIndexed { i, _ -> i != idx }
-            clientRef?.sendSteer(sid, text)
+            val requestId = java.util.UUID.randomUUID().toString()
+            if (connected && clientRef?.sendSteer(sid, message.content, requestId) == true) {
+              queuedBySession[sid] = queuedBySession[sid].orEmpty()
+                .map { if (it.id == message.id) it.copy(steerRequestId = requestId) else it }
+            } else toast("Not connected. Your message is still queued.")
           },
+          onSendQueued = { message -> activeSessionId?.let { sendQueued(it, message) } },
           pendingImages = activeSessionId?.let { pendingImagesBySession[it] }.orEmpty(),
           uploadingImages = uploadingImages,
           onPickImages = { imagePicker.launch("image/*") },
@@ -1126,6 +1167,7 @@ private fun NativeChatWorkspace(
           slashCommands = slashCommands,
           onPickCommand = { cmd -> updateDraftForSession(activeSessionId, "$cmd ") },
           modelLabel = modelLabel,
+          contextPercent = activeCtx?.percent,
           onOpenModelPicker = { showModelDialog = true },
           permissionMode = permissionMode,
           onCyclePermissionMode = {
@@ -1140,13 +1182,7 @@ private fun NativeChatWorkspace(
             }
           },
           toolDensity = toolDensity,
-          onCycleToolDensity = {
-            toolDensity = when (toolDensity) {
-              ToolOutputDensity.COMPACT -> ToolOutputDensity.NORMAL
-              ToolOutputDensity.NORMAL -> ToolOutputDensity.VERBOSE
-              ToolOutputDensity.VERBOSE -> ToolOutputDensity.COMPACT
-            }
-          },
+          onCycleToolDensity = { changeToolDensity(toolDensity.next()) },
           onOpenSkills = { showSkills = true },
           onOpenGoal = { showGoal = true },
           onOpenBtw = { showBtw = true },
@@ -1190,6 +1226,23 @@ private fun NativeChatWorkspace(
           res.onSuccess { uiPrefs = it }.onFailure { toast(it.message ?: "Failed to save preference.") }
         }
       },
+      tabPreferences = tabPrefs,
+      onTabPreferencesChange = {
+        tabPrefs = it
+        ServerConnectionStore.saveTabPreferences(context, it)
+      },
+      toolDensity = toolDensity,
+      onToolDensityChange = ::changeToolDensity,
+      fontSize = fontSize,
+      onFontSizeChange = {
+        fontSize = it
+        ServerConnectionStore.saveFontSize(context, it)
+      },
+      projectSortOrder = projectSortOrder,
+      onProjectSortOrderChange = {
+        projectSortOrder = it
+        ServerConnectionStore.saveProjectSortOrder(context, it)
+      },
       onSwitchServer = { showSettings = false; onSwitchServer() },
       onSignOut = {
         showSettings = false
@@ -1232,7 +1285,8 @@ private fun NativeChatWorkspace(
               }
             }
             "quick_chat" -> api.createQuickChatSession { res ->
-              res.onSuccess { id -> refreshAll(api); openSession(GajaeSessionSummary(id, "Quick chat", "quick", "Quick Chat", "gjc", null)) }
+              res.onSuccess { session -> refreshAll(api); openSession(session) }
+                .onFailure { toast(it.message ?: "Quick chat failed.") }
             }
             "new_project" -> showCreateProject = true
             "scratch" -> api.startScratchWorkspace { refreshAll(api) }
@@ -1294,8 +1348,9 @@ private fun NativeChatWorkspace(
   if (showGoal) {
     val sid = activeSessionId
     val api = clientRef
-    if (sid != null && api != null) {
-      GoalControlDialog(sid, lastGoalResult, api) { showGoal = false }
+    val projectId = activeSession()?.projectId ?: sessionTabs.firstOrNull { it.id == sid }?.project
+    if (sid != null && api != null && projectId != null) {
+      GoalControlDialog(sid, projectId, lastGoalResult, api) { showGoal = false }
     } else showGoal = false
   }
 

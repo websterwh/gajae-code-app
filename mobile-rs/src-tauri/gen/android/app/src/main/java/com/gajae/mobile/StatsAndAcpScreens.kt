@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 /**
@@ -92,23 +94,23 @@ internal fun StatsFullScreenDialog(
               GajaeSectionCard(title = "Totals") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                   StatTile("Sessions", ov.totalSessions.toString())
-                  StatTile("Messages", ov.totalMessages.toString())
+                  StatTile("Turns", ov.totalMessages.toString())
                   StatTile("Cost", formatUsd(ov.totalCostUsd))
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                   StatTile("Input", formatTokens(ov.totalInputTokens))
                   StatTile("Output", formatTokens(ov.totalOutputTokens))
-                  StatTile("Total", formatTokens(ov.totalInputTokens + ov.totalOutputTokens))
+                  StatTile("Total", formatTokens(ov.totalTokens))
                 }
               }
             }
             if (ov.byModel.isNotEmpty()) {
-              val maxTok = ov.byModel.maxOf { (it.inputTokens + it.outputTokens).coerceAtLeast(1L) }
+              val maxTok = ov.byModel.maxOf { it.totalTokens.coerceAtLeast(1L) }
               item {
                 GajaeSectionCard(title = "By Model") {
                   ov.byModel.forEach { m ->
-                    val tot = m.inputTokens + m.outputTokens
+                    val tot = m.totalTokens
                     val frac = (tot.toFloat() / maxTok.toFloat()).coerceIn(0.03f, 1f)
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -169,6 +171,8 @@ internal fun AcpFullScreenDialog(
   var sessions by remember { mutableStateOf<List<GajaeAcpSession>>(emptyList()) }
   var agents by remember { mutableStateOf<List<GajaeAcpAgent>>(emptyList()) }
   var registry by remember { mutableStateOf<List<GajaeAcpAgent>>(emptyList()) }
+  var registryError by remember { mutableStateOf<String?>(null) }
+  var installing by remember { mutableStateOf<Pair<GajaeAcpAgent, GajaeAcpChoice>?>(null) }
   var activeSession by remember { mutableStateOf<GajaeAcpSession?>(null) }
   var detail by remember { mutableStateOf<JSONObject?>(null) }
   var prompt by remember { mutableStateOf("") }
@@ -178,10 +182,36 @@ internal fun AcpFullScreenDialog(
 
   fun refresh() {
     api.fetchAcpSessions { res -> res.onSuccess { sessions = it }.onFailure { error = it.message } }
-    api.fetchAcpAgents { res -> res.onSuccess { agents = it } }
-    api.fetchAcpRegistry { res -> res.onSuccess { registry = it } }
+    api.fetchAcpAgents { res -> res.onSuccess { agents = it }.onFailure { error = it.message } }
+    api.fetchAcpRegistry { res -> res.onSuccess { registry = it; registryError = null }.onFailure { registryError = it.message } }
+  }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
+  }
+  fun loadDetail(id: String) {
+    api.fetchAcpSessionDetail(id) { res ->
+      res.onSuccess { if (activeSession?.id == id) detail = it }.onFailure { error = it.message }
+    }
   }
   LaunchedEffect(Unit) { refresh() }
+
+  installing?.let { (agent, choice) ->
+    AlertDialog(
+      onDismissRequest = { installing = null },
+      title = { Text("Trust ${agent.name}?") },
+      text = { Text("${choice.packageName} will be installed and run with server privileges.") },
+      confirmButton = {
+        TextButton(onClick = {
+          installing = null
+          notice = "Installing ${agent.name}…"
+          api.installAcpAgent(agent.id, agent.version, choice.kind) { res ->
+            res.onSuccess { notice = "Installed ${agent.name}"; refresh() }.onFailure { notice = null; error = it.message }
+          }
+        }) { Text("Trust and install") }
+      },
+      dismissButton = { TextButton(onClick = { installing = null }) { Text("Cancel") } },
+    )
+  }
 
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
@@ -207,19 +237,35 @@ internal fun AcpFullScreenDialog(
 
         val open = activeSession
         if (open != null) {
-          LaunchedEffect(open.id) {
-            api.fetchAcpSessionDetail(open.id) { res -> res.onSuccess { detail = it } }
+          // A prompt is answered through events, so follow the session while it runs.
+          val busy = detail?.optBoolean("busy") == true
+          LaunchedEffect(open.id, busy) {
+            loadDetail(open.id)
+            while (busy) {
+              delay(2_000)
+              loadDetail(open.id)
+            }
           }
           LazyColumn(modifier = Modifier.weight(1f).padding(12.dp)) {
             item {
-              GajaeSectionCard(title = "${open.agentId} · ${open.status}") {
+              GajaeSectionCard(title = "${open.agentId} · ${detail?.let { parseAcpSession(it).status } ?: open.status}") {
                 Text(open.cwd, color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                detail?.let { parseAcpPermissions(it) }.orEmpty().forEach { permission ->
+                  Text(permission.title, color = palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                  permission.options.forEach { (optionId, name) ->
+                    OutlinedButton(onClick = {
+                      api.respondAcpPermission(open.id, permission.id, optionId) { res ->
+                        res.onSuccess { loadDetail(open.id) }.onFailure { error = it.message }
+                      }
+                    }) { Text(name) }
+                  }
+                }
                 SelectionContainer {
                   Text(detail?.toString(2)?.take(6000) ?: "Loading session…", color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  OutlinedButton(onClick = { api.cancelAcpSession(open.id) { notice = "Cancel sent." } }) { Text("Cancel") }
-                  OutlinedButton(onClick = { api.fetchAcpSessionDetail(open.id) { res -> res.onSuccess { detail = it } } }) { Text("Refresh") }
+                  OutlinedButton(onClick = { api.cancelAcpSession(open.id) { res -> res.onSuccess { notice = "Cancel sent."; loadDetail(open.id) }.onFailure { error = it.message } } }) { Text("Cancel") }
+                  OutlinedButton(onClick = { loadDetail(open.id) }) { Text("Refresh") }
                 }
               }
             }
@@ -242,7 +288,7 @@ internal fun AcpFullScreenDialog(
                 api.sendAcpPrompt(open.id, prompt) { res ->
                   res.onSuccess {
                     prompt = ""
-                    api.fetchAcpSessionDetail(open.id) { r -> r.onSuccess { detail = it } }
+                    loadDetail(open.id)
                   }.onFailure { error = it.message }
                 }
               },
@@ -262,8 +308,8 @@ internal fun AcpFullScreenDialog(
                     Text("${s.agentId} · ${s.status} · ${s.cwd}", color = palette.mutedForeground, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                       GajaeFilterChip("Open", selected = false) { activeSession = s }
-                      GajaeFilterChip("Archive", selected = false) { api.archiveAcpSession(s.id) { refresh() } }
-                      GajaeFilterChip("Delete", selected = false) { api.deleteAcpSession(s.id) { refresh() } }
+                      if (!s.archived) GajaeFilterChip("Archive", selected = false) { api.archiveAcpSession(s.id, ::applied) }
+                      GajaeFilterChip("Delete", selected = false) { api.deleteAcpSession(s.id, ::applied) }
                     }
                   }
                 }
@@ -284,7 +330,7 @@ internal fun AcpFullScreenDialog(
                     if (a.description.isNotBlank()) Text(a.description, color = palette.mutedForeground, fontSize = 12.sp)
                     Button(
                       onClick = {
-                        api.createAcpSession(a.id, cwd.ifBlank { "/workspace" }) { res ->
+                        api.createAcpSession(a.id, cwd) { res ->
                           res.onSuccess { activeSession = it; refresh() }.onFailure { error = it.message }
                         }
                       },
@@ -294,15 +340,16 @@ internal fun AcpFullScreenDialog(
                 }
               }
               2 -> {
-                if (registry.isEmpty()) item { GajaeEmptyState("Registry empty") }
+                if (registry.isEmpty()) item { GajaeEmptyState(if (registryError == null) "Registry empty" else "Registry unavailable", registryError) }
                 items(registry, key = { it.id }) { a ->
                   GajaeSectionCard(title = a.name) {
                     if (a.description.isNotBlank()) Text(a.description, color = palette.mutedForeground, fontSize = 12.sp)
-                    OutlinedButton(onClick = {
-                      api.installAcpAgent(a.id) { res ->
-                        res.onSuccess { notice = "Installed ${a.name}"; refresh() }.onFailure { error = it.message }
+                    if (a.choices.isEmpty()) Text("Manual installation required.", color = palette.mutedForeground, fontSize = 12.sp)
+                    a.choices.forEach { choice ->
+                      OutlinedButton(onClick = { installing = a to choice }) {
+                        Text("${if (agents.any { it.id == a.id }) "Update" else "Install"} (${choice.kind})")
                       }
-                    }) { Text(if (a.installed) "Reinstall" else "Install") }
+                    }
                   }
                 }
               }

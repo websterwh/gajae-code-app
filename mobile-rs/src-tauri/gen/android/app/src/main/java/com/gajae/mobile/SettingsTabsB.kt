@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 @Composable
@@ -38,7 +39,10 @@ internal fun McpSettingsContent(api: GajaeApiClient) {
 
   fun refresh() {
     api.fetchMcpServers { res -> res.onSuccess { servers = it }.onFailure { error = it.message } }
-    api.fetchMcpCatalog { res -> res.onSuccess { catalog = it } }
+    api.fetchMcpCatalog { res -> res.onSuccess { catalog = it }.onFailure { error = it.message } }
+  }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
   }
   LaunchedEffect(Unit) { refresh() }
 
@@ -47,14 +51,10 @@ internal fun McpSettingsContent(api: GajaeApiClient) {
     error?.let { GajaeErrorBanner(it) { error = null } }
     GajaeSectionCard(title = "Add MCP Server") {
       OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Server name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = newCmdOrUrl, onValueChange = { newCmdOrUrl = it }, label = { Text("Command or URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+      OutlinedTextField(value = newCmdOrUrl, onValueChange = { newCmdOrUrl = it }, label = { Text("Command with arguments, or URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
       Button(onClick = {
         if (newName.isBlank() || newCmdOrUrl.isBlank()) return@Button
-        val isUrl = newCmdOrUrl.startsWith("http://") || newCmdOrUrl.startsWith("https://")
-        val payload = JSONObject().put("name", newName.trim()).apply {
-          if (isUrl) put("url", newCmdOrUrl.trim()) else put("command", newCmdOrUrl.trim())
-        }
-        api.addMcpServer(payload) { res ->
+        api.addMcpServer(mcpServerPayload(newName, newCmdOrUrl)) { res ->
           res.onSuccess { newName = ""; newCmdOrUrl = ""; notice = "Added MCP server."; refresh() }
             .onFailure { error = it.message }
         }
@@ -66,24 +66,26 @@ internal fun McpSettingsContent(api: GajaeApiClient) {
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(s.name, color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Text("${s.scope} · ${s.status}", color = palette.mutedForeground, fontSize = 10.sp)
+            Text("${s.scope} · ${s.transport}", color = palette.mutedForeground, fontSize = 10.sp)
           }
-          val target = s.url.ifBlank { s.command }
+          val target = s.url.ifBlank { (listOf(s.command) + s.args).joinToString(" ") }
           if (target.isNotBlank()) Text(target, color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (s.enabled) "Disable" else "Enable", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.patchMcpServer(s.name, JSONObject().put("enabled", !s.enabled)) { refresh() }
+              api.patchMcpServer(s.name, JSONObject().put("enabled", !s.enabled), ::applied)
             })
             Text("Verify", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
               api.verifyMcpServer(s.name) { res ->
-                res.onSuccess { notice = "Verified ${s.name}" }.onFailure { error = it.message }
+                res.onSuccess { notice = "Verified ${s.name} ($it tools)" }.onFailure { error = "${s.name}: ${it.message}" }
               }
             })
-            Text(if (s.pinned) "Unpin" else "Pin", color = palette.foreground, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.pinMcpServer(s.name, !s.pinned) { refresh() }
-            })
+            if (s.pinned || s.pinnableVersion != null) {
+              Text(if (s.pinned) "Unpin" else "Pin", color = palette.foreground, fontSize = 11.sp, modifier = Modifier.clickable {
+                api.pinMcpServer(s.name, if (s.pinned) null else s.pinnableVersion, ::applied)
+              })
+            }
             Text("Delete", color = palette.destructive, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.deleteMcpServer(s.name) { refresh() }
+              api.deleteMcpServer(s.name, ::applied)
             })
           }
         }
@@ -96,9 +98,13 @@ internal fun McpSettingsContent(api: GajaeApiClient) {
           Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(c.name, color = palette.foreground, fontSize = 12.sp)
             Text("Install", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.addMcpServer(JSONObject().put("name", c.name).apply {
-                if (c.url.isNotBlank()) put("url", c.url) else put("command", c.command)
-              }) { res -> res.onSuccess { notice = "Installed ${c.name}"; refresh() }.onFailure { error = it.message } }
+              api.addMcpServer(mcpServerPayload(c)) { res ->
+                res.onSuccess {
+                  notice = "Installed ${c.name}." +
+                    if (c.requiredEnv.isEmpty()) "" else " Set ${c.requiredEnv.joinToString(", ")} in the web app before using it."
+                  refresh()
+                }.onFailure { error = it.message }
+              }
             })
           }
         }
@@ -119,6 +125,9 @@ internal fun SkillsSettingsContent(api: GajaeApiClient) {
   fun refresh() {
     api.fetchSkills { res -> res.onSuccess { skills = it }.onFailure { error = it.message } }
   }
+  fun applied(res: Result<Unit>) {
+    res.onSuccess { refresh() }.onFailure { error = it.message }
+  }
   LaunchedEffect(Unit) { refresh() }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -137,10 +146,10 @@ internal fun SkillsSettingsContent(api: GajaeApiClient) {
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
           Column(modifier = Modifier.weight(1f)) {
             Text(s.name, color = palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            if (s.description.isNotBlank()) Text(s.description, color = palette.mutedForeground, fontSize = 10.sp)
+            Text(s.source, color = palette.mutedForeground, fontSize = 10.sp)
           }
           Text("Install", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
-            api.installRegistrySkill(s.name) { res -> res.onSuccess { notice = "Installed ${s.name}"; refresh() }.onFailure { error = it.message } }
+            api.installRegistrySkill(s.registryId ?: return@clickable) { res -> res.onSuccess { notice = "Installed ${s.name}"; refresh() }.onFailure { error = it.message } }
           })
         }
       }
@@ -155,10 +164,10 @@ internal fun SkillsSettingsContent(api: GajaeApiClient) {
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (s.enabled) "Disable" else "Enable", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.toggleSkill(s.name, !s.enabled) { refresh() }
+              api.toggleSkill(s.name, !s.enabled, ::applied)
             })
             Text("Delete", color = palette.destructive, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.deleteSkill(s.name) { refresh() }
+              api.deleteSkill(s.name, ::applied)
             })
           }
         }
@@ -173,28 +182,44 @@ internal fun PackagesSettingsContent(api: GajaeApiClient) {
   val palette = GajaeTheme.palette
   var pkgs by remember { mutableStateOf<List<GajaePackageItem>>(emptyList()) }
   var suggested by remember { mutableStateOf<List<GajaePackageItem>>(emptyList()) }
+  var installs by remember { mutableStateOf(0) }
   var newName by remember { mutableStateOf("") }
   var notice by remember { mutableStateOf<String?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
 
   fun refresh() {
     api.fetchPackages { res -> res.onSuccess { pkgs = it }.onFailure { error = it.message } }
-    api.fetchSuggestedPackages { res -> res.onSuccess { suggested = it } }
   }
-  LaunchedEffect(Unit) { refresh() }
+  // A queued install answers at once and may write its row a little later, so
+  // keep reading the list for a moment and then until nothing is installing.
+  LaunchedEffect(installs) {
+    refresh()
+    if (installs == 0) return@LaunchedEffect
+    var reads = 0
+    while (reads < 5 || pkgs.any { it.status == "installing" || it.status == "waiting" }) {
+      delay(2_000)
+      refresh()
+      reads++
+    }
+  }
+  fun install(manager: String, spec: String) {
+    api.installPackage(manager, spec) { res ->
+      res.onSuccess { newName = ""; suggested = emptyList(); notice = "Install of $spec queued."; installs++ }.onFailure { error = it.message }
+    }
+  }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     notice?.let { GajaeNoticeBanner(it) }
     error?.let { GajaeErrorBanner(it) { error = null } }
     GajaeSectionCard(title = "Install Package") {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Package name") }, singleLine = true, modifier = Modifier.weight(1f))
-        Button(onClick = {
-          if (newName.isBlank()) return@Button
-          api.installPackage("npm", newName) { res ->
-            res.onSuccess { newName = ""; notice = "Installed."; refresh() }.onFailure { error = it.message }
+      OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Package name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(enabled = newName.trim().length >= 2, onClick = {
+          api.fetchSuggestedPackages(newName) { res ->
+            res.onSuccess { suggested = it; notice = if (it.isEmpty()) "No packages found." else null }.onFailure { error = it.message }
           }
-        }) { Text("Install") }
+        }) { Text("Search") }
+        OutlinedButton(enabled = newName.isNotBlank(), onClick = { install("npm", newName.trim()) }) { Text("Install from npm") }
       }
     }
     GajaeSectionCard(title = "Installed Packages (${pkgs.size})") {
@@ -203,14 +228,15 @@ internal fun PackagesSettingsContent(api: GajaeApiClient) {
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
           Column(modifier = Modifier.weight(1f)) {
             Text("${p.name} (${p.manager})", color = palette.foreground, fontSize = 12.sp)
-            Text(p.version, color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text(listOf(p.version, p.status).filter { it.isNotBlank() }.joinToString(" · "), color = palette.mutedForeground, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            p.error?.let { Text(it, color = palette.destructive, fontSize = 10.sp) }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Upgrade", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
               api.upgradePackage(p.manager, p.name) { res -> res.onSuccess { notice = "Upgraded ${p.name}"; refresh() }.onFailure { error = it.message } }
             })
             Text("Remove", color = palette.destructive, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.deletePackage(p.manager, p.name) { refresh() }
+              api.deletePackage(p.manager, p.name) { res -> res.onSuccess { notice = "Removed ${p.name}"; refresh() }.onFailure { error = it.message } }
             })
           }
         }
@@ -220,10 +246,11 @@ internal fun PackagesSettingsContent(api: GajaeApiClient) {
       GajaeSectionCard(title = "Suggested (${suggested.size})") {
         suggested.forEach { s ->
           Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(s.name, color = palette.foreground, fontSize = 12.sp)
-            Text("Install", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable {
-              api.installPackage(s.manager, s.name) { refresh() }
-            })
+            Column(modifier = Modifier.weight(1f)) {
+              Text("${s.name} (${s.manager})", color = palette.foreground, fontSize = 12.sp)
+              if (s.description.isNotBlank()) Text(s.description, color = palette.mutedForeground, fontSize = 10.sp)
+            }
+            Text("Install", color = palette.primary, fontSize = 11.sp, modifier = Modifier.clickable { install(s.manager, s.spec) })
           }
         }
       }
@@ -238,19 +265,35 @@ internal fun MemorySettingsContent(api: GajaeApiClient) {
   var result by remember { mutableStateOf<String?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(Unit) { api.fetchMemory { res -> res.onSuccess { memory = it }.onFailure { error = it.message } } }
+  var path by remember { mutableStateOf("") }
+  var running by remember { mutableStateOf(false) }
+
+  fun refresh() {
+    api.fetchMemory { res -> res.onSuccess { memory = it }.onFailure { error = it.message } }
+  }
+  fun run(action: String) {
+    running = true
+    error = null
+    api.memPalaceAction(action, path) { res ->
+      running = false
+      res.onSuccess { result = it; refresh() }.onFailure { error = it.message }
+    }
+  }
+  LaunchedEffect(Unit) { refresh() }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    error?.let { GajaeErrorBanner(it) }
+    error?.let { GajaeErrorBanner(it) { error = null } }
     result?.let { GajaeNoticeBanner(it.take(240)) }
     GajaeSectionCard(title = "Memory & MemPalace") {
       memory?.let { m ->
         SelectionContainer { Text(m.toString(2).take(2000), color = palette.foreground, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
       }
+      OutlinedTextField(value = path, onValueChange = { path = it }, label = { Text("Absolute project or notes path on the server") }, singleLine = true, modifier = Modifier.fillMaxWidth())
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { api.memPalaceAction("check") { res -> res.onSuccess { result = it }.onFailure { error = it.message } } }) { Text("Check") }
-        OutlinedButton(onClick = { api.memPalaceAction("init") { res -> res.onSuccess { result = it }.onFailure { error = it.message } } }) { Text("Init") }
-        OutlinedButton(onClick = { api.memPalaceAction("import") { res -> res.onSuccess { result = it }.onFailure { error = it.message } } }) { Text("Import") }
+        val ready = !running && path.trim().startsWith("/")
+        OutlinedButton(enabled = ready, onClick = { run("check") }) { Text("Check") }
+        OutlinedButton(enabled = ready, onClick = { run("init") }) { Text("Init") }
+        OutlinedButton(enabled = ready, onClick = { run("import") }) { Text("Import") }
       }
     }
   }

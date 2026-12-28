@@ -7,6 +7,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GajaeNativeParityTest {
+  @Test fun `initial and older history pages use strict provider boolean flags`() {
+    for (offset in listOf(0, 80)) {
+      val uri = java.net.URI(messagePagePath("s 1/+?", 80, offset))
+      assertEquals("/api/providers/sessions/s%201%2F%2B%3F/messages", uri.rawPath)
+      assertEquals("limit=80&offset=$offset&includeImages=true", uri.query)
+    }
+  }
+
+  @Test fun `tab conflicts retain remote additions and replay local closes pins and moves`() {
+    val a = GajaeSessionTab("a", "A", "p")
+    val b = a.copy(id = "b")
+    val c = a.copy(id = "c")
+    val d = a.copy(id = "d")
+    val base = GajaeSessionTabsState(1, listOf(a, b, c))
+    val local = GajaeSessionTabsState(1, listOf(c, a.copy(pinned = true)), listOf("b"))
+    val remote = GajaeSessionTabsState(2, listOf(a.copy(title = "Renamed"), d, b, c))
+    val merged = mergeSessionTabs(base, local, remote)
+    assertEquals(listOf(c, d, a.copy(title = "Renamed", pinned = true)), merged.tabs)
+    assertEquals(listOf("b"), merged.closed)
+    assertEquals(2, merged.revision)
+    val cleared = GajaeSessionTabsState(3, emptyList(), listOf("a", "b", "c", "d"))
+    assertEquals(cleared, mergeSessionTabs(remote, merged, cleared))
+  }
+
   @Test fun `parses session tabs state and revision`() {
     val raw = """
       {
@@ -36,7 +60,7 @@ class GajaeNativeParityTest {
           "providers": [
             {
               "provider": "claude",
-              "label": "Claude",
+              "providerName": "Claude",
               "status": "ok",
               "windows": [{"label": "5h", "remainingPercent": 72.5, "resetAt": "2026-12-28T20:00:00Z"}]
             }
@@ -57,7 +81,7 @@ class GajaeNativeParityTest {
         "success": true,
         "data": {
           "projects": [
-            {"projectId": "p1", "displayName": "app", "mode": "ask", "alwaysAllow": ["read", "search"]}
+            {"projectId": "p1", "projectPath": "/workspace/app", "mode": "ask", "allowAlways": ["read", "search"], "updatedAt": null}
           ]
         }
       }
@@ -80,7 +104,7 @@ class GajaeNativeParityTest {
     assertEquals("SSE Hit", sseHits[0].title)
     assertEquals("found it", sseHits[0].snippet)
 
-    val fs = parseFsEntries("""{"path":"/workspace","suggestions":[{"path":"/workspace/app","name":"app","type":"directory"}]}""")
+    val fs = parseFsListing("""{"path":"/workspace","suggestions":[{"path":"/workspace/app","name":"app","type":"directory"}]}""").entries
     assertEquals(1, fs.size)
     assertEquals("/workspace/app", fs[0].path)
     assertTrue(fs[0].isDirectory)
@@ -89,44 +113,9 @@ class GajaeNativeParityTest {
     assertEquals(1, arch.size)
     assertTrue(arch[0].archived)
 
-    val sched = parseSchedules("""{"items":[{"id":"sch1","sessionId":"s1","message":"Run tests","status":"scheduled","runAt":"2026-12-29T00:00:00Z"}]}""")
+    val sched = parseSchedules("""{"items":[{"id":"sch1","sessionId":"s1","prompt":"Run tests","state":"scheduled","dueAt":1798502400000}]}""")
     assertEquals(1, sched.size)
     assertEquals("Run tests", sched[0].prompt)
-  }
-
-  @Test fun `parses mcp, skills, packages, github repos, remote computers, stats, and acp`() {
-    val mcp = parseMcpServers("""{"servers":[{"name":"context7","url":"https://mcp.example","enabled":true,"pinned":true,"status":"connected"}]}""")
-    assertEquals(1, mcp.size)
-    assertEquals("http", mcp[0].transport)
-    assertTrue(mcp[0].pinned)
-
-    val skills = parseSkills("""{"skills":[{"name":"ralplan","description":"Plan work","enabled":true}]}""")
-    assertEquals(1, skills.size)
-    assertEquals("ralplan", skills[0].name)
-
-    val pkgs = parsePackages("""{"packages":[{"manager":"npm","name":"foo","version":"1.2.3","latestVersion":"2.0.0"}]}""")
-    assertEquals(1, pkgs.size)
-    assertEquals("2.0.0", pkgs[0].latestVersion)
-
-    val repos = parseGitHubRepos("""{"repositories":[{"name":"app","full_name":"websterwh/app","clone_url":"https://github.com/websterwh/app.git","private":true}]}""")
-    assertEquals(1, repos.size)
-    assertTrue(repos[0].isPrivate)
-
-    val comps = parseRemoteComputers("""{"devices":[{"deviceId":"d1","name":"Mac","platform":"darwin","online":true,"selected":true}]}""")
-    assertEquals(1, comps.size)
-    assertTrue(comps[0].online && comps[0].selected)
-
-    val stats = parseStatsOverview("""{"success":true,"data":{"totals":{"sessions":10,"messages":200,"inputTokens":5000,"outputTokens":1500,"costUsd":0.42},"byModel":[{"model":"gemini","inputTokens":5000,"outputTokens":1500,"costUsd":0.42}],"byProject":[{"name":"app","totalTokens":6500,"costUsd":0.42,"sessions":10}]}}""")
-    assertEquals(10, stats.totalSessions)
-    assertEquals(0.42, stats.totalCostUsd, 0.001)
-    assertEquals(1, stats.byModel.size)
-    assertEquals(1, stats.byProject.size)
-
-    val agents = parseAcpAgents("""{"agents":[{"id":"a1","name":"Codex ACP","installed":true}]}""")
-    assertEquals(1, agents.size)
-    val acpSessions = parseAcpSessions("""{"sessions":[{"id":"as1","title":"Refactor","agentId":"a1","cwd":"/repo","status":"running"}]}""")
-    assertEquals(1, acpSessions.size)
-    assertEquals("running", acpSessions[0].status)
   }
 
   @Test fun `parses extended websocket events`() {

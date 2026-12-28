@@ -1,5 +1,6 @@
 package com.gajae.mobile
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,10 +14,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -27,12 +33,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +93,7 @@ internal fun ProviderBadge(provider: String, size: Dp = 18.dp) {
   }
 }
 
+/** Section heading above a bordered card, as in the web SettingsSection and SettingsCard. */
 @Composable
 internal fun GajaeSectionCard(
   title: String? = null,
@@ -90,31 +102,34 @@ internal fun GajaeSectionCard(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val palette = GajaeTheme.palette
-  Surface(
-    color = palette.card,
-    shape = RoundedCornerShape(12.dp),
-    modifier = modifier
-      .fillMaxWidth()
-      .border(1.dp, palette.border, RoundedCornerShape(12.dp)),
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (!title.isNullOrBlank() || trailing != null) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          if (!title.isNullOrBlank()) {
-            Text(title, color = palette.foreground, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-          }
-          trailing?.invoke()
+  Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (!title.isNullOrBlank() || trailing != null) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (!title.isNullOrBlank()) {
+          Text(
+            title.uppercase(), color = palette.mutedForeground, fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp, letterSpacing = 0.7.sp, modifier = Modifier.weight(1f, fill = false),
+          )
         }
+        trailing?.invoke()
       }
-      content()
     }
+    Column(
+      modifier = Modifier.fillMaxWidth()
+        .background(palette.card.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      content = content,
+    )
   }
 }
 
+/** The web PillBar: a muted track whose active pill is raised to the page colour. */
 @Composable
 internal fun GajaePillTabs(
   tabs: List<String>,
@@ -125,29 +140,57 @@ internal fun GajaePillTabs(
   val palette = GajaeTheme.palette
   Row(
     modifier = modifier
-      .fillMaxWidth()
+      .padding(horizontal = 14.dp, vertical = 8.dp)
+      .clip(RoundedCornerShape(8.dp))
+      .background(palette.muted.copy(alpha = 0.6f))
       .horizontalScroll(rememberScrollState())
-      .padding(horizontal = 12.dp, vertical = 6.dp),
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+      .padding(3.dp)
+      .selectableGroup(),
+    horizontalArrangement = Arrangement.spacedBy(2.dp),
   ) {
     tabs.forEachIndexed { idx, label ->
       val active = idx == selectedIndex
       Box(
         modifier = Modifier
-          .clip(RoundedCornerShape(16.dp))
-          .background(if (active) palette.primary else palette.muted)
-          .clickable { onSelect(idx) }
-          .padding(horizontal = 12.dp, vertical = 6.dp),
+          .heightIn(min = 36.dp)
+          .then(if (active) Modifier.shadow(1.dp, RoundedCornerShape(6.dp)) else Modifier)
+          .clip(RoundedCornerShape(6.dp))
+          .background(if (active) palette.background else Color.Transparent)
+          .selectable(selected = active, role = Role.Tab) { onSelect(idx) }
+          .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
       ) {
         Text(
           text = label,
-          color = if (active) palette.primaryForeground else palette.foreground,
-          fontSize = 12.sp,
-          fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+          color = if (active) palette.foreground else palette.mutedForeground,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Medium,
           maxLines = 1,
         )
       }
     }
+  }
+}
+
+/** The web SettingsToggle: a 48x28 track with a 20px thumb. */
+@Composable
+internal fun GajaeToggle(checked: Boolean, label: String, onCheckedChange: (Boolean) -> Unit) {
+  val palette = GajaeTheme.palette
+  val offset by animateDpAsState(if (checked) 22.dp else 2.dp, label = "toggle")
+  Box(
+    modifier = Modifier
+      .size(width = 48.dp, height = 28.dp)
+      .clip(CircleShape)
+      .background(if (checked) palette.primary else palette.muted)
+      .border(2.dp, if (checked) palette.primary else palette.border, CircleShape)
+      .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+      .semantics { contentDescription = label },
+    contentAlignment = Alignment.CenterStart,
+  ) {
+    Box(
+      Modifier.padding(start = 2.dp).offset(x = offset - 2.dp).size(20.dp)
+        .background(if (checked) Color.White else palette.foreground.copy(alpha = 0.6f), CircleShape),
+    )
   }
 }
 

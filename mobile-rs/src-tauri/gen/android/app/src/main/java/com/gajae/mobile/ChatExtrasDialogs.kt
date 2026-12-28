@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -45,6 +46,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.UUID
+import kotlinx.coroutines.delay
+import okhttp3.Call
 
 /**
  * /btw Side-chat panel: asks read-only questions alongside the main session
@@ -61,6 +69,8 @@ internal fun BtwPanelDialog(
   var busy by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
   val exchanges = remember { mutableStateListOf<GajaeBtwExchange>() }
+  var call by remember { mutableStateOf<Call?>(null) }
+  DisposableEffect(Unit) { onDispose { call?.cancel() } }
 
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
@@ -132,7 +142,7 @@ internal fun BtwPanelDialog(
               busy = true
               error = null
               val snapshot = exchanges.toList()
-              api.askBtw(sessionId, q, snapshot) { res ->
+              call = api.askBtw(sessionId, q, snapshot) { res ->
                 busy = false
                 res.onSuccess { ans ->
                   exchanges.add(GajaeBtwExchange(q, ans))
@@ -155,14 +165,55 @@ internal fun BtwPanelDialog(
 @Composable
 internal fun GoalControlDialog(
   sessionId: String,
-  lastResult: String?,
+  projectId: String,
+  lastResult: GajaeWsEvent.ChatGoal?,
   api: GajaeApiClient,
   onDismiss: () -> Unit,
 ) {
   val palette = GajaeTheme.palette
-  var objective by remember { mutableStateOf("") }
+  var objective by remember(sessionId, projectId) { mutableStateOf("") }
+  var snapshot by remember(sessionId, projectId, api) { mutableStateOf<GajaeGoalSnapshot?>(null) }
+  var pending by remember(sessionId, projectId, api) { mutableStateOf<String?>(null) }
+  var error by remember(sessionId, projectId, api) { mutableStateOf<String?>(null) }
+  var confirming by remember(sessionId, snapshot?.goalId) { mutableStateOf(false) }
 
-  LaunchedEffect(sessionId) { api.sendGoal(sessionId, "get") }
+  fun request(operation: String) {
+    if (pending != null) return
+    val id = UUID.randomUUID().toString()
+    error = null
+    confirming = false
+    if (api.sendGoal(sessionId, projectId, id, operation, snapshot, objective)) {
+      pending = id
+    } else {
+      error = "Connect to the server to control goals."
+    }
+  }
+
+  LaunchedEffect(sessionId, projectId, api) { request("get") }
+  LaunchedEffect(pending) {
+    if (pending != null) {
+      delay(15_000)
+      pending = null
+      error = "Goal request timed out. Refresh to check its status."
+    }
+  }
+  LaunchedEffect(lastResult) {
+    if (lastResult == null || lastResult.sessionId != sessionId || lastResult.requestId != pending) return@LaunchedEffect
+    pending = null
+    when {
+      lastResult.error != null -> error = lastResult.error
+      lastResult.started -> {
+        objective = ""
+        request("get")
+      }
+      lastResult.snapshot != null -> snapshot = lastResult.snapshot
+      else -> error = "Invalid goal response."
+    }
+  }
+  val state = snapshot
+  val enabled = pending == null && error == null && state?.supported == true && state.canControl
+  val paused = state?.status == "paused" || state?.resumeRequired == true
+  val canCreate = state != null && (state.goalId == null || state.status == "complete")
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -170,44 +221,46 @@ internal fun GoalControlDialog(
     title = { Text("Goal Mode", color = palette.foreground, fontWeight = FontWeight.SemiBold) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!lastResult.isNullOrBlank()) {
-          Surface(
-            color = palette.muted.copy(alpha = 0.6f),
-            shape = RoundedCornerShape(8.dp),
+        if (pending != null) Text("Updating goal…")
+        error?.let { Text(it, color = palette.destructive) }
+        if (state != null && (!state.supported || !state.canControl)) {
+          Text("Goal controls are unavailable for this run or owner.")
+        }
+        if (state?.goalId != null) {
+          Text(if (paused) "Paused" else state.status.orEmpty(), fontWeight = FontWeight.SemiBold)
+          SelectionContainer { Text(state.objective.orEmpty(), maxLines = 6, overflow = TextOverflow.Ellipsis) }
+        }
+        if (canCreate) {
+          OutlinedTextField(
+            value = objective,
+            onValueChange = { if (it.length <= 8_000) objective = it },
+            enabled = enabled,
+            label = { Text("New goal objective") },
+            maxLines = 3,
             modifier = Modifier.fillMaxWidth(),
-          ) {
-            SelectionContainer {
-              Text(
-                lastResult.take(600),
-                color = palette.foreground,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(8.dp),
-              )
+          )
+        } else if (state?.goalId != null && (state.status == "active" || state.status == "paused")) {
+          if (confirming) {
+            Text("Stop pursuing this goal?")
+            TextButton(onClick = { confirming = false }) { Text("Keep goal") }
+            Button(enabled = enabled, onClick = { request("drop") }) { Text("Confirm cancellation") }
+          } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              OutlinedButton(enabled = enabled, onClick = { request(if (paused) "resume" else "pause") }) {
+                Text(if (paused) "Resume" else "Pause")
+              }
+              OutlinedButton(enabled = enabled, onClick = { request("complete") }) { Text("Done") }
             }
+            TextButton(enabled = enabled, onClick = { confirming = true }) { Text("Cancel goal") }
           }
         }
-        OutlinedTextField(
-          value = objective,
-          onValueChange = { objective = it },
-          label = { Text("New goal objective") },
-          maxLines = 3,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          OutlinedButton(onClick = { api.sendGoal(sessionId, "resume") }) { Text("Resume", fontSize = 11.sp) }
-          OutlinedButton(onClick = { api.sendGoal(sessionId, "pause") }) { Text("Pause", fontSize = 11.sp) }
-          OutlinedButton(onClick = { api.sendGoal(sessionId, "complete") }) { Text("Done", fontSize = 11.sp) }
-        }
+        TextButton(enabled = pending == null, onClick = { request("get") }) { Text("Refresh") }
       }
     },
     confirmButton = {
-      Button(
-        onClick = {
-          if (objective.isNotBlank()) api.sendGoal(sessionId, "create", objective.trim())
-          onDismiss()
-        },
-      ) { Text("Set goal") }
+      if (canCreate) {
+        Button(enabled = enabled && objective.isNotBlank(), onClick = { request("create") }) { Text("Set goal") }
+      }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) { Text("Close", color = palette.mutedForeground) }
@@ -318,7 +371,7 @@ internal fun ModelAndEffortPickerDialog(
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (active) palette.primary.copy(alpha = 0.14f) else palette.card)
                 .clickable {
-                  onSelect(m.value, m.effortDefault ?: m.effortValues.firstOrNull())
+                  onSelect(m.value, m.effortDefault ?: "default")
                   onDismiss()
                 }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -409,7 +462,7 @@ internal fun SchedulesDialog(
   schedules: List<GajaeScheduleItem>,
   activeSessionId: String?,
   activeModel: String = "",
-  activeEffort: String = "medium",
+  activeEffort: String = "default",
   api: GajaeApiClient,
   onRefresh: () -> Unit,
   onDismiss: () -> Unit,
@@ -480,15 +533,24 @@ internal fun SchedulesDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                Text("${s.status}${s.runAt?.let { " · $it" } ?: ""}", color = palette.mutedForeground, fontSize = 10.sp)
                 Text(
-                  "Cancel",
-                  color = palette.destructive,
-                  fontSize = 11.sp,
-                  modifier = Modifier.clickable {
-                    api.scheduleAction(s.id, "cancel") { onRefresh() }
-                  },
+                  listOfNotNull(s.status, s.runAt?.let(::scheduleTimeLabel), s.lastError).joinToString(" · "),
+                  color = palette.mutedForeground,
+                  fontSize = 10.sp,
                 )
+                if (s.status in CANCELLABLE_SCHEDULES) {
+                  Text(
+                    "Cancel",
+                    color = palette.destructive,
+                    fontSize = 11.sp,
+                    modifier = Modifier.clickable {
+                      api.scheduleAction(s.id, "cancel") { res ->
+                        res.onFailure { error = it.message }
+                        onRefresh()
+                      }
+                    },
+                  )
+                }
               }
             }
             HorizontalDivider(color = palette.border.copy(alpha = 0.4f))
@@ -499,3 +561,9 @@ internal fun SchedulesDialog(
     confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
   )
 }
+
+/** The server refuses to cancel a schedule in any other state. */
+private val CANCELLABLE_SCHEDULES = setOf("scheduled", "paused", "failed", "uncertain")
+
+private fun scheduleTimeLabel(instant: String): String =
+  DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(Instant.parse(instant))
