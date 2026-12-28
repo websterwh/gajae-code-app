@@ -102,18 +102,18 @@ test('dragging the tab title reorders without opening the session and persists t
     strip.getBoundingClientRect = () => rect(0, 300);
     first.parentElement!.getBoundingClientRect = () => rect(0, 100);
     second.parentElement!.getBoundingClientRect = () => rect(100, 200);
-    fireEvent.mouseDown(second, { button: 0, clientX: 150, clientY: 16 });
-    fireEvent.mouseMove(window, { clientX: 30, clientY: 16 });
+    fireEvent.pointerDown(second, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX: 150, clientY: 16 });
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 16 });
     assert.ok(first.parentElement!.style.boxShadow.includes('2px'));
-    fireEvent.mouseUp(window, { clientX: 30, clientY: 16 });
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 16 });
     fireEvent.click(second, { detail: 1 });
     assert.equal(view.getAllByRole('tab')[0], second);
     assert.deepEqual(navigations, []);
     assert.deepEqual(calls, []);
     assert.deepEqual(JSON.parse(localStorage.getItem('session-tabs-v1')!).tabs.map((entry: { id: string }) => entry.id), ['b', 'a']);
     // A new ordinary click still selects the tab, and a double click still edits.
-    fireEvent.mouseDown(second, { button: 0, clientX: 30, clientY: 16 });
-    fireEvent.mouseUp(window, { clientX: 30, clientY: 16 });
+    fireEvent.pointerDown(second, { pointerId: 2, pointerType: 'mouse', isPrimary: true, button: 0, clientX: 30, clientY: 16 });
+    fireEvent.pointerUp(window, { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 16 });
     fireEvent.click(second, { detail: 1 });
     assert.deepEqual(navigations, ['b']);
     fireEvent.doubleClick(second);
@@ -121,6 +121,36 @@ test('dragging the tab title reorders without opening the session and persists t
     cleanup();
     client.clear();
   }
+});
+
+test('touch long-press drags a tab to reorder, while an immediate swipe cancels drag', async () => {
+  const { view, client, navigations } = await mount('compact');
+  const first = view.getAllByRole('tab')[0];
+  const second = view.getByRole('tab', { name: 'Second chat' });
+  const strip = view.getByRole('tablist');
+  const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 32, width: right - left, height: 32, x: left, y: 0, toJSON: () => ({}) });
+  strip.getBoundingClientRect = () => rect(0, 300);
+  first.parentElement!.getBoundingClientRect = () => rect(0, 100);
+  second.parentElement!.getBoundingClientRect = () => rect(100, 200);
+
+  // Immediate horizontal swipe cancels the hold timer so scrolling works.
+  fireEvent.pointerDown(second, { pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 16 });
+  fireEvent.pointerMove(window, { pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 120, clientY: 16 });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  fireEvent.pointerUp(window, { pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
+  assert.equal(view.getAllByRole('tab')[0], first);
+
+  // Long-press enables drag and reorders on release.
+  fireEvent.pointerDown(second, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 16 });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  fireEvent.pointerMove(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
+  assert.ok(first.parentElement!.style.boxShadow.includes('2px'));
+  fireEvent.pointerUp(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
+  fireEvent.click(second, { detail: 1 });
+  assert.equal(view.getAllByRole('tab')[0], second);
+  assert.deepEqual(navigations, []);
+  cleanup();
+  client.clear();
 });
 
 test('drag cancelled with Escape or released outside the tab strip does not reorder', async () => {
@@ -131,14 +161,14 @@ test('drag cancelled with Escape or released outside the tab strip does not reor
   view.getByRole('tablist').getBoundingClientRect = () => rect(0, 300);
   first.parentElement!.getBoundingClientRect = () => rect(0, 100);
   second.parentElement!.getBoundingClientRect = () => rect(100, 200);
-  fireEvent.mouseDown(first, { button: 0, clientX: 50, clientY: 16 });
-  fireEvent.mouseMove(window, { clientX: 180, clientY: 16 });
+  fireEvent.pointerDown(first, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX: 50, clientY: 16 });
+  fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 180, clientY: 16 });
   fireEvent.keyDown(window, { key: 'Escape' });
-  fireEvent.mouseUp(window, { clientX: 180, clientY: 16 });
+  fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 180, clientY: 16 });
   assert.equal(view.getAllByRole('tab')[0], first);
-  fireEvent.mouseDown(first, { button: 0, clientX: 50, clientY: 16 });
-  fireEvent.mouseMove(window, { clientX: 180, clientY: 16 });
-  fireEvent.mouseUp(window, { clientX: 180, clientY: 100 });
+  fireEvent.pointerDown(first, { pointerId: 2, pointerType: 'mouse', isPrimary: true, button: 0, clientX: 50, clientY: 16 });
+  fireEvent.pointerMove(window, { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 180, clientY: 16 });
+  fireEvent.pointerUp(window, { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 180, clientY: 100 });
   assert.equal(view.getAllByRole('tab')[0], first);
   client.clear();
 });

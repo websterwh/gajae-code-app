@@ -98,6 +98,16 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       downloadFromServer(url, userAgent, disposition, mime)
     }
     receive(activity.intent)
+    maybeRequestNotificationsOnFirstLaunch()
+  }
+
+  private fun maybeRequestNotificationsOnFirstLaunch() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (NotificationManagerCompat.from(activity).areNotificationsEnabled()) return
+    val prefs = activity.getSharedPreferences("shell", Activity.MODE_PRIVATE)
+    if (prefs.getBoolean("asked_notifications", false)) return
+    prefs.edit().putBoolean("asked_notifications", true).apply()
+    PluginManager.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { }
   }
 
   override fun onNewIntent(intent: Intent) {

@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import { useChatFollowScroll } from './useChatFollowScroll';
 
-type ObserverEntry = { callback: ResizeObserverCallback; target: Element | null };
+type ObserverEntry = { callback: ResizeObserverCallback; targets: Set<Element> };
 
 const observers: ObserverEntry[] = [];
 const NativeResizeObserver = globalThis.ResizeObserver;
@@ -15,20 +15,20 @@ class TestResizeObserver {
   private readonly entry: ObserverEntry;
 
   constructor(callback: ResizeObserverCallback) {
-    this.entry = { callback, target: null };
+    this.entry = { callback, targets: new Set() };
     observers.push(this.entry);
   }
 
   observe(target: Element) {
-    this.entry.target = target;
+    this.entry.targets.add(target);
   }
 
   unobserve(target: Element) {
-    if (this.entry.target === target) this.entry.target = null;
+    this.entry.targets.delete(target);
   }
 
   disconnect() {
-    this.entry.target = null;
+    this.entry.targets.clear();
   }
 }
 
@@ -36,7 +36,7 @@ globalThis.ResizeObserver = TestResizeObserver as unknown as typeof ResizeObserv
 
 function notifyResize(target: Element) {
   for (const observer of observers) {
-    if (observer.target === target) observer.callback([], {} as ResizeObserver);
+    if (observer.targets.has(target)) observer.callback([], {} as ResizeObserver);
   }
 }
 
@@ -326,4 +326,15 @@ test('a tiny upward scroll still near the tail does not re-arm following on down
   node.scrollTop = node.scrollHeight - node.clientHeight;
   fireEvent.scroll(node);
   assert.equal(getByTestId('following').textContent, 'true');
+});
+
+test('shrinking the scroll container while following pins the latest message above the composer', () => {
+  const { container } = setup();
+  const node = container();
+  node.scrollTop = 100;
+  // Simulate a queued message card or growing composer shrinking the viewport
+  // without changing the transcript content's own height.
+  Object.defineProperty(node, 'clientHeight', { configurable: true, get: () => 50 });
+  act(() => notifyResize(node));
+  assert.equal(node.scrollTop, node.scrollHeight);
 });

@@ -173,6 +173,10 @@ export function useChatFollowScroll({ container, enabled, contentRevision, onUse
     const observer = new ResizeObserver(() => {
       if (isFollowingRef.current && enabledRef.current && document.visibilityState !== 'hidden') node.scrollTop = node.scrollHeight;
     });
+    // Observe both the transcript content and the scroll viewport itself so a
+    // shrinking viewport (e.g. a queued message card or growing composer below)
+    // keeps the latest message pinned above the bottom edge.
+    observer.observe(node);
     if (content) observer.observe(content);
     const frame = requestAnimationFrame(() => {
       const nextContent = node.firstElementChild;

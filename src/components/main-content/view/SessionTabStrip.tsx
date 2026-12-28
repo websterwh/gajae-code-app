@@ -28,7 +28,7 @@ export default function SessionTabStrip() {
   const savingRef = useRef(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ source: string; startX: number; startY: number; dragging: boolean; target: string | null } | null>(null);
+  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; dragging: boolean; target: string | null; holdTimer: number | null } | null>(null);
   const suppressClick = useRef(false);
   const [drag, setDrag] = useState<{ source: string; target: string | null } | null>(null);
   const moveRef = useRef(context?.move);
@@ -50,53 +50,91 @@ export default function SessionTabStrip() {
   }, [visible]);
   useEffect(() => {
     if (!visible) return;
-    const track = (event: MouseEvent) => {
-      const current = gesture.current;
+    const clearTimer = (current: { holdTimer: number | null } | null) => {
+      if (current?.holdTimer !== null && current?.holdTimer !== undefined) {
+        window.clearTimeout(current.holdTimer);
+        current.holdTimer = null;
+      }
+    };
+    const updateTarget = (current: NonNullable<typeof gesture.current>, clientX: number, clientY: number) => {
       const strip = stripRef.current;
-      if (!current || !strip) return;
-      if (!current.dragging && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < 5) return;
-      current.dragging = true;
-      suppressClick.current = true;
-      event.preventDefault();
+      if (!strip) return;
       const bounds = strip.getBoundingClientRect();
-      const inside = event.clientY >= bounds.top - 12 && event.clientY <= bounds.bottom + 12;
+      const inside = clientY >= bounds.top - 12 && clientY <= bounds.bottom + 12;
       if (inside && strip.scrollWidth > strip.clientWidth) {
-        if (event.clientX < bounds.left + 24) strip.scrollLeft -= 16;
-        else if (event.clientX > bounds.right - 24) strip.scrollLeft += 16;
+        if (clientX < bounds.left + 24) strip.scrollLeft -= 16;
+        else if (clientX > bounds.right - 24) strip.scrollLeft += 16;
       }
       const rows = Array.from(strip.querySelectorAll<HTMLElement>('[data-session-tab-id]')).map((node) => {
         const rect = node.getBoundingClientRect();
         return { id: node.dataset.sessionTabId!, midpoint: rect.left + rect.width / 2 };
       });
-      current.target = inside ? tabDropTarget(rows, current.source, event.clientX) : null;
+      current.target = inside ? tabDropTarget(rows, current.source, clientX) : null;
       setDrag((previous) => previous?.source === current.source && previous.target === current.target ? previous : { source: current.source, target: current.target });
     };
-    const finish = (event: MouseEvent) => {
+    const track = (event: PointerEvent) => {
       const current = gesture.current;
-      if (!current) return;
+      if (!current || event.pointerId !== current.pointerId) return;
+      const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
+      if (!current.dragging) {
+        if (current.pointerType === 'touch') {
+          if (distance >= 8) {
+            clearTimer(current);
+            gesture.current = null;
+          }
+          return;
+        }
+        if (distance < 5) return;
+      }
+      clearTimer(current);
+      current.dragging = true;
+      suppressClick.current = true;
+      event.preventDefault();
+      updateTarget(current, event.clientX, event.clientY);
+    };
+    const finish = (event: PointerEvent) => {
+      const current = gesture.current;
+      if (!current || event.pointerId !== current.pointerId) return;
+      clearTimer(current);
       if (current.dragging) {
-        track(event);
+        updateTarget(current, event.clientX, event.clientY);
         if (current.target) moveRef.current?.(current.source, current.target);
       }
       gesture.current = null;
       setDrag(null);
     };
     const cancel = () => {
+      clearTimer(gesture.current);
       gesture.current = null;
       setDrag(null);
+    };
+    const cancelPointer = (event: PointerEvent) => {
+      if (gesture.current && event.pointerId !== gesture.current.pointerId) return;
+      cancel();
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && gesture.current) cancel();
     };
-    window.addEventListener('mousemove', track);
-    window.addEventListener('mouseup', finish);
+    const preventScroll = (event: TouchEvent) => {
+      if (gesture.current?.pointerType === 'touch' && gesture.current.dragging && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    const strip = stripRef.current;
+    window.addEventListener('pointermove', track);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', cancelPointer);
     window.addEventListener('blur', cancel);
     window.addEventListener('keydown', key);
+    strip?.addEventListener('touchmove', preventScroll, { passive: false });
     return () => {
-      window.removeEventListener('mousemove', track);
-      window.removeEventListener('mouseup', finish);
+      window.removeEventListener('pointermove', track);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', cancelPointer);
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', key);
+      strip?.removeEventListener('touchmove', preventScroll);
+      clearTimer(gesture.current);
       gesture.current = null;
       suppressClick.current = false;
       setDrag(null);
@@ -147,18 +185,42 @@ export default function SessionTabStrip() {
           ? (tabs.findIndex((entry) => entry.id === drag.source) < index ? 'right' : 'left')
           : null;
         return <div key={tab.id} data-session-tab-id={tab.id}
-          onMouseDown={(event) => {
-            if (event.button !== 0) return;
+          onPointerDown={(event) => {
+            if (event.pointerType === 'mouse' && event.button !== 0) return;
+            if (!event.isPrimary) return;
             suppressClick.current = false;
             if (currentEdit || (event.target as Element).closest('button:not([role="tab"]), input, form')) return;
-            gesture.current = { source: tab.id, startX: event.clientX, startY: event.clientY, dragging: false, target: null };
+            if (gesture.current?.holdTimer !== null && gesture.current?.holdTimer !== undefined) {
+              window.clearTimeout(gesture.current.holdTimer);
+            }
+            const next = {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType || 'mouse',
+              source: tab.id,
+              startX: event.clientX,
+              startY: event.clientY,
+              dragging: false,
+              target: null as string | null,
+              holdTimer: null as number | null,
+            };
+            if (next.pointerType === 'touch') {
+              next.holdTimer = window.setTimeout(() => {
+                next.holdTimer = null;
+                if (gesture.current !== next) return;
+                next.dragging = true;
+                suppressClick.current = true;
+                setDrag({ source: next.source, target: next.target });
+              }, 200);
+            }
+            gesture.current = next;
           }}
           style={{
             opacity: drag?.source === tab.id ? 0.5 : undefined,
             boxShadow: dropSide ? `inset ${dropSide === 'left' ? '2px' : '-2px'} 0 0 var(--color-primary)` : undefined,
+            touchAction: drag?.source === tab.id ? 'none' : undefined,
           }}
           onAuxClick={(event) => { if (event.button === 1 && !currentEdit) { event.preventDefault(); closeTabs([tab.id]); } }}
-          onContextMenu={(event) => { if (currentEdit) return; event.preventDefault(); setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
+          onContextMenu={(event) => { if (currentEdit || gesture.current?.dragging) { event.preventDefault(); return; } event.preventDefault(); setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
           className={`group flex max-w-48 shrink-0 items-center gap-1 border border-transparent px-1.5 ${style === 'compact' ? 'h-10' : 'h-8'} ${style === 'browser' ? 'rounded-t-md' : 'rounded-md'} ${selected ? 'border-border bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'} ${selected && style === 'browser' ? 'border-t-primary' : ''}`}>
           {currentEdit ? (
             <form className="flex w-40 min-w-0 items-center gap-1" onSubmit={(event) => { event.preventDefault(); void saveRename(); }}>
@@ -203,7 +265,7 @@ export default function SessionTabStrip() {
                 setMenu({ id: tab.id, x: Math.min(rect.left, window.innerWidth - 185), y: Math.min(rect.bottom, window.innerHeight - 220) });
               }
             }}
-            style={{ cursor: drag?.source === tab.id ? 'grabbing' : 'grab', userSelect: 'none' }}
+            style={{ cursor: drag?.source === tab.id ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
             className="flex min-w-0 items-center gap-1.5 rounded py-1 text-xs focus-visible:outline-2 focus-visible:outline-primary">
             <Status status={tab.status} />{tab.id.startsWith('acp:') && <Bot className="size-3 shrink-0 text-muted-foreground" aria-label="ACP agent" />}{tab.pinned && <Pin className="size-3 shrink-0" />}
             <span className="flex min-w-0 flex-col text-left">
