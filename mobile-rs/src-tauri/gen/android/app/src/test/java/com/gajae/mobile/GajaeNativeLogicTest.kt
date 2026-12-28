@@ -107,13 +107,58 @@ class GajaeNativeLogicTest {
     assertEquals("bash", (perm as GajaeWsEvent.PermissionRequest).request.toolName)
   }
 
-  @Test fun `parses git status and jobs payloads`() {
-    val git = parseGitStatus("""{"branch":"main","ahead":2,"behind":0,"modified":["a.kt"],"untracked":["b.kt"]}""")
-    assertEquals("main", git.branch)
-    assertEquals(2, git.ahead)
-    assertEquals(2, git.files.size)
+  @Test fun `parses projects using server projectId shape`() {
+    val raw = """
+      [
+        {
+          "projectId": "proj-1",
+          "path": "/workspace/app",
+          "displayName": "app",
+          "fullPath": "/workspace/app",
+          "isStarred": false,
+          "origin": "explicit",
+          "sessions": [
+            {
+              "id": "sess-1",
+              "provider": "gjc",
+              "summary": "Fix mobile sessions",
+              "isStarred": false,
+              "messageCount": 0,
+              "lastActivity": "2026-12-28T10:00:00.000Z"
+            }
+          ],
+          "sessionMeta": { "hasMore": false, "total": 1 }
+        }
+      ]
+    """.trimIndent()
+    val projects = parseProjects(raw)
+    assertEquals(1, projects.size)
+    assertEquals("proj-1", projects[0].id)
+    assertEquals("app", projects[0].name)
+    assertEquals("/workspace/app", projects[0].path)
+    assertEquals(1, projects[0].sessions.size)
+    assertEquals("sess-1", projects[0].sessions[0].id)
+    assertEquals("Fix mobile sessions", projects[0].sessions[0].title)
+  }
 
-    val jobs = parseJobs("""{"jobs":[{"jobId":"j1","status":"running","message":"Fix bug","projectPath":"/repo"}]}""")
+  @Test fun `parses git status, git diff, and jobs using server shapes`() {
+    val git = parseGitStatus("""{"branch":"main","modified":["a.kt"],"untracked":["b.kt"],"staged":["a.kt"]}""")
+    assertEquals("main", git.branch)
+    assertEquals(2, git.files.size)
+    assertTrue(git.files.first { it.path == "a.kt" }.staged)
+    assertFalse(git.files.first { it.path == "b.kt" }.staged)
+
+    val nonRepo = parseGitStatus("""{"isRepository":false,"branch":null,"modified":[],"added":[],"deleted":[],"untracked":[],"staged":[]}""")
+    assertEquals("No repository", nonRepo.branch)
+    assertEquals("Not a git repository", nonRepo.error)
+
+    val diff = parseGitDiff(
+      """{"branch":"main","files":[{"path":"a.kt","patch":"@@ -1 +1 @@\n-old\n+new"}]}""",
+      "a.kt",
+    )
+    assertEquals("@@ -1 +1 @@\n-old\n+new", diff)
+
+    val jobs = parseJobs("""{"items":[{"jobId":"j1","status":"running","message":"Fix bug","projectPath":"/repo"}],"nextCursor":null}""")
     assertEquals(1, jobs.size)
     assertEquals("j1", jobs[0].id)
     assertEquals("running", jobs[0].status)
