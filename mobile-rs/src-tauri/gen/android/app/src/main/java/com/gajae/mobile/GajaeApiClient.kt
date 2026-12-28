@@ -361,8 +361,8 @@ class GajaeApiClient(
       val result = runCatching {
         val encoded = URLEncoder.encode(sessionId, "UTF-8")
         val payload = JSONObject().put("summary", summary.trim()).toString()
-        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded/rename")
-          .patch(payload.toRequestBody("application/json".toMediaType()))
+        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
+          .put(payload.toRequestBody("application/json".toMediaType()))
           .build()
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
@@ -377,8 +377,8 @@ class GajaeApiClient(
     thread(name = "gajae-archive-session") {
       val result = runCatching {
         val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded/archive")
-          .post("{}".toRequestBody("application/json".toMediaType()))
+        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
+          .delete()
           .build()
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
@@ -389,11 +389,12 @@ class GajaeApiClient(
     }
   }
 
-  fun deleteSession(sessionId: String, onResult: (Result<Unit>) -> Unit) {
+  fun deleteSession(sessionId: String, force: Boolean = true, onResult: (Result<Unit>) -> Unit) {
     thread(name = "gajae-delete-session") {
       val result = runCatching {
         val encoded = URLEncoder.encode(sessionId, "UTF-8")
-        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded")
+        val qs = if (force) "?force=true" else ""
+        val req = requestBuilder("${server.origin}/api/providers/sessions/$encoded$qs")
           .delete()
           .build()
         httpClient.newCall(req).execute().use { resp ->
@@ -573,7 +574,7 @@ class GajaeApiClient(
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
           if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-          runCatching { JSONObject(body).optString("diff", body) }.getOrDefault(body)
+          parseGitDiff(body, filePath)
         }
       }
       mainHandler.post { onResult(result) }
@@ -686,7 +687,7 @@ class GajaeApiClient(
   fun fetchJobs(onResult: (Result<List<GajaeJob>>) -> Unit) {
     thread(name = "gajae-jobs-list") {
       val result = runCatching {
-        val req = requestBuilder("${server.origin}/api/gjc/jobs?includeArchived=true").get().build()
+        val req = requestBuilder("${server.origin}/api/gjc/jobs?archived=include").get().build()
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
           if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(160)}")
@@ -886,7 +887,7 @@ class GajaeApiClient(
       JSONObject()
         .put("type", "chat.permission-response")
         .put("requestId", requestId)
-        .put("decision", if (allow) "allow" else "deny")
+        .put("allow", allow)
         .put("always", always)
     )
   }
@@ -985,9 +986,16 @@ internal fun parseProjects(raw: String): List<GajaeProject> {
   val projects = ArrayList<GajaeProject>(list.length())
   for (i in 0 until list.length()) {
     val p = list.optJSONObject(i) ?: continue
-    val id = p.optString("name").ifBlank { p.optString("id") }.ifBlank { continue }
-    val name = p.optString("displayName").ifBlank { p.optString("name") }.ifBlank { id }
-    val path = p.optString("fullPath").ifBlank { p.optString("path") }.ifBlank { id }
+    val id = p.optString("projectId")
+      .ifBlank { p.optString("name") }
+      .ifBlank { p.optString("id") }
+      .ifBlank { continue }
+    val name = p.optString("displayName")
+      .ifBlank { p.optString("name") }
+      .ifBlank { id }
+    val path = p.optString("fullPath")
+      .ifBlank { p.optString("path") }
+      .ifBlank { id }
     val sessionsArr = p.optJSONArray("sessions") ?: JSONArray()
     val sessions = ArrayList<GajaeSessionSummary>(sessionsArr.length())
     for (j in 0 until sessionsArr.length()) {
@@ -1098,21 +1106,54 @@ internal fun parseMessageObject(m: JSONObject, fallbackSessionId: String): Gajae
   }
 }
 
+internal fun parseGitDiff(raw: String, filePath: String? = null): String {
+  return runCatching {
+    val obj = JSONObject(raw)
+    obj.optString("diff").takeIf { it.isNotBlank() }?.let { return it }
+    val files = obj.optJSONArray("files") ?: return obj.optString("error").ifBlank { "No diff available." }
+    val matching = buildList {
+      for (i in 0 until files.length()) {
+        val f = files.optJSONObject(i) ?: continue
+        val path = f.optString("path")
+        if (filePath.isNullOrBlank() || path == filePath) add(f)
+      }
+    }
+    if (matching.isEmpty()) return if (filePath.isNullOrBlank()) "No changes." else "No diff for $filePath."
+    matching.joinToString("\n\n") { f ->
+      val path = f.optString("path")
+      val patch = if (f.isNull("patch")) null else f.optString("patch")
+      when {
+        !patch.isNullOrBlank() -> if (matching.size == 1) patch else "=== $path ===\n$patch"
+        f.optBoolean("binary", false) -> "=== $path ===\n(binary file)"
+        f.optBoolean("tooLarge", false) -> "=== $path ===\n(diff too large)"
+        f.optBoolean("patchOmitted", false) -> "=== $path ===\n(diff omitted)"
+        else -> "=== $path ===\n(no patch)"
+      }
+    }
+  }.getOrDefault(raw)
+}
+
 internal fun parseGitStatus(raw: String): GajaeGitStatus {
   val obj = JSONObject(raw)
   val files = mutableListOf<GajaeGitFileChange>()
+  val stagedSet = buildSet {
+    val stagedArr = obj.optJSONArray("staged") ?: JSONArray()
+    for (i in 0 until stagedArr.length()) {
+      stagedArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+    }
+  }
   val modified = obj.optJSONArray("modified") ?: JSONArray()
   val added = obj.optJSONArray("added") ?: JSONArray()
   val deleted = obj.optJSONArray("deleted") ?: JSONArray()
   val untracked = obj.optJSONArray("untracked") ?: JSONArray()
-  fun addArr(arr: JSONArray, status: String, staged: Boolean) {
+  fun addArr(arr: JSONArray, status: String, defaultStaged: Boolean) {
     for (i in 0 until arr.length()) {
       val item = arr.opt(i)
       when (item) {
-        is String -> if (item.isNotBlank()) files.add(GajaeGitFileChange(item, status, staged))
+        is String -> if (item.isNotBlank()) files.add(GajaeGitFileChange(item, status, defaultStaged || item in stagedSet))
         is JSONObject -> {
           val p = item.optString("path").ifBlank { continue }
-          files.add(GajaeGitFileChange(p, item.optString("status", status), item.optBoolean("staged", staged)))
+          files.add(GajaeGitFileChange(p, item.optString("status", status), item.optBoolean("staged", defaultStaged || p in stagedSet)))
         }
       }
     }
@@ -1121,18 +1162,26 @@ internal fun parseGitStatus(raw: String): GajaeGitStatus {
   addArr(added, "A", true)
   addArr(deleted, "D", false)
   addArr(untracked, "?", false)
+  val branch = if (obj.isNull("branch")) "" else obj.optString("branch", "HEAD")
+  val err = obj.optString("error").ifBlank {
+    if (obj.has("isRepository") && !obj.optBoolean("isRepository", true)) "Not a git repository" else null
+  }
   return GajaeGitStatus(
-    branch = obj.optString("branch", "HEAD"),
+    branch = branch.ifBlank { "No repository" },
     ahead = obj.optInt("ahead", 0),
     behind = obj.optInt("behind", 0),
     files = files,
-    error = obj.optString("error").ifBlank { null },
+    error = err,
   )
 }
 
 internal fun parseJobs(raw: String): List<GajaeJob> {
   val obj = JSONObject(raw)
-  val arr = obj.optJSONArray("jobs") ?: obj.optJSONObject("data")?.optJSONArray("jobs") ?: JSONArray()
+  val arr = obj.optJSONArray("items")
+    ?: obj.optJSONArray("jobs")
+    ?: obj.optJSONObject("data")?.optJSONArray("items")
+    ?: obj.optJSONObject("data")?.optJSONArray("jobs")
+    ?: JSONArray()
   return buildList {
     for (i in 0 until arr.length()) {
       val j = arr.optJSONObject(i) ?: continue
