@@ -577,7 +577,7 @@
 
     input[type='checkbox'] { opacity: 1 !important; -webkit-tap-highlight-color: rgba(0, 0, 0, 0.1); }
 
-    button, [role='button'], .clickable, a, .cursor-pointer { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    button, [role='button'], [role='switch'], .clickable, a, .cursor-pointer { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
     .mobile-touch-target { @apply min-h-[44px] min-w-[44px]; }
 
@@ -614,7 +614,7 @@
 
     button:hover, [role='button']:hover, .cursor-pointer:hover, a:hover, .hover\:bg-gray-50:hover, .hover\:bg-gray-100:hover, .hover\:text-gray-900:hover, .hover\:opacity-100:hover { transform: inherit !important; opacity: inherit !important; color: inherit !important; background-color: inherit !important; }
 
-    button, [role='button'], .cursor-pointer { pointer-events: auto !important; cursor: pointer !important; }
+    button, [role='button'], [role='switch'], .cursor-pointer { pointer-events: auto !important; cursor: pointer !important; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
     .active\:scale-\[0\.98\]:active, .active\:scale-95:active { transform: scale(0.98) !important; }
   }
