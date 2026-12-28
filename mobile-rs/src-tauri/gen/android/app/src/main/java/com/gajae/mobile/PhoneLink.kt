@@ -200,6 +200,7 @@ object PhoneLink {
 
   private fun endActions() {
     activeRun = null
+    PhoneAdbTunnel.closeAll()
     PhoneControlService.cancelRequest()
     PhoneControlService.finishRun()
   }
@@ -231,6 +232,25 @@ object PhoneLink {
       }
       "cancel" -> PhoneControlService.cancelRequest()
       "release" -> connection.released()
+      "adb.open" -> {
+        val streamId = frame.optString("streamId")
+        val port = frame.optInt("port", 5555)
+        connection.action()
+        PhoneAdbTunnel.open(streamId, port) { reply ->
+          from.send(reply.toString())
+        }
+      }
+      "adb.data" -> {
+        val streamId = frame.optString("streamId")
+        val data = frame.optString("data")
+        PhoneAdbTunnel.write(streamId, data) { reply ->
+          from.send(reply.toString())
+        }
+      }
+      "adb.close" -> {
+        val streamId = frame.optString("streamId")
+        PhoneAdbTunnel.close(streamId, notify = false)
+      }
     }
   }
 

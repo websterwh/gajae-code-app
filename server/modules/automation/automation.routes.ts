@@ -13,6 +13,7 @@ import { automationService, type AutomationService } from './automation.service.
 import { discoverLocalDevelopmentUrls } from './local-sites.js';
 import { parseAutomationGrantFilter } from './automation-grants.js';
 import { DEVICE_CREDENTIAL_HEADER } from './automation-auth.js';
+import { getPhoneAdbTunnelStatus, startPhoneAdbTunnel, stopPhoneAdbTunnel } from './phone-control.js';
 
 function errorResponse(response: Response, error: unknown): Response {
   const message = error instanceof Error ? error.message : 'Automation request failed.';
@@ -145,6 +146,30 @@ export function createAutomationRouter(service: AutomationService = automationSe
     } catch (error) {
       errorResponse(response, error);
     }
+  }));
+
+  router.get('/phone/adb-tunnel', asyncHandler((_request, response) => {
+    response.set('Cache-Control', 'no-store');
+    response.json(getPhoneAdbTunnelStatus());
+  }));
+
+  router.post('/phone/adb-tunnel', asyncHandler(async (request, response) => {
+    response.set('Cache-Control', 'no-store');
+    try {
+      const listenPort = request.body?.listenPort;
+      const targetPort = request.body?.targetPort;
+      response.json(await startPhoneAdbTunnel({
+        ...(listenPort !== undefined ? { listenPort: Number(listenPort) } : {}),
+        ...(targetPort !== undefined ? { targetPort: Number(targetPort) } : {}),
+      }));
+    } catch (error) {
+      response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid ADB tunnel options.' });
+    }
+  }));
+
+  router.delete('/phone/adb-tunnel', asyncHandler(async (_request, response) => {
+    response.set('Cache-Control', 'no-store');
+    response.json(await stopPhoneAdbTunnel());
   }));
 
   // The browser backend GJC sessions start with. Stored as the app's own
