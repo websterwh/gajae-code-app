@@ -48,6 +48,12 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity
+            android:name=".ComposeLabActivity"
+            android:exported="false"
+            android:label="@string/compose_lab"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".PushReceiver"
             android:exported="false">

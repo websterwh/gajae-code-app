@@ -37,7 +37,7 @@ object SessionNotifications {
   var isForeground: Boolean = false
 
   fun show(context: Context, payload: JSONObject) {
-    if (isForeground) return
+    val suppressDisplay = isForeground
     val data = payload.optJSONObject("data") ?: JSONObject()
     val code = data.optString("code")
     val session = if (data.isNull("sessionId")) null else validSessionId(data.optString("sessionId"))
@@ -45,7 +45,7 @@ object SessionNotifications {
     val title = payload.optString("title").take(MAX_TITLE).ifEmpty { context.getString(R.string.app_name) }
     val body = payload.optString("body")
     if (session == null) {
-      if (code != "run.progress" && code != "run.dismiss") {
+      if (!suppressDisplay && code != "run.progress" && code != "run.dismiss") {
         alert(context, data.optString("tag").ifEmpty { "global:$code" }, null, title, body)
       }
       return
@@ -56,11 +56,15 @@ object SessionNotifications {
     when (update(context) { it.handle(session, code, at, startedAt) }) {
       SessionEvents.Effect.NONE -> Unit
       SessionEvents.Effect.PROGRESS -> {
-        progress(context, tag, session, title, body, startedAt)
+        if (!suppressDisplay) {
+          progress(context, tag, session, title, body, startedAt)
+        }
         manager.cancel(tag, ALERT)
       }
       SessionEvents.Effect.ALERT -> {
-        alert(context, tag, session, title, body)
+        if (!suppressDisplay) {
+          alert(context, tag, session, title, body)
+        }
         manager.cancel(tag, PROGRESS)
       }
       SessionEvents.Effect.REMOVE -> {

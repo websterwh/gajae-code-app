@@ -9,4 +9,13 @@
             android:targetPackage="com.gajae.mobile"
             android:targetClass="com.gajae.mobile.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="compose_lab"
+        android:icon="@drawable/ic_notification"
+        android:shortcutShortLabel="@string/compose_lab">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.gajae.mobile"
+            android:targetClass="com.gajae.mobile.ComposeLabActivity" />
+    </shortcut>
 </shortcuts>
