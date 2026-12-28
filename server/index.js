@@ -53,6 +53,7 @@ import { telegramThreads } from './modules/notifications/telegram-threads.js';
 import { createTelegramTurnStream } from './modules/notifications/telegram-turn-stream.js';
 import { createHeadlessChatTurn, createScheduledChatTurn } from './modules/websocket/services/chat-websocket.service.js';
 import { createChatSchedules } from './services/chat-schedules.js';
+import { createRestartResume } from './services/restart-resume.js';
 import { findAppRoot, getModuleDir } from './utils/runtime-paths.js';
 import {
     abortGjcRun,
@@ -110,6 +111,7 @@ import {
     readOidcConfig,
     resolvedAllowedIps,
 } from './modules/oidc/index.js';
+import { createUiPreferencesRouter } from './routes/ui-preferences.js';
 import { createSessionTabsRouter } from './routes/session-tabs.js';
 import settingsRoutes from './routes/settings.js';
 import { createGjcAppFactory } from './app-factory.js';
@@ -341,7 +343,11 @@ const { app, server, wss } = createGjcAppFactory({
 });
 
 const headlessChatTurn = createHeadlessChatTurn({ ...chatDependencies, desktopRestartAdmission });
-const chatSchedules = createChatSchedules(createScheduledChatTurn({ ...chatDependencies, desktopRestartAdmission }));
+const scheduledChatTurn = createScheduledChatTurn({ ...chatDependencies, desktopRestartAdmission });
+const restartResume = createRestartResume();
+const chatSchedules = createChatSchedules(scheduledChatTurn, {
+    isSessionPendingResume: (sessionId) => restartResume.isPending(sessionId),
+});
 
 /**
  * A Telegram reply is a user turn: steer the live run when there is one, and
@@ -472,6 +478,12 @@ app.use('/api/settings', authenticateToken, settingsRoutes);
 app.use('/api/notifications', authenticateToken, notificationRoutes);
 
 // User API Routes (protected)
+app.use('/api/user/ui-preferences', authenticateToken, createUiPreferencesRouter({
+  broadcast: (event) => {
+    const frame = JSON.stringify(event);
+    for (const client of connectedClients) if (client.readyState === WS_OPEN_STATE) client.send(frame);
+  },
+}));
 app.use('/api/user/session-tabs', authenticateToken, createSessionTabsRouter({
   broadcast: (event) => {
     const frame = JSON.stringify(event);
@@ -1735,8 +1747,15 @@ async function startServer() {
         // after that commit; normal Quit still records interruption first.
         let gjcShutdownFenced = desktopRestartAdmission.state === 'committed' || !jobsInitialized;
         try {
-            if (!gjcShutdownFenced)
+            if (!gjcShutdownFenced) {
+                try {
+                    restartResume.recordInterruptedRuns(chatRunRegistry.listRunningRunsForShutdown());
+                }
+                catch (err) {
+                    console.error('[RestartResume] Failed to record interrupted runs during shutdown:', err?.message || err);
+                }
                 await gjcJobOrchestrator.interruptForShutdown();
+            }
             gjcShutdownFenced = true;
         }
         catch (err) {
@@ -1828,7 +1847,10 @@ async function startServer() {
         }
         if (shutdownStarted)
             return;
-        if (!isDesktopMode()) chatSchedules.start();
+        if (!isDesktopMode()) {
+            void restartResume.resumePendingRuns(scheduledChatTurn);
+            chatSchedules.start();
+        }
         // HOST decides the interface; a non-loopback bind is reported, because a
         // container has to bind 0.0.0.0 to be port-mapped at all. A remote bind
         // with no credential is refused unless the operator asks for it: this

@@ -3,9 +3,17 @@
 // plus reload always serves the current assets. Its only jobs are to show a
 // pushed notification and to bring the app to the pushed session on tap.
 
-// A service worker cannot play Web Audio or choose the OS notification tone.
-// Ask one open page to play the app chime and silence the native sound only
-// after the page confirms it handled the sound (including the mute setting).
+// Ask one open page to play the app chime. If a page is focused or visible,
+// suppress the OS notification so alerts do not interrupt active in-app use.
+async function hasActiveClient() {
+  try {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return clients.some(candidate => candidate.focused || candidate.visibilityState === 'visible');
+  } catch {
+    return false;
+  }
+}
+
 async function requestAppSound() {
   try {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -50,15 +58,19 @@ self.addEventListener('push', (event) => {
     payload = { title: 'Gajae Code App', body: event.data.text() };
   }
   const data = payload.data || {};
-  event.waitUntil(requestAppSound().then(handled => self.registration.showNotification(payload.title || 'Gajae Code App', {
-    body: payload.body || '',
-    icon: '/icons/icon-192x192.png',
-    badge: '/icons/icon-96x96.png',
-    data,
-    tag: data.tag || `${data.sessionId || 'global'}:${data.code || 'default'}`,
-    renotify: true,
-    ...(handled ? { silent: true } : {}),
-  })));
+  event.waitUntil((async () => {
+    const [active, handled] = await Promise.all([hasActiveClient(), requestAppSound()]);
+    if (active) return;
+    await self.registration.showNotification(payload.title || 'Gajae Code App', {
+      body: payload.body || '',
+      icon: '/icons/icon-192x192.png',
+      badge: '/icons/icon-96x96.png',
+      data,
+      tag: data.tag || `${data.sessionId || 'global'}:${data.code || 'default'}`,
+      renotify: true,
+      ...(handled ? { silent: true } : {}),
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {

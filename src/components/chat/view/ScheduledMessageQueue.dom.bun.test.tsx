@@ -3,6 +3,8 @@ import { afterEach, test } from 'node:test';
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { notifyServerQueueChanged } from '../utils/queuedMessageSync';
+
 import ScheduledMessageQueue from './ScheduledMessageQueue';
 
 const originalFetch = globalThis.fetch;
@@ -175,4 +177,21 @@ test('idle queued follow-ups disappear once running while timed schedules still 
   await waitFor(() => assert.equal(screen.queryByText('Queued follow-up'), null));
   assert.ok(screen.getByText('Timed schedule'));
   assert.ok(screen.getByText('Sending'));
+});
+
+test('accepted server-queued follow-up appears immediately before the refresh fetch resolves', async () => {
+  let resolveRefresh: ((value: Response) => void) | undefined;
+  let calls = 0;
+  globalThis.fetch = (() => {
+    calls += 1;
+    if (calls === 1) return Promise.resolve(new Response(JSON.stringify({ items: [], next: null }), { status: 200 }));
+    return new Promise<Response>((resolve) => { resolveRefresh = resolve; });
+  }) as typeof fetch;
+  render(<ScheduledMessageQueue sessionId="session-a" />);
+  await waitFor(() => assert.equal(calls, 1));
+  const accepted = { ...quotaTask, id: 'idle-instant', mode: 'idle', prompt: 'Zero-flicker follow-up', state: 'scheduled' };
+  notifyServerQueueChanged(accepted);
+  await waitFor(() => assert.ok(screen.getByText('Zero-flicker follow-up')));
+  if (resolveRefresh) resolveRefresh(new Response(JSON.stringify({ items: [accepted], next: null }), { status: 200 }));
+  await waitFor(() => assert.ok(screen.getByText('Zero-flicker follow-up')));
 });

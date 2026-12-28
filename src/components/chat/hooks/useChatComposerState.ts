@@ -763,8 +763,40 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [attachedImages.length, composerFrozen, composerOwner, conversation, draftPersistence.phase, draftReady, input, isLoading, pastedTextBlocks.length, queuePulse, queuedDrafts, setQueuedDrafts, socketPulse, ws]);
   useEffect(() => () => { queueOwner.current = ''; submitRef.current = null; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }, []);
 
-  const resize = useCallback((target: HTMLTextAreaElement) => { target.style.height = 'auto'; const height = Math.max(22, target.scrollHeight); target.style.height = `${height}px`; if (!lineHeight.current) { const parsed = parseInt(window.getComputedStyle(target).lineHeight); lineHeight.current = Number.isFinite(parsed) ? parsed : 24; } setExpanded(height > lineHeight.current * 2); resized.current = target.value; }, []);
-  useEffect(() => { if (textareaRef.current && resized.current !== input) resize(textareaRef.current); }, [input, resize]);
+  const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
+  const resize = useCallback((target: HTMLTextAreaElement) => {
+    const previousText = resized.current;
+    const previousHeight = target.style.height;
+    const currentLineBreaks = (target.value.match(/\n/g) ?? []).length;
+    const previousLineBreaks = previousText === null ? 0 : (previousText.match(/\n/g) ?? []).length;
+    const mayShrink = previousText === null || target.value.length < previousText.length || currentLineBreaks < previousLineBreaks;
+    let height: number;
+    if (!mayShrink && target.scrollHeight > target.clientHeight) {
+      // Growing or already clamped at max-height: never collapse to 'auto',
+      // which triggers a reflow and scrollTop jump on mobile keyboards (Gboard).
+      height = Math.max(22, target.scrollHeight);
+      const nextHeight = `${height}px`;
+      if (previousHeight !== nextHeight) target.style.height = nextHeight;
+    } else if (!mayShrink && target.scrollHeight <= target.clientHeight) {
+      // Text grew within the existing box height; leave height untouched.
+      height = Math.max(22, target.clientHeight || target.scrollHeight);
+    } else {
+      const scrollTop = target.scrollTop;
+      const scrollLeft = target.scrollLeft;
+      target.style.height = 'auto';
+      height = Math.max(22, target.scrollHeight);
+      const nextHeight = `${height}px`;
+      if (previousHeight !== nextHeight) target.style.height = nextHeight;
+      else target.style.height = previousHeight;
+      if (target.scrollTop !== scrollTop) target.scrollTop = scrollTop;
+      if (target.scrollLeft !== scrollLeft) target.scrollLeft = scrollLeft;
+    }
+    if (!lineHeight.current) { const parsed = parseInt(window.getComputedStyle(target).lineHeight); lineHeight.current = Number.isFinite(parsed) ? parsed : 24; }
+    setExpanded(height > lineHeight.current * 2);
+    resized.current = target.value;
+    syncInputOverlayScroll(target);
+  }, [syncInputOverlayScroll]);
+  useLayoutEffect(() => { if (textareaRef.current && resized.current !== input) resize(textareaRef.current); }, [input, resize]);
   const describeRejections = useCallback((rejected: ComposerAttachmentRejection[]) => {
     const named = (reason: ComposerAttachmentRejection['reason']) => rejected.filter((item) => item.reason === reason).map((item) => item.name);
     const parts: string[] = [];
@@ -818,7 +850,6 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       updatePastedDraft((draft) => ({ ...draft, blocks: [...draft.blocks, { id: randomUUID(), text }] }));
     }
   }, [handleImageFiles, updatePastedDraft]);
-  const syncInputOverlayScroll = useCallback((target: HTMLTextAreaElement) => { if (inputHighlightRef.current) { inputHighlightRef.current.scrollTop = target.scrollTop; inputHighlightRef.current.scrollLeft = target.scrollLeft; } }, []);
   const handleTextareaInput = useCallback((event: FormEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.currentTarget.value = inputRef.current; return; } resize(event.currentTarget); setCursorPosition(event.currentTarget.selectionStart); syncInputOverlayScroll(event.currentTarget); }, [resize, setCursorPosition, syncInputOverlayScroll]);
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>, beforeSubmit?: () => boolean) => {
     if (isComposerSealed()) { event.preventDefault(); return; }

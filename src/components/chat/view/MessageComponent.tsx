@@ -172,7 +172,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
       ref={messageRef}
       data-message-timestamp={message.timestamp || undefined}
       data-message-anchor={getIntrinsicMessageKey(message) ?? undefined}
-      className={`chat-message group/turn ${message.type} ${isGrouped ? 'grouped' : ''} ${message.type === 'user' ? 'flex justify-end px-3 sm:px-0' : 'px-3 sm:px-0'} ${startsExchange ? 'mt-6 border-t border-border/40 pt-6' : ''}`}
+      className={`chat-message group/turn ${message.type} ${isGrouped ? 'grouped' : ''} ${message.type === 'user' ? 'flex justify-end px-3 select-none sm:px-0' : 'px-3 sm:px-0'} ${startsExchange ? 'mt-6 border-t border-border/40 pt-6' : ''}`}
     >
       {message.type === 'user' ? (
         /* User turn on the right. No avatar: one column of accent bubbles on the
@@ -188,14 +188,14 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, d
             )}
             {userCopyContent.trim().length > 0 || !message.images?.length ? (
               <div data-message-highlight-target="" className="group relative max-w-full rounded-2xl rounded-br-md bg-chat-bubble px-3 py-2 text-chat-bubble-foreground shadow-xs sm:px-4">
-                <div dir="auto" className="text-base wrap-break-word whitespace-pre-wrap">
+                <div dir="auto" data-user-message-text="" className="text-base wrap-break-word whitespace-pre-wrap select-text">
                   {provider === 'gjc' || provider === 'acp' ? <CommandText text={userCopyContent} commands={recognizedCommands} renderRest={text => <LinkedText text={text} />} /> : message.content}
                 </div>
                 {/* Outside the bubble's flow: hidden with opacity it still held
                     its 20px row, so a one-line message sat in a 60px bubble of
                     which a third was invisible. Absolute keeps the bubble the
                     size of what was typed. */}
-                <div className="pointer-events-none absolute top-full right-1 z-10 mt-0.5 flex items-center justify-end gap-1 text-[11px] whitespace-nowrap text-muted-foreground opacity-0 transition-opacity group-hover/turn:pointer-events-auto group-hover/turn:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+                <div className="pointer-events-none absolute top-full right-1 z-10 mt-0.5 flex items-center justify-end gap-1 text-[11px] whitespace-nowrap text-muted-foreground opacity-0 transition-opacity select-none group-hover/turn:pointer-events-auto group-hover/turn:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                   {shouldShowUserCopyControl && (
                     <MessageCopyControl content={userCopyContent} messageType="user" />
                   )}

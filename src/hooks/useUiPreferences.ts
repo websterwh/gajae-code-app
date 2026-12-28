@@ -29,6 +29,24 @@ const initialValues: UiPreferences = {
 const preferenceNames = Object.keys(initialValues) as UiPreferenceKey[];
 const preferenceEvent = 'ui-preferences:sync';
 
+export function applyUiPreferencePatch(
+  changes: Partial<Record<UiPreferenceKey, unknown>>,
+  storageKey = 'uiPreferences',
+): void {
+  if (typeof window === 'undefined') return;
+  const current = collectPreferences(deserializeRecord(storageValue(storageKey)));
+  const next = updateState(current, changes);
+  if (next === current) return;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch {
+    // Persistence is optional in restricted browsing contexts.
+  }
+  window.dispatchEvent(new CustomEvent<SyncEventDetail>(preferenceEvent, {
+    detail: { storageKey, sourceId: 'server-sync', value: changes },
+  }));
+}
+
 export const UI_PREFERENCES_VERSION = 3;
 const DENSITY_PREFERENCE_VERSION = 3;
 

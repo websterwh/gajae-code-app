@@ -18,6 +18,7 @@ type ScheduleRequest = (method: string, payload: Record<string, unknown>) => Pro
 type ScheduleDependencies = {
   scheduleRequest?: ScheduleRequest;
   isSessionProcessing?: (sessionId: string) => boolean;
+  isSessionPendingResume?: (sessionId: string) => boolean;
   isSessionAvailable?: (sessionId: string) => boolean;
   hasOwner?: (ownerId: number) => boolean;
   deleteAttachments?: (scheduleId: string) => void;
@@ -93,6 +94,7 @@ export async function quotaAvailable(schedule: Pick<Schedule, 'model' | 'dueAt'>
 export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDependencies = {}) {
   const scheduleRequest = deps.scheduleRequest ?? requestProductionSchedule;
   const isSessionProcessing = deps.isSessionProcessing ?? ((sessionId: string) => chatRunRegistry.isProcessing(sessionId));
+  const isSessionPendingResume = deps.isSessionPendingResume ?? (() => false);
   const isSessionAvailable = deps.isSessionAvailable ?? ((sessionId: string) => Boolean(availableSession(sessionId)));
   const hasOwner = deps.hasOwner ?? ((ownerId: number) => Boolean(userDb.getUserById(ownerId)));
   const removeAttachments = deps.deleteAttachments ?? deleteScheduleAttachments;
@@ -195,9 +197,10 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
       const task = await scheduleRequest('due', { now: Date.now() }) as Schedule | null;
       if (!task?.id || stopping) return;
       const defer = (ms: number) => scheduleRequest('defer', { id: task.id, attempt: task.attempt, checkAt: Date.now() + ms });
-      // A queued follow-up waits only for the turn it follows, so recheck on the
-      // next tick instead of leaving it up to 15 s late after that turn ends.
-      if (isSessionProcessing(task.sessionId) || running.has(task.sessionId)) { await defer(5_000); return; }
+      // A queued follow-up waits only for the turn it follows (or a restart
+      // resume for that interrupted turn), so recheck on the next tick instead
+      // of leaving it up to 15 s late after that turn ends.
+      if (isSessionProcessing(task.sessionId) || isSessionPendingResume(task.sessionId) || running.has(task.sessionId)) { await defer(5_000); return; }
       if (isSessionAvailable(task.sessionId) && hasOwner(Number(task.owner)) && task.mode === 'quota' && !(await quotaAvailable(task))) { await defer(60_000); return; }
       if (stopping) return;
       const claimed = await scheduleRequest('claim', { id: task.id, attempt: task.attempt, now: Date.now() });

@@ -361,3 +361,13 @@ test('recognized user commands retain their arguments and paths stay ordinary te
   assert.match(markup, /keep tests/);
   assert.doesNotMatch(renderMessage({ ...message, content: '/usr/bin/ls' }), /data-command-chip/);
 });
+
+test('user messages isolate native text selection to the message text container', () => {
+  const html = renderMessage({
+    type: 'user',
+    content: 'Just this sentence',
+    timestamp: '2026-08-13T00:00:00.000Z',
+  });
+  assert.match(html, /class="chat-message group\/turn user[^"]*select-none/);
+  assert.match(html, /data-user-message-text=""[^>]*class="[^"]*select-text/);
+});

@@ -21,4 +21,14 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
   }
+
+  override fun onResume() {
+    super.onResume()
+    SessionNotifications.isForeground = true
+  }
+
+  override fun onPause() {
+    SessionNotifications.isForeground = false
+    super.onPause()
+  }
 }

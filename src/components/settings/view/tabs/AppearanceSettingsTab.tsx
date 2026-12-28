@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useSessionTabsPreferences } from '../../../../stores/useSessionTabsPreferences';
 import { useUiPreferences } from '../../../../hooks/useUiPreferences';
+import { pushServerUiPreferences } from '../../../../hooks/useUiPreferencesSync';
 import LanguageSelector from '../../../../shared/view/ui/LanguageSelector';
 import ToolOutputDensityPicker from '../../../chat/view/ToolOutputDensityPicker';
 import type { InterfaceFontSize, ProjectSortOrder } from '../../types/types';
@@ -60,7 +61,10 @@ export default function AppearanceSettingsTab(input: AppearanceSettingsTabProps)
           <SettingsRow label={t('appearanceSettings.imagePreviews.label')} description={t('appearanceSettings.imagePreviews.description')}>
             <PreferenceToggle
               checked={preferences.showImagePreviews}
-              change={(value) => setPreference('showImagePreviews', value)}
+              change={(value) => {
+                setPreference('showImagePreviews', value);
+                void pushServerUiPreferences({ showImagePreviews: value });
+              }}
               label={t('appearanceSettings.imagePreviews.label')}
             />
           </SettingsRow>

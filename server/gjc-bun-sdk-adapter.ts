@@ -35,7 +35,7 @@ import { CHAT_SYSTEM_PROMPT, CHAT_TOOL_NAMES } from '../shared/conversationMode.
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
 import type { ProviderQuotaSnapshot } from '../shared/providerQuota.js';
 
-import { appendImagesInputTag } from './shared/image-attachments.js';
+import { preparePromptAttachments } from './shared/image-attachments.js';
 import { GjcBunOAuthController, type GjcBunOAuthControllerOptions, type GjcOAuthActivitySnapshot } from './gjc-bun-oauth-controller.js';
 import { GJC_COPILOT_AUTO_MODEL_ID, copilotAutoModelApi, resolveCopilotAutoSelection, withCopilotAutoSession } from './shared/copilot-auto.js';
 import { GJC_APP_BUILTIN_COMMAND_NAMES } from './gjc-command-surface.generated.js';
@@ -2125,11 +2125,21 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
             }
           } else if (promptMessage !== null) {
             this.#assertHealthy();
-            // Attachments ride as an <images_input> block: the title above used
-            // the bare user text, the model reads the files its own way.
+            // Pass supported raster images (and extracted video key frames)
+            // natively via `options.images` so the model sees them in the same
+            // turn without `<images_input>` boilerplate. Fall back to path tags
+            // for non-vision models, SVGs, oversized files, or missing files.
+            const supportsVision = !Array.isArray(model?.input) || model.input.includes('image');
+            const prepared = await preparePromptAttachments(promptMessage, config.images, {
+              cwd: config.cwd,
+              supportsVision,
+            });
             activeRun.promptStarted = true;
             writer.send({ kind: 'status', text: 'prompt_started' });
-            await result.session.prompt(appendImagesInputTag(promptMessage, config.images));
+            await result.session.prompt(
+              prepared.text,
+              prepared.images.length > 0 ? { images: prepared.images } : undefined,
+            );
             // Keep the SDK owner alive until its queued overflow recovery and
             // automatic maintenance have settled, just as for explicit retry.
             await result.session.waitForIdle();

@@ -84,11 +84,30 @@ export const ServerDrainingOverlay = ({ isServerDraining }: { isServerDraining: 
           background: 'var(--background, #fff)',
           color: 'var(--foreground, #111)',
           boxShadow: '0 1rem 3rem rgba(0, 0, 0, 0.35)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          gap: '0.75rem',
         }}
       >
-        <h1 id="server-draining-title">Server is shutting down</h1>
-        <p id="server-draining-description">
-          The server is cleaning up active work. Your job state is preserved and will be available when the server returns.
+        <div
+          aria-hidden="true"
+          style={{
+            width: '2rem',
+            height: '2rem',
+            borderRadius: '9999px',
+            border: '3px solid currentColor',
+            borderTopColor: 'transparent',
+            opacity: 0.75,
+            animation: 'spin 0.8s linear infinite',
+          }}
+        />
+        <h1 id="server-draining-title" style={{ margin: 0, fontSize: '1.125rem', fontWeight: 600 }}>
+          Reconnecting to server…
+        </h1>
+        <p id="server-draining-description" style={{ margin: 0, opacity: 0.8, fontSize: '0.9375rem' }}>
+          The server is restarting and cleaning up active work. Your job state is preserved — this page will reconnect automatically.
         </p>
       </section>
     </div>
@@ -102,6 +121,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
   const currentSocket = useRef<WebSocket | null>(null);
   const generation = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drainPollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const failedAttempts = useRef(0);
   const isUnmounted = useRef(false);
   const previouslyOpened = useRef(false);
@@ -128,6 +148,10 @@ const useWebSocketConnection = (): WebSocketContextType => {
     if (reconnectTimer.current !== null) {
       clearTimeout(reconnectTimer.current);
       reconnectTimer.current = null;
+    }
+    if (drainPollTimer.current !== null) {
+      clearTimeout(drainPollTimer.current);
+      drainPollTimer.current = null;
     }
   }, []);
 
@@ -188,6 +212,8 @@ const useWebSocketConnection = (): WebSocketContextType => {
       socket.onopen = () => {
         if (!ownsSocket()) return;
         failedAttempts.current = 0;
+        draining.current = false;
+        setIsServerDraining(false);
         setIsConnected(true);
         if (previouslyOpened.current) {
           publish({ kind: 'websocket_reconnected', timestamp: Date.now() });
@@ -215,6 +241,25 @@ const useWebSocketConnection = (): WebSocketContextType => {
         if (isServerDrainingCloseEvent(event)) {
           draining.current = true;
           setIsServerDraining(true);
+          const pollServer = async () => {
+            if (isUnmounted.current || generation.current !== socketGeneration || !draining.current) return;
+            try {
+              const response = await fetch('/health', { cache: 'no-store' });
+              if (response.ok) {
+                if (isUnmounted.current || generation.current !== socketGeneration) return;
+                draining.current = false;
+                failedAttempts.current = 0;
+                connect(socketGeneration, authenticated);
+                return;
+              }
+            } catch {
+              // Server is still restarting; keep polling.
+            }
+            if (!isUnmounted.current && generation.current === socketGeneration && draining.current) {
+              drainPollTimer.current = setTimeout(() => { void pollServer(); }, 1500);
+            }
+          };
+          drainPollTimer.current = setTimeout(() => { void pollServer(); }, 1500);
           return;
         }
         reconnectTimer.current = setTimeout(() => {

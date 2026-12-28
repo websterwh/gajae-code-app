@@ -107,7 +107,29 @@ export default function ScheduledMessageQueue({
     return () => { active = false; stopPolling(); };
   }, [sessionId, refreshKey, revision, hasRunning]);
 
-  useEffect(() => subscribeServerQueue(() => setRevision(value => value + 1)), []);
+  useEffect(() => subscribeServerQueue((created) => {
+    if (created && typeof created.id === 'string' && created.sessionId === sessionId && typeof created.prompt === 'string') {
+      const next: Schedule = {
+        id: created.id,
+        sessionId: created.sessionId as string,
+        prompt: created.prompt,
+        model: typeof created.model === 'string' ? created.model : '',
+        mode: created.mode === 'time' || created.mode === 'quota' || created.mode === 'idle' ? created.mode : 'idle',
+        dueAt: typeof created.dueAt === 'number' ? created.dueAt : Date.now(),
+        intervalMs: typeof created.intervalMs === 'number' ? created.intervalMs : null,
+        state: created.state === 'running' || created.state === 'paused' || created.state === 'failed' || created.state === 'uncertain' || created.state === 'completed' || created.state === 'cancelled'
+          ? created.state
+          : 'scheduled',
+        ...(Array.isArray(created.images) ? { images: created.images as ScheduledAttachment[] } : {}),
+      };
+      if (isVisibleSchedule(next)) {
+        setItems(current => current.some(item => item.id === next.id)
+          ? current.map(item => item.id === next.id ? next : item)
+          : [...current, next]);
+      }
+    }
+    setRevision(value => value + 1);
+  }), [sessionId]);
   useResumeSignal(() => setRevision(value => value + 1));
 
   async function control(task: Schedule, action: 'cancel' | 'resume') {

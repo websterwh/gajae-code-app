@@ -2,6 +2,7 @@ import type { InputHTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useUiPreferences } from '../../../../hooks/useUiPreferences';
+import { pushServerUiPreferences } from '../../../../hooks/useUiPreferencesSync';
 import { useVoiceConfig } from '../../../../hooks/useVoiceConfig';
 import SettingsSection from '../SettingsSection';
 import SettingsToggle from '../SettingsToggle';
@@ -75,7 +76,10 @@ export default function VoiceSettingsTab() {
             </div>
             <SettingsToggle
               checked={ui.voiceEnabled}
-              onChange={(enabled) => setUiPreference('voiceEnabled', enabled)}
+              onChange={(enabled) => {
+                setUiPreference('voiceEnabled', enabled);
+                void pushServerUiPreferences({ voiceEnabled: enabled });
+              }}
               ariaLabel={t('voiceSettings.enable')}
             />
           </div>
@@ -86,7 +90,10 @@ export default function VoiceSettingsTab() {
             </div>
             <SettingsToggle
               checked={ui.voiceStreaming}
-              onChange={(enabled) => setUiPreference('voiceStreaming', enabled)}
+              onChange={(enabled) => {
+                setUiPreference('voiceStreaming', enabled);
+                void pushServerUiPreferences({ voiceStreaming: enabled });
+              }}
               ariaLabel={t('voiceSettings.streaming')}
             />
           </div>

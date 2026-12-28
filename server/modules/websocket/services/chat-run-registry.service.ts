@@ -13,6 +13,7 @@ import type { DesktopOwnerActivity } from '../../../../shared/desktopUpdateProto
 type ChatRunStatus = 'running' | 'completed';
 type ChatRun = {
   appSessionId: string; provider: LLMProvider; providerSessionId: string | null;
+  userId: string | number | null;
   status: ChatRunStatus; replayGeneration: string; lastSeq: number; events: NormalizedMessage[];
   pendingDispatch?: boolean;
   writer: ChatSessionWriter; startedAt: number; completedAt: number | null;
@@ -22,6 +23,7 @@ type ChatRun = {
 type AppSessionId = string;
 type RunCompletion = { exitCode: number; aborted?: boolean };
 export type RunningRunSummary = { sessionId: string; provider: LLMProvider; startedAt: number; lastSeq: number; awaitingInput: boolean };
+export type ShutdownRunEntry = { sessionId: string; provider: LLMProvider; userId: string | number | null };
 /** What the server knows about an open approval; the tool name is the one the provider itself reported. */
 export type PendingApproval = { appSessionId: string; toolName: string | null };
 
@@ -196,6 +198,7 @@ function createRun(input: StartRunInput): ChatRun {
     appSessionId: input.appSessionId,
     provider: input.provider,
     providerSessionId: input.providerSessionId,
+    userId: input.userId,
     status: 'running' as ChatRunStatus,
     replayGeneration: randomUUID(),
     lastSeq: 0,
@@ -279,6 +282,16 @@ export const chatRunRegistry = {
         sessionId: run.appSessionId, provider: run.provider, startedAt: run.startedAt, lastSeq: run.lastSeq,
         awaitingInput: run.pendingApprovals.size > 0,
       });
+    }
+    return activeRuns;
+  },
+
+  /** Internal snapshot for persisting interrupted runs across server restarts. */
+  listRunningRunsForShutdown(): ShutdownRunEntry[] {
+    const activeRuns: ShutdownRunEntry[] = [];
+    for (const run of runsByAppSession.values()) {
+      if (run.status !== 'running') continue;
+      activeRuns.push({ sessionId: run.appSessionId, provider: run.provider, userId: run.userId });
     }
     return activeRuns;
   },
