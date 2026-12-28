@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { SessionTabsProvider } from '../main-content/SessionTabsContext';
 import { useSessionTabsSync } from '../main-content/sessionTabsSync';
+import { useSessionDraftSync } from '../chat/hooks/sessionDraftSync';
 import { useUiPreferencesSync } from '../../hooks/useUiPreferencesSync';
 import Sidebar from '../sidebar/view/Sidebar';
 import MainContent from '../main-content/view/MainContent';
@@ -84,6 +85,7 @@ export default function AppContent() {
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage: sendToServer, subscribe } = useWebSocket();
   useSessionTabsSync(subscribe);
+  useSessionDraftSync(subscribe);
   useUiPreferencesSync(subscribe);
   // Answering an approval and starting a run are facts the sidebar's status
   // model needs, and they only ever appear on the outgoing side of the socket.

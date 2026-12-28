@@ -131,12 +131,25 @@ class GajaeNativeParityTest {
 
   @Test fun `parses extended websocket events`() {
     assertTrue(parseWsEvent("""{"kind":"session_tabs_changed","revision":5}""") is GajaeWsEvent.SessionTabsChanged)
+    assertTrue(parseWsEvent("""{"kind":"session_draft_changed","sessionId":"s1","revision":2,"updatedAt":1234}""") is GajaeWsEvent.SessionDraftChanged)
     assertTrue(parseWsEvent("""{"kind":"chat_steered","sessionId":"s1","steered":true,"content":"stop"}""") is GajaeWsEvent.ChatSteered)
     assertTrue(parseWsEvent("""{"kind":"chat_goal","sessionId":"s1","requestId":"r1","result":{"ok":true}}""") is GajaeWsEvent.ChatGoal)
     assertTrue(parseWsEvent("""{"kind":"permission_always_failed","requestId":"r1","sessionId":"s1","error":"denied"}""") is GajaeWsEvent.PermissionAlwaysFailed)
     val sub = parseWsEvent("""{"kind":"chat_subscribed","sessionId":"s1","isProcessing":true,"pendingPermissions":[{"requestId":"p1","toolName":"bash","input":{"command":"ls"}}]}""")
     assertTrue(sub is GajaeWsEvent.ChatSubscribed)
     assertEquals(1, (sub as GajaeWsEvent.ChatSubscribed).pendingPermissions.size)
+  }
+
+  @Test fun `parses server session draft and decodes paste wrapper`() {
+    val draft = parseSessionDraft("""{"sessionId":"s1","input":"hello world","revision":4,"updatedAt":999}""")
+    assertEquals("s1", draft.sessionId)
+    assertEquals("hello world", draft.input)
+    assertEquals(4, draft.revision)
+    assertEquals(999L, draft.updatedAt)
+
+    assertEquals("plain text", decodeServerDraftText("plain text"))
+    val wrapped = "\u0000gjc-paste-v1:{\"input\":\"look at this\",\"blocks\":[{\"id\":\"b1\",\"text\":\"line 1\\nline 2\"}]}"
+    assertEquals("look at this\n\nline 1\nline 2", decodeServerDraftText(wrapped))
   }
 
   @Test fun `summarizes tool calls cleanly`() {

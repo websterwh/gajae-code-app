@@ -867,3 +867,71 @@ internal fun extractSessionId(raw: String): String {
     .ifBlank { d.optJSONObject("session")?.optString("id").orEmpty() }
     .ifBlank { obj.optString("sessionId") }
 }
+
+// ---- Server-Synced Session Drafts ----
+
+private const val GJC_PASTE_PREFIX = "\u0000gjc-paste-v1:"
+
+/** Decodes web composer's collapsed-paste draft wrapper into editable plain text. */
+internal fun decodeServerDraftText(raw: String): String {
+  if (!raw.startsWith(GJC_PASTE_PREFIX)) return raw
+  return runCatching {
+    val obj = JSONObject(raw.removePrefix(GJC_PASTE_PREFIX))
+    val parts = buildList {
+      val input = obj.optString("input")
+      if (input.isNotEmpty()) add(input)
+      val blocks = obj.optJSONArray("blocks")
+      if (blocks != null) {
+        for (i in 0 until blocks.length()) {
+          val text = blocks.optJSONObject(i)?.optString("text").orEmpty()
+          if (text.isNotEmpty()) add(text)
+        }
+      }
+    }
+    parts.joinToString("\n\n")
+  }.getOrDefault(raw)
+}
+
+internal fun parseSessionDraft(raw: String, fallbackSessionId: String = ""): GajaeSessionDraft {
+  val obj = JSONObject(raw)
+  return GajaeSessionDraft(
+    sessionId = obj.optString("sessionId").ifBlank { fallbackSessionId },
+    input = obj.optString("input"),
+    revision = obj.optInt("revision", 0),
+    updatedAt = obj.optLong("updatedAt", 0L),
+  )
+}
+
+fun GajaeApiClient.fetchSessionDraft(sessionId: String, onResult: (Result<GajaeSessionDraft>) -> Unit) {
+  if (sessionId.isBlank() || sessionId.startsWith("draft-tab:")) return
+  getTextAsync("gajae-draft-get", "/api/user/session-drafts/${enc(sessionId)}") { res ->
+    onResult(res.mapCatching { parseSessionDraft(it, sessionId) })
+  }
+}
+
+fun GajaeApiClient.saveSessionDraft(
+  sessionId: String,
+  input: String,
+  revision: Int? = null,
+  onResult: (Result<GajaeSessionDraft>) -> Unit,
+) {
+  if (sessionId.isBlank() || sessionId.startsWith("draft-tab:")) return
+  val payload = JSONObject().put("input", input)
+  if (revision != null && revision >= 0) payload.put("revision", revision)
+  val path = "/api/user/session-drafts/${enc(sessionId)}"
+  thread(name = "gajae-draft-put") {
+    val result = runCatching {
+      val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+      val req = requestBuilder("${server.origin}$path").put(body).build()
+      httpClient.newCall(req).execute().use { resp ->
+        val raw = resp.body?.string().orEmpty()
+        if (resp.code == 409) {
+          throw IOException("409:${raw}")
+        }
+        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${raw.take(200)}")
+        parseSessionDraft(raw, sessionId)
+      }
+    }
+    mainHandler.post { onResult(result) }
+  }
+}

@@ -26,6 +26,7 @@ import {
   projectsDb as projects,
 } from '@/modules/database/repositories/projects.db.js';
 import { scanStateDb as scanState } from '@/modules/database/repositories/scan-state.db.js';
+import { sessionDraftsDb as sessionDrafts } from '@/modules/database/repositories/session-drafts.js';
 import { sessionsDb as sessions } from '@/modules/database/repositories/sessions.db.js';
 import { sessionWorktreesDb as sessionWorktrees } from '@/modules/database/repositories/session-worktrees.db.js';
 export type { SessionWorktreeRow } from '@/modules/database/repositories/session-worktrees.db.js';
@@ -47,6 +48,7 @@ export {
   projectPermissionsDefault as defaultProjectPermissions,
   projects as projectsDb,
   scanState as scanStateDb,
+  sessionDrafts as sessionDraftsDb,
   sessions as sessionsDb,
   sessionWorktrees as sessionWorktreesDb,
   terminalNotificationDispatches as gjcTerminalNotificationDispatchesDb,

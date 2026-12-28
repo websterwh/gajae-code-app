@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val BUILTIN_SLASH_COMMANDS = listOf(
@@ -297,6 +299,10 @@ private fun NativeChatWorkspace(
   var lastGoalResult by remember { mutableStateOf<String?>(null) }
 
   var draft by remember { mutableStateOf("") }
+  val draftBySession = remember { mutableStateMapOf<String, String>() }
+  val draftRevisionBySession = remember { mutableStateMapOf<String, Int>() }
+  val draftDirtyBySession = remember { mutableStateMapOf<String, Boolean>() }
+  val draftSaveJobs = remember { mutableMapOf<String, Job>() }
   var voiceRecording by remember { mutableStateOf(false) }
 
   // Fullscreen sheets & dialogs
@@ -400,6 +406,70 @@ private fun NativeChatWorkspace(
     }
   }
 
+  fun updateDraftForSession(sessionId: String?, value: String, immediate: Boolean = false) {
+    draft = value
+    val sid = sessionId ?: return
+    if (sid.startsWith("draft-tab:")) return
+    draftBySession[sid] = value
+    draftDirtyBySession[sid] = true
+    draftSaveJobs.remove(sid)?.cancel()
+    draftSaveJobs[sid] = scope.launch {
+      if (!immediate && value.isNotEmpty()) delay(400L)
+      val api = clientRef ?: return@launch
+      val targetText = draftBySession[sid].orEmpty()
+      val baseRev = draftRevisionBySession[sid]
+      api.saveSessionDraft(sid, targetText, baseRev) { res ->
+        res.onSuccess { saved ->
+          draftRevisionBySession[sid] = saved.revision
+          if (draftBySession[sid].orEmpty() == targetText) {
+            draftDirtyBySession[sid] = false
+          }
+        }.onFailure { err ->
+          val msg = err.message.orEmpty()
+          if (msg.startsWith("409:")) {
+            runCatching { parseSessionDraft(msg.removePrefix("409:"), sid) }.onSuccess { current ->
+              draftRevisionBySession[sid] = current.revision
+              // Active local edit wins once with the refreshed server revision.
+              if (draftDirtyBySession[sid] == true) {
+                api.saveSessionDraft(sid, draftBySession[sid].orEmpty(), current.revision) { retryRes ->
+                  retryRes.onSuccess { updated ->
+                    draftRevisionBySession[sid] = updated.revision
+                    if (draftBySession[sid].orEmpty() == updated.input) draftDirtyBySession[sid] = false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  fun pullDraftForSession(sessionId: String?) {
+    val sid = sessionId ?: return
+    if (sid.startsWith("draft-tab:")) return
+    val api = clientRef ?: return
+    api.fetchSessionDraft(sid) { res ->
+      res.onSuccess { remote ->
+        val known = draftRevisionBySession[sid]
+        if (known != null && remote.revision < known) return@onSuccess
+        draftRevisionBySession[sid] = remote.revision
+        if (remote.revision == 0) {
+          val local = draftBySession[sid].orEmpty()
+          if (local.isNotEmpty() && draftDirtyBySession[sid] != true) {
+            updateDraftForSession(sid, local, immediate = false)
+          }
+          return@onSuccess
+        }
+        if (draftDirtyBySession[sid] != true) {
+          val decoded = decodeServerDraftText(remote.input)
+          draftBySession[sid] = decoded
+          if (activeSessionId == sid) draft = decoded
+        }
+      }
+    }
+  }
+
   fun openSession(session: GajaeSessionSummary) {
     if (sessionTabs.none { it.id == session.id }) {
       sessionTabs.add(GajaeSessionTab(session.id, session.title, session.projectId))
@@ -407,6 +477,8 @@ private fun NativeChatWorkspace(
     }
     attentionSessions.remove(session.id)
     activeSessionId = session.id
+    draft = draftBySession[session.id].orEmpty()
+    pullDraftForSession(session.id)
     loadMessages(session.id)
     clientRef?.subscribe(sessionTabs.map { it.id })
     clientRef?.fetchCommands(session.projectId, session.id) { res ->
@@ -438,7 +510,11 @@ private fun NativeChatWorkspace(
             }
           }
         }
-        activeSessionId?.let { loadMessages(it) }
+        activeSessionId?.let {
+          draft = draftBySession[it].orEmpty()
+          pullDraftForSession(it)
+          loadMessages(it)
+        }
         api.subscribe(sessionTabs.map { it.id })
       }.onFailure { err ->
         if (err.message?.contains("401") == true) onRequireAuth()
@@ -497,7 +573,8 @@ private fun NativeChatWorkspace(
     if (result.resultCode == Activity.RESULT_OK) {
       val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
       if (!spoken.isNullOrBlank()) {
-        draft = if (draft.isBlank()) spoken else "$draft $spoken"
+        val next = if (draft.isBlank()) spoken else "$draft $spoken"
+        updateDraftForSession(activeSessionId, next)
       }
     }
   }
@@ -508,12 +585,21 @@ private fun NativeChatWorkspace(
         GajaeWsEvent.Connected -> {
           connected = true
           serverDraining = false
+          pullDraftForSession(activeSessionId)
         }
         is GajaeWsEvent.Disconnected -> connected = false
         GajaeWsEvent.ServerDraining -> serverDraining = true
         is GajaeWsEvent.UiPreferencesChanged -> uiPrefs = event.preferences
         is GajaeWsEvent.SessionTabsChanged -> {
           if (event.revision > tabsRevision) clientRef?.let(::loadTabsFromServer)
+        }
+        is GajaeWsEvent.SessionDraftChanged -> {
+          val known = draftRevisionBySession[event.sessionId]
+          if (known == null || event.revision > known) {
+            if (event.sessionId == activeSessionId || draftBySession.containsKey(event.sessionId)) {
+              pullDraftForSession(event.sessionId)
+            }
+          }
         }
         is GajaeWsEvent.ChatSubscribed -> {
           runningSessions[event.sessionId] = event.isProcessing
@@ -592,6 +678,11 @@ private fun NativeChatWorkspace(
     }
   }
 
+  LaunchedEffect(activeSessionId) {
+    draft = activeSessionId?.let { draftBySession[it] }.orEmpty()
+    pullDraftForSession(activeSessionId)
+  }
+
   LaunchedEffect(incomingSessionId, projects.size) {
     val target = incomingSessionId ?: return@LaunchedEffect
     val found = findSession(target)
@@ -631,10 +722,10 @@ private fun NativeChatWorkspace(
     if (text.isBlank() && imgs.isEmpty()) return
 
     when {
-      text == "/btw" -> { draft = ""; showBtw = true; return }
-      text == "/goal" -> { draft = ""; showGoal = true; return }
+      text == "/btw" -> { updateDraftForSession(sid, "", immediate = true); showBtw = true; return }
+      text == "/goal" -> { updateDraftForSession(sid, "", immediate = true); showGoal = true; return }
       text == "/new" -> {
-        draft = ""
+        updateDraftForSession(sid, "", immediate = true)
         activeProject()?.let { proj ->
           api.createSession(proj.id, proj.name, proj.fullPath, useWorktree = uiPrefs.defaultUseWorktree) { res ->
             res.onSuccess { created -> refreshAll(api); openSession(created) }
@@ -642,10 +733,10 @@ private fun NativeChatWorkspace(
         }
         return
       }
-      text == "/clear" -> { draft = ""; return }
+      text == "/clear" -> { updateDraftForSession(sid, "", immediate = true); return }
     }
 
-    draft = ""
+    updateDraftForSession(sid, "", immediate = true)
     pendingImagesBySession[sid] = emptyList()
     if (activeRunning) {
       queuedBySession[sid] = queuedBySession[sid].orEmpty() + text
@@ -997,7 +1088,7 @@ private fun NativeChatWorkspace(
         }
         ChatComposer(
           draft = draft,
-          onDraftChange = { draft = it },
+          onDraftChange = { updateDraftForSession(activeSessionId, it) },
           activeSessionId = activeSessionId,
           isRunning = activeRunning,
           queuedMessages = activeSessionId?.let { queuedBySession[it] }.orEmpty(),
@@ -1033,7 +1124,7 @@ private fun NativeChatWorkspace(
             }
           },
           slashCommands = slashCommands,
-          onPickCommand = { cmd -> draft = "$cmd " },
+          onPickCommand = { cmd -> updateDraftForSession(activeSessionId, "$cmd ") },
           modelLabel = modelLabel,
           onOpenModelPicker = { showModelDialog = true },
           permissionMode = permissionMode,
@@ -1211,7 +1302,7 @@ private fun NativeChatWorkspace(
   if (showSkills) {
     SkillPickerDialog(
       skills = skills,
-      onPick = { sk -> draft = "/skill:${sk.name} " + draft },
+      onPick = { sk -> updateDraftForSession(activeSessionId, "/skill:${sk.name} " + draft) },
       onDismiss = { showSkills = false },
     )
   }

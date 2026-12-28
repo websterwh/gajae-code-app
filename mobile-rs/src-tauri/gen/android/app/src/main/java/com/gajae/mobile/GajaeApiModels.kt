@@ -362,6 +362,13 @@ data class GajaeNotificationEndpoint(
 
 enum class ToolOutputDensity { COMPACT, NORMAL, VERBOSE }
 
+data class GajaeSessionDraft(
+  val sessionId: String,
+  val input: String,
+  val revision: Int,
+  val updatedAt: Long,
+)
+
 sealed interface GajaeWsEvent {
   data object Connected : GajaeWsEvent
   data class Disconnected(val reason: String?) : GajaeWsEvent
@@ -376,6 +383,7 @@ sealed interface GajaeWsEvent {
   data class PermissionAlwaysFailed(val sessionId: String?, val requestId: String, val message: String) : GajaeWsEvent
   data class UiPreferencesChanged(val preferences: GajaeUiPreferences) : GajaeWsEvent
   data class SessionTabsChanged(val revision: Int) : GajaeWsEvent
+  data class SessionDraftChanged(val sessionId: String, val revision: Int, val updatedAt: Long) : GajaeWsEvent
   data class ChatSubscribed(val sessionId: String, val isProcessing: Boolean, val pendingPermissions: List<GajaePermissionRequest>) : GajaeWsEvent
   data class ChatSteered(val sessionId: String, val steered: Boolean, val reason: String?, val content: String) : GajaeWsEvent
   data class ChatGoal(val sessionId: String?, val requestId: String, val resultJson: String?, val error: String?) : GajaeWsEvent
