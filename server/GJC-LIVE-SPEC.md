@@ -302,7 +302,8 @@ may do. `ask` asks for access before the first action, stored as the
 `phone:android` application grant, and the phone asks on its own card.
 `auto_edits` is read-only: `status` and `screen` run without asking and every
 other action is refused. `bypass` asks nothing in either place. The last two send
-`approval: 'skip'` with each action. `status` never asks.
+`approval: 'skip'` with each action. `status` never asks. `shell` runs a command as
+the ADB shell user through Shizuku; in `ask` the phone asks for every command.
 Aborting the run cancels the phone action in flight.
 
 The app-owned browser, computer and phone tool wrappers receive the same validated

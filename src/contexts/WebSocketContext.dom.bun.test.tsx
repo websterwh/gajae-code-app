@@ -10,8 +10,12 @@ import { useWebSocket, WebSocketProvider } from './WebSocketContext';
 
 const originalSocket = globalThis.WebSocket;
 const originalFetch = globalThis.fetch;
+const originalSetTimeout = globalThis.setTimeout;
+const originalClearTimeout = globalThis.clearTimeout;
+let visibility: DocumentVisibilityState = 'visible';
 const sockets: TestSocket[] = [];
 class TestSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -31,6 +35,11 @@ afterEach(() => {
   cleanup();
   globalThis.WebSocket = originalSocket;
   globalThis.fetch = originalFetch;
+  globalThis.setTimeout = originalSetTimeout;
+  globalThis.clearTimeout = originalClearTimeout;
+  delete (window as { GajaeMobile?: unknown }).GajaeMobile;
+  Reflect.deleteProperty(document, 'visibilityState');
+  visibility = 'visible';
   sockets.length = 0;
 });
 
@@ -82,4 +91,99 @@ test('a job failure reaches its subscriber even before the subscription is confi
     sockets[0].onmessage?.({ data: JSON.stringify({ protocolVersion: 1, kind: 'gjc_job_error', code: 'not_found', retryable: false, message: 'not_found', jobId: 'other-job' }) });
   });
   assert.deepEqual(errors, ['authority_unavailable'], 'another job\u2019s failure is not this subscriber\u2019s');
+});
+
+function mountHidden(shell: boolean) {
+  globalThis.WebSocket = TestSocket as unknown as typeof WebSocket;
+  globalThis.fetch = async () => new Response(JSON.stringify({ user: { id: 'owner', username: 'owner' } }));
+  if (shell) (window as { GajaeMobile?: unknown }).GajaeMobile = {};
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  // Reconnect timers are held so the test sees their delays and decides when they fire.
+  const pending = new Map<number, { callback: () => void; delay: number }>();
+  let id = 1_000_000;
+  globalThis.setTimeout = ((callback: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === undefined || delay < 3_000) return originalSetTimeout(callback, delay, ...rest);
+    pending.set(++id, { callback, delay });
+    return id;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((timer?: number) => {
+    if (typeof timer === 'number' && pending.delete(timer)) return;
+    originalClearTimeout(timer);
+  }) as typeof clearTimeout;
+  let renders = 0;
+  const events: string[] = [];
+  const view = renderHook(() => { renders += 1; return useWebSocket(); }, {
+    wrapper: ({ children }: { children: ReactNode }) => createElement(AuthProvider, null, createElement(WebSocketProvider, null, children)),
+  });
+  view.result.current.subscribe((event) => { events.push(String(event.kind)); });
+  const open = () => act(() => { const socket = sockets.at(-1)!; socket.readyState = 1; socket.onopen?.(); });
+  const dropped = () => {
+    act(() => { sockets.at(-1)!.close(); });
+    const timer = [...pending.values()].find(({ delay }) => delay <= 60_000 && delay % 3_000 === 0);
+    assert.ok(timer);
+    return timer.delay;
+  };
+  const retry = () => act(() => {
+    const due = [...pending];
+    pending.clear();
+    due.forEach(([, { callback }]) => callback());
+  });
+  return { view, events, open, dropped, retry, renders: () => renders };
+}
+
+test('the Android app spreads out reconnects while hidden and reconnects at once when visible', async () => {
+  const page = mountHidden(true);
+  await waitFor(() => assert.equal(sockets.length, 1));
+  page.open();
+  visibility = 'hidden';
+  assert.equal(sockets[0].readyState, 1, 'a healthy hidden socket stays open');
+
+  const delays: number[] = [];
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    delays.push(page.dropped());
+    page.retry();
+  }
+  assert.deepEqual(delays, [3_000, 6_000, 12_000, 24_000, 48_000, 60_000]);
+
+  page.dropped();
+  const before = sockets.length;
+  visibility = 'visible';
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  assert.equal(sockets.length, before + 1);
+  page.open();
+  assert.deepEqual(page.events, ['websocket_reconnected']);
+  assert.equal(page.dropped(), 3_000, 'a successful connection starts over');
+});
+
+test('the Android app reconnects a hidden page as soon as the network returns', async () => {
+  const page = mountHidden(true);
+  await waitFor(() => assert.equal(sockets.length, 1));
+  page.open();
+  visibility = 'hidden';
+  page.dropped();
+  act(() => { window.dispatchEvent(new Event('online')); });
+  assert.equal(sockets.length, 2);
+  act(() => { window.dispatchEvent(new Event('online')); });
+  assert.equal(sockets.length, 2, 'a connection in progress is left alone');
+});
+
+test('an ordinary browser keeps the three second reconnect while hidden', async () => {
+  const page = mountHidden(false);
+  await waitFor(() => assert.equal(sockets.length, 1));
+  page.open();
+  visibility = 'hidden';
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    assert.equal(page.dropped(), 3_000);
+    page.retry();
+  }
+});
+
+test('a streamed frame reaches subscribers without rendering every socket consumer', async () => {
+  const page = mountHidden(false);
+  await waitFor(() => assert.equal(sockets.length, 1));
+  page.open();
+  const before = page.renders();
+  act(() => { sockets[0].onmessage?.({ data: JSON.stringify({ kind: 'stream_delta', sessionId: 'a', content: 'hi' }) }); });
+  assert.deepEqual(page.events, ['stream_delta']);
+  assert.equal(page.renders(), before);
 });

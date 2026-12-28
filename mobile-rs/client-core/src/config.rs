@@ -10,10 +10,12 @@ use url::Url;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    /// The external address, which works from anywhere.
     pub server_url: Option<String>,
-    pub fallback_url: Option<String>,
+    /// The same server on the local network.
+    pub local_url: Option<String>,
     #[serde(default)]
-    pub using_fallback: bool,
+    pub using_local: bool,
     /// Origins the user agreed to reach without encryption.
     #[serde(default)]
     pub(crate) http_allowed: BTreeSet<String>,
@@ -32,8 +34,8 @@ pub struct Consent {
 
 impl Settings {
     pub fn active_server(&self) -> Option<Url> {
-        let address = if self.using_fallback {
-            self.fallback_url.as_deref()
+        let address = if self.using_local {
+            self.local_url.as_deref()
         } else {
             self.server_url.as_deref()
         };
@@ -73,7 +75,7 @@ impl Settings {
 
     /// Such an address must never fall back to HTTP, however it is typed.
     fn is_known_https(&self, server: &Url) -> bool {
-        let saved = [&self.server_url, &self.fallback_url];
+        let saved = [&self.server_url, &self.local_url];
         saved
             .into_iter()
             .any(|url| url.as_deref() == Some(server.as_str()))
@@ -203,12 +205,12 @@ mod tests {
 
     #[test]
     fn an_address_known_as_https_never_tries_http() {
-        let primary = Settings {
+        let external = Settings {
             server_url: Some("https://gjc.local/".into()),
             ..Settings::default()
         };
-        let fallback = Settings {
-            fallback_url: Some("https://gjc.local/".into()),
+        let local = Settings {
+            local_url: Some("https://gjc.local/".into()),
             ..Settings::default()
         };
         let mut pinned = Settings::default();
@@ -216,7 +218,7 @@ mod tests {
             address: "https://gjc.local/".into(),
             certificate: Some("aa".into()),
         });
-        for mut saved in [primary, fallback, pinned] {
+        for mut saved in [external, local, pinned] {
             // Not even with an earlier agreement to HTTP.
             saved.allow(Consent {
                 address: "http://gjc.local/".into(),
@@ -231,8 +233,7 @@ mod tests {
     #[test]
     fn consent_covers_one_origin_and_survives_a_restart() {
         let mut settings: Settings =
-            serde_json::from_str(r#"{"serverUrl":"https://a.example/","fallbackUrl":null}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"serverUrl":"https://a.example/","localUrl":null}"#).unwrap();
         settings.allow(Consent {
             address: "http://192.168.1.2:3001/".into(),
             certificate: None,
@@ -250,6 +251,20 @@ mod tests {
         assert!(restored.allows_http(&at("http://127.0.0.1:3001")));
         assert_eq!(restored.certificate(&at("https://192.168.1.2")), Some("aa"));
         assert_eq!(restored.certificate(&at("https://192.168.1.2:8443")), None);
+    }
+
+    #[test]
+    fn settings_from_before_local_addresses_still_load() {
+        let path = std::env::temp_dir().join(format!("gajae-{}.json", uuid::Uuid::new_v4()));
+        let old = r#"{"serverUrl":"https://a.example/","fallbackUrl":"https://b.example/",
+            "usingFallback":true,"httpAllowed":["http://a.example/"],"certificates":{}}"#;
+        fs::write(&path, old).unwrap();
+        let settings = load(&path);
+        fs::remove_file(&path).unwrap();
+        let external = Url::parse("https://a.example/").unwrap();
+        assert_eq!(settings.active_server(), Some(external));
+        assert_eq!(settings.local_url, None);
+        assert!(settings.allows_http(&Url::parse("http://a.example/").unwrap()));
     }
 
     #[test]

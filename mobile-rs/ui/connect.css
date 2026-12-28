@@ -1,26 +1,216 @@
-:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, Roboto, sans-serif;
+  /* Matches the Android window behind the system bars. */
+  --background: #fff;
+  --surface: #fff3ee;
+  --dialog: #fff8f6;
+  --inset: #fbe3da;
+  --text: #231915;
+  --muted: #5b4138;
+  --outline: #8f7067;
+  --accent: #f4662f;
+  --on-accent: #260900;
+  /* The accent, dark or light enough to read as text. */
+  --accent-text: #a63a0a;
+  --tonal: #ffdbcf;
+  --on-tonal: #3a0b00;
+  --error: #b3261e;
+  --error-surface: #f9dedc;
+  --on-error-surface: #410e0b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #121212;
+    --surface: #211b19;
+    --dialog: #2b2320;
+    --inset: #3b302c;
+    --text: #f1dfd9;
+    --muted: #d8c2ba;
+    --outline: #a08c85;
+    --accent-text: #ffb59b;
+    --tonal: #5c2e1c;
+    --on-tonal: #ffdbcf;
+    --error: #ffb4ab;
+    --error-surface: #601410;
+    --on-error-surface: #f9dedc;
+  }
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+h1, h2, p { margin: 0; }
+/* Live regions must stay rendered to be announced, so an empty one only leaves the layout. */
+p:empty { position: absolute; padding: 0 !important; }
+svg { fill: currentColor; }
+
 body {
   margin: 0;
   min-height: 100dvh;
   display: grid;
-  place-items: center;
-  padding: env(safe-area-inset-top) 1.5rem env(safe-area-inset-bottom);
-  box-sizing: border-box;
+  align-content: safe center;
+  justify-items: center;
+  padding:
+    calc(env(safe-area-inset-top) + 1.5rem)
+    calc(env(safe-area-inset-right) + 1rem)
+    calc(env(safe-area-inset-bottom) + 1.5rem)
+    calc(env(safe-area-inset-left) + 1rem);
+  background: var(--background);
+  color: var(--text);
+  line-height: 1.5;
+  -webkit-tap-highlight-color: transparent;
 }
-main { width: 100%; max-width: 24rem; }
-h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
-p { margin: 0 0 1.5rem; line-height: 1.5; }
-form { display: grid; gap: .5rem; }
-input, button { font: inherit; min-height: 3rem; border-radius: .5rem; box-sizing: border-box; }
-input { width: 100%; padding: 0 .75rem; border: 1px solid GrayText; }
-[hidden] { display: none; }
-#status { margin: 1rem 0; }
-#password { width: 100%; }
-button { border: 0; background: CanvasText; color: Canvas; font-weight: 600; }
-h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
-#riskAddress { font-weight: 600; overflow-wrap: anywhere; }
-#fingerprint { font-family: monospace; overflow-wrap: anywhere; }
-#risk button { width: 100%; margin-bottom: .5rem; }
-#accept { background: none; color: inherit; border: 1px solid GrayText; }
+main { width: 100%; max-width: 26rem; }
+header { display: grid; justify-items: center; gap: 1rem; margin-bottom: 2rem; text-align: center; }
+h1 { font-size: 1.75rem; font-weight: 500; line-height: 1.25; }
+.card { display: grid; gap: 1rem; padding: 1.5rem; border-radius: 1.75rem; background: var(--surface); }
+
+/* Outlined text field: the label floats up into the border. */
+.field { position: relative; }
+input {
+  display: block;
+  width: 100%;
+  height: 3.5rem;
+  padding: 0 1rem;
+  border: 1px solid var(--outline);
+  border-radius: .75rem;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  caret-color: var(--accent-text);
+  font: inherit;
+  scroll-margin: 1.5rem;
+}
+input::placeholder { color: transparent; }
+input:focus::placeholder { color: var(--muted); opacity: .8; }
+input:focus { border: 2px solid var(--accent-text); padding: 0 calc(1rem - 1px); }
+input[aria-invalid="true"] { border-color: var(--error); }
+label {
+  position: absolute;
+  top: 1.75rem;
+  left: .75rem;
+  padding: 0 .25rem;
+  background: var(--surface);
+  color: var(--muted);
+  line-height: 1.25;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transform-origin: .25rem 50%;
+  transition: top .15s, transform .15s, color .15s;
+}
+input:focus + label, input:not(:placeholder-shown) + label { top: 0; transform: translateY(-50%) scale(.75); }
+input:focus + label { color: var(--accent-text); }
+input[aria-invalid="true"] + label, .invalid { color: var(--error); }
+.support { padding: .25rem 1rem 0; font-size: .75rem; line-height: 1rem; color: var(--muted); }
+.support.invalid { color: var(--error); }
+
+button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 3rem;
+  padding: .5rem 1.5rem;
+  border: 0;
+  border-radius: 1.75rem;
+  overflow: hidden;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 500;
+  transition: border-radius .15s;
+}
+button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity .15s;
+}
+button:active::after { opacity: .16; }
+button:active { border-radius: 1rem; }
+button:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
 button:disabled { opacity: .5; }
-#error { color: light-dark(#b42318, #fda29b); margin: 0; min-height: 1.5rem; }
+button svg { width: 1.25rem; height: 1.25rem; }
+.filled { background: var(--accent); color: var(--on-accent); }
+.tonal { background: var(--tonal); color: var(--on-tonal); }
+.danger { color: var(--error); }
+#submit { min-height: 3.5rem; }
+#addLocal { justify-self: start; padding: .5rem 1rem .5rem .75rem; margin: -.25rem 0; }
+
+.progress { display: none; }
+[aria-busy="true"] .progress { display: block; animation: spin 1s linear infinite; }
+[aria-busy="true"] #submit { pointer-events: none; }
+.progress circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 42 60;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+
+#error {
+  padding: .75rem 1rem;
+  border-radius: .75rem;
+  background: var(--error-surface);
+  color: var(--on-error-surface);
+  font-size: .875rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#status { text-align: center; font-size: .875rem; color: var(--muted); }
+/* The button already shows this progress; the text is for screen readers. */
+[aria-busy="true"] #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+dialog {
+  width: calc(100% - 2rem);
+  max-width: 25rem;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 0;
+  border-radius: 1.75rem;
+  overflow: hidden;
+  background: var(--dialog);
+  color: var(--text);
+  box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / .3);
+}
+dialog[open] { display: flex; flex-direction: column; animation: appear .2s ease-out; }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+@keyframes appear { from { opacity: 0; transform: scale(.94); } }
+.content { display: grid; gap: 1rem; padding: 1.5rem 1.5rem 0; overflow-y: auto; }
+.content svg { width: 2rem; height: 2rem; justify-self: center; color: var(--error); }
+h2 { font-size: 1.5rem; font-weight: 400; line-height: 1.3; text-align: center; }
+#riskAddress { font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+#riskText { font-size: .875rem; color: var(--muted); }
+#fingerprint {
+  padding: .75rem;
+  border-radius: .75rem;
+  background: var(--inset);
+  font: .875rem/1.6 ui-monospace, monospace;
+  text-align: center;
+  white-space: pre-line;
+}
+.actions { display: grid; gap: .5rem; padding: 1.5rem; }
+
+/* The keyboard is open, or the phone lies on its side. */
+@media (max-height: 30rem) {
+  body { align-content: start; padding-top: calc(env(safe-area-inset-top) + .75rem); }
+  header { grid-auto-flow: column; justify-content: center; align-items: center; gap: .75rem; margin-bottom: .75rem; }
+  header img { width: 2.5rem; height: 2.5rem; }
+  h1 { font-size: 1.25rem; }
+  .card { padding: 1.25rem 1rem 1rem; }
+  .content { gap: .5rem; padding-top: 1rem; }
+  .actions { grid-template-columns: 1fr 1fr; padding: 1rem; }
+  .actions button { padding: .5rem; font-size: .875rem; }
+  .content svg { width: 1.5rem; height: 1.5rem; }
+  h2 { font-size: 1.125rem; font-weight: 500; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; }
+  dialog[open] { animation: none; }
+  [aria-busy="true"] .progress { animation: pulse 2s ease-in-out infinite; }
+}
+@keyframes pulse { 50% { opacity: .3; } }

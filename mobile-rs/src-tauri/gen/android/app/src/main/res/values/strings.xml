@@ -8,11 +8,15 @@
     <string name="change_server">Change server</string>
     <string name="phone_control_label">Gajae phone control</string>
     <string name="phone_control_summary">Lets your Gajae agent use this phone when you ask it to</string>
-    <string name="phone_control_description">Lets your Gajae agent read the screen, open apps, tap, swipe and type on this phone. It works only after you allow phone control in the Gajae app, follows the permission mode of the session, and shows a card with a Stop button while it works. What it reads is sent to your Gajae server and its AI model. Password fields are never read.</string>
+    <string name="phone_control_description">Lets your Gajae agent read the screen, open apps, tap, swipe and type on this phone. It works only after you allow phone control in the Gajae app, follows the permission mode of the session, and shows a floating bubble with a Stop button while it works. What it reads is sent to your Gajae server and its AI model. Password fields are never read.</string>
     <string name="phone_allow_run">Let your Gajae agent read the screen and control this phone for this task?</string>
     <string name="phone_allow_tap">Let the agent tap “%1$s” in %2$s?</string>
     <string name="phone_allow_password">Let the agent enter a password in %1$s?</string>
     <string name="phone_unnamed">an unnamed control</string>
+    <string name="phone_allow_shell">Let the agent run this command with ADB access?\n\n%1$s</string>
+    <string name="phone_shell">Running a command</string>
+    <string name="phone_expand">Gajae is using this phone. Show status and Stop</string>
+    <string name="phone_collapse">Shrink to a bubble</string>
     <string name="phone_allow">Allow</string>
     <string name="phone_deny">Don’t allow</string>
     <string name="phone_stop">Stop</string>

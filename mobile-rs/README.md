@@ -8,8 +8,8 @@ An Android client for an existing Gajae server. It contains no server and does n
 
 ## Behaviour
 
-- **Server addresses:** Use the local address of your Gajae server as the primary, and optionally enter its external address as a fallback. Both accept a hostname with an optional port (for example, `gjc.local:8443`) or a full origin (`https://gjc.example.com`). A bare hostname tries HTTPS first and HTTP only if nothing answers there; the result is saved. An address saved as HTTPS never falls back to HTTP. To change either address, open Settings > Phone in the app, or long-press the app icon and choose *Change server*.
-- **Connection order:** On startup and each time you tap *Connect*, the app checks the primary first. If it is unreachable or incompatible, the app tries the fallback. Leave the fallback blank to use just one address.
+- **Server addresses:** the server address is the one that works from anywhere. A local address for the same server is optional. Both accept a hostname with an optional port (`gjc.example.com`, `192.168.1.2:3001`) or a full origin. A bare hostname tries HTTPS first and HTTP only if nothing answers there; the result is saved. An address saved as HTTPS never falls back to HTTP. To change either address, open Settings > Phone in the app, or long-press the app icon and choose *Change server*.
+- **Connection order:** both addresses are checked at once. The local one is used if it answers within 1.5 seconds; after that, whichever connects first. A local address that answers in time but needs consent asks even if the server address is up.
 - **HTTP and untrusted certificates:** see [below](#http-and-untrusted-certificates). Both need your agreement once per address.
 - **Sign-in:** your provider's page opens in a browser tab over the app and returns straight to it. It uses the server's existing callback URL, so the provider needs no change. The password form works inside the app.
 - **Persistent login:** the server recognises the `GajaeMobile/<version>` user agent and gives the session a 30-day idle window, up to one year. An explicit `GAJAE_SESSION_MAX_HOURS` still caps it. Signing out or changing the sign-in policy revokes it.
@@ -21,12 +21,21 @@ An Android client for an existing Gajae server. It contains no server and does n
 
 Turn on Settings > Phone > *Allow phone control*, and Gajae in Android's accessibility settings. An app installed from an APK may first need *Allow restricted settings* in its Android app info. The agent's `phone` tool can then open apps, read the screen, tap, swipe, type, and go back or home, from any session on the server, on the phone or on a computer.
 
-- **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. One phone is connected at a time; the newest wins.
-- **Overlay:** a floating card shows each step and a *Stop* button. 
+- **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. One phone is connected at a time; the newest wins. It disconnects 10 seconds after the phone is locked, because a locked phone cannot be controlled, and reconnects when it is unlocked.
+- **Overlay:** a floating bubble (`PhoneOverlay.kt`) whose ring spins while the agent works. A tap opens a card with the current step and *Stop*; another tap shrinks it. Both can be dragged. It opens by itself for a question. 
 - **Permissions:** the session's permission mode decides. *Ask* asks in the chat, then on the card at the start of a run, after two idle minutes, before taps that look sensitive (send, pay, delete) and before entering a password. *Auto-approve edits* only reads the screen. *Bypass* asks nothing.
+- **ADB access:** optional, through the [Shizuku](https://shizuku.rikka.app/) app, without root or a computer. The `shell` action then runs a command as the ADB shell user, and Settings can turn on accessibility access directly. *Ask* shows every command on the card first; *Auto-approve edits* refuses it. The shell process (`PhoneShellService.kt`) runs only while needed. Shizuku must be started again after each reboot.
 - **Passwords:** the agent may enter one you gave it in the conversation. It never reads what a password field contains.
 - **Limits:** the lock screen is refused, as are the settings pages that give an app control of the whole phone (accessibility, special app access, display over other apps, device admin, notification access). Ordinary permission dialogs work. Sensitive taps are recognised by their label, so an unlabelled icon or a slide-to-pay control is not caught.
 - **Privacy:** visible screen text goes to the AI model of the session.
+
+## Battery
+
+- Nothing runs in the background unless phone control is on. Notifications use the push service of the phone.
+- The phone control socket pings every 50 seconds, just inside the usual proxy timeout, and closes while the phone is locked.
+- The accessibility service listens to other apps only during a run. Listening makes every app prepare events.
+- The bubble's ring stops 20 seconds after the last step, and the Shizuku process ends after 30 idle seconds.
+- A hidden page pauses its polling and catches up when it becomes visible (`src/utils/pollWhileVisible.ts`).
 
 ## HTTP and untrusted certificates
 
@@ -80,12 +89,14 @@ The signing key is in the `mobile-release` GitHub environment, which only `mobil
 Automated tests do not cover these. Check them on a real phone before a release:
 
 - Single sign-on with a passkey, and password sign-in.
-- Connect on the local network, restart off-network to check the external fallback, then restart on the local network to check the primary is preferred again.
+- Connect on the local network, restart off-network to check the server address takes over quickly, then restart on the local network to check the local address is preferred again.
 - Connect over HTTP and to a self-signed HTTPS server: compare the fingerprint, chat, download a file, sign in with a password and with single sign-on. Replace the certificate and confirm the app asks again.
 - Force-stop and reboot, then confirm the app is still signed in.
 - Upload several files and a photo; download an export.
 - Receive a notification with the app closed, and open its session by tapping it.
-- Phone control from a session on the phone and from a computer: approve a run, watch the overlay over another app, drag it, rotate, press *Stop* during an approval and during a gesture, tap under the card, try a password field, and restart the app. Repeat over HTTP and with an accepted certificate.
+- Phone control from a session on the phone and from a computer: approve a run, watch the bubble over another app, drag it, open and shrink it, rotate, press *Stop* during an approval and during a gesture, tap under the bubble and the card, try a password field, and restart the app. Repeat over HTTP and with an accepted certificate.
 - Voice input over HTTPS and over HTTP, including refusing the microphone and leaving the app while recording.
+- Phone control after locking and unlocking the phone, and after an hour locked.
+- Shizuku: missing, stopped, denied and ready; turn on accessibility access from Settings; run, cancel and time out a command; stop Shizuku during a command.
 - Phone control in each permission mode: Ask, Auto-approve edits (reads only) and Bypass, with a password field and an app permission dialog.
 - Keyboard resizing, the Back gesture and *Change server*.

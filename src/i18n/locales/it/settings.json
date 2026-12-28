@@ -709,10 +709,23 @@
     "sessions": "L’agente può agire su questo telefono da qualsiasi tua sessione, anche da un computer.",
     "privacy": "Il testo visibile sullo schermo viene inviato al modello di IA.",
     "approval": "Decide la modalità di autorizzazione della sessione: “Chiedi” chiede qui, “Approva le modifiche” legge solo lo schermo, “Ignora” non chiede mai.",
-    "stop": "Per fermare tutto in qualsiasi momento, usa Interrompi nel riquadro mobile.",
+    "stop": "Per fermare in qualsiasi momento, tocca la bolla mobile e premi “Stop”.",
     "accessibility": "Accesso all’accessibilità necessario",
     "accessibilityHint": "Attiva Gajae nelle impostazioni di accessibilità di Android, poi torna qui.",
     "accessibilityAction": "Apri impostazioni di accessibilità",
+    "accessibilityShell": "Attiva con Shizuku",
+    "adb": "Accesso ADB (facoltativo)",
+    "adbState": {
+      "missing": "Con l’app Shizuku l’agente può anche eseguire comandi shell ADB su questo telefono, senza root né computer.",
+      "stopped": "Shizuku è installato ma non è in esecuzione. Aprilo e avvialo. Dopo un riavvio del telefono va avviato di nuovo.",
+      "denied": "Shizuku è in esecuzione. Consenti a Gajae di usarlo.",
+      "ready": "L’agente può eseguire comandi shell ADB su questo telefono. Va oltre i tocchi, fino alle impostazioni di sistema e ad altre app."
+    },
+    "adbAction": {
+      "missing": "Ottieni Shizuku",
+      "stopped": "Apri Shizuku",
+      "denied": "Consenti accesso"
+    },
     "http": "Questo server usa HTTP. Il contenuto dello schermo e i comandi viaggiano senza crittografia e possono essere letti o modificati lungo la rete.",
     "outdated": "Questa versione dell’app Android non supporta queste impostazioni. Aggiorna l’app per usarle.",
     "failed": "Il telefono non ha potuto completare la richiesta: {{reason}}"

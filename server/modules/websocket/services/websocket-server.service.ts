@@ -40,6 +40,8 @@ function connectionPath(request: AuthenticatedWebSocketRequest): string {
   return upgradePath(request.url) ?? '';
 }
 
+/** The Android app's phone control route. */
+const PHONE_PATH = '/phone';
 /** The companion's WebSocket route. */
 const REMOTE_COMPUTER_PATH = '/remote';
 
@@ -104,7 +106,8 @@ export function createWebSocketServer(server: HttpServer, dependencies: GatewayD
     const pathname = connectionPath(request);
     // The companion has its own device credential lifecycle. Browser sockets
     // recheck the same gate as the handshake (including LAN / NO_AUTH).
-    startHeartbeat(socket, 30_000, isRemoteComputerPath(pathname) ? undefined : () => {
+    // Every ping wakes the phone's radio, and the phone already sends its own.
+    startHeartbeat(socket, pathname === PHONE_PATH ? 120_000 : 30_000, isRemoteComputerPath(pathname) ? undefined : () => {
       try { return hasLiveWebSocketCredential(request, dependencies.verifyClient); }
       catch { return false; }
     });
@@ -126,7 +129,7 @@ export function createWebSocketServer(server: HttpServer, dependencies: GatewayD
         return true;
       },
       // The Android app's own socket, behind the same sign-in as the page.
-      '/phone': () => {
+      [PHONE_PATH]: () => {
         handlePhoneConnection(socket);
         return true;
       },

@@ -1,8 +1,13 @@
 package com.gajae.mobile
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.webkit.CookieManager
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -15,20 +20,45 @@ import org.json.JSONObject
 private const val PREFERENCES = "phone-control"
 private const val ENABLED_ORIGIN = "origin"
 private const val MAX_RETRY_MS = 60_000L
+/** Long enough for a screen that is turned straight back on. */
+private const val LOCKED_MS = 10_000L
+private const val CLOSE_LOCKED = 4001
 
 /**
  * Carries agent actions from the server to [PhoneControlService]. It is native
  * rather than part of the page because Android suspends the page while the
- * agent works in another app. Everything here runs on the main thread.
+ * agent works in another app. A locked phone cannot be controlled, so it does
+ * not stay connected either: an open connection would keep waking it. Everything here runs on the main thread.
  */
 object PhoneLink {
   private val main = Handler(Looper.getMainLooper())
   // A redirect must not carry the session cookie to another server.
   private val client = OkHttpClient.Builder()
-    .pingInterval(25, TimeUnit.SECONDS)
+    // Reverse proxies commonly drop a connection after 60 quiet seconds.
+    .pingInterval(50, TimeUnit.SECONDS)
     .followRedirects(false)
     .build()
   private val connect = Runnable { open() }
+  private val sleep = Runnable {
+    if (usable()) return@Runnable
+    main.removeCallbacks(connect)
+    val closing = socket
+    socket = null
+    closing?.close(CLOSE_LOCKED, null)
+  }
+  private val screen = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      if (!usable()) {
+        main.postDelayed(sleep, LOCKED_MS)
+        return
+      }
+      main.removeCallbacks(sleep)
+      if (socket != null) return
+      retryMs = 1_000L
+      main.removeCallbacks(connect)
+      open()
+    }
+  }
   private var context: Context? = null
   private var origin: String? = null
   private var userAgent = ""
@@ -45,6 +75,10 @@ object PhoneLink {
     this.userAgent = userAgent
     remember(origin)
     retryMs = 1_000L
+    this.context?.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_USER_PRESENT)
+    })
     open()
     return true
   }
@@ -66,7 +100,9 @@ object PhoneLink {
     if (!active) return
     remember(null)
     origin = null
+    context?.unregisterReceiver(screen)
     main.removeCallbacks(connect)
+    main.removeCallbacks(sleep)
     val closing = socket
     socket = null
     closing?.close(1000, null)
@@ -77,8 +113,15 @@ object PhoneLink {
       ?.putString(ENABLED_ORIGIN, origin)?.apply()
   }
 
+  private fun usable(): Boolean {
+    val context = context ?: return false
+    return context.getSystemService(PowerManager::class.java).isInteractive &&
+      !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+  }
+
   private fun open() {
     val server = origin ?: return
+    if (!usable()) return
     val request = Request.Builder()
       .url("$server/phone")
       .header("Origin", server)

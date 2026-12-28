@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 
 type SessionUsage = { tokens: number; turns: number; cost: number | null };
 
@@ -18,8 +19,8 @@ export function useSessionUsage(sessionId: string | undefined, running: boolean)
       } catch { /* Keep the last reported measurement. */ }
     };
     void load();
-    const timer = running ? setInterval(() => void load(), 30_000) : undefined;
-    return () => { cancelled = true; clearInterval(timer); };
+    const stopPolling = running ? pollWhileVisible(() => void load(), 30_000) : undefined;
+    return () => { cancelled = true; stopPolling?.(); };
   }, [sessionId, running]);
   return value?.id === sessionId ? value?.usage ?? null : null;
 }

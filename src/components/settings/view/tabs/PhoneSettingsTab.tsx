@@ -10,7 +10,9 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsToggle from '../SettingsToggle';
 
-type PhoneStatus = { active: boolean; available: boolean };
+/** ADB access through the Shizuku app; absent in app versions without it. */
+type ShellState = 'missing' | 'stopped' | 'denied' | 'ready';
+type PhoneStatus = { active: boolean; available: boolean; shell?: ShellState };
 
 /** What ShellPlugin.kt answers for an op its version does not have. */
 const UNKNOWN_OP = 'Unknown request.';
@@ -33,9 +35,9 @@ export default function PhoneSettingsTab() {
     setActionError(null);
     return mobileRequest(op).catch((reason: Error) => setActionError(reason.message));
   };
-  const setActive = async (active: boolean) => {
+  const change = async (op: string) => {
     setBusy(true);
-    await request(active ? 'phone.start' : 'phone.stop');
+    await request(op);
     // Android may refuse or defer the change, so the switch shows what it reports.
     await refresh();
     setBusy(false);
@@ -76,16 +78,30 @@ export default function PhoneSettingsTab() {
           <SettingsRow label={t('phone.toggle')} description={t('phone.toggleHint')}>
             <SettingsToggle
               checked={status?.active ?? false}
-              onChange={(active) => { void setActive(active); }}
+              onChange={(active) => { void change(active ? 'phone.start' : 'phone.stop'); }}
               ariaLabel={t('phone.toggle')}
               disabled={busy || outdated || !status || (!status.available && !status.active)}
             />
           </SettingsRow>
           {status && !status.available && (
             <SettingsRow label={t('phone.accessibility')} description={t('phone.accessibilityHint')} className="flex-col items-stretch">
+              {status.shell === 'ready' && (
+                <Button type="button" disabled={busy} onClick={() => { void change('phone.enable'); }}>
+                  {t('phone.accessibilityShell')}
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={() => { void request('phone.accessibility'); }}>
                 {t('phone.accessibilityAction')}
               </Button>
+            </SettingsRow>
+          )}
+          {status?.shell && (
+            <SettingsRow label={t('phone.adb')} description={t(`phone.adbState.${status.shell}`)} className="flex-col items-stretch">
+              {status.shell !== 'ready' && (
+                <Button type="button" variant="outline" disabled={busy} onClick={() => { void change('phone.shell'); }}>
+                  {t(`phone.adbAction.${status.shell}`)}
+                </Button>
+              )}
             </SettingsRow>
           )}
           <ul className="list-disc space-y-1 py-4 pr-4 pl-8 text-sm text-muted-foreground">

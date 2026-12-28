@@ -24,7 +24,7 @@ struct AppState {
 #[serde(rename_all = "camelCase")]
 struct Startup {
     server: Option<String>,
-    fallback_server: Option<String>,
+    local_server: Option<String>,
     auto_connect: bool,
 }
 
@@ -53,7 +53,7 @@ async fn startup(app: AppHandle) -> Result<Startup, String> {
     let auto_connect = server.is_some() && !shell::take_change_server(&app)?;
     Ok(Startup {
         server,
-        fallback_server: settings.fallback_url,
+        local_server: settings.local_url,
         auto_connect,
     })
 }

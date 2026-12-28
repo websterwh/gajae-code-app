@@ -1,6 +1,7 @@
 package com.gajae.mobile
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -26,9 +27,12 @@ private const val SWIPE_MS = 350L
 /** Time for the app below to react before the agent reads the screen again. */
 private const val SETTLE_MS = 500L
 private const val OPEN_SETTLE_MS = 1_200L
+/** A command must end before the server stops waiting for the phone. */
+private const val SHELL_MS = 60_000L
+private const val SHELL_AFTER_PROMPT_MS = 10_000L
 /** A shorter swipe is a tap to the app that receives it. */
 private const val MIN_SWIPE_DP = 32
-private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "type")
+private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "type", "shell")
 
 /**
  * Performs the agent's actions on this phone and shows them in [PhoneOverlay].
@@ -37,7 +41,7 @@ private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "t
  */
 class PhoneControlService : AccessibilityService() {
   /** [trusted] requests come from a session whose permission mode does not ask. */
-  private class Request(val trusted: Boolean, val reply: (JSONObject) -> Unit) {
+  private class Request(val shell: Boolean, val trusted: Boolean, val reply: (JSONObject) -> Unit) {
     val deadline = SystemClock.elapsedRealtime() + PROMPT_MS
   }
 
@@ -46,6 +50,7 @@ class PhoneControlService : AccessibilityService() {
     approved = false
     steps = 0
     overlay.hide()
+    watchApps(false)
   }
   private lateinit var screen: PhoneScreen
   private lateinit var overlay: PhoneOverlay
@@ -58,6 +63,18 @@ class PhoneControlService : AccessibilityService() {
     screen = PhoneScreen(this)
     overlay = PhoneOverlay(this, screen) { end("The user stopped phone control.", notify = true) }
     service = this
+    watchApps(false)
+  }
+
+  /**
+   * Android and every app prepare accessibility events for a service that listens
+   * to them, which costs battery. They are needed only to keep the screen content
+   * current during a run. Setting the info also clears cached content.
+   */
+  private fun watchApps(on: Boolean) {
+    val info: AccessibilityServiceInfo = serviceInfo ?: return
+    info.packageNames = if (on) null else arrayOf(packageName)
+    serviceInfo = info
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
@@ -98,6 +115,8 @@ class PhoneControlService : AccessibilityService() {
     current?.let { finish(it, failure(reason)) }
     main.removeCallbacks(endRun)
     overlay.hide()
+    PhoneShell.release()
+    if (service === this) watchApps(false)
     if (notify) stopped?.invoke()
   }
 
@@ -109,9 +128,10 @@ class PhoneControlService : AccessibilityService() {
     if (onStop == null) return reply(failure("Phone control is off. Ask the user to turn it on in the Gajae app."))
     if (name !in ACTIONS) return reply(failure("Unknown phone action."))
     if (current != null) return reply(failure("Another phone action is still running."))
-    val request = Request(action.optString("approval") == "skip", reply)
+    val request = Request(name == "shell", action.optString("approval") == "skip", reply)
     current = request
     main.removeCallbacks(endRun)
+    if (steps == 0) watchApps(true)
     attempt(request) {
       requireAllowed(name)
       if (approved || request.trusted) {
@@ -129,7 +149,7 @@ class PhoneControlService : AccessibilityService() {
   private fun requireAllowed(name: String) {
     screen.requireUnlocked()
     // Leaving a guarded screen is always fine.
-    if (name != "back" && name != "home" && name != "open") screen.requireOpenToAgent()
+    if (name != "back" && name != "home" && name != "open" && name != "shell") screen.requireOpenToAgent()
   }
 
   private fun perform(request: Request, name: String, action: JSONObject) {
@@ -145,7 +165,19 @@ class PhoneControlService : AccessibilityService() {
       "back" -> global(request, GLOBAL_ACTION_BACK, R.string.phone_back)
       "home" -> global(request, GLOBAL_ACTION_HOME, R.string.phone_home)
       "type" -> type(request, action)
+      "shell" -> shell(request, action.optString("command"))
     }
+  }
+
+  /** ADB access can do far more than a tap, so every command is a question of its own. */
+  private fun shell(request: Request, command: String, confirmed: Boolean = request.trusted) {
+    if (command.isBlank()) throw PhoneRefusal("shell needs a command.")
+    if (!confirmed) {
+      return ask(request, getString(R.string.phone_allow_shell, command)) { shell(request, command, confirmed = true) }
+    }
+    overlay.working(getString(R.string.phone_shell), steps)
+    val left = request.deadline + SHELL_AFTER_PROMPT_MS - SystemClock.elapsedRealtime()
+    PhoneShell.run(this, command, left.coerceIn(SHELL_AFTER_PROMPT_MS, SHELL_MS)) { finish(request, it) }
   }
 
   private fun open(request: Request, query: String) {
@@ -317,12 +349,14 @@ class PhoneControlService : AccessibilityService() {
   private fun finish(request: Request, result: JSONObject) {
     if (current !== request) return
     current = null
+    if (request.shell) PhoneShell.cancel()
     overlay.dismissPrompt()
     if (steps > 0) {
       overlay.waiting()
       main.postDelayed(endRun, RUN_IDLE_MS)
     } else {
       overlay.hide()
+      watchApps(false)
     }
     request.reply(result)
   }

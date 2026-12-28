@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { authenticatedFetch } from '../../../utils/api';
+import { pollWhileVisible } from '../../../utils/pollWhileVisible';
 
 export type ProjectExportFile = {
   /** Absolute path inside the session's workspace. */
@@ -47,10 +48,10 @@ export function useProjectExports(projectId?: string, sessionId?: string) {
     };
 
     void load();
-    const timer = window.setInterval(() => { void load(); }, 15_000);
+    const stopPolling = pollWhileVisible(() => { void load(); }, 15_000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [projectId, sessionId, reloadKey]);
 

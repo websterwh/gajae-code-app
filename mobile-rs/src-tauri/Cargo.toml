@@ -1,6 +1,6 @@
 [package]
 name = "gajae-mobile"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Rust/Tauri mobile client for a self-hosted Gajae server"
@@ -18,3 +18,10 @@ gajae-client-core = { path = "../client-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2.13", features = [] }
+
+# A smaller library loads faster and takes less memory.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

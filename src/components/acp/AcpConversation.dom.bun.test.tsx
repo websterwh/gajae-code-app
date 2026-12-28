@@ -74,3 +74,41 @@ for (const skip of [false, true]) test(`ACP shared controls, voice and retry wit
   await waitFor(() => assert.deepEqual(submitted, [{ text: 'Original ACP prompt' }]));
   client.clear();
 });
+
+for (const shell of [true, false]) test(`a hidden ACP chat ${shell ? 'slows down in the Android app and catches up on return' : 'keeps its cadence in a browser'}`, async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const delays: number[] = [];
+  let visibility: DocumentVisibilityState = 'hidden';
+  let reads = 0;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  if (shell) (window as { GajaeMobile?: unknown }).GajaeMobile = {};
+  globalThis.setTimeout = ((callback: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === 250 || delay === 60_000) delays.push(delay);
+    // Held, so the only later read is the one a return asks for.
+    return originalSetTimeout(callback, delay === 250 ? 60_000 : delay, ...rest);
+  }) as unknown as typeof setTimeout;
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url.includes('/permissions')) return Response.json({ data: { projectId: 'qa', projectPath: '/qa', mode: 'ask', allowAlways: [] } });
+    if (url.includes('?after=')) reads += 1;
+    return Response.json({ id: 'qa', agentId: 'agent', cwd: '/qa', archived: false, busy: true, remoteId: 'remote', permissions: [], firstSeq: 1, events: [] });
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    const view = render(<QueryClientProvider client={client}><MemoryRouter><AcpConversation session={{ id: 'acp:qa', provider: 'acp' }} project={{ projectId: 'qa', fullPath: '/qa', displayName: 'QA' }} /></MemoryRouter></QueryClientProvider>);
+    await waitFor(() => assert.equal(delays[0], shell ? 60_000 : 250));
+    assert.equal(reads, 1);
+    visibility = 'visible';
+    fireEvent(document, new Event('visibilitychange'));
+    if (shell) {
+      await waitFor(() => assert.equal(delays.at(-1), 250));
+      assert.equal(reads, 2);
+    } else assert.equal(reads, 1);
+    view.unmount();
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    delete (window as { GajaeMobile?: unknown }).GajaeMobile;
+    Reflect.deleteProperty(document, 'visibilityState');
+    client.clear();
+  }
+});

@@ -4,15 +4,23 @@ use crate::{
     tls::{self, Certificate},
 };
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{
+    future::{poll_fn, Future},
+    pin::pin,
+    task::Poll,
+    thread,
+    time::{Duration, Instant},
+};
 use url::Url;
 
 /// One press of *Connect*, with the answers given to its prompts so far.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attempt {
+    /// The external address, which works from anywhere.
     pub address: String,
-    pub fallback_address: String,
+    /// The same server on the local network; may be empty.
+    pub local_address: String,
     pub accepted: Vec<Consent>,
     pub declined: Vec<String>,
 }
@@ -33,8 +41,13 @@ pub enum Selection {
     Ask(Prompt),
 }
 
+#[derive(Debug)]
 enum Found {
-    Server(Url),
+    Server {
+        url: Url,
+        /// The certificate is valid without the user's exception.
+        trusted: bool,
+    },
     Ask(Prompt),
 }
 
@@ -48,75 +61,150 @@ enum Failure {
 
 const UNREACHABLE: &str = "Could not reach this server. Check the address and your network.";
 
-/// Always retry the preferred address first, even after a successful fallback.
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long an external address that is ready waits for the local one.
+const HEAD_START: Duration = Duration::from_millis(1500);
+
+/// Tries the local address again on every attempt, whichever was used last.
 /// Only probe public status; never forward an auth transaction between origins.
 pub async fn select(attempt: &Attempt, saved: &Settings) -> Result<Selection, String> {
-    let primary = Address::parse(&attempt.address, saved)?;
-    let alternate = if attempt.fallback_address.trim().is_empty() {
-        None
+    let (external, local) = if attempt.local_address.trim().is_empty() {
+        (Address::parse(&attempt.address, saved)?, None)
     } else {
-        Some(
-            Address::parse(&attempt.fallback_address, saved)
-                .map_err(|e| format!("External address: {e}"))?,
+        let parse = |name: &str, input: &str| {
+            Address::parse(input, saved).map_err(|e| format!("{name}: {e}"))
+        };
+        (
+            parse("External", &attempt.address)?,
+            Some(parse("Local", &attempt.local_address)?),
         )
     };
     let mut settings = Settings {
-        server_url: Some(primary.unresolved()),
-        fallback_url: alternate.as_ref().map(Address::unresolved),
-        using_fallback: false,
+        server_url: Some(external.unresolved()),
+        local_url: local.as_ref().map(Address::unresolved),
+        using_local: false,
         ..saved.clone()
     };
     for consent in &attempt.accepted {
         settings.allow(consent.clone());
     }
-    let other = alternate.filter(|other| other.url != primary.url);
-    let seconds = if other.is_some() { 3 } else { 10 };
-    let first = match find(&primary, &mut settings, &attempt.declined, seconds).await {
-        Ok(Found::Server(url)) => {
-            settings.server_url = Some(url.to_string());
-            return Ok(Selection::Connected(settings));
+    let (found, using_local) = match local.filter(|local| local.url != external.url) {
+        Some(local) => {
+            prefer_local(
+                find(&local, &settings, &attempt.declined),
+                find(&external, &settings, &attempt.declined),
+            )
+            .await?
         }
-        Ok(Found::Ask(prompt)) => return Ok(Selection::Ask(prompt)),
-        Err(error) => error,
+        None => (find(&external, &settings, &attempt.declined).await?, false),
     };
-    let Some(other) = other else {
-        return Err(first);
+    let (url, trusted) = match found {
+        Found::Server { url, trusted } => (url, trusted),
+        Found::Ask(prompt) => return Ok(Selection::Ask(prompt)),
     };
-    match find(&other, &mut settings, &attempt.declined, 10).await {
-        Ok(Found::Server(url)) => {
-            settings.fallback_url = Some(url.to_string());
-            settings.using_fallback = true;
-            Ok(Selection::Connected(settings))
-        }
-        Ok(Found::Ask(prompt)) => Ok(Selection::Ask(prompt)),
-        Err(second) => Err(format!("Primary: {first} External: {second}")),
+    if trusted {
+        // The server no longer needs the exception.
+        settings.forget_certificate(&url);
     }
+    if url.scheme() == "https" {
+        settings.forget_http(&url);
+    }
+    settings.using_local = using_local;
+    if using_local {
+        settings.local_url = Some(url.to_string());
+    } else {
+        settings.server_url = Some(url.to_string());
+    }
+    Ok(Selection::Connected(settings))
+}
+
+/// Probes both addresses at once; also answers whether the result is the local one.
+///
+/// Local wins if it answers within its head start, even if the user must first
+/// accept a risk there: they asked for this address, and accepting is remembered.
+/// After that, whichever connects first wins, and local may only ask if external fails.
+async fn prefer_local(
+    local: impl Future<Output = Result<Found, String>>,
+    external: impl Future<Output = Result<Found, String>>,
+) -> Result<(Found, bool), String> {
+    let (mut local, mut external) = (pin!(local), pin!(external));
+    let mut head_start = pin!(sleep(HEAD_START));
+    let (mut at_home, mut away) = (None, None);
+    let mut early = true;
+    poll_fn(|context| {
+        early = early && head_start.as_mut().poll(context).is_pending();
+        if at_home.is_none() {
+            if let Poll::Ready(result) = local.as_mut().poll(context) {
+                at_home = Some(result);
+            }
+        }
+        if away.is_none() {
+            if let Poll::Ready(result) = external.as_mut().poll(context) {
+                away = Some(result);
+            }
+        }
+        let use_local = match (&at_home, &away) {
+            (Some(Ok(Found::Server { .. })), _) => true,
+            (Some(Ok(Found::Ask(_))), other) if early || matches!(other, Some(Err(_))) => true,
+            (Some(Err(local)), Some(Err(external))) => {
+                return Poll::Ready(Err(format!("External: {external}\nLocal: {local}")));
+            }
+            (local, Some(Ok(_))) if !early || matches!(local, Some(Err(_))) => false,
+            _ => return Poll::Pending,
+        };
+        let result = if use_local {
+            at_home.take()
+        } else {
+            away.take()
+        };
+        match result {
+            Some(result) => Poll::Ready(result.map(|found| (found, use_local))),
+            None => Poll::Pending,
+        }
+    })
+    .await
+}
+
+/// A thread, because this crate does not otherwise depend on an async runtime's timers.
+async fn sleep(duration: Duration) {
+    let end = Instant::now() + duration;
+    let mut started = false;
+    poll_fn(|context| {
+        if Instant::now() >= end {
+            return Poll::Ready(());
+        }
+        if !started {
+            started = true;
+            let waker = context.waker().clone();
+            thread::spawn(move || {
+                thread::sleep(end.saturating_duration_since(Instant::now()));
+                waker.wake();
+            });
+        }
+        Poll::Pending
+    })
+    .await;
 }
 
 async fn find(
     address: &Address,
-    settings: &mut Settings,
+    settings: &Settings,
     declined: &[String],
-    seconds: u64,
 ) -> Result<Found, String> {
     let mut url = &address.url;
-    let mut result = probe(url, settings.certificate(url), seconds).await;
+    let mut result = probe(url, settings.certificate(url)).await;
     if let (Err(Failure::Unreachable), Some(plain)) = (&result, &address.plain) {
         url = plain;
-        result = probe(url, None, seconds).await;
+        result = probe(url, None).await;
     }
     let certificate = match result {
         Ok(certificate) => {
-            if certificate == Some(Certificate::Trusted) {
-                // The server no longer needs the exception.
-                settings.forget_certificate(url);
-            }
-            if url.scheme() == "https" {
-                settings.forget_http(url);
-                return Ok(Found::Server(url.clone()));
-            }
-            if settings.allows_http(url) {
-                return Ok(Found::Server(url.clone()));
+            if url.scheme() == "https" || settings.allows_http(url) {
+                return Ok(Found::Server {
+                    url: url.clone(),
+                    trusted: certificate == Some(Certificate::Trusted),
+                });
             }
             None
         }
@@ -137,11 +225,7 @@ async fn find(
 }
 
 /// Answers with the server's certificate, or `None` over HTTP.
-async fn probe(
-    server: &Url,
-    accepted: Option<&str>,
-    seconds: u64,
-) -> Result<Option<Certificate>, Failure> {
+async fn probe(server: &Url, accepted: Option<&str>) -> Result<Option<Certificate>, Failure> {
     let refused = |error: String| Failure::Refused(error);
     let endpoint = server
         .join("/api/auth/oidc/status")
@@ -150,7 +234,7 @@ async fn probe(
     let response = reqwest::Client::builder()
         .use_preconfigured_tls(config)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(seconds))
+        .timeout(TIMEOUT)
         .build()
         .map_err(|e| refused(e.to_string()))?
         .get(endpoint)
@@ -184,11 +268,17 @@ async fn probe(
 mod tests {
     use super::*;
     use crate::testing::{certificate, serve, serve_at, serve_tls, READY};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
 
-    fn attempt(address: &str, fallback: &str) -> Attempt {
+    const NEVER: Duration = Duration::from_secs(60);
+
+    fn attempt(address: &str, local: &str) -> Attempt {
         Attempt {
             address: address.into(),
-            fallback_address: fallback.into(),
+            local_address: local.into(),
             ..Attempt::default()
         }
     }
@@ -211,22 +301,148 @@ mod tests {
         format!("{}:{}", server.host_str().unwrap(), server.port().unwrap())
     }
 
+    /// Answers every connection after `delay`, even if the client gave up on others.
+    fn serve_after(host: &str, delay: Duration, status: u16) -> Url {
+        let listener = TcpListener::bind((host, 0)).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                thread::spawn(move || {
+                    let _ = stream.read(&mut [0; 4096]);
+                    thread::sleep(delay);
+                    let body = READY.unwrap().1;
+                    let length = body.len();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                    );
+                });
+            }
+        });
+        Url::parse(&url).unwrap()
+    }
+
+    const fn ms(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
+    }
+
+    #[tokio::test]
+    async fn local_is_used_if_it_answers_within_its_head_start() {
+        let external = serve_after("127.0.0.1", ms(0), 200);
+        let local = serve_after("127.0.0.1", ms(500), 200);
+        let request = attempt(external.as_str(), local.as_str());
+        let saved = connected(&request, &Settings::default()).await;
+        assert!(saved.using_local);
+        assert_eq!(saved.active_server(), Some(local));
+        assert_eq!(saved.server_url.as_deref(), Some(external.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_local_address_that_is_ready_does_not_wait_for_external() {
+        let external = serve_after("127.0.0.1", NEVER, 200);
+        let local = serve_after("127.0.0.1", ms(0), 200);
+        let started = Instant::now();
+        let request = attempt(external.as_str(), local.as_str());
+        let saved = connected(&request, &Settings::default()).await;
+        assert_eq!(saved.active_server(), Some(local));
+        assert!(started.elapsed() < HEAD_START);
+    }
+
+    #[tokio::test]
+    async fn a_slow_local_address_does_not_hold_up_external() {
+        let external = serve_after("127.0.0.1", ms(0), 200);
+        // It would also need consent, which must not come up here.
+        let local = serve_after("127.0.0.2", NEVER, 200);
+        let started = Instant::now();
+        let request = attempt(external.as_str(), local.as_str());
+        let saved = connected(&request, &Settings::default()).await;
+        assert!(!saved.using_local);
+        assert_eq!(saved.active_server(), Some(external));
+        assert_eq!(saved.local_url.as_deref(), Some(local.as_str()));
+        assert!(started.elapsed() >= HEAD_START);
+        assert!(started.elapsed() < HEAD_START * 3);
+    }
+
+    #[tokio::test]
+    async fn external_is_used_at_once_when_local_fails() {
+        let external = serve_after("127.0.0.1", ms(0), 200);
+        let local = serve_after("127.0.0.1", ms(0), 503);
+        let started = Instant::now();
+        let request = attempt(external.as_str(), local.as_str());
+        let saved = connected(&request, &Settings::default()).await;
+        assert_eq!(saved.active_server(), Some(external));
+        assert!(started.elapsed() < HEAD_START);
+    }
+
+    #[tokio::test]
+    async fn local_gets_the_normal_timeout_when_only_it_is_reachable() {
+        let external = serve_after("127.0.0.1", ms(0), 503);
+        let local = serve_after("127.0.0.1", ms(2500), 200);
+        let request = attempt(external.as_str(), local.as_str());
+        let saved = connected(&request, &Settings::default()).await;
+        assert_eq!(saved.active_server(), Some(local));
+    }
+
+    #[tokio::test]
+    async fn a_late_local_address_asks_only_if_external_fails() {
+        let local = serve_after("127.0.0.2", ms(1800), 200);
+        let external = serve_after("127.0.0.1", ms(2500), 200);
+        let request = attempt(external.as_str(), local.as_str());
+        let saved = connected(&request, &Settings::default()).await;
+        assert_eq!(saved.active_server(), Some(external));
+
+        let external = serve_after("127.0.0.1", ms(2500), 503);
+        let request = attempt(external.as_str(), local.as_str());
+        let prompt = asked(&request, &Settings::default()).await;
+        assert_eq!(prompt.consent.address, local.as_str());
+    }
+
+    #[tokio::test]
+    async fn local_risks_are_asked_about_once_when_it_answers_in_time() {
+        let external = serve_after("127.0.0.1", ms(0), 200);
+        let local = serve_after("127.0.0.2", ms(300), 200);
+        let mut request = attempt(external.as_str(), local.as_str());
+        let prompt = asked(&request, &Settings::default()).await;
+        assert_eq!(prompt.consent.address, local.as_str());
+        request.accepted.push(prompt.consent);
+        let saved = connected(&request, &Settings::default()).await;
+        assert_eq!(saved.active_server(), Some(local.clone()));
+
+        let again = attempt(external.as_str(), local.as_str());
+        let saved = connected(&again, &saved).await;
+        assert_eq!(saved.active_server(), Some(local));
+    }
+
+    #[tokio::test]
+    async fn declining_external_moves_on_to_a_slow_local_address() {
+        let external = serve_after("127.0.0.2", ms(0), 200);
+        let local = serve_after("127.0.0.1", ms(2000), 200);
+        let mut request = attempt(external.as_str(), local.as_str());
+        let prompt = asked(&request, &Settings::default()).await;
+        assert_eq!(prompt.consent.address, external.as_str());
+        request.declined.push(prompt.consent.address);
+        let saved = connected(&request, &Settings::default()).await;
+        assert_eq!(saved.active_server(), Some(local));
+        assert!(!saved.allows_http(&external));
+    }
+
     #[tokio::test]
     async fn failover_keeps_preference_and_retries_local_on_reconnect() {
         let local = serve(vec![None, READY]);
         let external = serve(vec![READY]);
-        let request = attempt(local.as_str(), external.as_str());
+        let request = attempt(external.as_str(), local.as_str());
         let saved = connected(&request, &Settings::default()).await;
         let restored: Settings =
             serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(restored.active_server(), Some(external.clone()));
         let again = attempt(
             restored.server_url.as_deref().unwrap(),
-            restored.fallback_url.as_deref().unwrap(),
+            restored.local_url.as_deref().unwrap(),
         );
         let next = connected(&again, &restored).await;
         assert_eq!(next.active_server(), Some(local));
-        assert_eq!(next.fallback_url.as_deref(), Some(external.as_str()));
+        assert_eq!(next.server_url.as_deref(), Some(external.as_str()));
     }
 
     #[tokio::test]
@@ -235,13 +451,19 @@ mod tests {
         let error = select(&attempt("host", "https://bad/path"), &none)
             .await
             .unwrap_err();
-        assert!(error.contains("External"));
+        assert!(error.starts_with("Local: "));
+        let error = select(&attempt("https://bad/path", "host"), &none)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("External: "));
         let first = serve(vec![Some((200, r#"{"data":{"loginUrl":"/login"}}"#))]);
         let second = serve(vec![Some((503, "{}"))]);
         let error = select(&attempt(first.as_str(), second.as_str()), &none)
             .await
             .unwrap_err();
-        assert!(error.contains("mobile sign-in") && error.contains("503"));
+        let (external, local) = error.split_once('\n').unwrap();
+        assert!(external.starts_with("External: ") && external.contains("mobile sign-in"));
+        assert!(local.starts_with("Local: ") && local.contains("503"));
         let only = serve(vec![None]);
         assert!(select(&attempt(only.as_str(), " "), &none).await.is_err());
     }
@@ -258,11 +480,7 @@ mod tests {
             (None, false),
         ] {
             let server = serve(vec![reply]);
-            assert_eq!(
-                probe(&server, None, 10).await.is_ok(),
-                accepted,
-                "{reply:?}"
-            );
+            assert_eq!(probe(&server, None).await.is_ok(), accepted, "{reply:?}");
         }
     }
 
@@ -283,11 +501,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn declining_the_primary_moves_on_to_the_external_address() {
-        let local = serve_at("127.0.0.2", vec![READY, READY]);
-        let external = serve(vec![READY]);
-        let mut request = attempt(local.as_str(), external.as_str());
+    async fn declining_local_moves_on_to_external() {
+        let local = serve_after("127.0.0.2", ms(0), 200);
+        let external = serve_after("127.0.0.1", ms(0), 200);
+        let mut request = attempt(external.as_str(), local.as_str());
         let prompt = asked(&request, &Settings::default()).await;
+        assert_eq!(prompt.consent.address, local.as_str());
         request.declined.push(prompt.consent.address);
         let saved = connected(&request, &Settings::default()).await;
         assert_eq!(saved.active_server(), Some(external));

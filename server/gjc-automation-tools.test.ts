@@ -639,6 +639,8 @@ test('phone validates every action before the bridge or a prompt', async () => {
       { action: 'type' },
       { action: 'home', permissionMode: 'bypass' },
       { action: 'reboot' },
+      { action: 'shell' },
+      { action: 'shell', command: ' ' },
     ]) await assert.rejects(runPhone(phone, params), JSON.stringify(params));
     assert.deepEqual(bridge.requests, []);
   } finally { await bridge.close(); }
@@ -656,6 +658,7 @@ test('a bypass run sends phone actions without asking or creating a grant', asyn
       { action: 'tap', x: 10, y: 20.5 },
       { action: 'swipe', x: 1, y: 2, endX: 3, endY: 4 },
       { action: 'type', text: '안녕' },
+      { action: 'shell', command: 'dumpsys battery' },
       { action: 'back' },
       { action: 'home' },
     ];
@@ -678,6 +681,7 @@ test('an allow-edits run reads the phone without asking and cannot act on it', a
     for (const params of [
       { action: 'open', app: 'Clock' }, { action: 'tap', x: 1, y: 2 }, { action: 'swipe', x: 1, y: 2, endX: 3, endY: 4 },
       { action: 'back' }, { action: 'home' }, { action: 'type', text: 'x' },
+      { action: 'shell', command: 'id' },
     ]) await assert.rejects(runPhone(phone, params), /only read the phone/u);
     assert.deepEqual(bridge.requests.map(({ operation, payload }) => ({ operation, payload })), [
       { operation: 'command', payload: { action: 'status', approval: 'skip' } },
