@@ -1748,7 +1748,12 @@ async function startServer() {
         let gjcShutdownFenced = desktopRestartAdmission.state === 'committed' || !jobsInitialized;
         try {
             if (!gjcShutdownFenced) {
-                restartResume.recordInterruptedRuns(chatRunRegistry.listRunningRunsForShutdown());
+                try {
+                    restartResume.recordInterruptedRuns(chatRunRegistry.listRunningRunsForShutdown());
+                }
+                catch (err) {
+                    console.error('[RestartResume] Failed to record interrupted runs during shutdown:', err?.message || err);
+                }
                 await gjcJobOrchestrator.interruptForShutdown();
             }
             gjcShutdownFenced = true;

@@ -32,6 +32,8 @@ function fixture(overrides: Record<string, unknown> = {}) {
     jobsInitialized: true,
     desktopRestartAdmission: { state: 'open' },
     markInternalActivityUncertain: () => events.push('shutdown'),
+    restartResume: { recordInterruptedRuns() {} },
+    chatRunRegistry: { listRunningRunsForShutdown: () => [] },
     gjcJobOrchestrator: { interruptForShutdown: async () => { events.push('durable-fence'); }, close: () => events.push('jobs-close') },
     closeSessionsWatcher: async () => { events.push('watcher-close'); },
     drainWebSocketClients: async () => { events.push('drain'); },

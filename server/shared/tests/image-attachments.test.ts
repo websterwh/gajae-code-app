@@ -188,12 +188,59 @@ test('preparePromptAttachments passes allowed raster images inline and falls bac
   }
 });
 
-test('preparePromptAttachments extracts video key frames with ffmpeg and labels videos accurately', async () => {
+function hasFfmpeg(): boolean {
+  try {
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('preparePromptAttachments labels videos accurately and uses extracted frames', async () => {
   assert.equal(isVideoAttachment({ path: 'clip.mp4' }), true);
   assert.equal(isVideoAttachment({ path: 'blob.bin', mimeType: 'video/webm' }), true);
   assert.equal(isVideoAttachment({ path: 'shot.png', mimeType: 'image/png' }), false);
 
   const workspace = mkdtempSync(path.join(os.tmpdir(), 'gajae-vid-attach-'));
+  try {
+    const videoPath = path.join(workspace, 'clip.mp4');
+    writeFileSync(videoPath, 'fake-mp4');
+    const stubFrame = { type: 'image' as const, data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'), mimeType: 'image/jpeg' };
+
+    const prepared = await preparePromptAttachments('What happens in this clip?', [{ path: videoPath, name: 'clip.mp4', mimeType: 'video/mp4' }], {
+      cwd: workspace,
+      supportsVision: true,
+      extractVideoFrames: async () => ({ frames: [stubFrame], durationSec: 3, width: 160, height: 120 }),
+    });
+    assert.deepEqual(prepared.images, [stubFrame]);
+    assert.doesNotMatch(prepared.text, /<images_input>/);
+    assert.doesNotMatch(prepared.text, /attached 1 image\(s\)/);
+    assert.match(prepared.text, /<videos_input>/);
+    assert.match(prepared.text, /attached 1 video\(s\)/);
+    assert.match(prepared.text, /160x120/);
+
+    const nonVision = await preparePromptAttachments('Summarize', [{ path: videoPath, name: 'clip.mp4', mimeType: 'video/mp4' }], {
+      cwd: workspace,
+      supportsVision: false,
+      extractVideoFrames: async () => ({ frames: [], durationSec: 3, width: 160, height: 120 }),
+    });
+    assert.equal(nonVision.images.length, 0);
+    assert.match(nonVision.text, /<videos_input>/);
+    assert.match(nonVision.text, /Inline video frames are unavailable/);
+    assert.doesNotMatch(nonVision.text, /attached 1 image\(s\)/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('preparePromptAttachments extracts video key frames with real ffmpeg when available', async (t) => {
+  if (!hasFfmpeg()) {
+    t.skip('ffmpeg is not installed in this environment');
+    return;
+  }
+
+  const workspace = mkdtempSync(path.join(os.tmpdir(), 'gajae-vid-ffmpeg-'));
   try {
     const videoPath = path.join(workspace, 'clip.mp4');
     execFileSync('ffmpeg', [
@@ -211,20 +258,8 @@ test('preparePromptAttachments extracts video key frames with ffmpeg and labels 
     });
     assert.ok(prepared.images.length >= 1, 'expected at least one extracted JPEG frame');
     assert.equal(prepared.images[0]!.mimeType, 'image/jpeg');
-    assert.doesNotMatch(prepared.text, /<images_input>/);
-    assert.doesNotMatch(prepared.text, /attached 1 image\(s\)/);
     assert.match(prepared.text, /<videos_input>/);
-    assert.match(prepared.text, /attached 1 video\(s\)/);
     assert.match(prepared.text, /160x120/);
-
-    const nonVision = await preparePromptAttachments('Summarize', [{ path: videoPath, name: 'clip.mp4', mimeType: 'video/mp4' }], {
-      cwd: workspace,
-      supportsVision: false,
-    });
-    assert.equal(nonVision.images.length, 0);
-    assert.match(nonVision.text, /<videos_input>/);
-    assert.match(nonVision.text, /Inline video frames are unavailable/);
-    assert.doesNotMatch(nonVision.text, /attached 1 image\(s\)/);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
