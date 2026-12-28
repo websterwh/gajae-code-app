@@ -728,6 +728,21 @@
     },
     "http": "Bu sunucu HTTP kullanıyor. Ekran içeriği ve komutlar şifrelenmeden iletilir; ağ yolunda okunabilir veya değiştirilebilir.",
     "outdated": "Android uygulamasının bu sürümü bu ayarları desteklemiyor. Kullanmak için uygulamayı güncelleyin.",
-    "failed": "Telefon isteği tamamlayamadı: {{reason}}"
+    "failed": "Telefon isteği tamamlayamadı: {{reason}}",
+    "update": {
+      "title": "Uygulama güncellemeleri",
+      "version": "Yüklü sürüm {{version}}",
+      "check": "Güncellemeleri kontrol et",
+      "checking": "Güncellemeler kontrol ediliyor…",
+      "upToDate": "En son sürümü kullanıyorsunuz.",
+      "available": "{{version}} sürümü kullanılabilir.",
+      "shizukuHint": "Shizuku ile sessizce yüklenir.",
+      "systemHint": "İndirir, SHA-256 ve imzayı doğrular, ardından Android yükleyicisini açar.",
+      "installShizuku": "Shizuku ile yükle",
+      "installSystem": "Güncellemeyi yükle",
+      "downloading": "İndiriliyor… {{progress}}%",
+      "verifying": "Güncelleme doğrulanıyor…",
+      "installing": "Güncelleme yükleniyor…"
+    }
   }
 }

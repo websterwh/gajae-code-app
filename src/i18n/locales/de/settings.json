@@ -728,6 +728,21 @@
     },
     "http": "Dieser Server verwendet HTTP. Bildschirminhalte und Befehle werden unverschlüsselt übertragen und können auf dem Netzwerkweg gelesen oder verändert werden.",
     "outdated": "Diese Version der Android-App unterstützt diese Einstellungen nicht. Aktualisiere die App, um sie zu verwenden.",
-    "failed": "Das Telefon konnte die Anfrage nicht ausführen: {{reason}}"
+    "failed": "Das Telefon konnte die Anfrage nicht ausführen: {{reason}}",
+    "update": {
+      "title": "App-Updates",
+      "version": "Installierte Version {{version}}",
+      "check": "Nach Updates suchen",
+      "checking": "Suche nach Updates…",
+      "upToDate": "Du verwendest die neueste Version.",
+      "available": "Version {{version}} ist verfügbar.",
+      "shizukuHint": "Wird im Hintergrund über Shizuku installiert.",
+      "systemHint": "Lädt herunter, prüft SHA-256 und Signatur und öffnet dann das Android-Installationsprogramm.",
+      "installShizuku": "Mit Shizuku installieren",
+      "installSystem": "Update installieren",
+      "downloading": "Wird heruntergeladen… {{progress}}%",
+      "verifying": "Update wird überprüft…",
+      "installing": "Update wird installiert…"
+    }
   }
 }

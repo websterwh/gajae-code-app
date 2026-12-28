@@ -728,6 +728,21 @@
     },
     "http": "此伺服器使用 HTTP。畫面內容和指令以未加密方式傳輸，可能在網路途中遭讀取或竄改。",
     "outdated": "此版本的 Android 應用程式不支援這些設定。請更新應用程式後使用。",
-    "failed": "手機無法完成要求：{{reason}}"
+    "failed": "手機無法完成要求：{{reason}}",
+    "update": {
+      "title": "應用程式更新",
+      "version": "已安裝版本 {{version}}",
+      "check": "檢查更新",
+      "checking": "正在檢查更新…",
+      "upToDate": "目前已是最新版本。",
+      "available": "新版本 {{version}} 可用。",
+      "shizukuHint": "透過 Shizuku 靜默安裝。",
+      "systemHint": "下載並驗證 SHA-256 與簽章後開啟 Android 安裝程式。",
+      "installShizuku": "使用 Shizuku 安裝",
+      "installSystem": "安裝更新",
+      "downloading": "正在下載… {{progress}}%",
+      "verifying": "正在驗證更新…",
+      "installing": "正在安裝更新…"
+    }
   }
 }

@@ -728,6 +728,21 @@
     },
     "http": "此服务器使用 HTTP。屏幕内容和命令以未加密方式传输，可能在网络途中被读取或篡改。",
     "outdated": "此版本的 Android 应用不支持这些设置。请更新应用后使用。",
-    "failed": "手机无法完成请求：{{reason}}"
+    "failed": "手机无法完成请求：{{reason}}",
+    "update": {
+      "title": "应用更新",
+      "version": "已安装版本 {{version}}",
+      "check": "检查更新",
+      "checking": "正在检查更新…",
+      "upToDate": "已是最新版本。",
+      "available": "新版本 {{version}} 可用。",
+      "shizukuHint": "通过 Shizuku 静默安装。",
+      "systemHint": "下载并校验 SHA-256 和签名后打开 Android 安装器。",
+      "installShizuku": "使用 Shizuku 安装",
+      "installSystem": "安装更新",
+      "downloading": "正在下载… {{progress}}%",
+      "verifying": "正在校验更新…",
+      "installing": "正在安装更新…"
+    }
   }
 }

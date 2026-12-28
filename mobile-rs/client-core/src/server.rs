@@ -51,11 +51,21 @@ enum Found {
     Ask(Prompt),
 }
 
-#[derive(Debug)]
-enum Failure {
-    /// Nothing answered, not even with a certificate.
-    Unreachable,
+/// Outcome of probing a single server origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProbeResult {
+    /// Answered as a Gajae server with mobile sign-in. `trusted` is true when
+    /// the TLS certificate was valid without a user exception.
+    Ready { trusted: bool },
+    /// Plain HTTP answered as a Gajae server (consent may still be required).
+    PlainReady,
+    /// TLS certificate was not trusted; carries the SHA-256 fingerprint.
     Untrusted(String),
+    /// Could not reach the server; carries a diagnostic detail if known.
+    Unreachable(Option<String>),
+    /// Server answered with a redirect to HTTPS on the same origin.
+    RedirectsToHttps,
+    /// Server answered, but cannot be used.
     Refused(String),
 }
 
@@ -66,9 +76,34 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long an external address that is ready waits for the local one.
 const HEAD_START: Duration = Duration::from_millis(1500);
 
+fn unreachable_message(detail: Option<&str>) -> String {
+    match detail.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(detail) => format!("{UNREACHABLE} ({detail})"),
+        None => UNREACHABLE.into(),
+    }
+}
+
 /// Tries the local address again on every attempt, whichever was used last.
 /// Only probe public status; never forward an auth transaction between origins.
 pub async fn select(attempt: &Attempt, saved: &Settings) -> Result<Selection, String> {
+    select_with_probe(attempt, saved, |url, accepted| {
+        let url = url.clone();
+        let accepted = accepted.map(str::to_owned);
+        async move { probe(&url, accepted.as_deref()).await }
+    })
+    .await
+}
+
+/// Like [`select`], using a platform-supplied probe (for example OkHttp on Android).
+pub async fn select_with_probe<F, Fut>(
+    attempt: &Attempt,
+    saved: &Settings,
+    prober: F,
+) -> Result<Selection, String>
+where
+    F: Fn(&Url, Option<&str>) -> Fut,
+    Fut: Future<Output = ProbeResult>,
+{
     let (external, local) = if attempt.local_address.trim().is_empty() {
         (Address::parse(&attempt.address, saved)?, None)
     } else {
@@ -92,12 +127,15 @@ pub async fn select(attempt: &Attempt, saved: &Settings) -> Result<Selection, St
     let (found, using_local) = match local.filter(|local| local.url != external.url) {
         Some(local) => {
             prefer_local(
-                find(&local, &settings, &attempt.declined),
-                find(&external, &settings, &attempt.declined),
+                find(&local, &settings, &attempt.declined, &prober),
+                find(&external, &settings, &attempt.declined, &prober),
             )
             .await?
         }
-        None => (find(&external, &settings, &attempt.declined).await?, false),
+        None => (
+            find(&external, &settings, &attempt.declined, &prober).await?,
+            false,
+        ),
     };
     let (url, trusted) = match found {
         Found::Server { url, trusted } => (url, trusted),
@@ -187,30 +225,56 @@ async fn sleep(duration: Duration) {
     .await;
 }
 
-async fn find(
+async fn find<F, Fut>(
     address: &Address,
     settings: &Settings,
     declined: &[String],
-) -> Result<Found, String> {
+    prober: &F,
+) -> Result<Found, String>
+where
+    F: Fn(&Url, Option<&str>) -> Fut,
+    Fut: Future<Output = ProbeResult>,
+{
     let mut url = &address.url;
-    let mut result = probe(url, settings.certificate(url)).await;
-    if let (Err(Failure::Unreachable), Some(plain)) = (&result, &address.plain) {
-        url = plain;
-        result = probe(url, None).await;
+    let mut result = prober(url, settings.certificate(url)).await;
+    if let (ProbeResult::Unreachable(https_detail), Some(plain)) = (&result, &address.plain) {
+        let https_detail = https_detail.clone();
+        let plain_result = prober(plain, None).await;
+        match plain_result {
+            // A redirect from HTTP to HTTPS (e.g. Cloudflare) means HTTPS is the real endpoint,
+            // so preserve the HTTPS failure instead of calling the server invalid.
+            ProbeResult::RedirectsToHttps | ProbeResult::Unreachable(_) => {
+                result = ProbeResult::Unreachable(https_detail);
+            }
+            other => {
+                url = plain;
+                result = other;
+            }
+        }
     }
     let certificate = match result {
-        Ok(certificate) => {
+        ProbeResult::Ready { trusted } => {
             if url.scheme() == "https" || settings.allows_http(url) {
                 return Ok(Found::Server {
                     url: url.clone(),
-                    trusted: certificate == Some(Certificate::Trusted),
+                    trusted,
                 });
             }
             None
         }
-        Err(Failure::Untrusted(fingerprint)) => Some(fingerprint),
-        Err(Failure::Unreachable) => return Err(UNREACHABLE.into()),
-        Err(Failure::Refused(error)) => return Err(error),
+        ProbeResult::PlainReady => {
+            if settings.allows_http(url) {
+                return Ok(Found::Server {
+                    url: url.clone(),
+                    trusted: false,
+                });
+            }
+            None
+        }
+        ProbeResult::Untrusted(fingerprint) => Some(fingerprint),
+        ProbeResult::Unreachable(detail) => return Err(unreachable_message(detail.as_deref())),
+        ProbeResult::RedirectsToHttps => return Err(unreachable_message(None)),
+        ProbeResult::Refused(error) => return Err(error),
     };
     if declined.iter().any(|address| address == url.as_str()) {
         return Err("You chose not to connect to this address.".into());
@@ -224,44 +288,95 @@ async fn find(
     }))
 }
 
-/// Answers with the server's certificate, or `None` over HTTP.
-async fn probe(server: &Url, accepted: Option<&str>) -> Result<Option<Certificate>, Failure> {
-    let refused = |error: String| Failure::Refused(error);
-    let endpoint = server
-        .join("/api/auth/oidc/status")
-        .map_err(|e| refused(e.to_string()))?;
-    let (config, seen) = tls::client(accepted).map_err(refused)?;
-    let response = reqwest::Client::builder()
+fn describe_error(error: &reqwest::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !text.is_empty() && !message.contains(&text) {
+            message.push_str(": ");
+            message.push_str(&text);
+        }
+        source = cause.source();
+    }
+    message
+}
+
+fn redirects_to_https_same_host(plain: &Url, response: &reqwest::Response) -> bool {
+    if !response.status().is_redirection() {
+        return false;
+    }
+    let Some(location) = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let Ok(target) = plain.join(location) else {
+        return false;
+    };
+    target.scheme() == "https" && target.host_str() == plain.host_str()
+}
+
+/// Probes using reqwest/rustls. Used on non-Android hosts and in unit tests.
+async fn probe(server: &Url, accepted: Option<&str>) -> ProbeResult {
+    let endpoint = match server.join("/api/auth/oidc/status") {
+        Ok(url) => url,
+        Err(e) => return ProbeResult::Refused(e.to_string()),
+    };
+    let (config, seen) = match tls::client(accepted) {
+        Ok(pair) => pair,
+        Err(e) => return ProbeResult::Refused(e),
+    };
+    let client = match reqwest::Client::builder()
         .use_preconfigured_tls(config)
         .redirect(reqwest::redirect::Policy::none())
+        .user_agent("GajaeMobile")
         .timeout(TIMEOUT)
         .build()
-        .map_err(|e| refused(e.to_string()))?
-        .get(endpoint)
-        .send()
-        .await
-        .map_err(|_| match seen.get() {
-            None => Failure::Unreachable,
-            Some(Certificate::Untrusted(fingerprint)) => Failure::Untrusted(fingerprint.clone()),
-            Some(_) => refused(UNREACHABLE.into()),
-        })?;
+    {
+        Ok(client) => client,
+        Err(e) => return ProbeResult::Refused(e.to_string()),
+    };
+    let response = match client.get(endpoint).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            let detail = describe_error(&error);
+            return match seen.get() {
+                None => ProbeResult::Unreachable(Some(detail)),
+                Some(Certificate::Untrusted(fingerprint)) => {
+                    ProbeResult::Untrusted(fingerprint.clone())
+                }
+                Some(_) => ProbeResult::Refused(unreachable_message(Some(&detail))),
+            };
+        }
+    };
+    if server.scheme() == "http" && redirects_to_https_same_host(server, &response) {
+        return ProbeResult::RedirectsToHttps;
+    }
     let status = response.status();
     if status.is_server_error() {
-        return Err(refused(format!(
+        return ProbeResult::Refused(format!(
             "The server is not ready (HTTP {}).",
             status.as_u16()
-        )));
+        ));
     }
     let body: serde_json::Value = response.json().await.unwrap_or_default();
     if !status.is_success() || !body["data"]["loginUrl"].is_string() {
-        return Err(refused("This address is not a Gajae server.".into()));
+        return ProbeResult::Refused("This address is not a Gajae server.".into());
     }
     if body["data"]["mobileSignIn"] != true {
-        return Err(refused(
+        return ProbeResult::Refused(
             "This server lacks mobile sign-in support. Use a Gajae build with mobile sign-in enabled.".into(),
-        ));
+        );
     }
-    Ok(seen.get().cloned())
+    match seen.get() {
+        Some(cert) => ProbeResult::Ready {
+            trusted: *cert == Certificate::Trusted,
+        },
+        None => ProbeResult::PlainReady,
+    }
 }
 
 #[cfg(test)]
@@ -480,7 +595,14 @@ mod tests {
             (None, false),
         ] {
             let server = serve(vec![reply]);
-            assert_eq!(probe(&server, None).await.is_ok(), accepted, "{reply:?}");
+            assert_eq!(
+                matches!(
+                    probe(&server, None).await,
+                    ProbeResult::Ready { .. } | ProbeResult::PlainReady
+                ),
+                accepted,
+                "{reply:?}"
+            );
         }
     }
 
@@ -585,5 +707,47 @@ mod tests {
         again.accepted.push(prompt.consent);
         let saved = connected(&again, &saved).await;
         assert_eq!(saved.certificate(&server), Some(replacement.as_str()));
+    }
+
+    #[tokio::test]
+    async fn preserves_https_error_when_http_redirects_to_https() {
+        let error = select_with_probe(
+            &attempt("gjc.example.com", ""),
+            &Settings::default(),
+            |url, _| {
+                let scheme = url.scheme().to_owned();
+                async move {
+                    if scheme == "https" {
+                        ProbeResult::Unreachable(Some("TLS handshake failed".into()))
+                    } else {
+                        ProbeResult::RedirectsToHttps
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains(UNREACHABLE), "{error}");
+        assert!(error.contains("TLS handshake failed"), "{error}");
+        assert!(!error.contains("not a Gajae server"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn select_with_probe_accepts_trusted_https_result() {
+        let saved = match select_with_probe(
+            &attempt("gjc.example.com", ""),
+            &Settings::default(),
+            |_, _| async { ProbeResult::Ready { trusted: true } },
+        )
+        .await
+        .unwrap()
+        {
+            Selection::Connected(settings) => settings,
+            Selection::Ask(prompt) => panic!("unexpected prompt {prompt:?}"),
+        };
+        assert_eq!(
+            saved.active_server().as_ref().map(Url::as_str),
+            Some("https://gjc.example.com/")
+        );
     }
 }

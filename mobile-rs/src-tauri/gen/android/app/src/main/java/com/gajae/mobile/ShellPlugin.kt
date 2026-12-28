@@ -64,6 +64,12 @@ class MessageArgs {
   lateinit var text: String
 }
 
+@InvokeArg
+class ProbeArgs {
+  lateinit var origin: String
+  var certificate: String? = null
+}
+
 private class Download(val uri: Uri, val stream: OutputStream)
 
 /**
@@ -224,6 +230,31 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  @Command
+  fun probeServer(invoke: Invoke) {
+    val args = invoke.parseArgs(ProbeArgs::class.java)
+    val userAgent = "GajaeMobile/${BuildConfig.VERSION_NAME}"
+    thread(name = "server-probe") {
+      val result = ServerProbe.probe(args.origin, args.certificate, userAgent)
+      invoke.resolve(JSObject(result.toString()))
+    }
+  }
+
+  @Command
+  fun updateStatus(invoke: Invoke) {
+    invoke.resolve(JSObject(AppUpdater.status(activity).toString()))
+  }
+
+  @Command
+  fun checkUpdate(invoke: Invoke) {
+    AppUpdater.check(activity) { status -> invoke.resolve(JSObject(status.toString())) }
+  }
+
+  @Command
+  fun installUpdate(invoke: Invoke) {
+    AppUpdater.install(activity) { status -> invoke.resolve(JSObject(status.toString())) }
+  }
+
   private fun onPageMessage(raw: String, reply: JavaScriptReplyProxy) {
     val request = JSONObject(raw)
     val id = request.getInt("id")
@@ -301,6 +332,9 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
           endDownload(request.getString("download"), request.getBoolean("complete"))
           succeed(null)
         }
+        "update.status" -> succeed(AppUpdater.status(activity))
+        "update.check" -> AppUpdater.check(activity) { status -> succeed(status) }
+        "update.install" -> AppUpdater.install(activity) { status -> succeed(status) }
         else -> fail("Unknown request.")
       }
     } catch (error: Exception) {
