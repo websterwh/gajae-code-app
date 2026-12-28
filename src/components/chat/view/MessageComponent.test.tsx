@@ -371,3 +371,9 @@ test('user messages isolate native text selection to the message text container'
   assert.match(html, /class="chat-message group\/turn user[^"]*select-none/);
   assert.match(html, /data-user-message-text=""[^>]*class="[^"]*select-text/);
 });
+
+test('chat message links stay selectable on mobile', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
+  assert.match(css, /\.chat-message a\s*\{[^}]*user-select:\s*text;/);
+});
