@@ -43,12 +43,13 @@ async function registration(): Promise<ServiceWorkerRegistration> {
   return navigator.serviceWorker.ready;
 }
 
-type StoredSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
-type Subscription = { endpoint: string; toJSON: () => unknown; unsubscribe: () => Promise<unknown> };
+type StoredSubscription = { endpoint: string; keys: { p256dh: string; auth: string }; features?: string[] };
+type Subscription = { endpoint: string; features?: string[]; toJSON: () => unknown; unsubscribe: () => Promise<unknown> };
 
 /** The Android app holds the subscription natively, so pushes arrive while it is closed. */
 const phoneSubscription = (stored: StoredSubscription): Subscription => ({
   endpoint: stored.endpoint,
+  features: stored.features,
   toJSON: () => stored,
   unsubscribe: () => mobileRequest('push.unsubscribe'),
 });
@@ -74,6 +75,29 @@ function deviceLabel(): string {
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
   const platform = agent.match(/\((.*?)\)/)?.[1]?.split(';')[0]?.trim();
   return platform ? platform.slice(0, 80) : 'Browser';
+}
+
+function registerSubscription(subscription: Subscription, refresh = false) {
+  return authenticatedFetch('/api/notifications/web-push/subscriptions', {
+    method: 'POST',
+    body: JSON.stringify({ subscription: subscription.toJSON(), label: deviceLabel(), features: subscription.features,
+      ...(refresh ? { refresh: true } : {}) }),
+  });
+}
+
+// A replacement or removal invalidates the startup proof even when another
+// device keeps the account-wide webPush channel enabled.
+let phoneSubscriptionRevision = 0;
+
+export async function refreshPhonePush(): Promise<(() => boolean) | null> {
+  if (!isMobileShell()) return null;
+  const revision = phoneSubscriptionRevision;
+  const subscription = await currentSubscription();
+  if (!subscription || revision !== phoneSubscriptionRevision) return null;
+  const response = await registerSubscription(subscription, true);
+  if (!response.ok || (await response.json()).success !== true
+    || !Array.isArray(subscription.features) || !subscription.features.includes('run-progress')) return null;
+  return () => revision === phoneSubscriptionRevision;
 }
 
 function messageOf(error: unknown): string {
@@ -118,11 +142,9 @@ export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
       const keyResponse = await authenticatedFetch('/api/notifications/web-push/public-key');
       if (!keyResponse.ok) throw new Error(`public key ${keyResponse.status}`);
       const { publicKey } = await keyResponse.json() as { publicKey: string };
+      if (isMobileShell()) phoneSubscriptionRevision += 1;
       const subscription = await createSubscription(publicKey);
-      const stored = await authenticatedFetch('/api/notifications/web-push/subscriptions', {
-        method: 'POST',
-        body: JSON.stringify({ subscription: subscription.toJSON(), label: deviceLabel() }),
-      });
+      const stored = await registerSubscription(subscription);
       if (!stored.ok) throw new Error(`subscribe ${stored.status}`);
       setSubscribed(true);
       onChannelChange?.(true);
@@ -141,6 +163,7 @@ export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
     try {
       const subscription = await currentSubscription();
       if (subscription) {
+        if (isMobileShell()) phoneSubscriptionRevision += 1;
         const removed = await authenticatedFetch('/api/notifications/web-push/subscriptions', {
           method: 'DELETE',
           body: JSON.stringify({ endpoint: subscription.endpoint }),
@@ -167,7 +190,10 @@ export function useWebPush(onChannelChange?: (enabled: boolean) => void) {
       const result = await response.json() as { delivered: number; removed: number; failed: number };
       if (result.delivered > 0) return;
       // The push service revoked every stored subscription; a fresh subscribe re-registers this one.
-      if (result.removed > 0) setSubscribed(false);
+      if (result.removed > 0) {
+        if (isMobileShell()) phoneSubscriptionRevision += 1;
+        setSubscribed(false);
+      }
       throw new Error(result.removed > 0 ? 'subscription-gone' : 'no-delivery');
     } catch (caught) {
       setError(messageOf(caught));

@@ -5,6 +5,7 @@ import { ArrowDownIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { beginComposerOperation } from '../../../shared/composerFreeze';
+import { useMobileSocketWork } from '../../../hooks/useMobileSocketSleep';
 import { PROJECTS_QUERY_KEY, useProjectsQuery } from '../../../hooks/useProjectsQuery';
 import { acpRequest, type Agent, type Session as AcpSession } from '../../acp/acpClient';
 import { isChatProject } from '../../../../shared/conversationMode';
@@ -302,6 +303,9 @@ function ChatInterface({
     },
     onGoalCommand,
   });
+
+  useMobileSocketWork(oauthLogin.isOpen || Boolean(composer.attachmentUploadProgress?.size)
+    || composer.queuedDrafts.some(draft => !draft.requiresReview || draft.pendingSteer));
 
   const { allMessagesLoaded, loadAllMessages, revealLoadedMessages } = session;
 

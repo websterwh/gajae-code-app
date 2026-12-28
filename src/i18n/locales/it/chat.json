@@ -134,7 +134,7 @@
       "reviewBeforeSending": "Modifica e controlla prima di inviare",
       "recoveryNotice": "I messaggi recuperati sono in pausa per evitare invii duplicati. Modifica un messaggio, controlla testo e allegati, quindi invialo. La bozza attuale viene conservata.",
       "sendNext": "Metti in coda un altro messaggio",
-      "label": "In coda",
+      "label": "In coda su questo dispositivo",
       "willSend": "Invia al termine dell'esecuzione corrente",
       "willFollow": "Invia dopo i messaggi sopra",
       "awaitingSteer": "In attesa della conferma dell’istruzione",

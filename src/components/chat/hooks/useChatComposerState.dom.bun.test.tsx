@@ -208,7 +208,9 @@ test('a follow-up queued during a run is owned by the server so this tab can clo
 
     const queued = requests.find((request) => request.url.includes('/api/chat-schedules'));
     assert.equal(queued?.method, 'POST');
-    assert.deepEqual(JSON.parse(queued?.body ?? '{}'), {
+    const { requestId, ...request } = JSON.parse(queued?.body ?? '{}');
+    assert.match(requestId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    assert.deepEqual(request, {
       sessionId: 'a', model: 'anthropic/claude-sonnet-5', effort: 'high',
       prompt: 'send this after the turn', mode: 'idle', authorized: true,
     });
@@ -935,6 +937,31 @@ test('a pending steer whose acknowledgement was missed leaves the queue once it 
   });
   await waitFor(() => assert.equal(view.result.current.queuedDrafts.length, 0));
   assert.deepEqual(readQueuedMessages('a'), []);
+});
+
+test('losing the scheduling response retries the same request on reconnect, never chat.send', async () => {
+  const originalFetch = globalThis.fetch;
+  const ids: string[] = [];
+  const sent: unknown[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).includes('/api/chat-schedules')) return new Response('[]');
+    const { requestId } = JSON.parse(String(init?.body));
+    ids.push(requestId);
+    if (ids.length === 1) throw new TypeError('lost reply');
+    return new Response(JSON.stringify({ id: requestId }));
+  }) as typeof fetch;
+  try {
+    const args = { selectedSession: session('a'), sendMessage: (message: unknown) => { sent.push(message); } };
+    const view = composer({ ...args, isLoading: true });
+    typeText(view, 'once only');
+    await act(async () => { await view.result.current.handleSubmit(submit()); });
+    view.rerender({ ...args, isLoading: false });
+    await act(async () => { window.dispatchEvent(new Event('gajae:queue-retry')); });
+    await waitFor(() => assert.equal(view.result.current.queuedDrafts.length, 0));
+    assert.equal(ids.length, 2);
+    assert.ok(ids[0] && ids[0] === ids[1]);
+    assert.deepEqual(sent, []);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('a follow-up syncing to the server is not double-sent locally if the turn finishes mid-request', async () => {

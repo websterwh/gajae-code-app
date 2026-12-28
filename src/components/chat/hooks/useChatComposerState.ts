@@ -20,7 +20,7 @@ import { classifyCommandInput, isAutoSendable, parseCommandName } from '../comma
 import { findAppUiCommand, runAppUiCommand, type AppUiCommand } from '../appUiCommands';
 import { permissionResponseMessage } from '../utils/chatPermissions';
 import { draftKeysToClear, readQueuedMessages, reorderQueue, safeLocalStorage, type QueuedSendOptions } from '../utils/chatStorage';
-import { queueFollowUpOnServer } from '../utils/queuedMessageSync';
+import { isHandingOff, queueFollowUpOnServer } from '../utils/queuedMessageSync';
 import type { ComposerDraftRepository, ComposerRoute, DurableQueuedDraft } from '../utils/composerDraftStorage';
 import { decideQueueFlush } from '../utils/queueFlush';
 import { orderedListContinuation } from '../utils/orderedListContinuation';
@@ -155,7 +155,6 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [ws]);
   const priorConversation = useRef(composerOwner);
   const steerWaiting = useRef(new Map<string, Array<{ draft: QueuedDraft; route: ComposerRoute }>>());
-  const serverSyncingIds = useRef(new Set<string>());
   const submissionOwner = useRef<object | null>({});
   const submissionInFlight = useRef<object | null>(null);
   const recoveryNotice = useRef('');
@@ -504,7 +503,8 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
         return;
       }
       queueOwner.current = composerOwner;
-      const queuedDraft: QueuedDraft = { id: newQueuedDraftId(), content: text, images: files, options: sendOptions };
+      const requestId = randomUUID();
+      const queuedDraft: QueuedDraft = { id: `handoff_${requestId}`, content: text, images: files, options: sendOptions };
       const queuedRoute = { projectId: projectId ?? '', conversation: draftConversation };
       clearComposer();
       eraseDraft();
@@ -512,21 +512,24 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
       else updateQueue(queuedRoute, (q) => [...q, queuedDraft]);
       // A follow-up goes to the durable server queue, which sends it when
       // this session's turn ends even if this tab or device is gone by then.
-      if (queuedDraft.id) serverSyncingIds.current.add(queuedDraft.id);
       void (async () => {
+        const stillQueued = () => !isComposerSealed() && !isComposerFrozen()
+          && restoreQueue(queuedRoute).some(item => item.id === queuedDraft.id && !item.requiresReview);
+        let outcome: 'accepted' | 'local' | 'review' = 'local';
         try {
           const uploadedImages = files.length > 0 ? await upload(files) : undefined;
           if (files.length > 0 && (!Array.isArray(uploadedImages) || uploadedImages.length !== files.length)) return;
-          if (await queueFollowUpOnServer({ sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text, images: uploadedImages })) {
-            if (!isComposerFrozen() && !isComposerSealed()) {
-              updateQueue(queuedRoute, (q) => q.filter((item) => item.id !== queuedDraft.id));
-            }
-          }
+          if (files.length && !stillQueued()) return;
+          outcome = await queueFollowUpOnServer({ requestId, stillQueued, sessionId: conversation, model: gjcModel, effort: reasoningEffort, prompt: text, images: uploadedImages });
         } catch {
-          // Keep the local queued draft when upload/server queue is unavailable.
+          outcome = 'review';
         } finally {
-          if (queuedDraft.id) {
-            serverSyncingIds.current.delete(queuedDraft.id);
+          if (!isComposerFrozen() && !isComposerSealed()) {
+            updateQueue(queuedRoute, (q) => outcome === 'accepted'
+              ? q.filter(item => item.id !== queuedDraft.id)
+              : q.map(item => item.id === queuedDraft.id
+                ? { ...item, id: `queued_${requestId}`, requiresReview: outcome === 'review' || item.requiresReview }
+                : item));
             setQueuePulse((value) => value + 1);
           }
         }
@@ -722,7 +725,7 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     priorLoading.current = isLoading;
     if (isLoading || switched) { queueInFlight.current = false; if (dispatchTimer.current) clearTimeout(dispatchTimer.current); }
     const head = queuedDrafts[0];
-    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview || (head?.id && serverSyncingIds.current.has(head.id))), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
+    const verdict = decideQueueFlush({ sessionSwitched: switched, isLoading, wasLoading: wasBusy, queueLength: queuedDrafts.length, awaitingDispatchedTurn: queueInFlight.current, composerHasInput: Boolean(input.trim()) || pastedTextBlocks.length > 0 || attachedImages.length > 0, headAwaitingSteer: Boolean(head?.pendingSteer || head?.requiresReview || isHandingOff(head?.id)), turnAborted: abortedTurn.current !== null && abortedTurn.current === conversation });
     // The first render after a route change must not inherit another run's
     // activity. Re-evaluate the actual route after the subscription grace.
     if (switched && head && !isLoading) {

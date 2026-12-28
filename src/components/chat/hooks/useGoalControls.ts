@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { randomUUID } from '../../../utils/uuid';
+import { useMobileSocketWork } from '../../../hooks/useMobileSocketSleep';
 import { useWebSocket } from '../../../contexts/WebSocketContext';
 import type { GjcGoalOperation, GjcGoalSnapshot } from '../../../../shared/gjc-goal';
 
@@ -137,6 +138,7 @@ export function useGoalControlsWithConnection(
       }
     },
   });
+  useMobileSocketWork(query.isFetching || mutation.isPending);
   return { snapshot: query.data ? authorizedSnapshot(view, query.data) : undefined,
     pending: query.isPending || mutation.isPending, error: mutation.error?.message ?? query.error?.message,
     connected: isConnected, control: mutation.mutateAsync, refresh: () => query.refetch() };

@@ -26,6 +26,7 @@ type Lease = {
 };
 const participants = new Set<Participant>();
 const operations = new Map<string, { kind: string }>();
+export const hasComposerOperations = () => operations.size > 0;
 // Exact-ID protocol acknowledgements have no separate lifetime nonce. Never
 // reuse an admitted ID within this page, including after its operation settles.
 const usedOperationIds = new Set<string>();
