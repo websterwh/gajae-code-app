@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -59,7 +60,7 @@ class PhoneControlService : AccessibilityService() {
   }
   private lateinit var screen: PhoneScreen
   private lateinit var overlay: PhoneOverlay
-  private var onStop: (() -> Unit)? = null
+  private var onStop: ((revoked: Boolean) -> Unit)? = null
   private var current: Request? = null
   private var approved = false
   private var steps = 0
@@ -105,15 +106,21 @@ class PhoneControlService : AccessibilityService() {
   private fun disconnect() {
     if (service !== this) return
     service = null
-    end("Phone control was turned off in accessibility settings.", notify = true)
+    // Android also stops the service to update the app, and starts it again afterwards.
+    val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+    val revoked = !isListed(enabled, packageName, PhoneControlService::class.java.name)
+    end(
+      if (revoked) "Phone control was turned off in accessibility settings." else "Android stopped phone control.",
+      notify = true, revoked,
+    )
   }
 
-  private fun begin(onStop: () -> Unit) {
+  private fun begin(onStop: (revoked: Boolean) -> Unit) {
     end("Phone control was restarted.", notify = false)
     this.onStop = onStop
   }
 
-  private fun end(reason: String, notify: Boolean) {
+  private fun end(reason: String, notify: Boolean, revoked: Boolean = true) {
     val stopped = onStop
     onStop = null
     approved = false
@@ -123,7 +130,7 @@ class PhoneControlService : AccessibilityService() {
     overlay.hide()
     PhoneShell.release()
     if (service === this) watchApps(false)
-    if (notify) stopped?.invoke()
+    if (notify) stopped?.invoke(revoked)
   }
 
   private fun handle(action: JSONObject, reply: (JSONObject) -> Unit) {
@@ -369,13 +376,22 @@ class PhoneControlService : AccessibilityService() {
   }
 
   companion object {
+    /** Whether [enabled], Android's list of accessibility services, has this one in its full or short form. */
+    internal fun isListed(enabled: String?, packageName: String, className: String): Boolean =
+      enabled.orEmpty().split(':').any {
+        it == "$packageName/$className" || it == "$packageName/${className.removePrefix(packageName)}"
+      }
+
     private var service: PhoneControlService? = null
 
     /** Whether the user has turned the service on in accessibility settings. */
     fun available(): Boolean = service != null
 
-    /** [onStop] runs when the user stops control or turns the service off, not after [stopControl]. */
-    fun startControl(onStop: () -> Unit): Boolean {
+    /**
+     * [onStop] runs when control ends other than by [stopControl]. It is revoked when the
+     * user stopped it or turned the service off, not when Android stopped the service.
+     */
+    fun startControl(onStop: (revoked: Boolean) -> Unit): Boolean {
       val target = service ?: return false
       target.begin(onStop)
       return true
