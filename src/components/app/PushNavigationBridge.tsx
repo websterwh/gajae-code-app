@@ -17,6 +17,11 @@ export function pushNavigationPath(message: unknown): string | null {
   return urlPath === '/' || SESSION_PATH.test(urlPath) ? urlPath : null;
 }
 
+/** The page the Android app asks to reopen, relative to the router; the root is already open. */
+export function restoredPath(path: unknown): string | null {
+  return typeof path === 'string' && (SESSION_PATH.test(path) || path === '/stats' || path === '/acp') ? path : null;
+}
+
 export default function PushNavigationBridge() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -24,6 +29,10 @@ export default function PushNavigationBridge() {
     return listenForMobileNavigation((sessionId) => {
       const path = pushNavigationPath({ type: 'notification:navigate', urlPath: `/session/${String(sessionId)}` });
       if (path) navigate(path);
+    }, (saved) => {
+      const path = restoredPath(saved);
+      // The app always starts at the root; anywhere else the user has already moved on.
+      if (path && window.location.pathname === '/') navigate(path, { replace: true });
     });
   }, [navigate]);
   useEffect(() => {

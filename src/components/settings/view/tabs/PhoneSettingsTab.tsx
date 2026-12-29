@@ -10,6 +10,8 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsToggle from '../SettingsToggle';
 
+import PhoneAdbTunnelRow from './PhoneAdbTunnelRow';
+
 /** ADB access through the Shizuku app; absent in app versions without it. */
 type ShellState = 'missing' | 'stopped' | 'denied' | 'ready';
 type PhoneStatus = { active: boolean; available: boolean; shell?: ShellState };
@@ -182,6 +184,7 @@ export default function PhoneSettingsTab() {
               )}
             </SettingsRow>
           )}
+          <PhoneAdbTunnelRow />
           <ul className="list-disc space-y-1 py-4 pr-4 pl-8 text-sm text-muted-foreground">
             <li>{t('phone.sessions')}</li>
             <li>{t('phone.privacy')}</li>

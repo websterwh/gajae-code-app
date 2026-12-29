@@ -56,6 +56,17 @@ test('a notification opens its session on a cold start and while running', async
   assert.deepEqual(opened, ['cold', 'warm']);
 });
 
+test('the page Android discarded is reopened unless a notification opened the app', async () => {
+  const opened: unknown[] = [];
+  const listen = () => listenForMobileNavigation((id) => opened.push(id), (path) => opened.push(path));
+  answers.hello = () => ({ sessionId: null, path: '/session/one' });
+  listen();
+  await waitFor(() => assert.deepEqual(opened, ['/session/one']));
+  answers.hello = () => ({ sessionId: 'tapped', path: '/session/one' });
+  listen();
+  await waitFor(() => assert.deepEqual(opened, ['/session/one', 'tapped']));
+});
+
 test('a large download reaches the phone complete and in order', async () => {
   const chunks: string[] = [];
   answers['download.begin'] = () => 'content://downloads/1';

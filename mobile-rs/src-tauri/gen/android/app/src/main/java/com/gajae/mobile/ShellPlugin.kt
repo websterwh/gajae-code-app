@@ -97,7 +97,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     webView.setDownloadListener { url, userAgent, disposition, mime, _ ->
       downloadFromServer(url, userAgent, disposition, mime)
     }
-    receive(activity.intent)
+    receive((activity as MainActivity).freshIntent)
     maybeRequestNotificationsOnFirstLaunch()
   }
 
@@ -283,7 +283,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       when (request.getString("op")) {
         "hello" -> {
           page = reply
-          succeed(JSONObject().put("sessionId", pendingSession ?: JSONObject.NULL))
+          val restored = (activity as MainActivity).takePage()
+          succeed(JSONObject().put("sessionId", pendingSession ?: JSONObject.NULL).put("path", restored ?: JSONObject.NULL))
           pendingSession = null
         }
         "server.change" -> {
