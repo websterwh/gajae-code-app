@@ -47,12 +47,6 @@ android {
             )
         }
     }
-    testOptions {
-        unitTests.isIncludeAndroidResources = true
-    }
-    if (providers.gradleProperty("serverTest").isPresent) {
-        sourceSets.getByName("test").java.srcDir("src/serverTest/java")
-    }
     buildFeatures {
         buildConfig = true
         aidl = true
@@ -109,10 +103,6 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.16.1")
-    testImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
-    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }

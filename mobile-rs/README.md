@@ -1,14 +1,10 @@
 # Gajae Mobile (Rust/Tauri)
 
-An Android client for an existing Gajae server. It contains no server. The default launcher uses Jetpack Compose and communicates with the server over HTTP and WebSocket. The optional legacy WebView displays the server's web interface. Changes to native screens require an APK update.
-
-`ChatSurfaceTest` renders the Compose chat components using Robolectric native graphics at two phone widths. Run `./gradlew :app:testUniversalDebugUnitTest --no-daemon` from `src-tauri/gen/android` after Android setup. Inspect `app/build/reports/chat/` for the light and dark screenshots. These tests do not exercise a physical device or the production sign-in flow.
+An Android client for an existing Gajae server. It contains no server and does nothing until it is connected to one. The app opens the server's own web interface, so features ship with the server; Rust and a small Kotlin plugin add what a web page cannot do on a phone.
 
 - `client-core/`: address rules, server check and browser sign-in. No Tauri, tested on any host.
 - `src-tauri/`: the app. `gen/android/` is checked in because it holds our Kotlin code and manifest.
 - `ui/`: the connect screen, the only bundled page.
-
-For the full Android suite including the HTTP integration test, install the repository root dependencies and run `node mobile-rs/test-android.mjs` from the root. This starts an isolated loopback history route for the duration of the tests and checks both pages and an image through the Android client.
 
 ## Behaviour
 
