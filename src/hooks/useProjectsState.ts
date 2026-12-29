@@ -127,6 +127,13 @@ const updateProjectCache = (projects: Project[], event: SessionUpsert): Project[
   return [...projects, applySessionUpsert(fresh, event)];
 };
 
+function quickChatOwner(projects: Project[], id: string) {
+  const chat = useQuickChatStore.getState().quickChat;
+  if (chat?.sessionId !== id) return undefined;
+  const ownerId = chat.sessionProjectId ?? chat.projectId;
+  return projects.find(project => project.projectId === ownerId) ?? chat.owner;
+}
+
 export function useProjectsState({ sessionId, navigate, subscribe, isMobile, activeSessions }: UseProjectsStateArgs) {
   const client = useQueryClient();
   const query = useProjectsQuery();
@@ -181,7 +188,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     // launched it; keep that distinction in the chip's discard state.
     const activeQuickChat = useQuickChatStore.getState().quickChat;
     if (quickChat && activeQuickChat) {
-      useQuickChatStore.getState().attachSession(activeQuickChat.projectId, id, project.projectId);
+      useQuickChatStore.getState().attachSession(activeQuickChat.projectId, id, project);
     }
     client.setQueryData<Project[]>(PROJECTS_QUERY_KEY, (cached) => updateProjectCache(cached ?? [], event));
     setSelectedProject((current) => quickChat ? applySessionUpsert(project, event) : current?.projectId === project.projectId ? applySessionUpsert(current, event) : current);
@@ -312,6 +319,15 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     if (leaving && leaving.fromSessionId === sessionId && Date.now() - leaving.at < 5_000) return;
     leavingRoute.current = null;
     setDraftTabId(null);
+    const disposable = quickChatOwner(projects, sessionId);
+    if (disposable && !rowsOf(disposable).some(row => row.id === sessionId)) {
+      if (selectedProject?.projectId !== disposable.projectId) setSelectedProject(disposable);
+      if (selectedSession?.id !== sessionId || selectedSession.__projectId !== disposable.projectId) {
+        setSelectedSession({ id: sessionId, __provider: 'gjc', __projectId: disposable.projectId, summary: '' });
+      }
+      restoredFromUrlRef.current = sessionId;
+      return;
+    }
     if (!projects.length && !sessionId.startsWith('acp:')) return;
     for (const project of projects) {
       const session = rowsOf(project).find((candidate) => candidate.id === sessionId);
@@ -366,7 +382,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     leavingRoute.current = null;
     setDraftTabId(null);
     selectingRoute.current = { id: session.id, from: route.current, at: Date.now() };
-    const owner = projects.find(project => rowsOf(project).some(row => row.id === session.id));
+    const owner = quickChatOwner(projects, session.id) ?? projects.find(project => rowsOf(project).some(row => row.id === session.id));
     if (owner) setSelectedProject(owner);
     setSelectedSession({ ...withProvider(session), ...(owner ? { __projectId: owner.projectId } : {}) });
     if (isMobile && session.__projectId !== selectedProject?.projectId) setSidebarOpen(false);
@@ -374,7 +390,7 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
   }, [isMobile, navigate, projects, selectedProject?.projectId, setSelectedProject, setSelectedSession, setSidebarOpen]);
 
   const handleNewSession = useCallback((project: Project, draftId?: string | null) => {
-    const tabsEnabled = useSessionTabsPreferences.getState().enabled && !useQuickChatStore.getState().quickChat;
+    const tabsEnabled = useSessionTabsPreferences.getState().enabled;
     setDraftTabId(draftId === undefined ? (tabsEnabled ? 'draft-tab:' + randomUUID() : null) : draftId);
     setSelectedProject(project);
     setSelectedSession(null);
@@ -388,12 +404,12 @@ export function useProjectsState({ sessionId, navigate, subscribe, isMobile, act
     // The tab strip has independent, shared persistence. A confirmed deletion
     // must close the tab even when it is pinned or outside the selected project.
     updateSessionTabs(current => closeTabs(current, [id]));
-    if (selectedSession?.id === id) {
+    if (useAppShellStore.getState().selectedSession?.id === id) {
       setSelectedSession(null);
       leaveSessionRoute();
     }
     client.setQueryData<Project[]>(PROJECTS_QUERY_KEY, (cached) => (cached ?? []).map((project) => withoutSession(project, id)));
-  }, [client, leaveSessionRoute, selectedSession?.id, setSelectedSession]);
+  }, [client, leaveSessionRoute, setSelectedSession]);
 
   const handleSidebarRefresh = useCallback(async () => {
     try {

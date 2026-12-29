@@ -325,7 +325,8 @@ test('temporary chat keeps ordinary session tabs visible and opens ordinary draf
   const drafts: string[] = [];
   const view = render(<I18nextProvider i18n={i18n}><QueryClientProvider client={client}>
     <SessionTabsProvider projects={[normal, temporary]} project={temporary} session={{ id: 'quick-session', summary: '' }}
-      activeId="quick-session" processing={new Map()} available
+      activeId="quick-session" processing={new Map(['quick-session', 'unopened'].map(id =>
+        [id, { statusText: null, canInterrupt: true, startedAt: 1, awaitingInput: false }] as const))} available
       navigate={(id) => navigations.push(id)} openDraft={(owner) => drafts.push(owner.projectId)} newSession={() => undefined}>
       <SessionTabStrip />
     </SessionTabsProvider>
@@ -336,6 +337,9 @@ test('temporary chat keeps ordinary session tabs visible and opens ordinary draf
   assert.deepEqual(navigations, ['existing']);
   fireEvent.click(view.getByRole('button', { name: 'New session' }));
   assert.deepEqual(drafts, ['p']);
+  fireEvent.click(view.getByRole('button', { name: 'Close tab: Quick chat' }));
+  assert.equal(view.queryByRole('button', { name: /Background sessions/ }), null);
+  assert.equal(view.queryByRole('tab', { name: 'Quick chat' }), null);
   const stored = JSON.parse(localStorage.getItem('session-tabs-v1')!);
   assert.equal(stored.tabs[0].pinned, true);
   client.clear();

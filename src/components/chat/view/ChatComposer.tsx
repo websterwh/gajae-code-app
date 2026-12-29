@@ -18,7 +18,7 @@ import { classifyCommandInput, isAutoSendable } from '../commandDispatchPolicy';
 import { isComposerSealed, registerComposerInputValue, subscribeComposerFreeze } from '../../../shared/composerFreeze';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import { useVoiceAvailable } from '../hooks/useVoiceAvailable';
-import type { PastedTextBlock } from '../utils/pastedTextDraft';
+import { fullPastedText, type PastedTextBlock } from '../utils/pastedTextDraft';
 import type { QueuedDraft } from '../hooks/useChatComposerState';
 import type { DraftPersistenceStatus } from '../hooks/useDurableComposerDraft';
 import type { WorkspaceCandidate } from '../hooks/useWorkspaceTarget';
@@ -103,7 +103,7 @@ interface ChatComposerProps {
       | TouchEvent<HTMLButtonElement>
       | KeyboardEvent<HTMLTextAreaElement>,
   ) => void;
-  onSteer: (event: MouseEvent<HTMLButtonElement>) => void;
+  onSteer: (event: MouseEvent<HTMLButtonElement>, queuedId?: string) => void;
   isDragActive: boolean;
   /** Model pinned to this session, if any; outranks the last-run model. */
   sessionPinnedModel?: string | null;
@@ -360,14 +360,13 @@ export default function ChatComposer({
     : undefined;
   const displayedModel = sessionPinnedModel?.trim() || reportedModel;
 
-  const disposition = classifyCommandInput(input);
-  const schedulePrompt = [input, ...pastedTextBlocks.map((block) => block.text)].filter(Boolean).join('\n\n');
+  const schedulePrompt = fullPastedText({ input, blocks: pastedTextBlocks });
+  const disposition = classifyCommandInput(schedulePrompt);
   const canSubmitSideQuestion = isLoading && disposition.kind === 'app-action' && disposition.command.actionId === 'open-side-chat';
   const canSubmitCommand = isLoading && disposition.kind !== 'allow' && !canSubmitSideQuestion;
-  const canQueueDraft = capabilities.queue !== false && isLoading && hasDraftText && disposition.kind === 'allow';
-  const canSteer = canQueueDraft
-    && attachedImages.length === 0
-    && isAutoSendable(disposition);
+  const showSteer = capabilities.queue !== false && isLoading;
+  const canQueueDraft = showSteer && hasDraftText && disposition.kind === 'allow';
+  const canSteer = canQueueDraft && !composerFrozen && attachedImages.length === 0;
   const submitHint = sendByCtrlEnter
     ? t('input.hintText.ctrlEnter')
     : t('input.hintText.enter');
@@ -404,6 +403,9 @@ export default function ChatComposer({
           requiresReview={draft.requiresReview}
           position={index + 1}
           total={queuedDrafts.length}
+          onSteer={showSteer && !composerFrozen && draft.id && !draft.handingOff && !draft.pendingSteer
+            && !draft.requiresReview && !draft.images.length && draft.content.trim() && isAutoSendable(classifyCommandInput(draft.content))
+            ? (event) => onSteer(event, draft.id) : undefined}
           onEdit={() => onEditQueuedDraft(index)}
           onDelete={() => onDeleteQueuedDraft(index)}
           onMoveUp={index > 0 ? () => onMoveQueuedDraft(index, index - 1) : undefined}
@@ -707,10 +709,11 @@ export default function ChatComposer({
               disabled={composerFrozen || attachedImages.length > 0 || !hasDraftText || disposition.kind !== 'allow'}
               onScheduled={(scheduledPrompt) => { setScheduleRevision(value => value + 1); onScheduleSent?.(scheduledPrompt); }}
             />}
-            {canSteer && (
+            {showSteer && (
               <PromptInputButton
                 onClick={onSteer}
-                disabled={composerFrozen}
+                disabled={!canSteer}
+                data-run-control="steer"
                 tooltip={{ content: t('input.queue.steerNow') }}
                 aria-label={t('input.queue.steerNow')}
                 className="shrink-0 rounded-full border border-border/70 bg-background/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"

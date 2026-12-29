@@ -708,14 +708,16 @@ function ChatInterface({
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
         {showLanding ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[10vh] sm:px-6">
-            <div className="w-full max-w-184">
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto sm:px-6 sm:pb-[10vh]">
+            <div className="flex w-full max-w-184 flex-1 flex-col justify-center px-4 sm:mt-auto sm:flex-none sm:px-0">
               <h1 className="text-center text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                 {chatMode ? 'What can I help with?' : t('newSession.greeting', { defaultValue: 'What are we building today?' })}
               </h1>
               <p className="mt-2 mb-8 text-center text-sm text-muted-foreground">
                 {chatMode ? 'Ask a question, explore a topic or write something.' : t('newSession.subtitle', { project: selectedProject.displayName, defaultValue: 'Gajae Code is ready to work in {{project}}.' })}
               </p>
+            </div>
+            <div className="w-full max-w-184 shrink-0 sm:mb-auto">
               {composerNode}
             </div>
           </div>

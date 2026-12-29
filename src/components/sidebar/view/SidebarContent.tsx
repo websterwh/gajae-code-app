@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { Trash2, Zap } from 'lucide-react';
 
@@ -13,7 +13,7 @@ import { showErrorToast } from '../../../stores/useToastStore';
 import type { Project } from '../../../types/app';
 import { useSidebarFilter } from '../hooks/useSidebarFilter';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, SessionWithProvider } from '../types/types';
-import { collectWorkRows, countWorkRows } from '../utils/workList';
+import { collectWorkRows, countWorkRows, type WorkRow } from '../utils/workList';
 
 import SidebarArchiveContent from './SidebarArchiveContent';
 import SidebarFilterInput from './SidebarFilterInput';
@@ -43,6 +43,7 @@ type SidebarContentProps = {
   onArchivedSessionClick: (session: ArchivedSessionListItem) => void;
   onRestoreArchivedSession: (sessionId: string) => void;
   onDeleteArchivedSession: (session: ArchivedSessionListItem) => void;
+  onSessionDelete?: (sessionId: string) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
   onSearch: () => void;
@@ -70,6 +71,7 @@ export default function SidebarContent({
   onArchivedSessionClick,
   onRestoreArchivedSession,
   onDeleteArchivedSession,
+  onSessionDelete,
   onRefresh,
   isRefreshing,
   onSearch,
@@ -89,6 +91,7 @@ export default function SidebarContent({
   });
   const [chooseWorkspace, setChooseWorkspace] = useState(false);
   const [creatingQuickChat, setCreatingQuickChat] = useState(false);
+  const [discardingQuickChat, setDiscardingQuickChat] = useState(false);
   const quickCreation = useRef(false);
   const conversationRequest = useRef(0);
   const preparedChatProject = useRef<Project | null>(null);
@@ -124,8 +127,10 @@ export default function SidebarContent({
   const listProps = filter.listProps;
   // Counts describe the whole workspace, not the filtered view: the heading is
   // a status line, and hiding a failed run behind a filter would be a lie.
-  const hideRunning = useSessionTabs()?.visible === true;
-  const workRows = collectWorkRows(modeProps).filter((row) => !hideRunning || row.status !== 'running');
+  const tabs = useSessionTabs();
+  const showWorkRow = (row: WorkRow) =>
+    row.status !== 'running' || !tabs?.visible || !tabs.tabs.some(tab => tab.id === row.session.id);
+  const workRows = collectWorkRows(modeProps).filter(showWorkRow);
   const workCounts = countWorkRows(workRows);
   // Work is a status area - what runs, waits, failed, or finished unread. It
   // appears when there is something to report and not before; a permanent
@@ -137,8 +142,6 @@ export default function SidebarContent({
   const filterQuery = filter.query;
   const noConversationOpen = projectListProps.selectedSession === null;
   const quickChat = useQuickChatStore((state) => state.quickChat);
-  // The disposable chat only earns a row once its first turn created a session;
-  // before that it is just the new conversation the composer is showing.
   const quickChatTarget = (() => {
     const sessionId = quickChat?.sessionId;
     if (!sessionId) return null;
@@ -213,37 +216,24 @@ export default function SidebarContent({
     },
   };
 
-  // The disposable chat is deleted when its conversation is left, and only
-  // then: opening the same page in another window and starting a chat there is
-  // not a reason to lose it. Its own trash button in the row deletes on demand.
-  const discardQuickChat = useCallback((active = useQuickChatStore.getState().quickChat) => {
-    useQuickChatStore.getState().clear();
-    if (!active?.sessionId) return;
-    const sessionId = active.sessionId;
-    // The disposable session is deleted on leave; remove only its tab and
-    // record the closure so a late running-session update cannot reopen it.
-    updateSessionTabs(current => closeTabs(current, [sessionId]));
-    // A temporary chat is disposable, and in a repository it usually runs in a
-    // managed worktree. Releasing that checkout refuses when it has changes,
-    // and the refusal used to be swallowed: the chip vanished while the
-    // conversation stayed in the list. Discarding the worktree is what a
-    // temporary chat's checkout is for, so the delete goes through.
-    void api.deleteSession(active.sessionId, true, { discardWorktree: true })
-      .catch(() => undefined)
-      .finally(() => onRefresh());
-  }, [onRefresh]);
-
-  // A move away from the open quick chat deletes it. Merely restoring it from
-  // storage on mount, or staying on it, does nothing.
-  const previousSelectedSessionId = useRef<string | null>(projectListProps.selectedSession?.id ?? null);
-  useEffect(() => {
-    const selected = projectListProps.selectedSession?.id ?? null;
-    const previous = previousSelectedSessionId.current;
-    previousSelectedSessionId.current = selected;
-    const active = useQuickChatStore.getState().quickChat;
-    if (!active?.sessionId || active.sessionId !== previous || active.sessionId === selected) return;
-    discardQuickChat(active);
-  }, [discardQuickChat, projectListProps.selectedSession?.id]);
+  const discardQuickChat = async () => {
+    const id = quickChat?.sessionId;
+    if (!id || discardingQuickChat) return;
+    setDiscardingQuickChat(true);
+    try {
+      const response = await api.deleteSession(id, true, { discardWorktree: true });
+      if (!response.ok) throw new Error(`Could not delete Quick chat (${response.status}).`);
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Could not delete Quick chat.');
+      return;
+    } finally {
+      setDiscardingQuickChat(false);
+    }
+    if (onSessionDelete) onSessionDelete(id);
+    else updateSessionTabs(current => closeTabs(current, [id]));
+    if (useQuickChatStore.getState().quickChat?.sessionId === id) useQuickChatStore.getState().clear();
+    void onRefresh();
+  };
 
   const createConversation = async () => {
     const request = ++conversationRequest.current;
@@ -260,7 +250,6 @@ export default function SidebarContent({
       }
       // A late response must never switch the user back from Code.
       if (request !== conversationRequest.current) return;
-      discardQuickChat();
       setMode('chat');
       projectListProps.onNewSession(project);
       void onRefresh();
@@ -276,7 +265,6 @@ export default function SidebarContent({
     const candidates = projectListProps.projects.filter(item => isChatProject(item) === (next === 'chat'));
     const previous = lastModeSelection.current[next];
     const project = candidates.find(item => item.projectId === previous?.projectId) ?? candidates[0];
-    discardQuickChat();
     if (project) {
       const saved = project.sessions?.find(item => item.id === previous?.sessionId);
       const target = saved ?? project.sessions?.[0];
@@ -293,19 +281,18 @@ export default function SidebarContent({
     if (!project) {
       return;
     }
-    // An ordinary conversation ends the temporary one, even when the selection
-    // itself does not change (leaving a quick chat with nothing selected used
-    // to keep its row alive).
-    discardQuickChat();
     projectListProps.onNewSession(project);
   };
 
   const createQuickChat = async () => {
+    if (quickChatRow) {
+      listProps.onSessionSelect(quickChatRow.session, quickChatRow.projectId);
+      return;
+    }
     if (quickCreation.current) return;
     quickCreation.current = true;
     setCreatingQuickChat(true);
     const selection = selectionRef.current;
-    const previous = useQuickChatStore.getState().quickChat;
     try {
       // Allocate the disposable workspace and session BEFORE showing the chat,
       // so the header, shell, tools and first message all use its actual cwd.
@@ -317,16 +304,14 @@ export default function SidebarContent({
       const id = payload.data?.sessionId;
       const project = payload.data?.project;
       if (!id || !project?.projectId) throw new Error('No disposable workspace returned.');
-      if (selectionRef.current !== selection || useQuickChatStore.getState().quickChat !== previous) {
-        await api.deleteSession(id, true, { discardWorktree: true });
-        return;
-      }
-      discardQuickChat(previous);
       const store = useQuickChatStore.getState();
       store.start(project.projectId, projectListProps.selectedSession?.id ?? null);
-      store.attachSession(project.projectId, id, project.projectId);
-      projectListProps.onProjectSelect(project);
-      projectListProps.onSessionSelect({ id, summary: '', __provider: 'gjc', __projectId: project.projectId }, project.projectId);
+      store.attachSession(project.projectId, id, project);
+      // A late allocation still belongs to the chip, not the newly selected tab.
+      if (selectionRef.current === selection) {
+        projectListProps.onProjectSelect(project);
+        projectListProps.onSessionSelect({ id, summary: '', __provider: 'gjc', __projectId: project.projectId }, project.projectId);
+      }
       void onRefresh();
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : 'Could not start Quick chat.');
@@ -376,26 +361,26 @@ export default function SidebarContent({
               onClose={() => setChooseWorkspace(false)}
               onSelect={(project) => {
                 setChooseWorkspace(false);
-                discardQuickChat();
                 projectListProps.onNewSession(project);
               }}
               onCreateProject={() => { setChooseWorkspace(false); onCreateProject(); }}
             />
           )}
-          {mode === 'code' && quickChatRow ? (
+          {quickChatRow ? (
             <div className="mx-2 mb-2 flex items-center gap-1 rounded-lg border border-border bg-card/60 pl-2.5">
               <Zap className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <button
                 type="button"
                 onClick={() => listProps.onSessionSelect(quickChatRow.session, quickChatRow.projectId)}
                 className="min-w-0 flex-1 truncate py-1.5 text-left text-xs font-medium text-foreground"
-                title="Quick chat — deleted when you leave this chat"
+                title="Open Quick chat"
               >
                 Quick chat
               </button>
               <button
                 type="button"
-                onClick={() => discardQuickChat()}
+                onClick={() => { void discardQuickChat(); }}
+                disabled={discardingQuickChat}
                 aria-label="Delete quick chat"
                 title="Delete quick chat"
                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -452,7 +437,7 @@ export default function SidebarContent({
                 onOpenChange={setWorkOpen}
                 trailing={<SidebarWorkCounts counts={workCounts} t={t} />}
               >
-                <SidebarWorkList projectListProps={workProps} hideRunning={hideRunning} />
+                <SidebarWorkList projectListProps={workProps} showWorkRow={showWorkRow} />
               </SidebarSection>
             )}
             <section id="sidebar-projects-content" aria-label={t('projects.title')}>

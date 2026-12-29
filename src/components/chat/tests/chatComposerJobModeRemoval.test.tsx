@@ -279,7 +279,8 @@ test('commands cannot bypass their normal pipeline through the steering action',
 
   assert.match(html, /data-run-control="command"/);
   assert.doesNotMatch(html, /data-run-control="queue"/);
-  assert.doesNotMatch(html, /aria-label="input\.queue\.steerNow"/);
+  const steer = html.split('<button').find(fragment => fragment.includes('data-run-control="steer"'));
+  assert.match(steer?.split('>')[0] ?? '', /disabled=""/);
 });
 
 test('the composer shows context fullness as a ring left of the send button', () => {

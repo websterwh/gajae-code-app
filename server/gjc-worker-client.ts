@@ -1588,6 +1588,14 @@ export class GjcWorkerSupervisor {
     return Boolean(runId && this.runs.has(runId));
   }
 
+  hasActiveAppSession(appSessionId: string): boolean {
+    // Registration precedes worker startup and the provider session alias.
+    for (const run of this.runs.values()) {
+      if (run.appScope === appSessionId) return true;
+    }
+    return false;
+  }
+
   active(): string[] {
     return [...this.runs.keys()];
   }

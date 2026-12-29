@@ -14,7 +14,7 @@ import { getSessionTabsSnapshot, subscribeSessionTabs, updateSessionTabs } from 
 
 type VisibleTab = SessionTab & { status: SessionStatus };
 type TabsContext = {
-  visible: boolean; style: SessionTabStyle; activeId: string | null; tabs: VisibleTab[]; background: VisibleTab[];
+  visible: boolean; style: SessionTabStyle; activeId: string | null; tabs: VisibleTab[];
   select: (id: string) => void; close: (ids: string[]) => void; pin: (id: string) => void;
   move: (from: string, to: string) => void; newSession: () => void;
   rename: (id: string, title: string) => Promise<void>;
@@ -87,26 +87,11 @@ export function SessionTabsProvider({ children, projects, project, session, acti
     // Unknown/restored drafts are retained until their contents are known.
     updateSessionTabs((current) => closeEmptyDraftTabs(current, activeId, draftEmptiness.current, promotedDraft?.draftId));
   }, [activeId, promotedDraft?.draftId, visible]);
-  useEffect(() => {
-    if (!visible) return;
-    updateSessionTabs((current) => {
-      let next = current;
-      for (const id of processing.keys()) {
-        if (next.closed.includes(id) || next.tabs.some((tab) => tab.id === id)) continue;
-        next = openTab(next, lookup.get(id) ?? { id, title: id, project: '', pinned: false });
-      }
-      return next;
-    });
-    // The registry, not title updates, determines when a new background run opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processing, visible]);
   const decorate = useCallback((tab: SessionTab): VisibleTab => {
     const entry = { ...tab, ...lookup.get(tab.id), pinned: tab.pinned };
     return { ...entry, title: quickChat?.sessionId === tab.id && (entry.title === 'New session' || entry.title === tab.id) ? 'Quick chat' : entry.title, status: getStatus(tab.id) };
   }, [getStatus, lookup, quickChat?.sessionId]);
   const tabs = useMemo(() => state.tabs.map(decorate), [state.tabs, decorate]);
-  const background = useMemo(() => [...processing.keys()].filter((id) => !state.tabs.some((tab) => tab.id === id))
-    .map((id) => decorate(lookup.get(id) ?? { id, title: id, project: '', pinned: false })), [processing, state.tabs, decorate, lookup]);
   const select = useCallback((id: string) => {
     updateSessionTabs((current) => openTab(current, lookup.get(id) ?? current.tabs.find((tab) => tab.id === id) ?? { id, title: id, project: '', pinned: false }));
     const draft = state.tabs.find((tab) => tab.id === id && tab.draftProjectId);
@@ -141,7 +126,7 @@ export function SessionTabsProvider({ children, projects, project, session, acti
   }, [newSession, openDraft, tabProject]);
   const pin = useCallback((id: string) => updateSessionTabs(current => togglePin(current, id)), []);
   const move = useCallback((from: string, to: string) => updateSessionTabs(current => moveTab(current, from, to)), []);
-  const value = useMemo(() => ({ visible, style, activeId, tabs, background, select, close, newSession: createTab, rename, reportDraft, pin, move }),
-    [visible, style, activeId, tabs, background, select, close, createTab, rename, reportDraft, pin, move]);
+  const value = useMemo(() => ({ visible, style, activeId, tabs, select, close, newSession: createTab, rename, reportDraft, pin, move }),
+    [visible, style, activeId, tabs, select, close, createTab, rename, reportDraft, pin, move]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

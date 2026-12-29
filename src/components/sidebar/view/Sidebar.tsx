@@ -183,6 +183,7 @@ function Sidebar(props: SidebarProps) {
           onArchivedSessionClick={controller.openArchivedSession}
           onRestoreArchivedSession={controller.restoreArchivedSession}
           onDeleteArchivedSession={(session) => controller.showDeleteSessionConfirmation(session.projectId, session.sessionId, session.sessionTitle, session.provider, { isArchived: true })}
+          onSessionDelete={onSessionDelete}
           onRefresh={() => { void controller.refreshProjects(); }}
           isRefreshing={controller.isRefreshing}
           onSearch={palette.openCommandPalette}

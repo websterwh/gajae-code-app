@@ -97,7 +97,7 @@ const modelCatalog = {
   },
 };
 
-type SessionLandingHarness = { selectedId: string; select?: (id: string) => void; requests: string[] };
+type SessionLandingHarness = { selectedId: string; select?: (id: string) => void; requests: string[]; sent?: unknown[] };
 
 function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentRequests: unknown[] = [], sessionHarness?: SessionLandingHarness) {
   class Socket {
@@ -129,10 +129,24 @@ function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentR
     if (sessionHarness) sessionHarness.select = setSelectedId;
     const selectedSession = useMemo(() => selectedId ? { id: selectedId, provider: 'gjc' as const } : null, [selectedId]);
     return <ChatInterface selectedProject={project}
-      selectedSession={selectedSession} processingSessions={sessionHarness ? running : undefined} onNavigateToSession={onNavigateToSession} ws={null} sendMessage={() => false} sessionStore={useSessionStore()} />;
+      selectedSession={selectedSession} processingSessions={sessionHarness ? running : undefined} onNavigateToSession={onNavigateToSession} ws={null}
+      sendMessage={frame => { sessionHarness?.sent?.push(frame); return Boolean(sessionHarness?.sent); }} sessionStore={useSessionStore()} />;
   }
   return render(<QueryClientProvider client={client}><I18nextProvider i18n={i18n}><AuthProvider><WebSocketProvider><App /></WebSocketProvider></AuthProvider></I18nextProvider></QueryClientProvider>);
 }
+
+test('switching back restores Steer and targets Stop at the running session', async () => {
+  const harness: SessionLandingHarness = { selectedId: 'tail-a', requests: [], sent: [] };
+  const view = mountLandingComposer(undefined, [], harness);
+  await view.findByText('Transcript tail-a');
+  act(() => harness.select!('tail-b'));
+  await view.findByText('Transcript tail-b');
+  assert.equal(view.queryByRole('button', { name: /Stop · Esc/ }), null);
+  act(() => harness.select!('tail-a'));
+  await view.findByRole('button', { name: english.input.queue.steerNow });
+  fireEvent.click(view.getByRole('button', { name: /Stop · Esc/ }));
+  assert.deepEqual(harness.sent?.at(-1), { type: 'chat.abort', sessionId: 'tail-a' });
+});
 
 test('returning to a warm running session holds the transcript until it lands at the tail', async () => {
   const harness: SessionLandingHarness = { selectedId: 'tail-a', requests: [] };
