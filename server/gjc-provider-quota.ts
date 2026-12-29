@@ -30,8 +30,10 @@ export const PROVIDER_QUOTA_FRESH_MS = 5 * 60_000;
 
 /** A status widget must not wait for every upstream provider indefinitely.
  * The underlying SDK request remains owned by its caller until it settles.
+ * Longer than the SDK's own 10 second limit for `agy usage`, which takes about
+ * 3 seconds on an idle machine.
  */
-export const PROVIDER_QUOTA_PROBE_MS = 5_000;
+export const PROVIDER_QUOTA_PROBE_MS = 12_000;
 
 export function awaitProviderQuotaProbe<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
