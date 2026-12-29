@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import { collectSessionRows, collectWorkRows } from '../utils/workList';
+import { collectSessionRows, collectWorkRows, type WorkRow } from '../utils/workList';
 
 import SidebarProjectsState from './SidebarProjectsState';
 import SidebarSessionItem from './SidebarSessionItem';
@@ -9,10 +9,10 @@ import type { SidebarProjectListProps } from './SidebarProjectList';
 type SidebarWorkListProps = {
   readonly projectListProps: SidebarProjectListProps;
   readonly allSessions?: boolean;
-  readonly hideRunning?: boolean;
+  readonly showWorkRow?: (row: WorkRow) => boolean;
 };
 
-export default function SidebarWorkList({ projectListProps, allSessions = false, hideRunning = false }: SidebarWorkListProps) {
+export default function SidebarWorkList({ projectListProps, allSessions = false, showWorkRow }: SidebarWorkListProps) {
   const {
     projects,
     filteredProjects,
@@ -43,7 +43,8 @@ export default function SidebarWorkList({ projectListProps, allSessions = false,
     t,
   } = projectListProps;
 
-  const sessionRows = (allSessions ? collectSessionRows : collectWorkRows)({ filteredProjects, getProjectSessions, getSessionStatus }).filter((row) => allSessions || !hideRunning || row.status !== 'running');
+  const rows = (allSessions ? collectSessionRows : collectWorkRows)({ filteredProjects, getProjectSessions, getSessionStatus });
+  const sessionRows = showWorkRow ? rows.filter(showWorkRow) : rows;
   // Active is a status list, not a browse: a running conversation left behind
   // a "Show more" button is exactly what this section exists to surface, so it
   // pulls every remaining page of the projects it draws from on its own. The

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Check, ChevronDown, Loader2, Pin, Plus, X } from 'lucide-react';
+import { Bot, Check, Loader2, Pin, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useSessionTabs } from '../SessionTabsContext';
@@ -28,7 +28,7 @@ export default function SessionTabStrip() {
   const savingRef = useRef(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; dragging: boolean; target: string | null; holdTimer: number | null; captureTarget: Element | null } | null>(null);
+  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; armed: boolean; dragging: boolean; target: string | null; holdTimer: number | null; captureTarget: Element | null } | null>(null);
   const suppressClick = useRef(false);
   const [drag, setDrag] = useState<{ source: string; target: string | null } | null>(null);
   const moveRef = useRef(context?.move);
@@ -78,17 +78,21 @@ export default function SessionTabStrip() {
       const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
       if (!current.dragging) {
         if (current.pointerType === 'touch') {
-          if (distance >= 12) {
-            clearTimer(current);
-            gesture.current = null;
+          // Moving before the hold completes is a scroll, not a reorder.
+          if (!current.armed) {
+            if (distance >= 12) {
+              clearTimer(current);
+              gesture.current = null;
+            }
+            return;
           }
-          return;
-        }
-        if (distance < 5) return;
+          if (distance < 12) return;
+        } else if (distance < 5) return;
       }
       clearTimer(current);
       if (!current.dragging) {
         current.dragging = true;
+        setMenu(null);
         try {
           (current.captureTarget as HTMLElement | null)?.setPointerCapture?.(current.pointerId);
         } catch { /* Synthetic events or detached nodes may not support pointer capture. */ }
@@ -130,7 +134,7 @@ export default function SessionTabStrip() {
       if (event.key === 'Escape' && gesture.current) cancel();
     };
     const preventScroll = (event: TouchEvent) => {
-      if (gesture.current?.pointerType === 'touch' && gesture.current.dragging && event.cancelable) {
+      if (gesture.current?.pointerType === 'touch' && gesture.current.armed && event.cancelable) {
         event.preventDefault();
       }
     };
@@ -154,17 +158,16 @@ export default function SessionTabStrip() {
       setDrag(null);
     };
   }, [visible]);
-  const [showBackground, setShowBackground] = useState(false);
   useEffect(() => {
-    if (!menu && !showBackground) return;
+    if (!menu) return;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setMenu(null); setShowBackground(false); }
+      if (event.key === 'Escape') setMenu(null);
     };
     window.addEventListener('keydown', dismiss);
     return () => window.removeEventListener('keydown', dismiss);
-  }, [menu, showBackground]);
+  }, [menu]);
   if (!context?.visible) return null;
-  const { tabs, activeId, background, style, select, close, pin, move, newSession, rename } = context;
+  const { tabs, activeId, style, select, close, pin, move, newSession, rename } = context;
   const startRename = (id: string, name: string) => {
     if (!savingRef.current) setEditing({ id, name });
   };
@@ -213,6 +216,7 @@ export default function SessionTabStrip() {
               source: tab.id,
               startX: event.clientX,
               startY: event.clientY,
+              armed: false,
               dragging: false,
               target: null as string | null,
               holdTimer: null as number | null,
@@ -222,11 +226,8 @@ export default function SessionTabStrip() {
               next.holdTimer = window.setTimeout(() => {
                 next.holdTimer = null;
                 if (gesture.current !== next) return;
-                next.dragging = true;
-                suppressClick.current = true;
-                try {
-                  (next.captureTarget as HTMLElement | null)?.setPointerCapture?.(next.pointerId);
-                } catch { /* Synthetic events or detached nodes may not support pointer capture. */ }
+                // Only arm: a release without movement stays a tap or long press.
+                next.armed = true;
                 setDrag({ source: next.source, target: next.target });
               }, 200);
             }
@@ -238,7 +239,7 @@ export default function SessionTabStrip() {
             touchAction: drag?.source === tab.id ? 'none' : undefined,
           }}
           onAuxClick={(event) => { if (event.button === 1 && !currentEdit) { event.preventDefault(); closeTabs([tab.id]); } }}
-          onContextMenu={(event) => { if (currentEdit || gesture.current?.dragging) { event.preventDefault(); return; } event.preventDefault(); setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
+          onContextMenu={(event) => { if (currentEdit || gesture.current?.dragging) { event.preventDefault(); return; } event.preventDefault(); if (gesture.current?.pointerType === 'touch') suppressClick.current = true; setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
           className={`group flex max-w-48 shrink-0 items-center gap-1 border border-transparent px-1.5 ${style === 'compact' ? 'h-10' : 'h-8'} ${style === 'browser' ? 'rounded-t-md' : 'rounded-md'} ${selected ? 'border-border bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'} ${selected && style === 'browser' ? 'border-t-primary' : ''}`}>
           {currentEdit ? (
             <form className="flex w-40 min-w-0 items-center gap-1" onSubmit={(event) => { event.preventDefault(); void saveRename(); }}>
@@ -299,14 +300,6 @@ export default function SessionTabStrip() {
       {!activeId && <span className="shrink-0 rounded-md bg-muted px-2 py-1.5 text-xs text-foreground">New session</span>}
     </div>
     <button type="button" title="New session" aria-label="New session" onClick={newSession} className="shrink-0 rounded p-2 text-muted-foreground hover:bg-accent hover:text-foreground"><Plus className="size-4" /></button>
-    {background.length > 0 && <div className="relative shrink-0">
-      <button type="button" title="Background sessions" aria-label={`Background sessions: ${background.length}`} aria-expanded={showBackground} onClick={() => setShowBackground(!showBackground)}
-        className="flex items-center gap-1 rounded p-2 text-xs text-muted-foreground hover:bg-accent"><Loader2 className="size-3 animate-spin text-primary" />{background.length}<ChevronDown className="size-3" /></button>
-      {showBackground && <div className="absolute top-full right-0 z-40 max-h-64 w-56 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
-        <div className="px-3 py-1 text-xs text-muted-foreground">Background sessions</div>
-        {background.map((tab) => <button key={tab.id} type="button" className={menuClass} onClick={() => { select(tab.id); setShowBackground(false); }}><span className="flex items-center gap-2"><Status status={tab.status}/><span className="truncate">{tab.title}</span></span></button>)}
-      </div>}
-    </div>}
     {menu && target && <>
       <button type="button" aria-label="Dismiss tab menu" className="fixed inset-0 z-40 cursor-default" onClick={() => setMenu(null)} onContextMenu={(event) => { event.preventDefault(); setMenu(null); }} />
       <div className="fixed z-50 w-44 rounded-md border border-border bg-popover p-1 shadow-lg" style={{ left: Math.max(4, menu.x), top: Math.max(4, menu.y) }}>

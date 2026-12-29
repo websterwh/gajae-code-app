@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
+import type { FormEvent } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 
 import type { Project, ProjectSession } from '../../../types/app';
@@ -556,6 +557,31 @@ test('a failed upload after unmount cannot report into a replacement chat', asyn
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('queued steering targets the running session once and preserves the composer on rejection', async () => {
+  const sent: unknown[] = [];
+  const view = composer({ currentSessionId: 'quick', isLoading: true, canAbortSession: true, sendMessage: message => { sent.push(message); } });
+  typeText(view, 'queued direction');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  await waitFor(() => assert.equal(view.result.current.queuedDrafts[0]?.handingOff, false));
+  const id = view.result.current.queuedDrafts[0].id;
+  assert.ok(id);
+  typeText(view, 'unrelated input');
+  act(() => {
+    view.result.current.handleSteer(submit(), id);
+    view.result.current.handleSteer(submit(), id);
+  });
+  const [pending] = view.result.current.queuedDrafts;
+  assert.ok(pending.pendingSteer);
+  assert.notEqual(pending.id, id);
+  assert.deepEqual(sent, [{ type: 'chat.steer', sessionId: 'quick', content: 'queued direction', requestId: pending.id }]);
+  act(() => view.result.current.resolveSteerResult(pending.content, false, 'quick', pending.id));
+  assert.equal(view.result.current.queuedDrafts.length, 1);
+  assert.equal(view.result.current.queuedDrafts[0].pendingSteer, false);
+  assert.equal(view.result.current.input, 'unrelated input');
+  act(() => view.result.current.handleAbortSession());
+  assert.deepEqual(sent[1], { type: 'chat.abort', sessionId: 'quick' });
+});
+
 test('out-of-order and duplicate steering replies settle only the matching request ID', () => {
   const view = composer({ selectedSession: session('a'), isLoading: true });
   typeText(view, 'same steer');
@@ -992,4 +1018,21 @@ test('a follow-up syncing to the server is not double-sent locally if the turn f
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('measuring a shrinking draft holds the height around the textarea', () => {
+  const view = composer({ selectedSession: session('session-a') });
+  const wrapper = document.createElement('div');
+  const textarea = wrapper.appendChild(document.createElement('textarea'));
+  document.body.append(wrapper);
+  let heldWhileMeasuring = '';
+  Object.defineProperty(wrapper, 'offsetHeight', { value: 96 });
+  Object.defineProperty(textarea, 'scrollHeight', { get: () => { heldWhileMeasuring = wrapper.style.minHeight; return 48; } });
+
+  act(() => { view.result.current.handleTextareaInput({ currentTarget: textarea } as unknown as FormEvent<HTMLTextAreaElement>); });
+
+  assert.equal(heldWhileMeasuring, '96px');
+  assert.equal(wrapper.style.minHeight, '');
+  assert.equal(textarea.style.height, '48px');
+  wrapper.remove();
 });

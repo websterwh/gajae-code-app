@@ -280,3 +280,26 @@ test('a streamed frame reaches subscribers without rendering every socket consum
   assert.deepEqual(page.events, ['stream_delta']);
   assert.equal(page.renders(), before);
 });
+
+test('a handshake that hangs is abandoned so that the next attempt can run', async () => {
+  const page = mountHidden(false);
+  await waitFor(() => assert.equal(sockets.length, 1));
+  await page.fire(10_000);
+  assert.equal(sockets[0].readyState, 3);
+  await page.fire(3_000);
+  assert.equal(sockets.length, 2);
+  page.open();
+  page.retry();
+  assert.equal(sockets[1].readyState, 1, 'an opened socket is no longer timed');
+});
+
+test('a refused send reconnects without waiting out the delay', async () => {
+  const page = mountHidden(false);
+  await waitFor(() => assert.equal(sockets.length, 1));
+  page.open();
+  page.dropped();
+  act(() => { assert.equal(page.view.result.current.sendMessage({ type: 'chat.send' }), false); });
+  assert.equal(sockets.length, 2);
+  act(() => { assert.equal(page.view.result.current.sendMessage({ type: 'chat.send' }), false); });
+  assert.equal(sockets.length, 2, 'a connection in progress is left alone');
+});

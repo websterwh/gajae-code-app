@@ -91,6 +91,11 @@ export async function quotaAvailable(schedule: Pick<Schedule, 'model' | 'dueAt'>
     && entry.windows.every(window => typeof window.remainingPercent === 'number' && window.remainingPercent > 0));
 }
 
+function withAttachments<T extends { id: string }>(task: T): T & { images?: AnyRecord[] } {
+  const images = readScheduleAttachments(task.id);
+  return images.length ? { ...task, images } : task;
+}
+
 export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDependencies = {}) {
   const scheduleRequest = deps.scheduleRequest ?? requestProductionSchedule;
   const isSessionProcessing = deps.isSessionProcessing ?? ((sessionId: string) => chatRunRegistry.isProcessing(sessionId));
@@ -111,10 +116,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     const after = typeof req.query.after === 'string' && req.query.after.length <= 128 ? req.query.after : '';
     const page = await requestProductionSchedule('list', { owner, after }) as { items?: Schedule[]; next?: string | null };
     if (Array.isArray(page?.items)) {
-      page.items = page.items.map((item) => {
-        const images = readScheduleAttachments(item.id);
-        return images.length ? { ...item, images } : item;
-      });
+      page.items = page.items.map(withAttachments);
     }
     return res.json(page);
   }));
@@ -129,7 +131,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     // message may have run since, so this comes before every other check.
     if (requestId) {
       const known = await scheduleRequest('get', { id: requestId, owner }) as Schedule | null;
-      if (known) return res.status(200).json({ id: requestId });
+      if (known) return res.status(200).json(withAttachments(known));
     }
     if (typeof sessionId !== 'string' || !availableSession(sessionId)) return res.status(400).json({ error: 'Choose an existing, persistent GJC session.' });
     const hasValidModel = typeof model === 'string' && model.length <= 256 && (mode === 'quota' ? Boolean(directProvider(model)) : (model === '' || Boolean(directProvider(model))));
@@ -149,9 +151,11 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     }
     const images = filterImagesToUploadStore(body.images);
     const id = requestId ?? randomUUID();
-    const created = await scheduleRequest('create', { id, owner, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt }) as Record<string, unknown>;
+    const task = { id, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt };
+    await scheduleRequest('create', { ...task, owner });
     if (images.length) saveScheduleAttachments(id, images);
-    return res.status(201).json(images.length ? { ...created, images } : created);
+    // The whole record, so the composer can show its queued card at once.
+    return res.status(201).json({ ...task, state: 'scheduled', ...(images.length ? { images } : {}) });
   }));
 
   router.get('/:id', asyncHandler(async (req, res) => {
@@ -163,8 +167,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     // need the whole message.
     const task = await requestProductionSchedule('get', { id, owner }) as Schedule | null;
     if (!task) return res.status(404).json({ error: 'Schedule not found.' });
-    const images = readScheduleAttachments(id);
-    return res.json(images.length ? { ...task, images } : task);
+    return res.json(withAttachments(task));
   }));
 
   router.patch('/:id', asyncHandler(async (req, res) => {

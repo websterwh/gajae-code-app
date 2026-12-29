@@ -611,12 +611,17 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   }, [isLoading, onRetryLastTurn]);
   useEffect(() => { retryAfterStop.current = false; }, [composerOwner]);
 
-  const handleSteer = useCallback((event: FormEvent<HTMLFormElement> | MouseEvent | TouchEvent | KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleSteer = useCallback((event: FormEvent<HTMLFormElement> | MouseEvent | TouchEvent | KeyboardEvent<HTMLTextAreaElement>, queuedId?: string) => {
     event.preventDefault();
-    const text = fullPastedText({ ...decodePastedTextDraft(storedInputRef.current), input: inputRef.current });
-    const id = selectedSession?.id || currentSessionId || null;
-    if (!draftReady || !isLoading || !text.trim() || !selectedProject || !id || attachedImages.length || !isAutoSendable(classifyCommandInput(text))) return;
-    const draft: QueuedDraft = { id: `steer_${randomUUID()}`, content: text, images: [], options: optionsFor(text), pendingSteer: true, steeredAt: Date.now() };
+    const id = conversation;
+    if (!draftReady || !isLoading || !selectedProject || !id) return;
+    const route = { projectId: selectedProject.projectId, conversation: id };
+    const queued = queuedId === undefined ? undefined : restoreQueue(route).find(item => item.id === queuedId);
+    // Never promote a stale click, an unresolved handoff, or a recovered intent.
+    if (queuedId !== undefined && (!queued || queued.handingOff || queued.pendingSteer || queued.requiresReview)) return;
+    const text = queued?.content ?? fullPastedText({ ...decodePastedTextDraft(storedInputRef.current), input: inputRef.current });
+    if (!text.trim() || (queued?.images ?? attachedImages).length || !isAutoSendable(classifyCommandInput(text))) return;
+    const draft: QueuedDraft = { id: `steer_${randomUUID()}`, content: text, images: [], options: queued?.options ?? optionsFor(text), pendingSteer: true, steeredAt: Date.now() };
     const finishOperation = beginComposerOperation('steer', draft.id);
     if (!finishOperation) return;
     let sent: boolean | void;
@@ -630,13 +635,17 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     // neither a later turn nor a remount can send the same instruction again.
     const key = steerKey(id, text);
     const pending = steerWaiting.current.get(key) || [];
-    pending.push({ draft, route: { projectId: selectedProject.projectId, conversation: id } });
+    pending.push({ draft, route });
     steerWaiting.current.set(key, pending);
     queueOwner.current = composerOwner;
-    setQueuedDrafts((q) => [...q, { ...draft, pendingSteer: true }]);
-    clearComposer();
-    eraseDraft(id);
-  }, [addMessage, attachedImages.length, clearComposer, composerOwner, currentSessionId, draftReady, eraseDraft, isLoading, optionsFor, selectedProject, selectedSession?.id, sendMessage, setQueuedDrafts]);
+    if (queued) {
+      setQueuedDrafts((q) => q.map(item => item.id === queuedId ? draft : item));
+    } else {
+      setQueuedDrafts((q) => [...q, draft]);
+      clearComposer();
+      eraseDraft(id);
+    }
+  }, [addMessage, attachedImages, clearComposer, composerOwner, conversation, draftReady, eraseDraft, isLoading, optionsFor, restoreQueue, selectedProject, sendMessage, setQueuedDrafts]);
   const resolveSteerResult = useCallback((content: string, accepted: boolean, sessionId: string | null = conversation, requestId?: string, steeredAt?: string) => {
     if (!sessionId) return;
     const key = steerKey(sessionId, content);
@@ -783,11 +792,17 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     } else {
       const scrollTop = target.scrollTop;
       const scrollLeft = target.scrollLeft;
+      // Measuring collapses the textarea for a moment. Hold the wrapper so the
+      // transcript above is not resized (and its scroll clamped) meanwhile.
+      const wrapper = target.parentElement;
+      const heldMinHeight = wrapper?.style.minHeight ?? '';
+      if (wrapper) wrapper.style.minHeight = `${wrapper.offsetHeight}px`;
       target.style.height = 'auto';
       height = Math.max(22, target.scrollHeight);
       const nextHeight = `${height}px`;
       if (previousHeight !== nextHeight) target.style.height = nextHeight;
       else target.style.height = previousHeight;
+      if (wrapper) wrapper.style.minHeight = heldMinHeight;
       if (target.scrollTop !== scrollTop) target.scrollTop = scrollTop;
       if (target.scrollLeft !== scrollLeft) target.scrollLeft = scrollLeft;
     }

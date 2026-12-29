@@ -86,7 +86,8 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null, enabled = 
  * Fullscreen image overlay in the claude.ai style: dark backdrop, centered
  * image, closes on backdrop click, close button, or Escape.
  */
-function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+/** Full-screen preview of one image or video. Being modal, it also holds off the sidebar swipe and Escape-to-stop. */
+export function MediaLightbox({ src, alt, video = false, onClose }: { src: string; alt: string; video?: boolean; onClose: () => void }) {
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -101,25 +102,36 @@ function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClos
   return createPortal(
     <div
       className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 backdrop-blur-xs"
-      onClick={onClose}
+      // React events leave a portal through its owner; the composer must not see these.
+      onClick={(event) => { event.stopPropagation(); onClose(); }}
       role="dialog"
       aria-modal="true"
       aria-label={alt}
     >
       <button
         type="button"
-        onClick={onClose}
-        aria-label="Close image preview"
+        aria-label={video ? 'Close video preview' : 'Close image preview'}
         className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white transition-colors hover:bg-white/20"
       >
         <X className="h-5 w-5" />
       </button>
-      <img
-        src={src}
-        alt={alt}
-        onClick={(event) => event.stopPropagation()}
-        className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
-      />
+      {video ? (
+        <video
+          src={src}
+          aria-label={alt}
+          controls
+          playsInline
+          onClick={(event) => event.stopPropagation()}
+          className="max-h-[80vh] max-w-[92vw] rounded-lg shadow-2xl"
+        />
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          onClick={(event) => event.stopPropagation()}
+          className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
+        />
+      )}
     </div>,
     document.body,
   );
@@ -188,7 +200,7 @@ function ChatMessageImage({ image, projectId, toolImage = false }: { image: Chat
           className={toolImage ? "h-28 w-28 cursor-zoom-in object-contain" : "h-28 w-28 cursor-zoom-in object-cover transition-transform duration-200 hover:scale-105"}
         />
       </button>
-      {expanded && <ImageLightbox src={src} alt={alt} onClose={() => setExpanded(false)} />}
+      {expanded && <MediaLightbox src={src} alt={alt} onClose={() => setExpanded(false)} />}
     </>
   );
 }

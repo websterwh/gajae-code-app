@@ -53,26 +53,34 @@ object SessionNotifications {
     val at = data.optLong("at").takeIf { it > 0 }
     val manager = context.getSystemService(NotificationManager::class.java)
     val tag = "session:$session"
+    var posted: Pair<String, Int>? = null
+    val cancelled = mutableSetOf<Pair<String, Int>>()
+    fun cancel(id: Int) {
+      manager.cancel(tag, id)
+      cancelled += tag to id
+    }
     when (update(context) { it.handle(session, code, at, startedAt) }) {
       SessionEvents.Effect.NONE -> Unit
       SessionEvents.Effect.PROGRESS -> {
         if (!suppressDisplay) {
           progress(context, tag, session, title, body, startedAt)
+          posted = tag to PROGRESS
         }
-        manager.cancel(tag, ALERT)
+        cancel(ALERT)
       }
       SessionEvents.Effect.ALERT -> {
         if (!suppressDisplay) {
           alert(context, tag, session, title, body)
+          posted = tag to ALERT
         }
-        manager.cancel(tag, PROGRESS)
+        cancel(PROGRESS)
       }
       SessionEvents.Effect.REMOVE -> {
-        manager.cancel(tag, PROGRESS)
-        manager.cancel(tag, ALERT)
+        cancel(PROGRESS)
+        cancel(ALERT)
       }
     }
-    updateSummary(context, manager)
+    updateSummary(context, manager, posted, cancelled)
   }
 
   fun swiped(context: Context, session: String, startedAt: Long?) =
@@ -149,11 +157,17 @@ object SessionNotifications {
     return note
   }
 
-  private fun updateSummary(context: Context, manager: NotificationManager) {
-    val active = manager.activeNotifications.filter {
-      it.tag != SUMMARY_TAG && it.notification.group == SESSION_GROUP
-    }
-    if (active.isEmpty()) {
+  private fun updateSummary(
+    context: Context,
+    manager: NotificationManager,
+    posted: Pair<String, Int>?,
+    cancelled: Set<Pair<String, Int>>,
+  ) {
+    val active = manager.activeNotifications
+      .filter { it.tag != SUMMARY_TAG && it.notification.group == SESSION_GROUP }
+      .map { it.tag to it.id }
+    val count = sessionCount(active, posted, cancelled)
+    if (count == 0) {
       manager.cancel(SUMMARY_TAG, SUMMARY_ID)
       return
     }
@@ -167,7 +181,6 @@ object SessionNotifications {
       context, SUMMARY_TAG.hashCode(), open,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val count = active.size
     val summary = NotificationCompat.Builder(context, PROGRESS_CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(context.getString(R.string.app_name))

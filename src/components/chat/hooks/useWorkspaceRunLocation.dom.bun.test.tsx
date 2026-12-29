@@ -3,6 +3,8 @@ import { afterEach, test } from 'node:test';
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 
+import { applyUiPreferencePatch } from '../../../hooks/useUiPreferences';
+
 import { useWorkspaceRunLocation } from './useWorkspaceRunLocation';
 
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -44,4 +46,16 @@ test('two mounted draft composers in a workspace see the latest choice', () => {
   assert.equal(second.result.current.useWorktree, false);
   act(() => second.result.current.setUseWorktree(true));
   assert.equal(first.result.current.useWorktree, true);
+});
+
+test('a changed synced default supersedes remembered choices; an unchanged one keeps them', () => {
+  const view = renderHook(({ fallback }) => useWorkspaceRunLocation('synced', fallback, true), { initialProps: { fallback: true } });
+  act(() => view.result.current.setUseWorktree(false));
+  act(() => applyUiPreferencePatch({ defaultUseWorktree: true, voiceEnabled: true }));
+  assert.equal(view.result.current.useWorktree, false);
+  act(() => applyUiPreferencePatch({ defaultUseWorktree: false }));
+  act(() => view.result.current.setUseWorktree(false));
+  act(() => applyUiPreferencePatch({ defaultUseWorktree: true }));
+  view.rerender({ fallback: true });
+  assert.equal(view.result.current.useWorktree, true);
 });

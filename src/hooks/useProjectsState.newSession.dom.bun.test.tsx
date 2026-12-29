@@ -10,6 +10,8 @@ import { appShellRoutePaths } from '../components/app/appRoutes';
 import { getSessionTabsSnapshot, updateSessionTabs } from '../components/main-content/sessionTabsStore';
 import { openTab } from '../components/main-content/sessionTabsModel';
 import { resetAppShellStore } from '../stores/useAppShellStore';
+import { useQuickChatStore } from '../stores/useQuickChatStore';
+import { useSessionTabsPreferences } from '../stores/useSessionTabsPreferences';
 import type { Project, ProjectSession } from '../types/app';
 
 import type { SessionActivity } from './useSessionProtection';
@@ -100,6 +102,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useQuickChatStore.getState().clear();
+  useSessionTabsPreferences.setState({ enabled: false });
   localStorage.clear();
   resetAppShellStore();
 });
@@ -192,6 +196,28 @@ test('a fresh chat survives the projects-cache writes a running session keeps pu
   }
 });
 
+
+test('a hidden Quick chat restores its owner from the route and chip alongside normal draft tabs', async () => {
+  const restore = serveProjects(workspace);
+  try {
+    const disposable = project('quick-project', 'Quick chat');
+    useQuickChatStore.getState().start(disposable.projectId, running.id);
+    useQuickChatStore.getState().attachSession(disposable.projectId, 'quick-session', disposable);
+    useSessionTabsPreferences.setState({ enabled: true });
+    const app = mountShell('/session/quick-session');
+    await waitFor(() => assert.equal(app.getState().selectedProject?.fullPath, disposable.fullPath));
+    await waitFor(() => assert.equal(app.getState().projects.length, workspace.length));
+    await act(async () => { app.getState().handleNewSession(workspace[1]); });
+    await waitFor(() => assert.equal(app.getPathname(), '/'));
+    assert.match(app.getState().draftTabId ?? '', /^draft-tab:/);
+    assert.equal(app.getState().selectedProject?.projectId, 'project-2');
+    await act(async () => { app.getState().handleSessionSelect({ id: 'quick-session' }); });
+    await waitFor(() => assert.equal(app.getPathname(), '/session/quick-session'));
+    assert.equal(app.getState().selectedProject?.fullPath, disposable.fullPath);
+    assert.equal(app.getState().selectedSession?.__projectId, disposable.projectId);
+    assert.equal(app.getState().draftTabId, null);
+  } finally { restore(); }
+});
 
 test('optimistically registering a quick chat selects its disposable workspace immediately', async () => {
   const restore = serveProjects(workspace);

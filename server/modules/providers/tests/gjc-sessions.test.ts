@@ -5,14 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { getGjcWorkerSupervisor } from '@/gjc-worker-client.js';
 import { appConfigDb, closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { preparePromptAttachments } from '@/shared/image-attachments.js';
 import { GjcSessionSynchronizer } from '@/modules/providers/list/gjc/gjc-session-synchronizer.provider.js';
 import { GjcSessionsProvider } from '@/modules/providers/list/gjc/gjc-sessions.provider.js';
 import { exportSessionTranscript } from '@/modules/providers/services/session-export.service.js';
 import { fetchCompleteHistory, sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 
-import { beginSessionRelocation } from '../services/session-relocations.js';
+import { beginSessionRelocation, isSessionRelocating } from '../services/session-relocations.js';
 
 
 const patchHomeDir = (nextHomeDir: string) => {
@@ -1211,6 +1213,45 @@ const delegationReceipt = (id: string, index: number, status: string, overrides:
 
 const fakeConnection = { send() {}, readyState: 1 };
 
+test('Quick Chat deletion protects running turns and fences admission through cleanup', { concurrency: false }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gjc-delete-quick-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionId = 'quick-first-turn';
+  const folder = path.join(root, 'gajae-quick-chat', sessionId);
+  await mkdir(folder, { recursive: true });
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession(sessionId, 'gjc', folder);
+    const start = () => chatRunRegistry.startRun({
+      appSessionId: sessionId, provider: 'gjc', providerSessionId: null, connection: fakeConnection, userId: null,
+    });
+    const remove = () => sessionsService.deleteOrArchiveSessionById(sessionId, { force: true, deletedFromDisk: true });
+    t.after(() => chatRunRegistry.clearAll());
+    assert.ok(start());
+    await assert.rejects(remove(), { code: 'RUN_IN_PROGRESS', statusCode: 409 });
+    assert.equal(chatRunRegistry.isProcessing(sessionId), true);
+    chatRunRegistry.completeRun(sessionId, { exitCode: 0 });
+
+    const worker = t.mock.method(getGjcWorkerSupervisor(), 'hasActiveAppSession', (id: string) => id === sessionId);
+    await assert.rejects(remove(), { code: 'RUN_IN_PROGRESS', statusCode: 409 });
+    worker.mock.restore();
+
+    const finish = beginSessionRelocation(sessionId);
+    assert.ok(finish);
+    try {
+      await assert.rejects(remove(), { code: 'SESSION_MOVE_IN_PROGRESS', statusCode: 409 });
+      assert.equal(sessionsDb.getSessionById(sessionId)?.project_path, folder);
+      assert.ok(fs.existsSync(folder));
+    } finally { finish(); }
+
+    const deletion = remove();
+    assert.equal(start(), null);
+    assert.equal((await deletion).action, 'deleted');
+    assert.equal(isSessionRelocating(sessionId), false);
+    assert.equal(sessionsDb.getSessionById(sessionId), null);
+    assert.equal(fs.existsSync(folder), false);
+  });
+});
+
 test('gjc history projects delegation receipts and the terminal one wins by order', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'gjc-delegation-history-'));
   const workspacePath = path.join(tempRoot, 'workspace');
@@ -1390,6 +1431,54 @@ test('inline user-attached images are preserved in history with or without promp
   }
 });
 
+
+test('attachment boilerplate is stripped from user history rows and becomes attachments', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'gjc-attachment-history-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const restoreLiveSessionDir = patchLiveSessionDir(path.join(tempRoot, 'live-sessions'));
+  const pngData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/1sAAAAASUVORK5CYII=';
+  const prompt = async (text: string, images: unknown, supportsVision: boolean) => (await preparePromptAttachments(text, images, {
+    cwd: workspacePath,
+    supportsVision,
+    extractVideoFrames: async () => ({ frames: [], durationSec: 2, width: 640, height: 480 }),
+  })).text;
+  try {
+    const video = await prompt('Watch this', [{ path: '/assets/clip.mp4', name: 'my clip.mp4' }], true);
+    const nonVision = await prompt('Look here', [{ path: '/assets/shot.png', name: 'shot.png' }], false);
+    const svg = await prompt('Check the logo', [{ path: '/assets/logo.svg' }, { path: '/assets/a (1).mov' }], true);
+    const quoted = 'Why does <images_input>this</images_input> show up?';
+    const file = await writeGjcTranscript(tempRoot, 'gjc-attachment-history', workspacePath, { firstUserMessage: video });
+    const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    [nonVision, svg, quoted].forEach((text, index) => lines.push({
+      type: 'message',
+      id: `attachment-${index}`,
+      timestamp: new Date(Date.now() + (index + 1) * 1000).toISOString(),
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text }, ...(text === svg ? [{ type: 'image', mimeType: 'image/png', data: pngData }] : [])],
+      },
+    }));
+    await writeFile(file, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+    await withIsolatedDatabase(async () => {
+      await new GjcSessionSynchronizer().synchronize();
+      const history = await new GjcSessionsProvider().fetchHistory('gjc-attachment-history', { limit: 20 });
+      const users = history.messages.filter(message => message.role === 'user');
+      assert.deepEqual(users.map(message => message.content), ['Watch this', 'Look here', 'Check the logo', quoted]);
+      assert.deepEqual(users[0]?.images, [{ path: '/assets/clip.mp4', name: 'my clip.mp4' }]);
+      assert.deepEqual(users[1]?.images, [{ path: '/assets/shot.png', name: 'shot.png' }]);
+      const svgImages = users[2]?.images as { path: string }[];
+      assert.match(svgImages[0].path, /^tool-[a-f0-9]{64}\.png$/u);
+      assert.deepEqual(svgImages.slice(1), [{ path: '/assets/logo.svg' }, { path: '/assets/a (1).mov' }]);
+      assert.equal(users[3]?.images, undefined);
+    });
+  } finally {
+    restoreLiveSessionDir();
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
 
 test('a watcher cannot publish an old transcript while the app is relocating it', { concurrency: false }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'gjc-moving-index-'));

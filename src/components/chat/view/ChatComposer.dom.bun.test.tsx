@@ -232,6 +232,30 @@ test('model and permission slots retain bounded sizing as metadata loads beside 
   assert.equal(within(tools).getByRole('button', { name: english.input.skills.label }) === skills, true);
 });
 
+test('Quick Chat keeps Stop usable alongside disabled Steer and promotes only local text drafts', async () => {
+  await i18n.changeLanguage('en');
+  const actions: string[] = [];
+  const draft = { id: 'local', content: 'adjust the plan', images: [] };
+  const props = composerProps({
+    chatMode: true, isLoading: true,
+    onAbortSession() { actions.push('stop'); },
+    onSteer(_, id) { actions.push(id ?? 'composer'); },
+    queuedDrafts: [draft, { ...draft, id: 'transfer', handingOff: true }, { ...draft, id: 'review', requiresReview: true }],
+  });
+  const view = render(composer(props));
+  const [queued, steer] = view.getAllByRole('button', { name: english.input.queue.steerNow });
+  assert.equal(steer.hasAttribute('disabled'), true);
+  fireEvent.click(queued);
+  fireEvent.click(view.getByRole('button', { name: `${english.input.stop} · Esc` }));
+  view.rerender(composer({ ...props, input: 'new direction', queuedDrafts: [] }));
+  fireEvent.click(view.getByRole('button', { name: english.input.queue.steerNow }));
+  assert.deepEqual(actions, ['local', 'stop', 'composer']);
+  view.rerender(composer({ ...props, input: 'new direction', queuedDrafts: [], composerFrozen: true }));
+  assert.ok(view.getByRole('button', { name: english.input.queue.steerNow }).hasAttribute('disabled'));
+  view.rerender(composer({ ...props, capabilities: { queue: false } }));
+  assert.equal(view.queryByRole('button', { name: english.input.queue.steerNow }), null);
+});
+
 for (const sendByCtrlEnter of [false, true]) {
   test(`Send, Stop, Queue and Steer retain their native button roles with Ctrl+Enter ${sendByCtrlEnter}`, async () => {
     await i18n.changeLanguage('en');
@@ -243,19 +267,20 @@ for (const sendByCtrlEnter of [false, true]) {
     for (const state of [
       { isLoading: false, input: '', labels: [english.input.send] },
       { isLoading: false, input: 'Draft message', labels: [english.input.send] },
-      { isLoading: true, input: '', labels: [`${english.input.stop} · Esc`] },
+      { isLoading: true, input: '', labels: [english.input.queue.steerNow, `${english.input.stop} · Esc`] },
       { isLoading: true, input: 'Draft message', labels: [english.input.queue.steerNow, english.input.queue.sendNext, `${english.input.stop} · Esc`] },
-      { isLoading: true, input: '/help', labels: ['Run command', `${english.input.stop} · Esc`] },
-      { isLoading: true, input: '/cost', labels: ['Run command', `${english.input.stop} · Esc`] },
-      { isLoading: true, input: '/compact', labels: ['Run command', `${english.input.stop} · Esc`] },
-      { isLoading: true, input: '/btw question', labels: [english.btw.title, `${english.input.stop} · Esc`] },
+      { isLoading: true, input: '/help', labels: [english.input.queue.steerNow, 'Run command', `${english.input.stop} · Esc`] },
+      { isLoading: true, input: '/cost', labels: [english.input.queue.steerNow, 'Run command', `${english.input.stop} · Esc`] },
+      { isLoading: true, input: '/compact', labels: [english.input.queue.steerNow, 'Run command', `${english.input.stop} · Esc`] },
+      { isLoading: true, input: '/btw question', labels: [english.input.queue.steerNow, english.btw.title, `${english.input.stop} · Esc`] },
     ]) {
       view.rerender(composer({ ...props, isLoading: state.isLoading, input: state.input }));
       const actions = footer.lastElementChild as HTMLElement;
       const buttons = within(actions).getAllByRole('button');
       assert.deepEqual(buttons.map((button) => button.getAttribute('aria-label')), state.labels);
       assert.deepEqual(buttons.map((button) => button.getAttribute('type')), state.labels.map(() => state.isLoading ? 'button' : 'submit'));
-      assert.equal(buttons.some((button) => button.hasAttribute('disabled')), !state.isLoading && !state.input);
+      assert.deepEqual(buttons.map((button) => button.hasAttribute('disabled')),
+        state.labels.map((_, index) => index === 0 && (!state.input || state.input.startsWith('/'))));
 
       if (sendByCtrlEnter) {
         const hint = within(form).getByText(english.input.hintText.ctrlEnter);
@@ -331,7 +356,7 @@ test('GitHub draft previews retain the original editable URL and do not submit',
   const input = 'Review https://github.com/websterwh/gajae-code-app/pull/67';
   const view = render(composer(composerProps({ input })));
   assert.equal((view.container.querySelector('textarea') as HTMLTextAreaElement).value, input);
-  const badge = view.getByRole('link', { name: 'websterwh/gajae-code-app' });
+  const badge = view.getByRole('link', { name: 'https://github.com/websterwh/gajae-code-app/pull/67' });
   assert.equal(badge.getAttribute('href'), 'https://github.com/websterwh/gajae-code-app/pull/67');
   assert.ok(badge.querySelector('svg'));
 });

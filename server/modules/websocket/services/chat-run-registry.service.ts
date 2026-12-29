@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
+import { isSessionRelocating } from '@/modules/providers/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { connectedClients, sessionSubscribers, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import { generateMessageId } from '@/shared/utils.js';
@@ -242,6 +243,7 @@ export const chatRunRegistry = {
   },
 
   startRun(input: StartRunInput): ChatRun | null {
+    if (isSessionRelocating(input.appSessionId)) return null;
     const currentRun = runsByAppSession.get(input.appSessionId);
     if (currentRun?.status === 'running') return null;
 

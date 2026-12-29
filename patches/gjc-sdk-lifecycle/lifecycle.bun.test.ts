@@ -1025,3 +1025,70 @@ test('ACP bridge authorizes only its active advertised GJC MCP tool and resumes 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('ACP replay keeps the newest request within the agy prompt limit and survives a tool reorder', async (t) => {
+  const pinned = JSON.parse(await readFile(join(candidate, 'node_modules/@gajae-code/ai/package.json'), 'utf8')).version;
+  if (pinned === '0.22.3') { t.skip('the old SDK has no ACP provider'); return; }
+  const { streamAntigravityAcp, AGY_ACP_BASE_URL } = await load('@gajae-code/ai', 'src/providers/antigravity-acp.ts');
+  const root = await mkdtemp(join(tmpdir(), 'gjc-acp-replay-'));
+  const state = new Map();
+  const agent = join(root, 'agent.mjs');
+  const log = join(root, 'prompts.jsonl');
+  try {
+    // A fake agy that records every new session and prompt it is given.
+    await writeFile(agent, `import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
+const send = msg => console.log(JSON.stringify({ jsonrpc: '2.0', ...msg }));
+createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+  else if (method === 'session/new') { appendFileSync(${JSON.stringify(log)}, '{"session":true}\\n'); send({ id, result: { sessionId: 's' } }); }
+  else if (method === 'session/prompt') { appendFileSync(${JSON.stringify(log)}, JSON.stringify({ prompt: params.prompt }) + '\\n'); send({ id, result: { stopReason: 'end_turn' } }); }
+  else if (id !== undefined) send({ id, result: {} });
+});
+`);
+    const model = { api: 'antigravity-acp', provider: 'agy', id: 'gemini-4-hydrogen', baseUrl: AGY_ACP_BASE_URL,
+      input: ['text'], reasoning: false, cost: {}, contextWindow: 1_048_576, maxTokens: 64_000 };
+    const tool = (name: string) => ({ name, description: name, parameters: { type: 'object', properties: {} } });
+    const filler = 'é'.repeat(8_000);
+    const messages: any[] = [{ role: 'user', content: 'SUMMARY-OF-EARLIER-WORK', timestamp: 1 }];
+    for (let i = 0; i < 40; i++) messages.push({ role: 'developer', content: `note-${i} ${filler}`, timestamp: 1 });
+    messages.push({ role: 'user', content: 'THE-NEW-QUESTION', timestamp: 2, attribution: 'user' });
+    const options = { sessionId: 'app-replay-test', providerSessionState: state,
+      antigravityAcp: { cliPath: process.execPath, cliArgs: [agent], cwd: root, mode: 'bridge', permissionMode: 'deny' } };
+    const run = async (tools: string[]) => {
+      const result = await streamAntigravityAcp(model, { systemPrompt: [tools.join('\n')], messages, tools: tools.map(tool) }, options).result();
+      assert.equal(result.stopReason, 'stop', result.errorMessage);
+      messages.push(result);
+    };
+    const read = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+
+    await run(['alpha', 'beta']);
+    const first = (await read()).at(-1).prompt;
+    assert.ok(Buffer.byteLength(first.map((block: any) => block.text).join('')) <= 180_000);
+    assert.equal(first.at(-1).text, 'THE-NEW-QUESTION');
+    assert.match(first[0].text, /SUMMARY-OF-EARLIER-WORK/);
+    assert.match(first[0].text, /note-39 /);
+    assert.match(first[0].text, /earlier messages omitted/);
+    assert.doesNotMatch(first[0].text, /note-0 /);
+
+    // The same tools in another order continue the session with only the new message.
+    messages.push({ role: 'user', content: 'FOLLOW-UP', timestamp: 3 });
+    await run(['beta', 'alpha']);
+    assert.equal((await read()).filter(entry => entry.session).length, 1);
+    assert.deepEqual((await read()).at(-1).prompt, [{ type: 'text', text: 'FOLLOW-UP' }]);
+
+    // A mid-task replay ends with the person's request, not with a later harness notice.
+    messages.push({ role: 'user', content: 'ASK-AGAIN', timestamp: 4, attribution: 'user' },
+      { role: 'user', content: 'Background job bg_1 has completed.', timestamp: 5, attribution: 'agent' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'alpha', arguments: {} }], stopReason: 'toolUse' },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'alpha', content: [{ type: 'text', text: 'ok' }], isError: false, timestamp: 6 });
+    await run(['alpha', 'beta', 'gamma']);
+    const replay = (await read()).at(-1).prompt;
+    assert.equal(replay.at(-1).text, 'ASK-AGAIN');
+    assert.match(replay[0].text, /stops mid-task/);
+  } finally {
+    for (const bridge of state.values()) bridge.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

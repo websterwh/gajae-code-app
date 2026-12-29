@@ -47,6 +47,10 @@ import BtwPanel, { type BtwExchange } from './BtwPanel';
 import SessionTreeDialog, { sessionTreePrompts, type SessionTreePrompt } from './SessionTreeDialog';
 import { isReasoningEffort, readReasoningEffort, rememberReasoningEffort, type ReasoningEffort } from './reasoningEffort';
 
+/** How long a refused retry waits for the reconnect before saying so. */
+const RETRY_CONNECT_WAIT_MS = 15_000;
+const RETRY_POLL_MS = 1_000;
+
 function ComposerSurface(props: ComponentProps<typeof ChatComposer>) {
   return <ChatComposer {...props} />;
 }
@@ -128,6 +132,9 @@ function ChatInterface({
   // with "already has a run in progress".
   const [retryPending, setRetryPending] = useState(false);
   const retryPendingRef = useRef(false);
+  // A retry the socket refused is held, once, until the reconnect takes it.
+  const [retryWaiting, setRetryWaiting] = useState(false);
+  const retryWaitTimer = useRef<number | null>(null);
   // Failures this page has already answered with a retry, so a fresh one can be
   // told apart from the row the retry just cleared.
   const dismissedFailures = useRef(new Set<string>());
@@ -203,21 +210,45 @@ function ChatInterface({
     setRetryPending(true);
     const lastRequest = [...transcriptMessages].reverse().find(message => message.type === 'user');
     const command = typeof lastRequest?.content === 'string' && /^\/(?:handoff|compact)(?:[ \t].*)?$/u.test(lastRequest.content.trim()) ? lastRequest.content.trim() : undefined;
-    const accepted = sendMessage({ type: 'chat.send', sessionId, content: '', options: { retryLastTurn: true, ...(command ? { retryCommand: command } : {}) } });
-    if (accepted === false) {
+    const send = () => {
+      if (sendMessage({ type: 'chat.send', sessionId, content: '', options: { retryLastTurn: true, ...(command ? { retryCommand: command } : {}) } }) === false) return false;
+      // The failure that prompted this click has been answered: drop it so the
+      // transcript stops showing an error and a Retry for a turn that was sent
+      // again. It was a local row, so nothing else ever cleared it.
+      const answered = trailingFailureIds(transcriptMessages);
+      for (const id of answered) dismissedFailures.current.add(id);
+      if (answered.length) dismissMessages(answered);
+      notice(command ? `Retrying ${command.split(/\s/u)[0]}.` : 'Retrying the last turn.');
+      return true;
+    };
+    if (send()) return;
+    setRetryWaiting(true);
+    const deadline = Date.now() + RETRY_CONNECT_WAIT_MS;
+    retryWaitTimer.current = window.setInterval(() => {
+      const sent = send();
+      if (!sent && Date.now() < deadline) return;
+      window.clearInterval(retryWaitTimer.current!);
+      retryWaitTimer.current = null;
+      setRetryWaiting(false);
+      if (sent) return;
       retryPendingRef.current = false;
       setRetryPending(false);
       appendSessionMessage({ type: 'error', content: 'Not sent: the chat socket is not connected. Reconnect, then retry.', timestamp: new Date() });
-      return;
-    }
-    // The failure that prompted this click has been answered: drop it so the
-    // transcript stops showing an error and a Retry for a turn that was sent
-    // again. It was a local row, so nothing else ever cleared it.
-    const answered = trailingFailureIds(transcriptMessages);
-    for (const id of answered) dismissedFailures.current.add(id);
-    if (answered.length) dismissMessages(answered);
-    notice(command ? `Retrying ${command.split(/\s/u)[0]}.` : 'Retrying the last turn.');
+    }, RETRY_POLL_MS);
   }, [appendSessionMessage, dismissMessages, selectedSession?.id, sendMessage, session.currentSessionId, session.isProcessing, transcriptMessages]);
+
+  const clearRetry = useCallback(() => {
+    if (retryWaitTimer.current !== null) window.clearInterval(retryWaitTimer.current);
+    retryWaitTimer.current = null;
+    retryPendingRef.current = false;
+    setRetryPending(false);
+    setRetryWaiting(false);
+  }, []);
+  // A retry, held or in flight, belongs to the session it was asked in.
+  const retrySessionKey = selectedSession?.id ?? session.currentSessionId ?? null;
+  useEffect(() => clearRetry, [clearRetry, retrySessionKey]);
+  // A run that started meanwhile leaves nothing for a held retry to do.
+  useEffect(() => { if (session.isProcessing && retryWaitTimer.current !== null) clearRetry(); }, [clearRetry, session.isProcessing]);
 
   const openSideChat = useCallback((question: string) => {
     const trimmed = question.trim();
@@ -533,20 +564,20 @@ function ChatInterface({
   ]);
   usePublishSessionStatus(sessionStatusSnapshot);
 
+  // The run's progress has one home, the transcript: the running turn's work
+  // block (or, at detailed density, a bare running row) reads this. Memoized so
+  // that typing does not re-render the memoized transcript.
+  const activityStatusText = session.sessionActivity?.statusText;
+  const awaitingInput = Boolean(session.sessionActivity?.awaitingInput) || pendingPermissionRequests.length > 0;
+  const liveActivity = useMemo(() => session.isProcessing
+    ? deriveLiveActivity(session.chatMessages, { statusText: activityStatusText, awaitingInput })
+    : null, [activityStatusText, awaitingInput, session.chatMessages, session.isProcessing]);
+
   const historicalSession = isHistoricalNonGjcReadOnlySession(selectedSession);
   const showLanding = !historicalSession
     && !selectedSession
     && !session.currentSessionId
     && session.chatMessages.length === 0;
-  // The run's progress has one home, the transcript: the running turn's work
-  // block (or, at detailed density, a bare running row) reads this.
-  const liveActivity = session.isProcessing
-    ? deriveLiveActivity(session.chatMessages, {
-      statusText: session.sessionActivity?.statusText,
-      awaitingInput: Boolean(session.sessionActivity?.awaitingInput) || pendingPermissionRequests.length > 0,
-    })
-    : null;
-
   // The retry control follows the turn's failure, so notices the app appended
   // after it - "Retrying the last turn.", or a run's own completion note - must
   // not hide it. The first row that is not a notice is what the control reads,
@@ -565,23 +596,23 @@ function ChatInterface({
   // it started reports in, or when the runtime answers with a fresh failure
   // that deserves its own Retry; the timer covers a frame that never settles.
   useEffect(() => {
-    if (!retryPending) return;
+    if (!retryPending || retryWaiting) return;
     const failedAgain = endsInFailure
       && Boolean(lastOutcome?.id)
       && !dismissedFailures.current.has(String(lastOutcome?.id));
     if (!session.isProcessing && !failedAgain) return;
     retryPendingRef.current = false;
     setRetryPending(false);
-  }, [endsInFailure, lastOutcome, retryPending, session.isProcessing]);
+  }, [endsInFailure, lastOutcome, retryPending, retryWaiting, session.isProcessing]);
 
   useEffect(() => {
-    if (!retryPending) return;
+    if (!retryPending || retryWaiting) return;
     const timer = window.setTimeout(() => {
       retryPendingRef.current = false;
       setRetryPending(false);
     }, 20_000);
     return () => window.clearTimeout(timer);
-  }, [retryPending]);
+  }, [retryPending, retryWaiting]);
 
   // A stopped turn has no failure row, but /retry still applies to it: the
   // tail offers the same control a failed turn shows, and both run
@@ -708,14 +739,16 @@ function ChatInterface({
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
         {showLanding ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[10vh] sm:px-6">
-            <div className="w-full max-w-184">
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto sm:px-6 sm:pb-[10vh]">
+            <div className="flex w-full max-w-184 flex-1 flex-col justify-center px-4 sm:mt-auto sm:flex-none sm:px-0">
               <h1 className="text-center text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                 {chatMode ? 'What can I help with?' : t('newSession.greeting', { defaultValue: 'What are we building today?' })}
               </h1>
               <p className="mt-2 mb-8 text-center text-sm text-muted-foreground">
                 {chatMode ? 'Ask a question, explore a topic or write something.' : t('newSession.subtitle', { project: selectedProject.displayName, defaultValue: 'Gajae Code is ready to work in {{project}}.' })}
               </p>
+            </div>
+            <div className="w-full max-w-184 shrink-0 sm:mb-auto">
               {composerNode}
             </div>
           </div>

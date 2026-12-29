@@ -75,4 +75,14 @@ class SessionEventsTest {
     events = SessionEvents("garbage\n\none x y z")
     assertEquals(Effect.ALERT, push("run.stopped", 1))
   }
+
+  @Test fun `the summary counts what Android has not applied yet`() {
+    val old = "session:one" to 1
+    val other = "session:two" to 0
+    assertEquals(2, sessionCount(listOf(other), "session:one" to 0, emptySet()))
+    assertEquals(1, sessionCount(listOf(old), "session:one" to 0, setOf(old)))
+    assertEquals(1, sessionCount(listOf(old, other), null, setOf(old)))
+    assertEquals(0, sessionCount(listOf(old), null, setOf(old)))
+    assertEquals(1, sessionCount(listOf(other), other, emptySet()))
+  }
 }

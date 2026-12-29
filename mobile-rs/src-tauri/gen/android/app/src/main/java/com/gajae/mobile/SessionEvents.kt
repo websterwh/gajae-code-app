@@ -74,3 +74,10 @@ class SessionEvents(stored: String?) {
     return entry
   }
 }
+
+/**
+ * Counts the sessions with a notification. Android applies notify and cancel later, so the
+ * list it reports right after them is adjusted by what was just (tag, id) posted and cancelled.
+ */
+fun sessionCount(active: List<Pair<String, Int>>, posted: Pair<String, Int>?, cancelled: Set<Pair<String, Int>>): Int =
+  (active - cancelled + listOfNotNull(posted)).map { it.first }.toSet().size

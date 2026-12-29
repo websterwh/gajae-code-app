@@ -31,7 +31,7 @@ export function ChatLink({ href, children }: { href: string; children?: ReactNod
     ? 'inline-flex max-w-full items-baseline gap-1 rounded-md bg-foreground/5 px-1.5 py-0.5 align-baseline text-inherit hover:bg-foreground/10'
     : 'text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary'}
     onClick={event => { event.preventDefault(); openExternalUrl(href); }}>
-    {repository ? <><Github aria-hidden="true" className="inline size-3.5 shrink-0 self-center" /><span className="truncate">{repository}</span></> : children ?? href}
+    {repository ? <><Github aria-hidden="true" className="inline size-3.5 shrink-0 self-center" /><span className="truncate">{href}</span></> : children ?? href}
   </a>;
 }
 

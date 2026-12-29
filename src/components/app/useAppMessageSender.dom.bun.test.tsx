@@ -17,6 +17,7 @@ const originalSocket = globalThis.WebSocket;
 const originalFetch = globalThis.fetch;
 const sockets: TestSocket[] = [];
 class TestSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
   readyState = 0;
   onopen: (() => void) | null = null;

@@ -194,7 +194,7 @@ class FakeAgentSession {
   retryStartsNothing = false;
   /** A retry that starts right as auto-compaction rewrites the transcript. */
   retryCompacts = false;
-  retryCompactionOutcome: 'cancelled' | 'resumed' | undefined;
+  retryCompactionOutcome: 'cancelled' | 'silent' | 'resumed' | undefined;
   /**
    * Auto-compaction still running when the retry arrives; it hands the session
    * back after this many `isCompacting` reads, as a finishing compaction does.
@@ -269,7 +269,11 @@ class FakeAgentSession {
       this.agent.state.messages.push({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'retried' }] });
     }
     if (this.retryCompactionOutcome) {
-      this.emit({ type: 'auto_retry_end', success: false, finalError: 'Retry cancelled' });
+      // `silent`: agent.continue() rejected after compaction restored the
+      // error rows, so no auto_retry_end is ever published.
+      if (this.retryCompactionOutcome !== 'silent') {
+        this.emit({ type: 'auto_retry_end', success: false, finalError: 'Retry cancelled' });
+      }
       this.emit({ type: 'auto_compaction_start', reason: 'overflow', action: 'context-full' });
       this.agent.state.messages = [{ role: 'compactionSummary', content: 'unfinished request and completed tools' }];
       this.emit({ type: 'auto_compaction_end', action: 'context-full', result: {}, aborted: false });
@@ -332,7 +336,7 @@ let pendingSessionMessages: Array<Record<string, unknown>> = [];
 let pendingSessionRetryStartsNothing = false;
 /** Fixture-created retries compact the transcript while they start. */
 let pendingSessionRetryCompacts = false;
-let pendingSessionRetryCompactionOutcome: 'cancelled' | 'resumed' | undefined;
+let pendingSessionRetryCompactionOutcome: 'cancelled' | 'silent' | 'resumed' | undefined;
 /** Auto-compaction reads the retry has to wait out before the session is free. */
 let pendingSessionCompactionReads = 0;
 
@@ -775,7 +779,7 @@ test('a retry that compacts the transcript is not reported as never started', as
   }
 });
 
-for (const outcome of ['cancelled', 'resumed'] as const) {
+for (const outcome of ['cancelled', 'silent', 'resumed'] as const) {
   test(`manual retry after compaction: ${outcome}`, async () => {
     pendingSessionMessages = [
       { role: 'user', content: 'finish the task' },
@@ -790,7 +794,7 @@ for (const outcome of ['cancelled', 'resumed'] as const) {
         message: '', options: { ...f.options, retryLastTurn: true },
       }));
       const session = await firstSession(f.sessions);
-      if (outcome === 'cancelled') {
+      if (outcome !== 'resumed') {
         // Race against completion so a missing fallback fails, not hangs.
         await Promise.race([session.promptStarted.promise, run]);
         assert.equal(session.promptCalls, 1);
@@ -802,7 +806,7 @@ for (const outcome of ['cancelled', 'resumed'] as const) {
       }
       await run;
       assert.equal(session.retryCalls, 1);
-      assert.equal(session.promptCalls, outcome === 'cancelled' ? 1 : 0);
+      assert.equal(session.promptCalls, outcome === 'resumed' ? 0 : 1);
       assert.equal((response(f.frames, id).payload as { ok: boolean }).ok, true);
     } finally {
       pendingSessionMessages = [];

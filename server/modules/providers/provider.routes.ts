@@ -10,6 +10,7 @@ import { providerQuotaService } from '@/modules/providers/services/provider-quot
 import { providerSkillsService } from '@/modules/providers/services/provider-skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { exportSessionTranscript } from '@/modules/providers/services/session-export.service.js';
+import { isSessionRelocating } from '@/modules/providers/services/session-relocations.js';
 import { notifySessionRelocated } from '@/modules/providers/services/sessions-watcher.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { createBtwStream, parseBtwRequest } from '@/modules/providers/services/btw.service.js';
@@ -228,6 +229,11 @@ router.post('/sessions/:sessionId/btw', asyncHandler(async (req: Request, res: R
   if (!providerSessionId) throw new AppError('Send a message before opening a side chat.', { code: 'SESSION_NOT_STARTED', statusCode: 409 });
   const active = isGjcSessionActive(providerSessionId);
   const model = active ? null : await providerModelsService.resolveResumeModel('gjc', sessionId, null, { firstTurn: false });
+  // Unlike chat.send, a side chat bypasses registry admission. Revalidate
+  // after model resolution and before committing the streaming response.
+  if (isSessionRelocating(sessionId) || sessionsDb.getSessionById(sessionId)?.provider_session_id !== providerSessionId) {
+    throw new AppError('The session changed. Refresh before opening a side chat.', { code: 'SESSION_CHANGED', statusCode: 409 });
+  }
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');

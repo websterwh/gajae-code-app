@@ -11,13 +11,6 @@ import { closeConnection } from '../modules/database/index.js';
 
 import { createUiPreferencesRouter } from './ui-preferences.js';
 
-const DEFAULTS = {
-  defaultUseWorktree: true,
-  showImagePreviews: true,
-  voiceEnabled: false,
-  voiceStreaming: false,
-};
-
 test('synced UI preferences are stored per user, validate keys/types, and announce each change', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'gajae-ui-preferences-'));
   const previousDb = process.env.DATABASE_PATH;
@@ -45,10 +38,10 @@ test('synced UI preferences are stored per user, validate keys/types, and announ
     body: JSON.stringify(body),
   });
 
-  assert.deepEqual(await get(), { revision: 0, preferences: DEFAULTS });
+  assert.deepEqual(await get(), { revision: 0, preferences: {} });
   assert.deepEqual(await (await put({ defaultUseWorktree: false })).json(), {
     revision: 1,
-    preferences: { ...DEFAULTS, defaultUseWorktree: false },
+    preferences: { defaultUseWorktree: false },
   });
   assert.deepEqual(await (await put({ showImagePreviews: false, voiceEnabled: true, voiceStreaming: true })).json(), {
     revision: 2,
@@ -59,7 +52,7 @@ test('synced UI preferences are stored per user, validate keys/types, and announ
       voiceStreaming: true,
     },
   });
-  assert.deepEqual(await get(2), { revision: 0, preferences: DEFAULTS });
+  assert.deepEqual(await get(2), { revision: 0, preferences: {} });
 
   assert.equal((await put({})).status, 400);
   assert.equal((await put({ unknownKey: true })).status, 400);
@@ -68,7 +61,7 @@ test('synced UI preferences are stored per user, validate keys/types, and announ
     {
       kind: 'ui_preferences_changed',
       revision: 1,
-      preferences: { ...DEFAULTS, defaultUseWorktree: false },
+      preferences: { defaultUseWorktree: false },
     },
     {
       kind: 'ui_preferences_changed',

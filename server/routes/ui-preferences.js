@@ -3,30 +3,25 @@ import express from 'express';
 import { appConfigDb } from '../modules/database/index.js';
 import { asyncHandler } from '../shared/utils.js';
 
-const SYNCED_BOOLEAN_DEFAULTS = {
-  defaultUseWorktree: true,
-  showImagePreviews: true,
-  voiceEnabled: false,
-  voiceStreaming: false,
-};
-
-const SYNCED_KEYS = Object.keys(SYNCED_BOOLEAN_DEFAULTS);
+const SYNCED_KEYS = ['defaultUseWorktree', 'showImagePreviews', 'voiceEnabled', 'voiceStreaming'];
 
 /**
  * Per-user UI preferences shared across all devices: default run location
  * (worktree vs workspace checkout), image preview visibility, and voice
- * settings. Revisions advance on each write so connected clients resync.
+ * settings. Only values a user actually set are returned, so an unset key never
+ * overrides a device's local choice. Revisions advance on each write so
+ * connected clients resync.
  */
 export function createUiPreferencesRouter({ broadcast }) {
   const router = express.Router();
   const key = (request) => `uiPreferences.v1.${request.user.id}`;
   const read = (request) => {
     const stored = appConfigDb.get(key(request));
-    const defaults = { revision: 0, preferences: { ...SYNCED_BOOLEAN_DEFAULTS } };
-    if (!stored) return defaults;
+    const empty = { revision: 0, preferences: {} };
+    if (!stored) return empty;
     try {
       const parsed = JSON.parse(stored);
-      const preferences = { ...SYNCED_BOOLEAN_DEFAULTS };
+      const preferences = {};
       const rawPrefs = parsed?.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : parsed;
       for (const name of SYNCED_KEYS) {
         if (typeof rawPrefs?.[name] === 'boolean') preferences[name] = rawPrefs[name];
@@ -36,7 +31,7 @@ export function createUiPreferencesRouter({ broadcast }) {
         preferences,
       };
     } catch {
-      return defaults;
+      return empty;
     }
   };
 

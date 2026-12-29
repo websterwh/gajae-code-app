@@ -388,16 +388,23 @@ export const sessionsService = {
       sessionsDb.updateSessionIsArchived(sessionId, true);
       return { sessionId, action: 'archived', deletedFromDisk: false };
     }
-    // A worktree session's checkout and job ref go with the session; a refusal
-    // (running, uncommitted changes) leaves the session in place and says why,
-    // unless the caller has already confirmed discarding those changes.
-    await releaseWorktreeSession(sessionId, { discardWorktree: options.discardWorktree });
-    const deletedFromDisk = options.deletedFromDisk && row.jsonl_path ? await unlinkWhenPresent(row.jsonl_path) : false;
-    if (!sessionsDb.deleteSessionById(sessionId)) throw sessionNotFound(sessionId);
-    // A quick chat's folder was created for this session alone; without this,
-    // every temporary conversation left a directory behind in the workspace root.
-    await removeQuickChatWorkspace(sessionId, row.project_path);
-    return { sessionId, action: 'deleted', deletedFromDisk };
+    // A first turn may have no provider id yet, and side chats bypass the registry.
+    if (chatRunRegistry.isProcessing(sessionId) || (row.provider === 'gjc' && (
+      getGjcWorkerSupervisor().hasActiveAppSession(sessionId) ||
+      (row.provider_session_id && isGjcSessionActive(row.provider_session_id))
+    ))) {
+      throw new AppError('Stop the current turn before deleting this session.', { code: 'RUN_IN_PROGRESS', statusCode: 409 });
+    }
+    // Fence new turns and moves before the first asynchronous cleanup step.
+    const finishRelocation = beginSessionRelocation(sessionId);
+    if (!finishRelocation) throw new AppError('This session is being moved or deleted.', { code: 'SESSION_MOVE_IN_PROGRESS', statusCode: 409 });
+    try {
+      await releaseWorktreeSession(sessionId, { discardWorktree: options.discardWorktree });
+      const deletedFromDisk = options.deletedFromDisk && row.jsonl_path ? await unlinkWhenPresent(row.jsonl_path) : false;
+      if (!sessionsDb.deleteSessionById(sessionId)) throw sessionNotFound(sessionId);
+      await removeQuickChatWorkspace(sessionId, row.project_path);
+      return { sessionId, action: 'deleted', deletedFromDisk };
+    } finally { finishRelocation(); }
   },
 
   restoreSessionById(sessionId: string): { sessionId: string; isArchived: false } {

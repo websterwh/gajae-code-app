@@ -15,6 +15,17 @@ function readChoice(projectId: string | undefined): boolean | null {
   } catch { return null; }
 }
 
+/** A changed default supersedes every remembered per-project choice. */
+export function clearWorkspaceRunLocationChoices() {
+  try {
+    const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+    for (const key of keys) if (key?.startsWith(KEY_PREFIX)) localStorage.removeItem(key);
+    window.dispatchEvent(new Event(CHANGE_EVENT));
+  } catch {
+    // Without storage there are no persisted choices to supersede.
+  }
+}
+
 /** Browser-wide default, explicit per-workspace override, and an eligibility
  * guard that always wins. Only explicit user choices are persisted. */
 export function useWorkspaceRunLocation(projectId: string | undefined, defaultUseWorktree: boolean, eligible: boolean) {
