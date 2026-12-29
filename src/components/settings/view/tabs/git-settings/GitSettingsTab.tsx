@@ -1,6 +1,7 @@
 import { Check, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { clearWorkspaceRunLocationChoices } from '../../../../chat/hooks/useWorkspaceRunLocation';
 import { useGitSettings } from '../../../hooks/useGitSettings';
 import { useUiPreferences } from '../../../../../hooks/useUiPreferences';
 import { pushServerUiPreferences } from '../../../../../hooks/useUiPreferencesSync';
@@ -81,13 +82,14 @@ export default function GitSettingsTab() {
         <SettingsCard>
           <SettingsRow
             label={t('git.sessionLocation.label', { defaultValue: 'Default run location' })}
-            description={t('git.sessionLocation.description', { defaultValue: 'Applies to Code sessions in eligible Git repositories. Each workspace remembers its last explicitly selected location instead of this default.' })}
+            description={t('git.sessionLocation.description', { defaultValue: 'Applies to Code sessions in eligible Git repositories. Each workspace remembers its last explicitly selected location; changing this default resets those choices.' })}
           >
             <select
               aria-label={t('git.sessionLocation.label', { defaultValue: 'Default run location' })}
               value={preferences.defaultUseWorktree ? 'worktree' : 'workspace'}
               onChange={(event) => {
                 const next = event.target.value === 'worktree';
+                clearWorkspaceRunLocationChoices();
                 setPreference('defaultUseWorktree', next);
                 void pushServerUiPreferences({ defaultUseWorktree: next });
               }}

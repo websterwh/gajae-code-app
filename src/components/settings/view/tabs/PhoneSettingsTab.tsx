@@ -50,11 +50,16 @@ export default function PhoneSettingsTab() {
   }, (reason: Error) => setStatusError(reason.message)), []);
   const request = (op: string) => {
     setActionError(null);
-    return mobileRequest(op).catch((reason: Error) => setActionError(reason.message));
+    return mobileRequest(op).then(
+      () => true,
+      (reason: Error) => { setActionError(reason.message); return false; },
+    );
   };
-  const change = async (op: string) => {
+  const change = async (...ops: string[]) => {
     setBusy(true);
-    await request(op);
+    for (const op of ops) {
+      if (!await request(op)) break;
+    }
     // Android may refuse or defer the change, so the switch shows what it reports.
     await refresh();
     await refreshUpdate();
@@ -151,7 +156,7 @@ export default function PhoneSettingsTab() {
               onChange={(active) => {
                 if (active && status && !status.available) {
                   if (status.shell === 'ready') {
-                    void change('phone.enable');
+                    void change('phone.enable', 'phone.start');
                   } else {
                     void request('phone.accessibility');
                   }

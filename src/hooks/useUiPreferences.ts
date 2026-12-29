@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef } from 'react';
 
+import { clearWorkspaceRunLocationChoices } from '../components/chat/hooks/useWorkspaceRunLocation';
 import { DEFAULT_TOOL_OUTPUT_DENSITY, isToolOutputDensity } from '../components/chat/utils/toolOutputDensity';
 import type { ToolOutputDensity } from '../components/chat/utils/toolOutputDensity';
 
@@ -37,6 +38,7 @@ export function applyUiPreferencePatch(
   const current = collectPreferences(deserializeRecord(storageValue(storageKey)));
   const next = updateState(current, changes);
   if (next === current) return;
+  if (next.defaultUseWorktree !== current.defaultUseWorktree) clearWorkspaceRunLocationChoices();
   try {
     localStorage.setItem(storageKey, JSON.stringify(next));
   } catch {

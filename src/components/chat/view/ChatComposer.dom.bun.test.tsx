@@ -356,7 +356,7 @@ test('GitHub draft previews retain the original editable URL and do not submit',
   const input = 'Review https://github.com/websterwh/gajae-code-app/pull/67';
   const view = render(composer(composerProps({ input })));
   assert.equal((view.container.querySelector('textarea') as HTMLTextAreaElement).value, input);
-  const badge = view.getByRole('link', { name: 'websterwh/gajae-code-app' });
+  const badge = view.getByRole('link', { name: 'https://github.com/websterwh/gajae-code-app/pull/67' });
   assert.equal(badge.getAttribute('href'), 'https://github.com/websterwh/gajae-code-app/pull/67');
   assert.ok(badge.querySelector('svg'));
 });

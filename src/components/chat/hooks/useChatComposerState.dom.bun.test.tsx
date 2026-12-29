@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
+import type { FormEvent } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 
 import type { Project, ProjectSession } from '../../../types/app';
@@ -1017,4 +1018,21 @@ test('a follow-up syncing to the server is not double-sent locally if the turn f
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('measuring a shrinking draft holds the height around the textarea', () => {
+  const view = composer({ selectedSession: session('session-a') });
+  const wrapper = document.createElement('div');
+  const textarea = wrapper.appendChild(document.createElement('textarea'));
+  document.body.append(wrapper);
+  let heldWhileMeasuring = '';
+  Object.defineProperty(wrapper, 'offsetHeight', { value: 96 });
+  Object.defineProperty(textarea, 'scrollHeight', { get: () => { heldWhileMeasuring = wrapper.style.minHeight; return 48; } });
+
+  act(() => { view.result.current.handleTextareaInput({ currentTarget: textarea } as unknown as FormEvent<HTMLTextAreaElement>); });
+
+  assert.equal(heldWhileMeasuring, '96px');
+  assert.equal(wrapper.style.minHeight, '');
+  assert.equal(textarea.style.height, '48px');
+  wrapper.remove();
 });

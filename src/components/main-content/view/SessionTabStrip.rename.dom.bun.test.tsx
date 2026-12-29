@@ -148,13 +148,14 @@ test('touch long-press drags a tab to reorder, while an immediate swipe cancels 
   fireEvent.pointerDown(second, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 16 });
   fireEvent.pointerMove(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 140, clientY: 16 });
   await new Promise((resolve) => setTimeout(resolve, 250));
-  assert.deepEqual(captured, [11]);
+  assert.deepEqual(captured, [], 'holding alone only arms the drag');
   assert.equal(strip.style.overflowX, 'hidden');
   assert.equal(strip.style.touchAction, 'none');
   const moveEvent = new Event('touchmove', { bubbles: true, cancelable: true });
   window.dispatchEvent(moveEvent);
   assert.equal(moveEvent.defaultPrevented, true);
   fireEvent.pointerMove(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
+  assert.deepEqual(captured, [11]);
   assert.ok(first.parentElement!.style.boxShadow.includes('2px'));
   fireEvent.pointerUp(window, { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 16 });
   assert.deepEqual(released, [11]);
@@ -342,5 +343,40 @@ test('temporary chat keeps ordinary session tabs visible and opens ordinary draf
   assert.equal(view.queryByRole('tab', { name: 'Quick chat' }), null);
   const stored = JSON.parse(localStorage.getItem('session-tabs-v1')!);
   assert.equal(stored.tabs[0].pinned, true);
+  client.clear();
+});
+
+test('a held touch still taps or opens the menu, and hold-then-drag reorders', async () => {
+  const { view, client, navigations } = await mount('compact');
+  const [first, second] = view.getAllByRole('tab');
+  const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 32, width: right - left, height: 32, x: left, y: 0, toJSON: () => ({}) });
+  view.getByRole('tablist').getBoundingClientRect = () => rect(0, 300);
+  first.parentElement!.getBoundingClientRect = () => rect(0, 100);
+  second.parentElement!.getBoundingClientRect = () => rect(100, 200);
+  const touch = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 150, clientY: 16 };
+  const hold = async () => {
+    fireEvent.pointerDown(second, touch);
+    await waitFor(() => assert.equal(second.parentElement!.style.opacity, '0.5'));
+  };
+
+  await hold();
+  fireEvent.pointerUp(window, touch);
+  fireEvent.click(second, { detail: 1 });
+  assert.deepEqual(navigations, ['b']);
+
+  await hold();
+  fireEvent.contextMenu(second);
+  assert.ok(view.getByRole('button', { name: 'Rename session' }));
+  fireEvent.pointerUp(window, touch);
+  fireEvent.click(second, { detail: 1 });
+  assert.deepEqual(navigations, ['b']);
+  fireEvent.click(view.getByRole('button', { name: 'Dismiss tab menu' }));
+
+  await hold();
+  fireEvent.pointerMove(window, { ...touch, clientX: 30 });
+  fireEvent.pointerUp(window, { ...touch, clientX: 30 });
+  fireEvent.click(second, { detail: 1 });
+  assert.deepEqual(view.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label')), ['Second chat', 'First chat']);
+  assert.deepEqual(navigations, ['b']);
   client.clear();
 });

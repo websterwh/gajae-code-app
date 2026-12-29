@@ -792,11 +792,17 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
     } else {
       const scrollTop = target.scrollTop;
       const scrollLeft = target.scrollLeft;
+      // Measuring collapses the textarea for a moment. Hold the wrapper so the
+      // transcript above is not resized (and its scroll clamped) meanwhile.
+      const wrapper = target.parentElement;
+      const heldMinHeight = wrapper?.style.minHeight ?? '';
+      if (wrapper) wrapper.style.minHeight = `${wrapper.offsetHeight}px`;
       target.style.height = 'auto';
       height = Math.max(22, target.scrollHeight);
       const nextHeight = `${height}px`;
       if (previousHeight !== nextHeight) target.style.height = nextHeight;
       else target.style.height = previousHeight;
+      if (wrapper) wrapper.style.minHeight = heldMinHeight;
       if (target.scrollTop !== scrollTop) target.scrollTop = scrollTop;
       if (target.scrollLeft !== scrollLeft) target.scrollLeft = scrollLeft;
     }

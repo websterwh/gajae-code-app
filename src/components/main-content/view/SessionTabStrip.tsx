@@ -28,7 +28,7 @@ export default function SessionTabStrip() {
   const savingRef = useRef(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; dragging: boolean; target: string | null; holdTimer: number | null; captureTarget: Element | null } | null>(null);
+  const gesture = useRef<{ pointerId: number; pointerType: string; source: string; startX: number; startY: number; armed: boolean; dragging: boolean; target: string | null; holdTimer: number | null; captureTarget: Element | null } | null>(null);
   const suppressClick = useRef(false);
   const [drag, setDrag] = useState<{ source: string; target: string | null } | null>(null);
   const moveRef = useRef(context?.move);
@@ -78,17 +78,21 @@ export default function SessionTabStrip() {
       const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
       if (!current.dragging) {
         if (current.pointerType === 'touch') {
-          if (distance >= 12) {
-            clearTimer(current);
-            gesture.current = null;
+          // Moving before the hold completes is a scroll, not a reorder.
+          if (!current.armed) {
+            if (distance >= 12) {
+              clearTimer(current);
+              gesture.current = null;
+            }
+            return;
           }
-          return;
-        }
-        if (distance < 5) return;
+          if (distance < 12) return;
+        } else if (distance < 5) return;
       }
       clearTimer(current);
       if (!current.dragging) {
         current.dragging = true;
+        setMenu(null);
         try {
           (current.captureTarget as HTMLElement | null)?.setPointerCapture?.(current.pointerId);
         } catch { /* Synthetic events or detached nodes may not support pointer capture. */ }
@@ -130,7 +134,7 @@ export default function SessionTabStrip() {
       if (event.key === 'Escape' && gesture.current) cancel();
     };
     const preventScroll = (event: TouchEvent) => {
-      if (gesture.current?.pointerType === 'touch' && gesture.current.dragging && event.cancelable) {
+      if (gesture.current?.pointerType === 'touch' && gesture.current.armed && event.cancelable) {
         event.preventDefault();
       }
     };
@@ -212,6 +216,7 @@ export default function SessionTabStrip() {
               source: tab.id,
               startX: event.clientX,
               startY: event.clientY,
+              armed: false,
               dragging: false,
               target: null as string | null,
               holdTimer: null as number | null,
@@ -221,11 +226,8 @@ export default function SessionTabStrip() {
               next.holdTimer = window.setTimeout(() => {
                 next.holdTimer = null;
                 if (gesture.current !== next) return;
-                next.dragging = true;
-                suppressClick.current = true;
-                try {
-                  (next.captureTarget as HTMLElement | null)?.setPointerCapture?.(next.pointerId);
-                } catch { /* Synthetic events or detached nodes may not support pointer capture. */ }
+                // Only arm: a release without movement stays a tap or long press.
+                next.armed = true;
                 setDrag({ source: next.source, target: next.target });
               }, 200);
             }
@@ -237,7 +239,7 @@ export default function SessionTabStrip() {
             touchAction: drag?.source === tab.id ? 'none' : undefined,
           }}
           onAuxClick={(event) => { if (event.button === 1 && !currentEdit) { event.preventDefault(); closeTabs([tab.id]); } }}
-          onContextMenu={(event) => { if (currentEdit || gesture.current?.dragging) { event.preventDefault(); return; } event.preventDefault(); setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
+          onContextMenu={(event) => { if (currentEdit || gesture.current?.dragging) { event.preventDefault(); return; } event.preventDefault(); if (gesture.current?.pointerType === 'touch') suppressClick.current = true; setMenu({ id: tab.id, x: Math.min(event.clientX, window.innerWidth - 185), y: Math.min(event.clientY, window.innerHeight - 220) }); }}
           className={`group flex max-w-48 shrink-0 items-center gap-1 border border-transparent px-1.5 ${style === 'compact' ? 'h-10' : 'h-8'} ${style === 'browser' ? 'rounded-t-md' : 'rounded-md'} ${selected ? 'border-border bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50'} ${selected && style === 'browser' ? 'border-t-primary' : ''}`}>
           {currentEdit ? (
             <form className="flex w-40 min-w-0 items-center gap-1" onSubmit={(event) => { event.preventDefault(); void saveRename(); }}>

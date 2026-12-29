@@ -508,7 +508,7 @@
   button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { transition: outline-offset 150ms ease-out, box-shadow 150ms ease-out; }
 
   input[type="checkbox"], input[type="radio"] { opacity: 1; accent-color: hsl(var(--primary)); }
-  input[type="checkbox"]:focus { outline-offset: 2px; outline: 2px solid hsl(var(--ring)); opacity: 1; }
+  input[type="checkbox"]:focus-visible { outline-offset: 2px; outline: 2px solid hsl(var(--ring)); opacity: 1; }
   textarea { color-scheme: light dark; }
 
   /* One placeholder colour in both themes, at the muted-text contrast. */

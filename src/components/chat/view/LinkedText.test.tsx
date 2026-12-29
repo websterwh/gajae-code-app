@@ -15,7 +15,7 @@ test('plain URLs become links and GitHub URLs become repository badges without l
   const html = renderToStaticMarkup(createElement(LinkedText, { text }));
   assert.match(html, /href="https:\/\/example.com\/docs"/u);
   assert.match(html, /href="https:\/\/github.com\/websterwh\/gajae-code-app\/issues\/67"/u);
-  assert.match(html, /websterwh\/gajae-code-app/u);
+  assert.match(html, /<span class="truncate">https:\/\/github.com\/websterwh\/gajae-code-app\/issues\/67<\/span>/u);
   assert.match(html, /<svg/u);
   assert.equal(githubRepository('https://github.com.evil.test/user/repo'), null);
   assert.equal(githubRepository('https://github.com/user'), null);

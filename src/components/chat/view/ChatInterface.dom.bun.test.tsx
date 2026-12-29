@@ -97,7 +97,7 @@ const modelCatalog = {
   },
 };
 
-type SessionLandingHarness = { selectedId: string; select?: (id: string) => void; requests: string[]; sent?: unknown[] };
+type SessionLandingHarness = { selectedId: string; select?: (id: string) => void; requests: string[]; sent?: unknown[]; kind?: string };
 
 function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentRequests: unknown[] = [], sessionHarness?: SessionLandingHarness) {
   class Socket {
@@ -113,7 +113,7 @@ function mountLandingComposer(onNavigateToSession?: (id: string) => void, agentR
     if (sessionHarness && parsed.pathname.endsWith('/messages')) {
       const id = parsed.pathname.split('/').at(-2)!;
       sessionHarness.requests.push(id);
-      return Response.json({ messages: [{ id: 'message-' + id, sessionId: id, timestamp: '2026-01-01T00:00:00Z', provider: 'gjc', kind: 'text', role: 'assistant', content: 'Transcript ' + id }], total: 1, hasMore: false });
+      return Response.json({ messages: [{ id: 'message-' + id, sessionId: id, timestamp: '2026-01-01T00:00:00Z', provider: 'gjc', kind: sessionHarness.kind ?? 'text', role: 'assistant', content: 'Transcript ' + id }], total: 1, hasMore: false });
     }
     const body = path.endsWith('/api/acp/agents') ? { agents: [{ id: 'antigravity-cli', name: 'Antigravity CLI' }] } : path.endsWith('/api/auth/user') ? { user: { id: 'owner', username: 'owner' } }
       : path.endsWith('/permissions') ? { data: { projectId: 'project', mode: 'ask', allowAlways: [] } }
@@ -197,4 +197,28 @@ test('the normal model picker starts ACP in the current workspace and navigates 
   await waitFor(() => assert.deepEqual(navigated, ['acp:new-agent']));
   assert.deepEqual(requests, [{ agentId: 'antigravity-cli', cwd: '/fixture' }]);
   assert.notEqual(localStorage.getItem('gjc-model'), 'acp/antigravity-cli');
+});
+
+const retries = (harness: SessionLandingHarness) => harness.sent?.filter(frame => (frame as { type: string }).type === 'chat.send') ?? [];
+
+test('a retry refused by the socket is held and sent once on reconnect, but not after leaving the session', async () => {
+  const harness: SessionLandingHarness = { selectedId: 'failed-a', requests: [], kind: 'error' };
+  const view = mountLandingComposer(undefined, [], harness);
+  fireEvent.click(await view.findByRole('button', { name: /^retry/i }));
+  assert.equal(view.queryByText(/Not sent/), null);
+  harness.sent = [];
+  await waitFor(() => assert.equal(retries(harness).length, 1), { timeout: 3_000 });
+  await act(() => new Promise(resolve => setTimeout(resolve, 1_200)));
+  assert.equal(retries(harness).length, 1);
+
+  harness.sent = undefined;
+  act(() => harness.select!('failed-b'));
+  await view.findByText('Transcript failed-b');
+  // The transcript stays hidden until it lands at the tail.
+  fireEvent.click(await view.findByRole('button', { name: /^retry/i }));
+  act(() => harness.select!('failed-c'));
+  await view.findByText('Transcript failed-c');
+  harness.sent = [];
+  await act(() => new Promise(resolve => setTimeout(resolve, 1_200)));
+  assert.deepEqual(retries(harness), []);
 });

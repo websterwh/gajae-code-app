@@ -55,7 +55,7 @@ beforeEach(() => {
       const failure = failures[op];
       if (!failure && op === 'phone.start') status = { ...status, active: true };
       if (!failure && op === 'phone.stop') status = { ...status, active: false };
-      if (op === 'phone.enable') status = { ...status, available: true };
+      if (!failure && op === 'phone.enable') status = { ...status, available: true };
       if (op === 'phone.shell') status = { ...status, shell: 'ready' };
       if (!failure && op === 'update.check' && updateStatus) {
         updateStatus = {
@@ -151,8 +151,20 @@ test('Shizuku can be set up and then turns on accessibility access', async () =>
   assert.ok(await screen.findByText(copy.adbState.ready));
   await act(async () => { fireEvent.click(toggle); });
   await waitFor(() => assert.equal(screen.queryByRole('button', { name: copy.accessibilityAction }), null));
+  await waitFor(() => assert.equal(toggle.getAttribute('aria-checked'), 'true'));
   assert.equal(toggle.disabled, false);
-  assert.deepEqual(ops, ['phone.status', 'update.status', 'phone.shell', 'phone.status', 'update.status', 'phone.enable', 'phone.status', 'update.status']);
+  assert.deepEqual(ops, ['phone.status', 'update.status', 'phone.shell', 'phone.status', 'update.status', 'phone.enable', 'phone.start', 'phone.status', 'update.status']);
+});
+
+test('a refused Shizuku enable does not start phone control and shows the reason', async () => {
+  status = { active: false, available: false, shell: 'ready' };
+  failures['phone.enable'] = 'shizuku-failed';
+  const toggle = await mount();
+  await act(async () => { fireEvent.click(toggle); });
+  await waitFor(() => assert.match(screen.getByRole('alert').textContent!, /shizuku-failed/u));
+  assert.equal(ops.includes('phone.start'), false);
+  assert.equal(toggle.getAttribute('aria-checked'), 'false');
+  assert.equal(toggle.disabled, false);
 });
 
 test('an app without ADB support does not mention it', async () => {

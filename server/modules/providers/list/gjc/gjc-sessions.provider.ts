@@ -5,7 +5,7 @@ import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
 import { assignTranscriptTurns, type TranscriptTurnRecord } from '@/modules/providers/list/gjc/gjc-transcript-turns.js';
 import { type GjcDelegationReceiptUpdate, readGjcDelegationReceipt, readGjcTranscriptMessage } from '@/modules/providers/list/gjc/gjc-transcript-message.js';
-import { hasToolResultImages, storeToolResultImages } from '@/shared/image-attachments.js';
+import { hasToolResultImages, splitPromptAttachments, storeToolResultImages } from '@/shared/image-attachments.js';
 import { AppError, createNormalizedMessage, generateMessageId, readObjectRecord } from '@/shared/utils.js';
 
 const PROVIDER = 'gjc';
@@ -425,9 +425,11 @@ export class GjcSessionsProvider implements IProviderSessions {
     }
 
     if (raw.message?.role === 'user') {
-      const content = typeof raw.message.content === 'string' ? raw.message.content : '';
+      const { text: content, attachments } = splitPromptAttachments(
+        typeof raw.message.content === 'string' ? raw.message.content : '',
+      );
       const hasImages = hasToolResultImages(raw.imageParts);
-      if (!content.trim() && !hasImages) {
+      if (!content.trim() && !hasImages && !attachments.length) {
         return [];
       }
       return [createNormalizedMessage({
@@ -438,6 +440,7 @@ export class GjcSessionsProvider implements IProviderSessions {
         kind: 'text',
         role: 'user',
         content,
+        ...(attachments.length ? { images: attachments } : {}),
       })];
     }
 
@@ -638,7 +641,8 @@ export class GjcSessionsProvider implements IProviderSessions {
           if (!wanted.has(position)) continue;
           if (includeImages && (message.kind === 'tool_result' || message.role === 'user') && raw.imageParts) {
             const images = storeToolResultImages(raw.imageParts);
-            if (images.length) message.images = images;
+            // Path-only attachments (SVG, video) sit beside the inline images.
+            if (images.length) message.images = [...images, ...((message.images as unknown[] | undefined) ?? [])];
           }
           bytes += Buffer.byteLength(JSON.stringify(message), 'utf8');
           if (bytes > MAX_BUFFERED_HISTORY_BYTES) {

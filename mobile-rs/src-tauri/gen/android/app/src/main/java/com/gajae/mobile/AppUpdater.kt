@@ -220,8 +220,9 @@ object AppUpdater {
       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     return try {
       app.startActivity(intent)
+      // Android never reports a cancelled installer, so Install has to stay tappable.
       synchronized(lock) {
-        state = "installing"
+        state = "available"
         error = null
       }
       status(app)

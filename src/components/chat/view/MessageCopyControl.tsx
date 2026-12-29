@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 
 import { copyTextToClipboard } from '../../../utils/clipboard';
 
+import { textLinks } from './LinkedText';
+
 const COPY_SUCCESS_TIMEOUT_MS = 2000;
 
 type CopyFormat = 'text' | 'markdown';
@@ -15,7 +17,7 @@ type CopyFormatOption = {
 };
 
 // Converts markdown into readable plain text for "Copy as text".
-const convertMarkdownToPlainText = (markdown: string): string => {
+export const convertMarkdownToPlainText = (markdown: string): string => {
   let plainText = markdown.replace(/\r\n/g, '\n');
   const codeBlocks: string[] = [];
   plainText = plainText.replace(/```[\w-]*\n([\s\S]*?)```/g, (_match, code: string) => {
@@ -25,7 +27,24 @@ const convertMarkdownToPlainText = (markdown: string): string => {
   });
   plainText = plainText.replace(/`([^`]+)`/g, '$1');
   plainText = plainText.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1');
-  plainText = plainText.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+  // URLs sit behind placeholders so the emphasis stripping cannot eat their `_` and `*`.
+  const urls: string[] = [];
+  const keepUrl = (url: string) => `@@URL${urls.push(url) - 1}@@`;
+  plainText = plainText.replace(/\[([^\]]+)\]\(((?:[^()]|\([^()]*\))+)\)/g, (_match, label: string, target: string) => {
+    const url = target.trim().replace(/\s+(["']).*\1$/, '').replace(/^<(.*)>$/, '$1');
+    return label === url ? keepUrl(url) : `${label} (${keepUrl(url)})`;
+  });
+  plainText = plainText.replace(/<(https?:\/\/[^\s<>]+)>/g, '$1');
+  for (const link of textLinks(plainText).reverse()) {
+    let url = link.href;
+    // A trailing marker run closes emphasis only if the same line opened it.
+    const marker = /(\*+|_+|~~)$/.exec(url)?.[0];
+    const before = plainText.slice(plainText.lastIndexOf('\n', link.start) + 1, link.start);
+    if (marker && new RegExp(`(^|[\\s(\\[])${marker.replace(/\*/g, '\\*')}(?!\\s)`).test(`${before}h`)) {
+      url = url.slice(0, -marker.length);
+    }
+    plainText = plainText.slice(0, link.start) + keepUrl(url) + plainText.slice(link.start + url.length);
+  }
   plainText = plainText.replace(/^>\s?/gm, '');
   plainText = plainText.replace(/^#{1,6}\s+/gm, '');
   plainText = plainText.replace(/^[-*+]\s+/gm, '');
@@ -35,6 +54,7 @@ const convertMarkdownToPlainText = (markdown: string): string => {
   plainText = plainText.replace(/~~(.*?)~~/g, '$1');
   plainText = plainText.replace(/<\/?[^>]+(>|$)/g, '');
   plainText = plainText.replace(/\n{3,}/g, '\n\n');
+  plainText = plainText.replace(/@@URL(\d+)@@/g, (_match, index: string) => urls[Number(index)] ?? '');
   plainText = plainText.replace(/@@CODEBLOCK(\d+)@@/g, (_match, index: string) => codeBlocks[Number(index)] ?? '');
   return plainText.trim();
 };

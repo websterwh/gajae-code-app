@@ -145,7 +145,7 @@ async function connect({ auto = false } = {}) {
         setMode('form');
         status.textContent = result;
         password.hidden = false;
-      }, 1500);
+      }, 10_000);
     } else {
       status.textContent = result;
     }

@@ -367,6 +367,38 @@ export function parseImagesInputTag(text: string): ParsedImagesInput {
   };
 }
 
+// Anchored blocks exactly as `preparePromptAttachments` appends them; tags a
+// user typed or quoted elsewhere in the message are left alone.
+const TRAILING_VIDEOS = /\s*<videos_input>\r?\nThe user attached \d+ video\(s\)(?:(?!<videos_input>)[\s\S])*?<\/videos_input>\s*$/;
+const TRAILING_IMAGES = /\s*<images_input>\r?\nThe user attached \d+ image\(s\)(?:(?!<images_input>)[\s\S])*?<\/images_input>\s*$/;
+const VIDEO_ENTRY = /^\d+\.\s+(.+?)\s*$/gm;
+const VIDEO_DETAILS = / \((?:original name: ([^()]*?))??(?:(?:, )?\d+\.\ds)?(?:(?:, )?\d+x\d+)?(?:(?:, )?\d+ key frame\(s\) attached inline)?\)$/;
+
+/**
+ * Splits a recorded user prompt into what the user typed and the attachments
+ * named by the app-generated blocks at its end.
+ */
+export function splitPromptAttachments(prompt: string): { text: string; attachments: ParsedImageAttachment[] } {
+  let text = prompt;
+  const videos: ParsedImageAttachment[] = [];
+  const videoBlock = TRAILING_VIDEOS.exec(text);
+  if (videoBlock) {
+    text = text.slice(0, videoBlock.index);
+    for (const [, entry] of videoBlock[0].matchAll(VIDEO_ENTRY)) {
+      const details = VIDEO_DETAILS.exec(entry);
+      const videoPath = toPosixPath(details ? entry.slice(0, details.index) : entry);
+      const name = details?.[1]?.trim();
+      videos.push(name ? { path: videoPath, name } : { path: videoPath });
+    }
+  }
+  const imageBlock = TRAILING_IMAGES.exec(text);
+  if (!imageBlock) return { text, attachments: videos };
+  return {
+    text: text.slice(0, imageBlock.index),
+    attachments: [...parseImagesInputTag(imageBlock[0]).attachments, ...videos],
+  };
+}
+
 export function toImageAttachments(imagePaths: string[]): Array<{ path: string }> {
   return imagePaths.map((imagePath) => ({ path: toPosixPath(imagePath) }));
 }

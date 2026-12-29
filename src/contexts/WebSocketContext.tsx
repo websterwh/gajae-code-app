@@ -35,6 +35,8 @@ type WebSocketContextType = {
 };
 
 const RECONNECT_DELAY_MS = 3_000;
+/** A handshake that has not finished by then is abandoned, so a retry can run. */
+const CONNECT_TIMEOUT_MS = 10_000;
 const MAX_HIDDEN_RECONNECT_DELAY_MS = 60_000;
 
 /**
@@ -208,8 +210,12 @@ const useWebSocketConnection = (): WebSocketContextType => {
       currentSocket.current = socket;
       setWs(socket);
       const ownsSocket = () => !isUnmounted.current && generation.current === socketGeneration && currentSocket.current === socket;
+      const connectTimeout = setTimeout(() => {
+        if (socket.readyState === WebSocket.CONNECTING) socket.close();
+      }, CONNECT_TIMEOUT_MS);
 
       socket.onopen = () => {
+        clearTimeout(connectTimeout);
         if (!ownsSocket()) return;
         failedAttempts.current = 0;
         draining.current = false;
@@ -233,6 +239,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
         }
       };
       socket.onclose = (event) => {
+        clearTimeout(connectTimeout);
         if (!ownsSocket()) return;
         setIsConnected(false);
         currentSocket.current = null;
@@ -359,7 +366,12 @@ const useWebSocketConnection = (): WebSocketContextType => {
 
   const sendMessage = useCallback((message: unknown) => {
     const socket = currentSocket.current;
-    if (socket?.readyState !== WebSocket.OPEN) return false;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      // Do not leave the sender waiting out the reconnect delay. A socket the
+      // provider has not opened yet is left to the effect that opens it.
+      if (!sleeping.current && (socket || reconnectTimer.current !== null)) reconnectNow();
+      return false;
+    }
     try {
       socket.send(JSON.stringify(message));
       return true;
@@ -367,7 +379,7 @@ const useWebSocketConnection = (): WebSocketContextType => {
       console.error('WebSocket send failed:', error);
       return false;
     }
-  }, []);
+  }, [reconnectNow, sleeping]);
 
   const subscribe = useCallback((listener: ServerEventListener) => {
     eventListeners.current.add(listener);

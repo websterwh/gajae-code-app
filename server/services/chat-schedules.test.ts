@@ -158,7 +158,7 @@ test('a repeated queue request is answered without queueing the message again', 
     scheduleRequest: async (method, payload) => {
       if (method === 'get') return stored.get(String(payload.id)) ?? null;
       assert.equal(method, 'create');
-      stored.set(String(payload.id), payload);
+      stored.set(String(payload.id), { ...payload, state: 'scheduled' });
       return { id: payload.id };
     },
   });
@@ -179,11 +179,16 @@ test('a repeated queue request is answered without queueing the message again', 
     body: JSON.stringify({ sessionId: 'queue-session', model: '', effort: 'default', prompt: 'next', mode: 'idle', authorized: true, requestId }),
   });
   const id = '4f9b1c3e-0a5d-4a86-9b1e-2f6d8c7a1b20';
-  assert.equal((await queue(id)).status, 201);
+  const first = await queue(id);
+  assert.equal(first.status, 201);
+  const { dueAt, ...record } = await first.json() as Record<string, unknown>;
+  assert.equal(typeof dueAt, 'number');
+  assert.deepEqual(record, { id, sessionId: 'queue-session', model: '', effort: 'default', prompt: 'next', mode: 'idle', intervalMs: null, state: 'scheduled' },
+    'the queued card is drawn from this answer');
   sessionsDb.updateSessionIsArchived('queue-session', true);
   const repeated = await queue(id);
   assert.equal(repeated.status, 200, 'the answer does not depend on what happened since');
-  assert.deepEqual(await repeated.json(), { id });
+  assert.deepEqual(await repeated.json(), stored.get(id));
   assert.equal(stored.size, 1);
   assert.equal((await queue('not-a-uuid')).status, 400);
 });

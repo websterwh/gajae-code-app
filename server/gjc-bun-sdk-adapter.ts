@@ -1808,7 +1808,7 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         let goals: GjcGoalSession | undefined;
         // Compaction can rewrite history without resuming a manual retry.
         // Observe real turn activity rather than treating a rewrite as an answer.
-        const retryRecovery = { compacted: false, activityAfterCompaction: false, completedAnswer: false, cancelled: false };
+        const retryRecovery = { compacted: false, activityAfterCompaction: false, completedAnswer: false };
         const unsubscribe = result.session.subscribe((event: unknown) => {
           this.#revision += 1;
           goals?.onEvent(event);
@@ -1822,9 +1822,6 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
                 && frame.aborted !== true && frame.skipped !== true
                 && !frame.errorMessage && frame.publicationError === undefined;
               retryRecovery.activityAfterCompaction = false;
-            } else if (frame.type === 'auto_retry_end' && frame.success === false
-              && frame.finalError === 'Retry cancelled') {
-              retryRecovery.cancelled = true;
             } else if (frame.type === 'agent_start' || frame.type === 'message_start'
               || frame.type === 'message_update' || frame.type === 'message_end'
               || frame.type === 'tool_execution_start') {
@@ -2101,11 +2098,12 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
                 const afterRetry = result.session.agent.state.messages;
                 const retryStarted = afterRetry.length !== beforeRetry.length
                   || afterRetry.some((row: unknown, index: number) => row !== beforeRetry[index]);
-                if (retryRecovery.compacted && retryRecovery.cancelled
+                if (retryRecovery.compacted
                   && !retryRecovery.completedAnswer && !retryRecovery.activityAfterCompaction
                   && !result.session.isCompacting) {
-                  // The user explicitly requested continuation, but the SDK
-                  // cancelled its retry while recovering context. Resume once
+                  // The user explicitly requested continuation, but the SDK's
+                  // retry ended without resuming after compaction (compaction can
+                  // restore error rows that agent.continue() rejects). Resume once
                   // from the saved summary with the current model. Never replay
                   // the original prompt or automatically repeat completed tools.
                   writer.send({ kind: 'system_notice', level: 'info',
