@@ -146,7 +146,7 @@ object PhoneLink {
 
   private fun arm(context: Context, next: Server): Boolean {
     val app = context.applicationContext
-    if (!PhoneControlService.startControl { disarm(app) }) return false
+    if (!PhoneControlService.startControl { revoked -> if (revoked) disarm(app) else pause() }) return false
     this.context = app
     server = next
     remember(app, next)
@@ -156,6 +156,11 @@ object PhoneLink {
 
   private fun disarm(context: Context) {
     remember(context, null)
+    pause()
+  }
+
+  /** Disconnects but stays allowed: [restore] continues when Android starts the service again. */
+  private fun pause() {
     server = null
     connection.disarm()
   }
