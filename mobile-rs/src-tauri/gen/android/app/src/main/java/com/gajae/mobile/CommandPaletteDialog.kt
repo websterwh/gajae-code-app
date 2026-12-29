@@ -166,7 +166,7 @@ internal fun CommandPaletteDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                ProviderBadge(s.provider)
+                ProviderLogo(s.provider, size = 18.dp)
                 Column(modifier = Modifier.weight(1f)) {
                   Text(s.title, color = palette.foreground, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                   Text(s.projectName, color = palette.mutedForeground, fontSize = 11.sp)

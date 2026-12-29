@@ -77,4 +77,65 @@ class ChatSurfaceTest {
     compose.runOnIdle { assertEquals("Show me the details", sent) }
     compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
   }
+
+  @Test fun drawerWithProviderQuotas() {
+    val projects = listOf(
+      GajaeProject("p1", "gajae-code-app", "/workspace/gajae-code/app", origin = "explicit", sessions = listOf(
+        GajaeSessionSummary("s1", "Fix Android UI parity", "p1", "gajae-code-app", "gjc", "2026-12-28T23:00:00Z"),
+      )),
+    )
+    val quotas = listOf(
+      GajaeProviderQuota("anthropic", "Claude", 25.0, null, "75% left", "ok"),
+      GajaeProviderQuota("openai-codex", "Codex", 0.0, null, "Sign in again", "reauth"),
+      GajaeProviderQuota("cursor", "Cursor", 60.0, null, "40% left", "ok"),
+      GajaeProviderQuota("opencode", "OpenCode", 95.0, null, "5% left", "ok"),
+      GajaeProviderQuota("gjc", "Gajae", 10.0, null, "90% left", "ok"),
+    )
+    compose.setContent {
+      GajaeComposeTheme(darkTheme = false) {
+        GajaeSessionDrawer(
+          serverOrigin = "https://example.local",
+          projects = projects,
+          archivedProjects = emptyList(),
+          archivedSessions = emptyList(),
+          quotas = quotas,
+          schedules = emptyList(),
+          loadingProjects = false,
+          activeSessionId = "s1",
+          runningSessions = emptyMap(),
+          attentionSessions = emptySet(),
+          defaultUseWorktree = false,
+          userLabel = "user",
+          onSelectSession = {},
+          onCreateSession = { _, _ -> },
+          onQuickChat = {},
+          onNewProject = {},
+          onScratchWorkspace = {},
+          onLoadMoreSessions = {},
+          onProjectAction = { _, _ -> },
+          onSessionAction = { _, _ -> },
+          onArchiveIdle = {},
+          onRefresh = {},
+          onOpenGit = {},
+          onOpenJobs = {},
+          onOpenStats = {},
+          onOpenAcp = {},
+          onOpenSchedules = {},
+          onOpenCommandPalette = {},
+          onOpenSettings = {},
+        )
+      }
+    }
+    compose.onNodeWithContentDescription("Claude: 75% left").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Codex").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Cursor: 40% left").assertIsDisplayed()
+    compose.onNodeWithContentDescription("OpenCode: 5% left").assertIsDisplayed()
+    val bitmap = compose.runOnIdle {
+      val view = compose.activity.window.decorView
+      Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+    }
+    val file = File("build/reports/chat/drawer.png")
+    checkNotNull(file.parentFile).mkdirs()
+    file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+  }
 }

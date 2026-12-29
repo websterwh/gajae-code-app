@@ -75,7 +75,7 @@ internal fun ChatHeader(
 
 /** The title the web header shows while session tabs are off. */
 @Composable
-internal fun ChatTitle(title: String?, project: String, onRename: () -> Unit) {
+internal fun ChatTitle(title: String?, project: String, provider: String? = null, onRename: () -> Unit) {
   val palette = GajaeTheme.palette
   Row(
     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
@@ -85,7 +85,7 @@ internal fun ChatTitle(title: String?, project: String, onRename: () -> Unit) {
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     if (title != null) {
-      Image(painterResource(R.drawable.phone_mark), null, Modifier.padding(horizontal = 2.dp).size(16.dp))
+      ProviderLogo(provider, size = 16.dp, modifier = Modifier.padding(horizontal = 2.dp))
     }
     Column(Modifier.weight(1f)) {
       Text(

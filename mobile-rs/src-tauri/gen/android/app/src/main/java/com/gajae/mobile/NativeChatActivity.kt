@@ -988,6 +988,62 @@ private fun NativeChatWorkspace(
   ) {
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
       Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        val shownSession = activeSession()
+        val tabsBar: @Composable () -> Unit = {
+          GajaeSessionTabsBar(
+            tabs = sessionTabs,
+            projectLabel = { id -> projects.firstOrNull { it.id == id }?.name ?: id },
+            activeSessionId = activeSessionId,
+            runningSessions = runningSessions,
+            attentionSessions = attentionSessions.toSet(),
+            onSelectTab = { tab ->
+              val found = findSession(tab.id)
+                ?: GajaeSessionSummary(tab.id, tab.title, tab.project, tab.project, "gjc", null)
+              openSession(found)
+            },
+            onCloseTab = { id ->
+              val idx = sessionTabs.indexOfFirst { it.id == id }
+              if (idx >= 0) {
+                sessionTabs.removeAt(idx)
+                closedTabIds.add(id)
+                if (activeSessionId == id) activeSessionId = sessionTabs.lastOrNull()?.id
+                syncTabsToServer()
+              }
+            },
+            onCloseOtherTabs = { keepId ->
+              closedTabIds.addAll(sessionTabs.filter { it.id != keepId && !it.pinned }.map { it.id })
+              sessionTabs.removeAll { it.id != keepId && !it.pinned }
+              activeSessionId = keepId
+              syncTabsToServer()
+            },
+            onTogglePin = { id ->
+              val idx = sessionTabs.indexOfFirst { it.id == id }
+              if (idx >= 0) {
+                val t = sessionTabs[idx]
+                sessionTabs[idx] = t.copy(pinned = !t.pinned)
+                syncTabsToServer()
+              }
+            },
+            onReorderTabs = { from, to ->
+              if (from in sessionTabs.indices && to in sessionTabs.indices) {
+                val item = sessionTabs.removeAt(from)
+                sessionTabs.add(to, item)
+                syncTabsToServer()
+              }
+            },
+            onNewTab = {
+              val proj = activeProject() ?: return@GajaeSessionTabsBar
+              clientRef?.let { api ->
+                api.createSession(proj.id, proj.name, proj.fullPath, useWorktree = uiPrefs.defaultUseWorktree) { res ->
+                  res.onSuccess { created ->
+                    refreshAll(api)
+                    openSession(created)
+                  }
+                }
+              }
+            },
+          )
+        }
         ChatHeader(
           connected = connected,
           density = toolDensity,
@@ -995,65 +1051,13 @@ private fun NativeChatWorkspace(
           onCycleDensity = { changeToolDensity(toolDensity.next()) },
           onOpenPanel = { agentSidebarTab = 0 },
         ) {
-        val shownSession = activeSession()
-        if (!tabPrefs.enabled) ChatTitle(
-          title = activeSessionId?.let { id -> shownSession?.title ?: sessionTabs.firstOrNull { it.id == id }?.title ?: "New Session" },
-          project = if (shownSession?.projectId == "quick") "" else activeProject()?.name.orEmpty(),
-          onRename = { shownSession?.let { renameSessionTarget = it; renameDraft = it.title } },
-        ) else GajaeSessionTabsBar(
-          tabs = sessionTabs,
-          projectLabel = { id -> projects.firstOrNull { it.id == id }?.name ?: id },
-          activeSessionId = activeSessionId,
-          runningSessions = runningSessions,
-          attentionSessions = attentionSessions.toSet(),
-          onSelectTab = { tab ->
-            val found = findSession(tab.id)
-              ?: GajaeSessionSummary(tab.id, tab.title, tab.project, tab.project, "gjc", null)
-            openSession(found)
-          },
-          onCloseTab = { id ->
-            val idx = sessionTabs.indexOfFirst { it.id == id }
-            if (idx >= 0) {
-              sessionTabs.removeAt(idx)
-              closedTabIds.add(id)
-              if (activeSessionId == id) activeSessionId = sessionTabs.lastOrNull()?.id
-              syncTabsToServer()
-            }
-          },
-          onCloseOtherTabs = { keepId ->
-            closedTabIds.addAll(sessionTabs.filter { it.id != keepId && !it.pinned }.map { it.id })
-            sessionTabs.removeAll { it.id != keepId && !it.pinned }
-            activeSessionId = keepId
-            syncTabsToServer()
-          },
-          onTogglePin = { id ->
-            val idx = sessionTabs.indexOfFirst { it.id == id }
-            if (idx >= 0) {
-              val t = sessionTabs[idx]
-              sessionTabs[idx] = t.copy(pinned = !t.pinned)
-              syncTabsToServer()
-            }
-          },
-          onReorderTabs = { from, to ->
-            if (from in sessionTabs.indices && to in sessionTabs.indices) {
-              val item = sessionTabs.removeAt(from)
-              sessionTabs.add(to, item)
-              syncTabsToServer()
-            }
-          },
-          onNewTab = {
-            val proj = activeProject() ?: return@GajaeSessionTabsBar
-            clientRef?.let { api ->
-              api.createSession(proj.id, proj.name, proj.fullPath, useWorktree = uiPrefs.defaultUseWorktree) { res ->
-                res.onSuccess { created ->
-                  refreshAll(api)
-                  openSession(created)
-                }
-              }
-            }
-          },
-        )
-
+          if (tabPrefs.enabled) tabsBar()
+          else ChatTitle(
+            title = activeSessionId?.let { id -> shownSession?.title ?: sessionTabs.firstOrNull { it.id == id }?.title ?: "New Session" },
+            project = if (shownSession?.projectId == "quick") "" else activeProject()?.name.orEmpty(),
+            provider = shownSession?.provider,
+            onRename = { shownSession?.let { renameSessionTarget = it; renameDraft = it.title } },
+          )
         }
         errorText?.let { err ->
           Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -1071,10 +1075,12 @@ private fun NativeChatWorkspace(
           val sid = activeSessionId
           if (sid == null) {
             item {
-              GajaeEmptyState(
-                title = "Welcome to Gajae",
-                subtitle = "Open the drawer to pick or create a session.",
-              )
+              Box(Modifier.fillParentMaxHeight(), contentAlignment = Alignment.Center) {
+                GajaeEmptyState(
+                  title = "Gajae Code",
+                  subtitle = "Ready to help with your project.",
+                )
+              }
             }
           } else {
             if (hasMoreBySession[sid] == true) {
@@ -1088,6 +1094,15 @@ private fun NativeChatWorkspace(
             }
             if (loadingSession[sid] == true && activeMessages.isEmpty()) {
               item(key = "loading") { GajaeLoadingRow("Loading transcript…") }
+            } else if (activeMessages.isEmpty() && !activeRunning && activeStreaming.isBlank() && activeThinking.isBlank()) {
+              item(key = "empty-session") {
+                Box(Modifier.fillParentMaxHeight(), contentAlignment = Alignment.Center) {
+                  GajaeEmptyState(
+                    title = "Gajae Code",
+                    subtitle = "This session has no messages yet.",
+                  )
+                }
+              }
             }
             items(activeMessages, key = { it.id }) { msg ->
               MessageRow(
@@ -1096,6 +1111,7 @@ private fun NativeChatWorkspace(
                 api = clientRef,
                 showImagePreviews = uiPrefs.showImagePreviews,
                 toolDensity = toolDensity,
+                sessionProvider = shownSession?.provider,
                 onImageClick = { bmp -> lightboxBitmap = bmp },
                 onBranchFromMessage = { entryId ->
                   clientRef?.let { api ->
