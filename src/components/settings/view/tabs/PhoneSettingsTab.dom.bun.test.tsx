@@ -28,12 +28,23 @@ let updateStatus: {
 } | null;
 let ops: string[];
 let failures: Record<string, string>;
+let tunnel: { running: boolean; host: string; listenPort: number | null };
+let tunnelError: string | null;
+const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
   status = { active: false, available: true };
   updateStatus = null;
   ops = [];
   failures = {};
+  tunnel = { running: false, host: '127.0.0.1', listenPort: null };
+  tunnelError = null;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (tunnelError && init?.method !== 'GET') return Response.json({ error: tunnelError }, { status: 400 });
+    if (init?.method === 'POST') tunnel = { ...tunnel, running: true, listenPort: 41951 };
+    if (init?.method === 'DELETE') tunnel = { ...tunnel, running: false, listenPort: null };
+    return Response.json(tunnel);
+  }) as typeof fetch;
   scope.happyDOM.setURL('https://gajae.example/');
   let listener: (event: { data: string }) => void = () => {};
   scope.GajaeMobile = {
@@ -79,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   delete scope.GajaeMobile;
+  globalThis.fetch = originalFetch;
   scope.happyDOM.setURL(originalUrl);
 });
 
@@ -189,6 +201,26 @@ test('an HTTP server shows a warning without blocking control', async () => {
   const toggle = await mount();
   assert.equal(screen.getByRole('note').textContent, copy.http);
   assert.equal(toggle.disabled, false);
+});
+
+test('the ADB tunnel starts, shows the command to connect, and stops', async () => {
+  await mount();
+  const toggle = screen.getByRole('switch', { name: copy.tunnel.title });
+  await act(async () => { fireEvent.click(toggle); });
+  assert.ok(await screen.findByText('adb connect 127.0.0.1:41951'));
+  assert.equal(toggle.getAttribute('aria-checked'), 'true');
+  await act(async () => { fireEvent.click(toggle); });
+  await waitFor(() => assert.equal(screen.queryByText(/adb connect/u), null));
+  assert.equal(toggle.getAttribute('aria-checked'), 'false');
+});
+
+test('a tunnel that cannot start says why and stays off', async () => {
+  tunnelError = 'port in use';
+  await mount();
+  const toggle = screen.getByRole('switch', { name: copy.tunnel.title });
+  await act(async () => { fireEvent.click(toggle); });
+  assert.match((await screen.findByRole('alert')).textContent!, /port in use/u);
+  assert.equal(toggle.getAttribute('aria-checked'), 'false');
 });
 
 test('app updates check and prefer Shizuku when ready', async () => {

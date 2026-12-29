@@ -743,6 +743,14 @@
       "downloading": "正在下載… {{progress}}%",
       "verifying": "正在驗證更新…",
       "installing": "正在安裝更新…"
+    },
+    "tunnel": {
+      "title": "ADB 通道",
+      "hint": "讓伺服器上的 adb 不需 VPN 即可透過本應用程式連線到此手機。請在此開啟手機控制，並確認 ADB 正在監聽手機的 5555 連接埠。",
+      "command": "在伺服器上執行",
+      "copy": "複製",
+      "copied": "已複製",
+      "failed": "無法變更 ADB 通道：{{reason}}"
     }
   }
 }

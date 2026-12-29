@@ -60,11 +60,15 @@ export function mobileRequest<T>(op: string, fields: Record<string, unknown> = {
   });
 }
 
-/** Reports the session whose notification opened the app, now and later. */
-export function listenForMobileNavigation(listener: (sessionId: unknown) => void): () => void {
+/**
+ * Reports the session whose notification opened the app, now and later. Without
+ * one, `restore` gets the page that was open when Android discarded the app.
+ */
+export function listenForMobileNavigation(listener: (sessionId: unknown) => void, restore?: (path: unknown) => void): () => void {
   onNavigate = listener;
-  void mobileRequest<{ sessionId: unknown }>('hello').then(({ sessionId }) => {
+  void mobileRequest<{ sessionId: unknown; path?: unknown }>('hello').then(({ sessionId, path }) => {
     if (sessionId) listener(sessionId);
+    else if (path) restore?.(path);
   }).catch((error: unknown) => console.error('[mobile] The native shell did not answer:', error));
   return () => { if (onNavigate === listener) onNavigate = null; };
 }

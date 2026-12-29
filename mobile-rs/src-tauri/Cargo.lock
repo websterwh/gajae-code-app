@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "gajae-mobile"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "gajae-client-core",
  "serde",

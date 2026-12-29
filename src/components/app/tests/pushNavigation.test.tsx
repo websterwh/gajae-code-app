@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { pushNavigationPath } from '../PushNavigationBridge';
+import { pushNavigationPath, restoredPath } from '../PushNavigationBridge';
 
 test('a notification tap navigates to its session or to the root', () => {
   assert.equal(pushNavigationPath({ type: 'notification:navigate', urlPath: '/session/app-session_1:x' }), '/session/app-session_1:x');
@@ -23,4 +23,9 @@ test('anything else posted by a worker is ignored', () => {
   ]) {
     assert.equal(pushNavigationPath(message), null);
   }
+});
+
+test('only pages of the app are reopened', () => {
+  for (const path of ['/session/one', '/session/acp:two', '/stats', '/acp']) assert.equal(restoredPath(path), path);
+  for (const path of ['/', '/login', '/api/auth/oidc/start', '//evil.example', null, 1]) assert.equal(restoredPath(path), null);
 });
