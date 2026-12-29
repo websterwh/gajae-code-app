@@ -10,6 +10,7 @@ import {
   type AgentSidebarBlock,
   type AgentSidebarLayoutEntry,
 } from '../agentSidebarState';
+import { MobileDrawer } from '../../../shared/view/ui';
 import GoalControls, { type GoalControlsProps } from '../../chat/view/GoalControls';
 
 import AgentSidebarEnvironment, { type AgentSidebarEnvironmentProps } from './AgentSidebarEnvironment';
@@ -22,6 +23,9 @@ import AgentSidebarActionRequired from './AgentSidebarActionRequired';
 
 export type AgentSidebarProps = AgentSidebarEnvironmentProps & {
   isMobile: boolean;
+  /** The mobile drawer's state; desktop mounts the lane only while it is open. */
+  isOpen?: boolean;
+  onOpen?: () => void;
   /** Dismisses the mobile drawer; desktop is shown and hidden from the header toggle. */
   onClose: () => void;
   /** The chat's session store; the WORK block reads the todo fold from the window the transcript uses. */
@@ -53,7 +57,25 @@ export type AgentSidebarProps = AgentSidebarEnvironmentProps & {
  * record of what `/export` wrote, and Action required reads the existing
  * attention store and links to the chat's original request cards.
  */
-export default function AgentSidebar({
+export default function AgentSidebar({ isOpen = true, onOpen = () => undefined, ...lane }: AgentSidebarProps) {
+  const { t } = useTranslation();
+  if (!lane.isMobile) return <AgentSidebarLane {...lane} />;
+  // The drawer is always there to be dragged open; the lane, which reads git and stats, only while visible.
+  return (
+    <MobileDrawer
+      side="right"
+      open={isOpen}
+      onOpenChange={(open) => (open ? onOpen() : lane.onClose())}
+      closeLabel={t('agentSidebar.close')}
+      className="z-40"
+      panelClassName="w-full max-w-[85vw]"
+    >
+      <AgentSidebarLane {...lane} />
+    </MobileDrawer>
+  );
+}
+
+function AgentSidebarLane({
   isMobile,
   projectId,
   projectPath,
@@ -65,7 +87,7 @@ export default function AgentSidebar({
   cliResumeCommand,
   onToggleBlock = () => undefined,
   onMoveBlock = () => undefined,
-}: AgentSidebarProps) {
+}: Omit<AgentSidebarProps, 'isOpen' | 'onOpen'>) {
   const { t } = useTranslation();
   const resize = useAgentSidebarResize(isMobile);
   const git = useProjectGitSummary(projectId, Boolean(projectId), sessionId, projectPath);
@@ -96,16 +118,9 @@ export default function AgentSidebar({
 
   if (isMobile) {
     return (
-      <>
-        <button
-          type="button"
-          aria-label={t('agentSidebar.close')}
-          onClick={onClose}
-          className="fixed inset-0 z-30 bg-background/80 backdrop-blur-xs"
-        />
         <aside
           aria-label={t('agentSidebar.title')}
-          className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[85vw] flex-col overflow-x-hidden border-l border-border/60 bg-sidebar shadow-xl"
+          className="flex h-full flex-col overflow-x-hidden border-l border-border/60 bg-sidebar shadow-xl"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
             <h2 className="truncate text-sm font-medium text-foreground">{t('agentSidebar.title')}</h2>
@@ -122,7 +137,6 @@ export default function AgentSidebar({
           <div className="min-h-0 flex-1 overflow-y-auto">{content}</div>
           <div className="flex shrink-0 justify-end border-t border-border/60 px-3 py-2">{layout}</div>
         </aside>
-      </>
     );
   }
 

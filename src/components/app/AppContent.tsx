@@ -1,4 +1,4 @@
-import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -7,6 +7,7 @@ import { useSessionTabsSync } from '../main-content/sessionTabsSync';
 import { useSessionDraftSync } from '../chat/hooks/sessionDraftSync';
 import { useUiPreferencesSync } from '../../hooks/useUiPreferencesSync';
 import Sidebar from '../sidebar/view/Sidebar';
+import { MobileDrawer } from '../../shared/view/ui';
 import MainContent from '../main-content/view/MainContent';
 import type { MainContentProps } from '../main-content/types/types';
 import CommandPalette from '../command-palette/CommandPalette';
@@ -15,7 +16,6 @@ import { useWebSocket } from '../../contexts/WebSocketContext';
 import { usePaletteOpsRegister } from '../../stores/usePaletteOpsStore';
 import { useDeviceSettings } from '../../hooks/useDeviceSettings';
 import { useSessionProtection } from '../../hooks/useSessionProtection';
-import { useSidebarSwipe } from '../../hooks/useSidebarSwipe';
 import { useProjectsState } from '../../hooks/useProjectsState';
 import { useQueuedMessageAutoSend } from '../../hooks/useQueuedMessageAutoSend';
 import { useSessionAttentionSync } from '../../hooks/useSessionAttentionSync';
@@ -28,12 +28,12 @@ import { useAppMessageSender } from './useAppMessageSender';
 type SidebarLayerProps = {
   isMobile: boolean;
   isOpen: boolean;
-  onClose: () => void;
+  onOpenChange: (open: boolean) => void;
   closeLabel: string;
   sidebarProps: Parameters<typeof Sidebar>[0];
 };
 
-function SidebarLayer({ isMobile, isOpen, onClose, closeLabel, sidebarProps }: SidebarLayerProps) {
+function SidebarLayer({ isMobile, isOpen, onOpenChange, closeLabel, sidebarProps }: SidebarLayerProps) {
   if (!isMobile) {
     return (
       <div className="h-full shrink-0 border-r border-border/50">
@@ -42,35 +42,18 @@ function SidebarLayer({ isMobile, isOpen, onClose, closeLabel, sidebarProps }: S
     );
   }
 
-  const overlayClass = `fixed inset-0 z-50 flex transition-all duration-150 ease-out ${isOpen ? 'visible opacity-100' : 'invisible opacity-0'}`;
-  const panelClass = `relative h-full w-[85vw] max-w-sm transform border-r border-border/40 bg-card transition-transform duration-150 ease-out sm:w-80 ${isOpen ? 'translate-x-0' : '-translate-x-full'}`;
-  const stopBubble = (event: SyntheticEvent) => event.stopPropagation();
-  const closeFromClick = (event: SyntheticEvent) => {
-    event.stopPropagation();
-    onClose();
-  };
-  const closeFromTouch = (event: SyntheticEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    onClose();
-  };
-
   return (
-    <div className={overlayClass}>
-      <button
-        className="fixed inset-0 bg-background/60 backdrop-blur-xs transition-opacity duration-150 ease-out"
-        onClick={closeFromClick}
-        onTouchStart={closeFromTouch}
-        aria-label={closeLabel}
-      />
-      <div
-        className={panelClass}
-        onClick={stopBubble}
-        onTouchStart={stopBubble}
-      >
-        <Sidebar {...sidebarProps} />
-      </div>
-    </div>
+    <MobileDrawer
+      side="left"
+      open={isOpen}
+      onOpenChange={onOpenChange}
+      closeLabel={closeLabel}
+      keepMounted
+      className="z-50"
+      panelClassName="w-[85vw] max-w-sm border-r border-border/40 bg-card sm:w-80"
+    >
+      <Sidebar {...sidebarProps} />
+    </MobileDrawer>
   );
 }
 
@@ -84,8 +67,6 @@ export default function AppContent() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { t } = useTranslation('common');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
-  // MainContent, which has the right sidebar, handles swipes everywhere else.
-  useSidebarSwipe(isMobile && (showingStats || showingAcp));
   const { ws, sendMessage: sendToServer, subscribe } = useWebSocket();
   useSessionTabsSync(subscribe);
   useSessionDraftSync(subscribe);
@@ -138,7 +119,6 @@ export default function AppContent() {
   useSessionAttentionSync({ subscribe, viewedSessionId: activeSessionId, processingSessions });
 
   const showSidebar = useCallback(() => setSidebarOpen(true), [setSidebarOpen]);
-  const hideSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
   const startNewChat = useCallback(
     () => selectedProject && handleNewSession(selectedProject),
     [handleNewSession, selectedProject],
@@ -187,11 +167,13 @@ export default function AppContent() {
     <SessionTabsProvider projects={projects} project={selectedProject} session={selectedSession}
       activeId={draftTabId ?? activeSessionId} draftId={draftTabId} promotedDraft={promotedDraft} openDraft={handleNewSession} processing={processingSessions} available={!showingStats && !showingAcp && !isLoadingProjects}
       navigate={navigateToSession} newSession={newSessionFromTabs}>
-    <div className="fixed inset-0 flex bg-background">
+    {/* Sideways drags belong to the drawers. Without this the browser treats them as a
+        scroll and throttles the touch events. Sideways scrollers inside still scroll. */}
+    <div className="fixed inset-0 flex bg-background" style={isMobile ? { touchAction: 'pan-y' } : undefined}>
       <SidebarLayer
         isMobile={isMobile}
         isOpen={sidebarOpen}
-        onClose={hideSidebar}
+        onOpenChange={setSidebarOpen}
         closeLabel={t('versionUpdate.ariaLabels.closeSidebar')}
         sidebarProps={{
           ...sidebarSharedProps,
