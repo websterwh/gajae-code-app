@@ -52,6 +52,7 @@ internal fun MessageRow(
   api: GajaeApiClient?,
   showImagePreviews: Boolean,
   toolDensity: ToolOutputDensity = ToolOutputDensity.NORMAL,
+  sessionProvider: String? = null,
   onImageClick: (Bitmap) -> Unit,
   onBranchFromMessage: ((String) -> Unit)? = null,
   onSpeakMessage: ((String) -> Unit)? = null,
@@ -222,6 +223,21 @@ internal fun MessageRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
       ) {
+        if (!isUser && !sessionProvider.isNullOrBlank() && sessionProvider != "gjc") {
+          Row(
+            modifier = Modifier.padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            ProviderLogo(sessionProvider, size = 18.dp)
+            Text(
+              text = providerDisplayTitle(sessionProvider),
+              color = palette.foreground,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
         if (showImagePreviews && message.images.isNotEmpty()) {
           MessageImageStrip(message.images, serverOrigin, api, onImageClick)
           if (message.content.isNotBlank()) Spacer(Modifier.height(8.dp))

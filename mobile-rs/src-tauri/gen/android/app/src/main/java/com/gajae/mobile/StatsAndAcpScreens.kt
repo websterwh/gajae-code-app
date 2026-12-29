@@ -303,7 +303,7 @@ internal fun AcpFullScreenDialog(
                 items(sessions, key = { it.id }) { s ->
                   GajaeSectionCard(
                     title = s.title,
-                    trailing = { ProviderBadge("acp") },
+                    trailing = { ProviderLogo("acp", size = 18.dp) },
                   ) {
                     Text("${s.agentId} · ${s.status} · ${s.cwd}", color = palette.mutedForeground, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

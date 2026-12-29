@@ -1022,8 +1022,19 @@ private fun QuotaRing(quota: GajaeProviderQuota) {
         drawArc(color, -90f, (3.6 * remaining).toFloat(), false, origin, arc, style = Stroke(width, cap = StrokeCap.Round))
       }
     }
-    Text(quota.label.take(1).uppercase(), color = palette.mutedForeground, fontSize = 10.sp, lineHeight = 10.sp,
-      fontWeight = FontWeight.SemiBold)
+    if (canonicalLogoProvider(quota.provider) != null) {
+      ProviderLogo(quota.provider, size = 12.dp)
+    } else {
+      Text(quota.label.take(1).uppercase(), color = palette.mutedForeground, fontSize = 10.sp, lineHeight = 10.sp,
+        fontWeight = FontWeight.SemiBold)
+    }
+    if (quota.status == "reauth") {
+      Box(
+        Modifier.align(Alignment.BottomEnd).size(6.dp)
+          .background(palette.destructive, CircleShape)
+          .border(1.dp, palette.sidebar, CircleShape),
+      )
+    }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         Text(summary, color = palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

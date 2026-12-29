@@ -248,7 +248,7 @@ internal fun ChatComposer(
                 onClick = onToggleVoice,
               )
             }
-            ComposerPicker(modelLabel, active, onOpenModelPicker, maxWidth = 136.dp)
+            ComposerPicker(modelLabel, active, onOpenModelPicker, maxWidth = 148.dp)
             val modeIcon = when (permissionMode) {
               "bypass" -> GajaeGlyph.ShieldOff
               "ask" -> GajaeGlyph.ShieldQuestion
@@ -321,11 +321,11 @@ private fun ComposerButton(
   onClick: () -> Unit,
 ) {
   Box(
-    modifier = Modifier.size(32.dp).alpha(if (enabled) 1f else 0.5f).then(modifier)
+    modifier = Modifier.size(30.dp).alpha(if (enabled) 1f else 0.5f).then(modifier)
       .clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
     contentAlignment = Alignment.Center,
   ) {
-    GajaeIcon(glyph, size = if (glyph == GajaeGlyph.Square) 14.dp else 16.dp, tint = tint, contentDescription = label)
+    GajaeIcon(glyph, size = if (glyph == GajaeGlyph.Square) 13.dp else 15.dp, tint = tint, contentDescription = label)
   }
 }
 
@@ -339,11 +339,11 @@ private fun ComposerPicker(
 ) {
   val palette = GajaeTheme.palette
   Row(
-    modifier = Modifier.height(32.dp).widthIn(max = maxWidth).alpha(if (enabled) 1f else 0.5f)
+    modifier = Modifier.height(30.dp).widthIn(max = maxWidth).alpha(if (enabled) 1f else 0.5f)
       .clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-      .padding(horizontal = 6.dp),
+      .padding(horizontal = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
   ) {
     if (icon != null) GajaeIcon(icon, size = 14.dp)
     Text(
