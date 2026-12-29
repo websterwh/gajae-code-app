@@ -186,14 +186,13 @@ test('the mobile drawer is dismissed by its backdrop even from a record that sti
   render(createElement(Harness, { mobile: true }));
 
   const drawer = lane();
-  assert.match(drawer.className, /fixed inset-y-0 right-0/);
+  assert.ok(drawer.closest('[data-drawer="right"]'));
   assert.ok(within(drawer).getByRole('heading', { level: 2, name: 'agentSidebar.title' }));
   assert.ok(within(drawer).getByRole('region', { name: 'agentSidebar.environment.title' }));
   assert.equal(screen.queryByRole('separator'), null);
   await within(drawer).findByText('main');
 
   const backdrop = screen.getAllByRole('button', { name: 'agentSidebar.close' })[0];
-  assert.match(backdrop.className, /fixed inset-0/);
   fireEvent.click(backdrop);
 
   assert.equal(screen.queryByRole('complementary'), null);

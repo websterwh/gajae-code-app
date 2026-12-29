@@ -118,8 +118,8 @@ test('the mobile surface is still a drawer with a backdrop, a titled header and 
   const html = render({ isMobile: true });
 
   // Above the chat, below the mobile navigation, so navigation always wins.
-  assert.match(html, /class="fixed inset-0 z-30 bg-background\/80 backdrop-blur-xs"/);
-  assert.match(html, /<aside aria-label="agentSidebar\.title" class="fixed inset-y-0 right-0 z-40/);
+  assert.match(html, /data-drawer="right" class="invisible fixed inset-0 z-40"/);
+  assert.match(html, /<aside aria-label="agentSidebar\.title"/);
   assert.match(html, /<h2[^>]*>agentSidebar\.title<\/h2>/);
   assert.match(html, /<section aria-labelledby="agent-sidebar-environment"/);
   assert.doesNotMatch(html, /role="separator"/);

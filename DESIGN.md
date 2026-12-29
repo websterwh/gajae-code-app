@@ -266,7 +266,7 @@ The system uses Tailwind's 4px spacing scale. Existing values like `p-2`, `gap-2
 | Active press | 50ms | Active-state tap feedback |
 | Standard controls | 150ms `cubic-bezier(0.4, 0, 0.2, 1)` | Colour, border, shadow and opacity of buttons, links and fields; modal show |
 | Modal/dropdown | 200ms ease-in-out / standard bezier | Modal opacity/transform transitions |
-| Sidebar overlay | 150ms ease-out mobile, 300ms sidebar utility | Mobile drawer and sidebar transitions |
+| Sidebar overlay | follows the finger, then settles in 220ms (`MobileDrawer`); 300ms sidebar utility | Mobile drawer and sidebar transitions |
 | Message | 300ms | Chat message affordances |
 | Shimmer | 1.6s linear infinite | The run's status label: a band of foreground light crossing dimmed text, on the text for the whole cycle. Exempt from `prefers-reduced-motion` (nothing moves; a single frame froze the band over the last letters) |
 | Spinner | 1s linear infinite | Loading spinners |
