@@ -14,6 +14,7 @@ import {
   sessionSynchronizerService as synchronizer,
 } from './services/session-synchronizer.service.js';
 import { configureSessionWorktrees as configureWorktrees } from './services/session-worktrees.service.js';
+export { isSessionRelocating } from './services/session-relocations.js';
 
 export {
   configureWorktrees as configureSessionWorktrees,

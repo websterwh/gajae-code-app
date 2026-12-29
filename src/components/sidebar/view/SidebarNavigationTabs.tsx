@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 type SidebarNavigationTabsProps = {
   readonly onCreateSession: () => void;
   readonly mode?: 'chat' | 'code';
-  /** Disposable chat: it deletes itself when the next chat starts. */
+  /** Open or create the disposable workspace. */
   readonly onCreateQuickChat?: () => void;
   readonly t: TFunction;
 };
@@ -43,7 +43,7 @@ export default function SidebarNavigationTabs({
             className="flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
             onClick={onCreateQuickChat}
             aria-label="Quick chat"
-            title="Quick chat — deleted when you leave this chat"
+            title="Quick chat — kept until you delete it"
           >
             <Zap className="stroke-1.8 size-4.5" aria-hidden />
           </button>

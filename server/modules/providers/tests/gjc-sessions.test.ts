@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { getGjcWorkerSupervisor } from '@/gjc-worker-client.js';
 import { appConfigDb, closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { GjcSessionSynchronizer } from '@/modules/providers/list/gjc/gjc-session-synchronizer.provider.js';
 import { GjcSessionsProvider } from '@/modules/providers/list/gjc/gjc-sessions.provider.js';
@@ -12,7 +13,7 @@ import { exportSessionTranscript } from '@/modules/providers/services/session-ex
 import { fetchCompleteHistory, sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 
-import { beginSessionRelocation } from '../services/session-relocations.js';
+import { beginSessionRelocation, isSessionRelocating } from '../services/session-relocations.js';
 
 
 const patchHomeDir = (nextHomeDir: string) => {
@@ -1210,6 +1211,45 @@ const delegationReceipt = (id: string, index: number, status: string, overrides:
 });
 
 const fakeConnection = { send() {}, readyState: 1 };
+
+test('Quick Chat deletion protects running turns and fences admission through cleanup', { concurrency: false }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'gjc-delete-quick-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionId = 'quick-first-turn';
+  const folder = path.join(root, 'gajae-quick-chat', sessionId);
+  await mkdir(folder, { recursive: true });
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession(sessionId, 'gjc', folder);
+    const start = () => chatRunRegistry.startRun({
+      appSessionId: sessionId, provider: 'gjc', providerSessionId: null, connection: fakeConnection, userId: null,
+    });
+    const remove = () => sessionsService.deleteOrArchiveSessionById(sessionId, { force: true, deletedFromDisk: true });
+    t.after(() => chatRunRegistry.clearAll());
+    assert.ok(start());
+    await assert.rejects(remove(), { code: 'RUN_IN_PROGRESS', statusCode: 409 });
+    assert.equal(chatRunRegistry.isProcessing(sessionId), true);
+    chatRunRegistry.completeRun(sessionId, { exitCode: 0 });
+
+    const worker = t.mock.method(getGjcWorkerSupervisor(), 'hasActiveAppSession', (id: string) => id === sessionId);
+    await assert.rejects(remove(), { code: 'RUN_IN_PROGRESS', statusCode: 409 });
+    worker.mock.restore();
+
+    const finish = beginSessionRelocation(sessionId);
+    assert.ok(finish);
+    try {
+      await assert.rejects(remove(), { code: 'SESSION_MOVE_IN_PROGRESS', statusCode: 409 });
+      assert.equal(sessionsDb.getSessionById(sessionId)?.project_path, folder);
+      assert.ok(fs.existsSync(folder));
+    } finally { finish(); }
+
+    const deletion = remove();
+    assert.equal(start(), null);
+    assert.equal((await deletion).action, 'deleted');
+    assert.equal(isSessionRelocating(sessionId), false);
+    assert.equal(sessionsDb.getSessionById(sessionId), null);
+    assert.equal(fs.existsSync(folder), false);
+  });
+});
 
 test('gjc history projects delegation receipts and the terminal one wins by order', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'gjc-delegation-history-'));

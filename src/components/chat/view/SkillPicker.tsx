@@ -59,7 +59,7 @@ export default function SkillPicker({ skills, onSelect }: SkillPickerProps) {
         type="button"
         onClick={() => setOpen((current) => !current)}
         disabled={skills.length === 0}
-        className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+        className="flex h-8 min-w-8 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
         aria-label={t('input.skills.label')}
         aria-expanded={open}
         aria-haspopup="listbox"
@@ -69,7 +69,7 @@ export default function SkillPicker({ skills, onSelect }: SkillPickerProps) {
         {/* How many skills there are, not something waiting to be read: a
             quiet count, not the primary-colored unread badge it used to be. */}
         {skills.length > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[10px] leading-none font-medium text-muted-foreground tabular-nums ring-2 ring-card">
+          <span className="rounded-full bg-muted px-1 text-[10px] leading-4 font-medium tabular-nums">
             {skills.length}
           </span>
         )}

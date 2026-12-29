@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Check, ChevronDown, Loader2, Pin, Plus, X } from 'lucide-react';
+import { Bot, Check, Loader2, Pin, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useSessionTabs } from '../SessionTabsContext';
@@ -154,17 +154,16 @@ export default function SessionTabStrip() {
       setDrag(null);
     };
   }, [visible]);
-  const [showBackground, setShowBackground] = useState(false);
   useEffect(() => {
-    if (!menu && !showBackground) return;
+    if (!menu) return;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setMenu(null); setShowBackground(false); }
+      if (event.key === 'Escape') setMenu(null);
     };
     window.addEventListener('keydown', dismiss);
     return () => window.removeEventListener('keydown', dismiss);
-  }, [menu, showBackground]);
+  }, [menu]);
   if (!context?.visible) return null;
-  const { tabs, activeId, background, style, select, close, pin, move, newSession, rename } = context;
+  const { tabs, activeId, style, select, close, pin, move, newSession, rename } = context;
   const startRename = (id: string, name: string) => {
     if (!savingRef.current) setEditing({ id, name });
   };
@@ -299,14 +298,6 @@ export default function SessionTabStrip() {
       {!activeId && <span className="shrink-0 rounded-md bg-muted px-2 py-1.5 text-xs text-foreground">New session</span>}
     </div>
     <button type="button" title="New session" aria-label="New session" onClick={newSession} className="shrink-0 rounded p-2 text-muted-foreground hover:bg-accent hover:text-foreground"><Plus className="size-4" /></button>
-    {background.length > 0 && <div className="relative shrink-0">
-      <button type="button" title="Background sessions" aria-label={`Background sessions: ${background.length}`} aria-expanded={showBackground} onClick={() => setShowBackground(!showBackground)}
-        className="flex items-center gap-1 rounded p-2 text-xs text-muted-foreground hover:bg-accent"><Loader2 className="size-3 animate-spin text-primary" />{background.length}<ChevronDown className="size-3" /></button>
-      {showBackground && <div className="absolute top-full right-0 z-40 max-h-64 w-56 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
-        <div className="px-3 py-1 text-xs text-muted-foreground">Background sessions</div>
-        {background.map((tab) => <button key={tab.id} type="button" className={menuClass} onClick={() => { select(tab.id); setShowBackground(false); }}><span className="flex items-center gap-2"><Status status={tab.status}/><span className="truncate">{tab.title}</span></span></button>)}
-      </div>}
-    </div>}
     {menu && target && <>
       <button type="button" aria-label="Dismiss tab menu" className="fixed inset-0 z-40 cursor-default" onClick={() => setMenu(null)} onContextMenu={(event) => { event.preventDefault(); setMenu(null); }} />
       <div className="fixed z-50 w-44 rounded-md border border-border bg-popover p-1 shadow-lg" style={{ left: Math.max(4, menu.x), top: Math.max(4, menu.y) }}>

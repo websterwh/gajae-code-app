@@ -1,15 +1,13 @@
 import { create } from 'zustand';
 
 import { safeLocalStorage } from '../components/chat/utils/chatStorage';
+import type { Project } from '../types/app';
 
 /**
  * The disposable chat started from "Quick chat".
  *
- * One at a time: starting another quick chat (or an ordinary new conversation)
- * ends this one, and its session is deleted rather than archived. The id is
- * only known once the first turn creates the session, so `attachSession` fills
- * it in afterwards and the previous conversation's id is remembered so it is
- * never mistaken for the new one.
+ * One at a time, retained across navigation until explicitly discarded.
+ * Keep the disposable workspace identity even when the project list omits it.
  */
 export const QUICK_CHAT_STORAGE_KEY = 'quick-chat-v1';
 
@@ -19,6 +17,7 @@ export type QuickChat = {
   sessionId: string | null;
   /** The disposable project that owns the session once it has one. */
   sessionProjectId: string | null;
+  owner?: Project;
   /** The conversation open when it started; its id must never be adopted. */
   previousSessionId: string | null;
 };
@@ -26,13 +25,25 @@ export type QuickChat = {
 type QuickChatState = {
   quickChat: QuickChat | null;
   start: (projectId: string, previousSessionId?: string | null) => void;
-  attachSession: (projectId: string, sessionId: string, sessionProjectId?: string | null) => void;
+  attachSession: (projectId: string, sessionId: string, owner?: Project | string | null) => void;
   clear: () => void;
 };
 
 const text = (value: unknown): string | null => (
   typeof value === 'string' && value.trim() ? value : null
 );
+
+// Do not persist session lists or other project payloads alongside the chip.
+function workspace(project?: Project): Project | undefined {
+  if (!project || !text(project.projectId) || !text(project.fullPath)) return undefined;
+  return {
+    projectId: project.projectId,
+    displayName: text(project.displayName) ?? 'Quick chat',
+    fullPath: project.fullPath,
+    path: text(project.path) ?? project.fullPath,
+    origin: 'auto',
+  };
+}
 
 function readPersisted(): QuickChat | null {
   const raw = safeLocalStorage.getItem(QUICK_CHAT_STORAGE_KEY);
@@ -45,6 +56,7 @@ function readPersisted(): QuickChat | null {
       projectId,
       sessionId: text(parsed.sessionId),
       sessionProjectId: text(parsed.sessionProjectId),
+      owner: workspace(parsed.owner),
       previousSessionId: text(parsed.previousSessionId),
     };
   } catch {
@@ -65,11 +77,12 @@ export const useQuickChatStore = create<QuickChatState>()((set) => ({
     quickChat: persist({ projectId, sessionId: null, sessionProjectId: null, previousSessionId: previousSessionId ?? null }),
   }),
 
-  attachSession: (projectId, sessionId, sessionProjectId = null) => set((state) => {
+  attachSession: (projectId, sessionId, owner = null) => set((state) => {
     const current = state.quickChat;
     if (!current || current.sessionId || current.projectId !== projectId) return state;
     if (!sessionId || sessionId === current.previousSessionId) return state;
-    return { quickChat: persist({ ...current, sessionId, sessionProjectId }) };
+    const sessionProjectId = typeof owner === 'string' ? owner : owner?.projectId ?? null;
+    return { quickChat: persist({ ...current, sessionId, sessionProjectId, owner: typeof owner === 'object' && owner ? workspace(owner) : undefined }) };
   }),
 
   clear: () => set({ quickChat: persist(null) }),

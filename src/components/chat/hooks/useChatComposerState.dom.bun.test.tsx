@@ -556,6 +556,31 @@ test('a failed upload after unmount cannot report into a replacement chat', asyn
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('queued steering targets the running session once and preserves the composer on rejection', async () => {
+  const sent: unknown[] = [];
+  const view = composer({ currentSessionId: 'quick', isLoading: true, canAbortSession: true, sendMessage: message => { sent.push(message); } });
+  typeText(view, 'queued direction');
+  await act(async () => { await view.result.current.handleSubmit(submit()); });
+  await waitFor(() => assert.equal(view.result.current.queuedDrafts[0]?.handingOff, false));
+  const id = view.result.current.queuedDrafts[0].id;
+  assert.ok(id);
+  typeText(view, 'unrelated input');
+  act(() => {
+    view.result.current.handleSteer(submit(), id);
+    view.result.current.handleSteer(submit(), id);
+  });
+  const [pending] = view.result.current.queuedDrafts;
+  assert.ok(pending.pendingSteer);
+  assert.notEqual(pending.id, id);
+  assert.deepEqual(sent, [{ type: 'chat.steer', sessionId: 'quick', content: 'queued direction', requestId: pending.id }]);
+  act(() => view.result.current.resolveSteerResult(pending.content, false, 'quick', pending.id));
+  assert.equal(view.result.current.queuedDrafts.length, 1);
+  assert.equal(view.result.current.queuedDrafts[0].pendingSteer, false);
+  assert.equal(view.result.current.input, 'unrelated input');
+  act(() => view.result.current.handleAbortSession());
+  assert.deepEqual(sent[1], { type: 'chat.abort', sessionId: 'quick' });
+});
+
 test('out-of-order and duplicate steering replies settle only the matching request ID', () => {
   const view = composer({ selectedSession: session('a'), isLoading: true });
   typeText(view, 'same steer');

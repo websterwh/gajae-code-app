@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, type MouseEventHandler } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, XIcon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, ForwardIcon, PencilIcon, XIcon } from 'lucide-react';
 
 interface QueuedMessageCardProps {
   content: string;
@@ -11,6 +11,7 @@ interface QueuedMessageCardProps {
   /** 1-based place in the send order. */
   position: number;
   total: number;
+  onSteer?: MouseEventHandler<HTMLButtonElement>;
   onEdit: () => void;
   onDelete: () => void;
   /** Absent at the ends of the queue, where the move would do nothing. */
@@ -26,6 +27,7 @@ export default function QueuedMessageCard({
   requiresReview = false,
   position,
   total,
+  onSteer,
   onEdit,
   onDelete,
   onMoveUp,
@@ -79,6 +81,17 @@ export default function QueuedMessageCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
+          {onSteer && (
+            <button
+              type="button"
+              onClick={onSteer}
+              aria-label={t('input.queue.steerNow')}
+              title={t('input.queue.steerNow')}
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <ForwardIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
           {total > 1 && (
             <>
               <button
