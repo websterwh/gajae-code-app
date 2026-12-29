@@ -15,6 +15,7 @@ import { useWebSocket } from '../../contexts/WebSocketContext';
 import { usePaletteOpsRegister } from '../../stores/usePaletteOpsStore';
 import { useDeviceSettings } from '../../hooks/useDeviceSettings';
 import { useSessionProtection } from '../../hooks/useSessionProtection';
+import { useSidebarSwipe } from '../../hooks/useSidebarSwipe';
 import { useProjectsState } from '../../hooks/useProjectsState';
 import { useQueuedMessageAutoSend } from '../../hooks/useQueuedMessageAutoSend';
 import { useSessionAttentionSync } from '../../hooks/useSessionAttentionSync';
@@ -83,6 +84,8 @@ export default function AppContent() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { t } = useTranslation('common');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
+  // MainContent, which has the right sidebar, handles swipes everywhere else.
+  useSidebarSwipe(isMobile && (showingStats || showingAcp));
   const { ws, sendMessage: sendToServer, subscribe } = useWebSocket();
   useSessionTabsSync(subscribe);
   useSessionDraftSync(subscribe);
