@@ -191,6 +191,7 @@ export default function BtwPanel({ question, sessionId, onClose, onHandoff }: Bt
 
   return (
     <aside
+      data-swipe-ignore
       aria-label={t('btw.title', { defaultValue: 'Side chat' })}
       className={`fixed inset-y-0 right-0 z-50 flex max-w-full flex-col border-l border-border bg-background shadow-2xl ${dragging ? 'select-none' : ''}`}
       style={{ width }}

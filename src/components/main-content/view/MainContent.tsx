@@ -7,6 +7,7 @@ import { usePaletteOpsRegister } from '../../../stores/usePaletteOpsStore';
 import { SessionStatusProvider } from '../../../contexts/SessionStatusContext';
 import { useUiPreferences } from '../../../hooks/useUiPreferences';
 import { useFileOpenResolver } from '../../../hooks/useFileOpenResolver';
+import { useSidebarSwipe } from '../../../hooks/useSidebarSwipe';
 import { useSessionStore } from '../../../stores/useSessionStore';
 import { useAgentSidebar } from '../../agent-sidebar/hooks/useAgentSidebar';
 import { MIN_AGENT_SIDEBAR_CHAT_WIDTH } from '../../agent-sidebar/agentSidebarState';
@@ -90,6 +91,7 @@ function MainContent({
   // from here.
   const chatMode = isChatProject(selectedProject);
   const sourceProvider = selectedSession?.id.startsWith('acp:') ? 'acp' : selectedSession?.provider ?? selectedSession?.__provider;
+  useSidebarSwipe(isMobile, selectedProject && !isLoading && !chatMode && sourceProvider !== 'acp' ? agentSidebar : undefined);
   const goalControls = useGoalControls(chatMode || (sourceProvider && sourceProvider !== 'gjc') ? null : selectedSession?.id ?? null, selectedProject?.projectId ?? null);
   const [goalDialog, setGoalDialog] = useState<{ sessionId: string | null; initialObjective: string; confirmDrop: boolean } | null>(null);
   const goalSessionRef = useRef(selectedSession?.id ?? null);
