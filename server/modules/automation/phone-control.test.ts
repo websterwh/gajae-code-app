@@ -248,3 +248,27 @@ test('adb tunnel relays loopback TCP streams bidirectionally over the phone sock
     assert.equal(stopped.listenPort, null);
   }
 });
+
+test('an adb client wakes the phone, and is let go when the phone does not answer', async () => {
+  const hub = new PhoneControlHub(1_000, 30);
+  let wakes = 0;
+  hub.configureWaker({ available: () => true, wake: async () => { wakes += 1; return true; } });
+  const { listenPort } = await hub.startAdbTunnel();
+  assert.equal(wakes, 0, 'starting the tunnel does not wake the phone');
+  const unanswered = net.connect(listenPort!, '127.0.0.1');
+  await new Promise<void>((resolve) => unanswered.once('close', () => resolve()));
+  assert.equal(wakes, 1);
+  assert.equal(hub.adbTunnelStatus().activeStreams, 0);
+
+  const client = net.connect(listenPort!, '127.0.0.1');
+  try {
+    client.write('CNXN');
+    while (wakes < 2) await tick();
+    const phone = connect(hub, true);
+    await tick();
+    assert.deepEqual(phone.sent.map(({ type }) => type), ['adb.open']);
+  } finally {
+    client.destroy();
+    await hub.stopAdbTunnel();
+  }
+});

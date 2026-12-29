@@ -743,6 +743,14 @@
       "downloading": "Downloading… {{progress}}%",
       "verifying": "Verifying update…",
       "installing": "Installing update…"
+    },
+    "tunnel": {
+      "title": "ADB tunnel",
+      "hint": "Lets adb on the server reach this phone through the app, without a VPN. Turn on phone control here, and have ADB listening on port 5555 of the phone.",
+      "command": "Run this on the server",
+      "copy": "Copy",
+      "copied": "Copied",
+      "failed": "The ADB tunnel could not be changed: {{reason}}"
     }
   }
 }

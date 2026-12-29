@@ -19,6 +19,8 @@ const ADB_DEFAULT_TARGET_PORT = 5555;
 /** Raw chunk size; base64 expansion keeps every WebSocket frame well below MAX_FRAME_BYTES. */
 const ADB_CHUNK_BYTES = 32 * 1024;
 const ADB_OPEN_TIMEOUT_MS = 15_000;
+/** The tunnel belongs to no session, so the phone of the server's owner is woken. */
+const ADB_WAKE_SESSION = '';
 
 type Reply = {
   type?: unknown;
@@ -192,7 +194,7 @@ export class PhoneControlHub {
     const streamId = randomUUID();
     const timer = setTimeout(() => {
       this.closeAdbStream(streamId, true);
-    }, ADB_OPEN_TIMEOUT_MS);
+    }, this.wakeTimeoutMs + ADB_OPEN_TIMEOUT_MS);
     const stream: AdbStream = { socket, opened: false, pendingChunks: [], timer };
     this.adbStreams.set(streamId, stream);
 
@@ -208,8 +210,10 @@ export class PhoneControlHub {
     socket.on('close', () => this.closeAdbStream(streamId, true));
     socket.on('error', () => this.closeAdbStream(streamId, true));
 
+    await this.ensureConnected(ADB_WAKE_SESSION);
+    // The client may have given up while the phone was waking.
+    if (!this.adbStreams.has(streamId)) return;
     if (!this.connected()) {
-      socket.destroy();
       this.closeAdbStream(streamId, false);
       return;
     }

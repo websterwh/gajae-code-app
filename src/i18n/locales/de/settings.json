@@ -743,6 +743,14 @@
       "downloading": "Wird heruntergeladen… {{progress}}%",
       "verifying": "Update wird überprüft…",
       "installing": "Update wird installiert…"
+    },
+    "tunnel": {
+      "title": "ADB-Tunnel",
+      "hint": "Damit erreicht adb auf dem Server dieses Telefon über die App, ohne VPN. Dafür muss die Telefonsteuerung hier eingeschaltet sein und ADB auf Port 5555 des Telefons lauschen.",
+      "command": "Auf dem Server ausführen",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "failed": "Der ADB-Tunnel konnte nicht geändert werden: {{reason}}"
     }
   }
 }

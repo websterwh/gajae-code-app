@@ -743,6 +743,14 @@
       "downloading": "İndiriliyor… {{progress}}%",
       "verifying": "Güncelleme doğrulanıyor…",
       "installing": "Güncelleme yükleniyor…"
+    },
+    "tunnel": {
+      "title": "ADB tüneli",
+      "hint": "Sunucudaki adb’nin VPN olmadan uygulama üzerinden bu telefona ulaşmasını sağlar. Burada telefon kontrolünü açın; ADB telefonun 5555 numaralı bağlantı noktasını dinliyor olmalıdır.",
+      "command": "Sunucuda çalıştırın",
+      "copy": "Kopyala",
+      "copied": "Kopyalandı",
+      "failed": "ADB tüneli değiştirilemedi: {{reason}}"
     }
   }
 }

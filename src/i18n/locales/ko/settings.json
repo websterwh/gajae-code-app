@@ -743,6 +743,14 @@
       "downloading": "다운로드 중… {{progress}}%",
       "verifying": "업데이트 확인 중…",
       "installing": "업데이트 설치 중…"
+    },
+    "tunnel": {
+      "title": "ADB 터널",
+      "hint": "서버의 adb가 VPN 없이 앱을 통해 이 휴대폰에 연결할 수 있습니다. 여기에서 휴대폰 제어를 켜고, 휴대폰의 5555 포트에서 ADB가 수신 대기 중이어야 합니다.",
+      "command": "서버에서 실행",
+      "copy": "복사",
+      "copied": "복사됨",
+      "failed": "ADB 터널을 변경하지 못했습니다: {{reason}}"
     }
   }
 }

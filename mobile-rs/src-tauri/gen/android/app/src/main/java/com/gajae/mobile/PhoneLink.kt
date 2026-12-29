@@ -204,8 +204,13 @@ object PhoneLink {
   }
 
   private fun endActions() {
-    activeRun = null
     PhoneAdbTunnel.closeAll()
+    endRun()
+  }
+
+  /** The tunnel is not part of an agent's run and outlives it. */
+  private fun endRun() {
+    activeRun = null
     PhoneControlService.cancelRequest()
     PhoneControlService.finishRun()
   }
@@ -227,7 +232,7 @@ object PhoneLink {
         val id = frame.getString("id")
         val run = frame.optString("runId", frame.optString("sessionId", id))
         if (activeRun != run) {
-          endActions()
+          endRun()
           activeRun = run
         }
         connection.action()
@@ -248,6 +253,7 @@ object PhoneLink {
       "adb.data" -> {
         val streamId = frame.optString("streamId")
         val data = frame.optString("data")
+        connection.action()
         PhoneAdbTunnel.write(streamId, data) { reply ->
           from.send(reply.toString())
         }

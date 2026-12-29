@@ -743,6 +743,14 @@
       "downloading": "正在下载… {{progress}}%",
       "verifying": "正在校验更新…",
       "installing": "正在安装更新…"
+    },
+    "tunnel": {
+      "title": "ADB 隧道",
+      "hint": "让服务器上的 adb 无需 VPN 即可通过本应用连接此手机。请在此开启手机控制，并确保 ADB 正在监听手机的 5555 端口。",
+      "command": "在服务器上运行",
+      "copy": "复制",
+      "copied": "已复制",
+      "failed": "无法更改 ADB 隧道：{{reason}}"
     }
   }
 }
