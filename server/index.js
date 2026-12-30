@@ -348,6 +348,10 @@ const scheduledChatTurn = createScheduledChatTurn({ ...chatDependencies, desktop
 const restartResume = createRestartResume();
 const chatSchedules = createChatSchedules(scheduledChatTurn, {
     isSessionPendingResume: (sessionId) => restartResume.isPending(sessionId),
+    onChange: () => {
+        const frame = JSON.stringify({ kind: 'chat_schedules_changed' });
+        for (const client of connectedClients) if (client.readyState === WS_OPEN_STATE) client.send(frame);
+    },
 });
 
 /**

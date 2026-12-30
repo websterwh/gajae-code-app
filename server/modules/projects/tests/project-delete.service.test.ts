@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { deleteProject } from '@/modules/projects/services/project-delete.service.js';
+import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
 
 /*
@@ -118,5 +119,22 @@ test('application data and ancestors of protected paths cannot be erased', async
     await assert.rejects(deleteProject(created.project.project_id, { deleteFiles: true }), (error: unknown) => error instanceof AppError && error.code === 'PROJECT_PATH_PROTECTED');
     assert.ok(projectsDb.getProjectById(created.project.project_id));
     assert.ok(await access(path.join(directory, 'app.sqlite')).then(() => true));
+  });
+});
+
+test('a workspace with a running turn keeps its transcript', async () => {
+  await withDatabase(async (directory) => {
+    const projectPath = path.join(directory, 'running');
+    await mkdir(projectPath, { recursive: true });
+    const transcriptPath = path.join(directory, 'running.jsonl');
+    await writeFile(transcriptPath, '{}');
+    const created = projectsDb.createProjectPath(projectPath);
+    sessionsDb.createSession('running-session', 'gjc', projectPath, 'Busy', undefined, undefined, transcriptPath);
+    chatRunRegistry.startRun({ appSessionId: 'running-session', provider: 'gjc', providerSessionId: null, connection: null as never, userId: 1 });
+    try {
+      await assert.rejects(deleteProject(created.project!.project_id), (error: unknown) => error instanceof AppError && error.code === 'RUN_IN_PROGRESS');
+      assert.ok(sessionsDb.getSessionById('running-session'));
+      await access(transcriptPath);
+    } finally { chatRunRegistry.clearAll(); }
   });
 });

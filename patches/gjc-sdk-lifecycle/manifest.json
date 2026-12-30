@@ -1234,6 +1234,18 @@
           "after": "deps.listManagedForResumePickerReadOnly ?? SessionManager.listWorkspaceForResumePickerReadOnly"
         }
       ]
+    },
+    {
+      "package": "@gajae-code/coding-agent",
+      "path": "src/session/session-storage.ts",
+      "beforeSha256": "ab6a8f709e47ce1214cc4885344fda1126c2672f9d91e00780a2173125ecb724",
+      "afterSha256": "ac206ba5bddaac69bf39e559bacb77fff82abb91111fd452cf54a54b79638f94",
+      "replacements": [
+        {
+          "before": "\t\t} catch (err) {\n\t\t\t// Verification happens before the OS-close dispatch, so descriptor ownership remains proven.\n\t\t\tthis.#closeState = \"close_failed_retryable\";\n\t\t\tthis.#closeError = toError(err);\n\t\t\tthrow this.#closeError;\n\t\t}\n",
+          "after": "\t\t} catch (err) {\n\t\t\t// Verification happens before the OS-close dispatch, so descriptor ownership remains proven.\n\t\t\t// A deleted transcript never verifies again, so retrying would hold the turn open forever.\n\t\t\tif (fs.fstatSync(this.#fd).nlink > 0) {\n\t\t\t\tthis.#closeState = \"close_failed_retryable\";\n\t\t\t\tthis.#closeError = toError(err);\n\t\t\t\tthrow this.#closeError;\n\t\t\t}\n\t\t}\n"
+        }
+      ]
     }
   ]
 }

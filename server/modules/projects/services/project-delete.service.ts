@@ -2,8 +2,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { getGjcWorkerSupervisor } from '@/gjc-worker-client.js';
 import { getDatabasePath, isManagedWorktreePath, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { resetProjectPermissions } from '@/modules/projects/services/project-permissions.service.js';
+import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { AppError, normalizeProjectPath, WORKSPACES_ROOT } from '@/shared/utils.js';
 
 export type DeleteProjectResult = {
@@ -97,6 +99,13 @@ export async function deleteProject(projectId: string, options: DeleteProjectOpt
   const deleteFiles = options.deleteFiles === true;
   // Checked before anything is dropped: a refusal has to leave the project whole.
   if (deleteFiles) await assertErasable(projectPath, id);
+  // Removing a running conversation's transcript leaves a turn that cannot be saved or stopped.
+  const running = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath)
+    .some((session) => chatRunRegistry.isProcessing(session.session_id)
+      || (session.provider === 'gjc' && getGjcWorkerSupervisor().hasActiveAppSession(session.session_id)));
+  if (running) {
+    throw new AppError('Stop the current turn before deleting this workspace.', { code: 'RUN_IN_PROGRESS', statusCode: 409 });
+  }
 
   const sessions = sessionsDb.deleteSessionsByProjectPath(projectPath);
   for (const session of sessions) await unlinkQuietly(session.jsonl_path);

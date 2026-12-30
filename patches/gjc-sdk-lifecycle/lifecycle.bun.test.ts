@@ -1092,3 +1092,17 @@ createInterface({ input: process.stdin }).on('line', line => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a transcript writer still closes after its file is deleted', async () => {
+  const { FileSessionStorage } = await load('@gajae-code/coding-agent', 'src/session/session-storage.ts');
+  const root = await mkdtemp(join(tmpdir(), 'gjc-deleted-transcript-'));
+  try {
+    const file = join(root, 'session.jsonl');
+    const writer = new FileSessionStorage().openWriter(file);
+    writer.writeLineSync('{"type":"session"}\n');
+    await rm(file);
+    assert.throws(() => writer.writeLineSync('{"type":"message"}\n'));
+    await writer.close().catch(() => {});
+    assert.equal(writer.getCloseState(), 'closed');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

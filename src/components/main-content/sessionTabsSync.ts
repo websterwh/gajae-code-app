@@ -11,6 +11,9 @@ import { getSessionTabsSnapshot, subscribeSessionTabs, updateSessionTabs } from 
 const ENDPOINT = '/api/user/session-tabs';
 const BASE_KEY = 'session-tabs-synced-v1';
 const PUSH_DELAY_MS = 300;
+// A request left hanging by a sleeping network would hold back every later sync.
+const REQUEST_TIMEOUT_MS = 6_000;
+const RETRY_DELAYS_MS = [1_000, 3_000, 8_000];
 const DRAFT_PREFIX = 'draft-tab:';
 
 type Synced = { revision: number; state: TabState };
@@ -89,11 +92,13 @@ async function exchange(pull: boolean): Promise<void> {
     const local = shareableTabs(getSessionTabsSnapshot());
     let response: Response;
     if (!base || fetchFirst) {
-      response = await authenticatedFetch(ENDPOINT);
+      response = await authenticatedFetch(ENDPOINT, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       if (!response.ok) throw new Error(`Session tabs could not be loaded (${response.status}).`);
     } else {
       if (same(local, base.state)) return;
-      response = await authenticatedFetch(ENDPOINT, { method: 'PUT', body: JSON.stringify({ revision: base.revision, state: local }) });
+      response = await authenticatedFetch(ENDPOINT, {
+        method: 'PUT', body: JSON.stringify({ revision: base.revision, state: local }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
       if (response.ok) {
         writeBase({ revision: (await response.json() as { revision: number }).revision, state: local });
         continue;
@@ -112,6 +117,8 @@ async function exchange(pull: boolean): Promise<void> {
 }
 
 let running: Promise<void> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let failures = 0;
 let queued: { pull: boolean } | null = null;
 /** One exchange at a time; requests made meanwhile are folded into the next. */
 export function syncSessionTabs(pull: boolean): Promise<void> {
@@ -126,9 +133,13 @@ export function syncSessionTabs(pull: boolean): Promise<void> {
       queued = null;
       await exchange(next.pull);
     }
+    failures = 0;
   })().catch((error: unknown) => {
-    // Offline or restarting: the next change, reconnect or wake tries again.
+    // Retry soon; after that the next change, reconnect or wake tries again.
     console.warn('[SessionTabs]', error);
+    clearTimeout(retryTimer);
+    const delay = RETRY_DELAYS_MS[failures++];
+    if (delay !== undefined) retryTimer = setTimeout(() => { void syncSessionTabs(true); }, delay);
   }).finally(() => { running = null; });
   return running;
 }
@@ -143,6 +154,7 @@ export function useSessionTabsSync(subscribe: (listener: (event: ServerEvent) =>
   useEffect(() => {
     if (!active) return undefined;
     let timer: number | undefined;
+    failures = 0;
     void syncSessionTabs(true);
     const stopTabs = subscribeSessionTabs(() => {
       window.clearTimeout(timer);
@@ -152,7 +164,7 @@ export function useSessionTabsSync(subscribe: (listener: (event: ServerEvent) =>
       const changed = event.kind === 'session_tabs_changed' && event.revision !== readBase()?.revision;
       if (changed || event.kind === 'websocket_reconnected') void syncSessionTabs(true);
     });
-    return () => { window.clearTimeout(timer); stopTabs(); stopEvents(); };
+    return () => { window.clearTimeout(timer); clearTimeout(retryTimer); stopTabs(); stopEvents(); };
   }, [active, subscribe]);
 
   useResumeSignal(() => { if (active) void syncSessionTabs(true); });

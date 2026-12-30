@@ -237,3 +237,28 @@ test('DELETE /:id deletes a scheduled task without deleting its session', async 
   const missing = await fetch(`${baseUrl}/task-1`, { method: 'DELETE' });
   assert.equal(missing.status, 409);
 });
+
+test('a claimed and finished schedule tells open browsers to re-read the queue', async () => {
+  let changes = 0;
+  let served = false;
+  const scheduler = createChatSchedules(async () => 'completed', {
+    scheduleRequest: (async (operation: string) => {
+      if (operation === 'due') {
+        if (served) return null;
+        served = true;
+        return { id: 'n-1', owner: '1', sessionId: 's-1', model: 'anthropic/claude-opus-5-6', effort: 'medium', prompt: 'go', mode: 'time', dueAt: now, attempt: 0 };
+      }
+      return true;
+    }) as never,
+    isSessionProcessing: () => false,
+    isSessionAvailable: () => true,
+    hasOwner: () => true,
+    deleteAttachments: () => {},
+    onChange: () => { changes += 1; },
+  });
+  scheduler.start();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(changes, 2);
+  } finally { scheduler.stop(); }
+});
