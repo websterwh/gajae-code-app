@@ -284,6 +284,11 @@
         "package": "@gajae-code/coding-agent",
         "path": "src/main.ts",
         "sha256": "f88ed96e0141173ecc8dfdc2968f18665ee848c75639beeee31727e85847ea37"
+      },
+      {
+        "package": "@gajae-code/coding-agent",
+        "path": "src/session/session-storage.ts",
+        "sha256": "ac206ba5bddaac69bf39e559bacb77fff82abb91111fd452cf54a54b79638f94"
       }
     ]
   }

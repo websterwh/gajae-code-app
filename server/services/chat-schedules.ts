@@ -22,6 +22,8 @@ type ScheduleDependencies = {
   isSessionAvailable?: (sessionId: string) => boolean;
   hasOwner?: (ownerId: number) => boolean;
   deleteAttachments?: (scheduleId: string) => void;
+  /** Tells every open browser to re-read its queue. */
+  onChange?: () => void;
 };
 type Schedule = { id: string; owner: string; sessionId: string; model: string; effort: string; prompt: string; mode: 'time' | 'quota' | 'idle'; dueAt: number; attempt: number; images?: AnyRecord[] };
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -103,6 +105,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
   const isSessionAvailable = deps.isSessionAvailable ?? ((sessionId: string) => Boolean(availableSession(sessionId)));
   const hasOwner = deps.hasOwner ?? ((ownerId: number) => Boolean(userDb.getUserById(ownerId)));
   const removeAttachments = deps.deleteAttachments ?? deleteScheduleAttachments;
+  const announce = () => deps.onChange?.();
   const router = express.Router();
   let timer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
@@ -154,6 +157,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     const task = { id, sessionId, model, effort, prompt, mode, intervalMs: intervalMs ?? null, dueAt };
     await scheduleRequest('create', { ...task, owner });
     if (images.length) saveScheduleAttachments(id, images);
+    announce();
     // The whole record, so the composer can show its queued card at once.
     return res.status(201).json({ ...task, state: 'scheduled', ...(images.length ? { images } : {}) });
   }));
@@ -190,6 +194,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     if (typeof id !== 'string' || typeof action !== 'string' || !['pause','resume','cancel'].includes(action)) return res.status(400).json({ error: 'Invalid schedule action.' });
     const changed = await requestProductionSchedule('control', { id, owner, action, now: Date.now() });
     if (changed && action === 'cancel') deleteScheduleAttachments(id);
+    if (changed) deps.onChange?.();
     return res.status(changed ? 200 : 409).json(changed ? { success: true } : { error: 'Schedule not found or action not available.' });
   }));
 
@@ -199,7 +204,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
     const { id } = req.params;
     if (typeof id !== 'string') return res.status(400).json({ error: 'Invalid schedule id.' });
     const deleted = await scheduleRequest('delete', { id, owner });
-    if (deleted) removeAttachments(id);
+    if (deleted) { removeAttachments(id); announce(); }
     return res.status(deleted ? 200 : 409).json(deleted ? { success: true } : { error: 'Schedule not found or currently running.' });
   }));
 
@@ -220,6 +225,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
       if (claimed !== true) return;
       running.add(task.sessionId);
       admitting.add(task.id);
+      announce();
       void (async () => {
         let outcome: Outcome = 'uncertain';
         let settled = false;
@@ -232,6 +238,7 @@ export function createChatSchedules(dispatch: ScheduledTurn, deps: ScheduleDepen
             try {
               await scheduleRequest('finish', { id: task.id, attempt: task.attempt + 1, now: Date.now(), outcome: finalOutcome });
               if (finalOutcome === 'completed') removeAttachments(task.id);
+              announce();
             } catch { console.warn('[Schedules] Could not persist turn outcome; recovery requires review.'); }
           })();
           return settlePromise;

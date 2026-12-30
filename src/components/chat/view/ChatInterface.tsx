@@ -37,6 +37,7 @@ import type { ChatInterfaceProps, ChatMessage } from '../types/types';
 import { hasOpenDialog, shouldFocusComposer } from '../utils/composerAutoFocus';
 import { deriveLiveActivity } from '../utils/toolActivity';
 import { getIntrinsicMessageKey } from '../utils/messageKeys';
+import { notifyServerQueueChanged } from '../utils/queuedMessageSync';
 import OAuthLoginDialog from '../OAuthLoginDialog';
 
 import SessionWorktreePicker from './SessionWorktreePicker';
@@ -94,6 +95,10 @@ function ChatInterface({
   showImagePreviews, sendByCtrlEnter, newSessionTrigger, draftTabId, sessionStore,
 }: ChatInterfaceProps) {
   const { subscribe } = useWebSocket();
+  // Another device changed the queue, or this one was offline: re-read it now.
+  useEffect(() => subscribe((event) => {
+    if (event.kind === 'chat_schedules_changed' || event.kind === 'websocket_reconnected') notifyServerQueueChanged();
+  }), [subscribe]);
   const queryClient = useQueryClient();
   const { data: projects } = useProjectsQuery();
   const acpAgents = useQuery({ queryKey: ['acp-agents-available'], queryFn: async () => { try { return (await acpRequest<{ agents: Agent[] }>('/agents')).agents ?? []; } catch { return []; } }, staleTime: 60_000 }).data ?? [];
