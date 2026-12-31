@@ -7850,7 +7850,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### js-yaml 3.15.2
+### js-yaml 3.15.3
 
 License: MIT
 Copyright holder: Vladimir Zapparov <dervus.grim@gmail.com>
@@ -19950,7 +19950,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### ws 8.23.0
+### ws 8.23.4
 
 License: MIT
 Copyright holder: Einar Otto Stangvik <einaros@gmail.com> (http://2x.io)
