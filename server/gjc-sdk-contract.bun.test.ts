@@ -4803,3 +4803,61 @@ test('tree resumes an existing saved session before the selected prompt, includi
     assert.equal(await readFile(source, 'utf8'), original);
   } finally { await f.close(); }
 });
+
+test('thinking-only stop retries once and recovers when the retry emits text', async () => {
+  let session!: FakeAgentSession;
+  const f = await fixture(undefined, undefined, undefined, undefined, undefined, undefined, {
+    createSessionFactory: (async () => {
+      session = new FakeAgentSession();
+      let calls = 0;
+      session.prompt = async (message, options) => {
+        session.promptCalls += 1;
+        session.promptTexts.push(message);
+        session.promptOptions.push(options);
+        calls += 1;
+        if (calls === 1) {
+          session.emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'thinking only' }] } });
+        } else {
+          session.emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Recovered answer' }] } });
+        }
+      };
+      return { session, setToolUIContext: session.setToolUIContext.bind(session) };
+    }) as unknown as GjcAgentSessionFactory,
+  });
+  try {
+    await f.host.handle(request('session.start', 'run-empty-recover', { message: 'hello', options: f.options }));
+    assert.equal(session.promptCalls, 2);
+    const messages = f.frames
+      .filter((frame) => frame.kind === 'event' && Boolean((frame.payload as { message?: unknown } | undefined)?.message))
+      .map((frame) => (frame.payload as { message: Record<string, unknown> }).message);
+    assert.equal(messages.some((m) => m.kind === 'stream_end' && m.content === 'Recovered answer'), true);
+    assert.equal(messages.some((m) => m.kind === 'system_notice' && m.level === 'warning'), false);
+  } finally { await f.close(); }
+});
+
+test('thinking-only stop emits a warning notice if the single auto-retry also returns no text', async () => {
+  let session!: FakeAgentSession;
+  const f = await fixture(undefined, undefined, undefined, undefined, undefined, undefined, {
+    createSessionFactory: (async () => {
+      session = new FakeAgentSession();
+      session.prompt = async (message, options) => {
+        session.promptCalls += 1;
+        session.promptTexts.push(message);
+        session.promptOptions.push(options);
+        session.emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'still thinking only' }] } });
+      };
+      return { session, setToolUIContext: session.setToolUIContext.bind(session) };
+    }) as unknown as GjcAgentSessionFactory,
+  });
+  try {
+    await f.host.handle(request('session.start', 'run-empty-warn', { message: 'hello', options: f.options }));
+    assert.equal(session.promptCalls, 2);
+    const messages = f.frames
+      .filter((frame) => frame.kind === 'event' && Boolean((frame.payload as { message?: unknown } | undefined)?.message))
+      .map((frame) => (frame.payload as { message: Record<string, unknown> }).message);
+    assert.equal(
+      messages.some((m) => m.kind === 'system_notice' && m.level === 'warning' && String(m.content).includes('without returning a response')),
+      true,
+    );
+  } finally { await f.close(); }
+});

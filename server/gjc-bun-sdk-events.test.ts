@@ -547,3 +547,26 @@ test('a thrown context error reaches the web app as a fixed actionable failure',
   assert.match(String(first(messages, 'error')?.content), /context window/);
   assert.doesNotMatch(JSON.stringify(messages), /private diagnostics/);
 });
+
+test('emptyStop tracks whether a stop turn produced visible text or tool calls', () => {
+  const { state: thinkingOnly } = forward([
+    { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'hmm' }] } },
+  ]);
+  assert.equal(thinkingOnly.emptyStop, true);
+
+  const { state: withText } = forward([
+    { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'Answer' }] } },
+  ]);
+  assert.equal(withText.emptyStop, false);
+
+  const { state: withTool } = forward([
+    { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'toolCall', id: '1', name: 'read', arguments: {} }] } },
+  ]);
+  assert.equal(withTool.emptyStop, false);
+
+  const { state: withError } = forward([
+    { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'hmm' }] } },
+    { type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'boom', content: [] } },
+  ]);
+  assert.equal(withError.emptyStop, false);
+});

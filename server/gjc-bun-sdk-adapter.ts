@@ -2144,6 +2144,29 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
             // automatic maintenance have settled, just as for explicit retry.
             await result.session.waitForIdle();
           }
+          const isUnrecoveredEmptyStop = () => Boolean(state.emptyStop)
+            && activeRun.abortState === 'idle'
+            && !state.abortRequested
+            && !state.abortPending
+            && !state.finalError;
+          // Some providers (e.g. antigravity-acp) can settle an end_turn with
+          // only a thinking block and no text or tool call. Retry once so the
+          // user gets their answer, and warn if the retry still yields nothing.
+          if (isUnrecoveredEmptyStop()) {
+            state.emptyStop = false;
+            writer.send({ kind: 'status', text: 'Model returned no text after thinking; retrying…' });
+            await result.session.prompt(
+              'Your previous response stopped after thinking without returning any text or tool call. Please provide your response to the user now.',
+            );
+            await result.session.waitForIdle();
+            if (isUnrecoveredEmptyStop()) {
+              writer.send({
+                kind: 'system_notice',
+                level: 'warning',
+                content: 'The model finished thinking without returning a response. Please retry or switch models.',
+              });
+            }
+          }
         } catch (error) {
           promptError = error;
         }

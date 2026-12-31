@@ -49,6 +49,8 @@ export type SdkRunState = {
   abortPending: boolean;
   terminalEmitted: boolean;
   finalError: boolean;
+  /** Set when the latest assistant message stopped with no visible text or tool calls. */
+  emptyStop?: boolean;
   /** Classified cause of a failed turn, carried by its terminal frame. */
   failureKind?: GjcRunFailureKind | null;
 };
@@ -80,6 +82,11 @@ function notice(value: unknown): string {
 function contentText(message: unknown): string {
   if (!object(message) || !Array.isArray(message.content)) return '';
   return message.content.flatMap((part) => object(part) && typeof part.text === 'string' ? [part.text] : []).join('');
+}
+
+function hasToolCall(message: unknown): boolean {
+  if (!object(message) || !Array.isArray(message.content)) return false;
+  return message.content.some((part) => object(part) && part.type === 'toolCall');
 }
 
 /**
@@ -245,6 +252,7 @@ export function forwardSdkEvent(
       const errorMessage = notice(message.errorMessage);
       if (message.stopReason === 'error') {
         state.finalError = true;
+        state.emptyStop = false;
         // A missing or rejected credential is an authentication failure even
         // when the SDK sanitized the cause to the generic "Agent run failed."
         // message. Name the provider's sign-in so the user knows what to fix.
@@ -269,6 +277,10 @@ export function forwardSdkEvent(
         delete state.failureKind;
       }
       const text = contentText(message);
+      state.emptyStop = message.stopReason === 'stop'
+        && !errorMessage
+        && text.trim().length === 0
+        && !hasToolCall(message);
       if (text) writer.send({ kind: 'stream_end', content: text });
       if (message.stopReason === 'aborted') {
         // Without this the turn is presented as an ordinary completed answer and
