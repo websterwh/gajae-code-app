@@ -183,6 +183,7 @@ __pycache__/
 
 # Local planning notes
 /PLANNED_FEATURES.md
+/WORK-PACKAGE-PROMPT-2.md
 
 # Remote-first Rust desktop client build outputs and generated Tauri schemas
 /desktop-rs/src-tauri/target/
