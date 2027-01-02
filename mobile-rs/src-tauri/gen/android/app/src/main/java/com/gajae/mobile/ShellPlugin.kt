@@ -21,6 +21,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -97,6 +98,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     webView.setDownloadListener { url, userAgent, disposition, mime, _ ->
       downloadFromServer(url, userAgent, disposition, mime)
     }
+    webView.setTag(R.id.image_paste_handler, ImagePaste.Handler(::pasteImage))
     receive((activity as MainActivity).freshIntent)
     maybeRequestNotificationsOnFirstLaunch()
   }
@@ -161,7 +163,32 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     CookieManager.getInstance().flush()
   }
 
-  override fun onDestroy(activity: AppCompatActivity) = voice.stop()
+  override fun onDestroy(activity: AppCompatActivity) {
+    voice.stop()
+    webView?.setTag(R.id.image_paste_handler, null)
+    page = null
+  }
+
+  private fun pasteImage(content: InputContentInfoCompat): Boolean {
+    val target = page ?: return false
+    val capture = java.util.UUID.randomUUID().toString()
+    target.postMessage(JSONObject().put("event", "paste.begin").put("capture", capture).toString())
+    thread(name = "image-paste") {
+      val event = runCatching {
+        ImagePaste.event(activity, content.contentUri, content.description.getMimeType(0), capture)
+      }
+      runCatching { content.releasePermission() }
+      activity.runOnUiThread {
+        if (page !== target) return@runOnUiThread
+        event.onSuccess(target::postMessage)
+          .onFailure {
+            target.postMessage(JSONObject().put("event", "paste.image").put("capture", capture).toString())
+            Toast.makeText(activity, R.string.image_paste_failed, Toast.LENGTH_LONG).show()
+          }
+      }
+    }
+    return true
+  }
 
   override fun onWebViewHistoryChanged(webView: WebView) {
     if (dropHistory && webView.url?.startsWith("$origin/") == true) {

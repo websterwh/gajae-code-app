@@ -188,6 +188,27 @@ test('preparePromptAttachments passes allowed raster images inline and falls bac
   }
 });
 
+test('an image is sent with the type of its bytes, not of its name or upload', async () => {
+  const workspace = mkdtempSync(path.join(os.tmpdir(), 'gajae-img-type-'));
+  try {
+    const webp = Buffer.from('RIFF\xdc,\x01\x00WEBPVP8 ', 'latin1');
+    const mislabelled = path.join(workspace, 'photo.jpg');
+    writeFileSync(mislabelled, webp);
+    const sent = await preparePromptAttachments('Look', [{ path: mislabelled, mimeType: 'image/jpeg' }], { cwd: workspace });
+    assert.deepEqual(sent.images, [{ type: 'image', data: webp.toString('base64'), mimeType: 'image/webp' }]);
+    assert.equal(sent.text, 'Look');
+
+    // Bytes no provider accepts inline must not fail the turn; the path is named instead.
+    const heic = path.join(workspace, 'camera.jpg');
+    writeFileSync(heic, Buffer.from('\0\0\0\x18ftypheic', 'latin1'));
+    const named = await preparePromptAttachments('Look', [{ path: heic, mimeType: 'image/jpeg' }], { cwd: workspace });
+    assert.deepEqual(named.images, []);
+    assert.match(named.text, /camera\.jpg/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 function hasFfmpeg(): boolean {
   try {
     execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });

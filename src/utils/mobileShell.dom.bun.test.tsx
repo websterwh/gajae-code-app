@@ -67,6 +67,34 @@ test('the page Android discarded is reopened unless a notification opened the ap
   await waitFor(() => assert.deepEqual(opened, ['/session/one', 'tapped']));
 });
 
+test('an image from the phone keyboard is pasted into the focused field', async () => {
+  answers.hello = () => ({ sessionId: null });
+  const stop = listenForMobileNavigation(() => {});
+  const field = document.body.appendChild(document.createElement('textarea'));
+  field.dataset.composerRoot = '';
+  const pasted: File[] = [];
+  field.addEventListener('paste', (event) => {
+    pasted.push(...Array.from(event.clipboardData!.items).map((item) => item.getAsFile()!));
+  });
+  field.focus();
+  const image = { event: 'paste.image', capture: 'one', name: 'pasted-image.png', mime: 'image/png', data: btoa('\x89PNG') };
+  emit({ event: 'paste.begin', capture: 'one' });
+  emit(image);
+  emit({ event: 'paste.begin', capture: 'two' });
+  field.remove();
+  const other = document.body.appendChild(document.createElement('textarea'));
+  other.dataset.composerRoot = '';
+  other.addEventListener('paste', () => assert.fail('image followed focus to another chat'));
+  other.focus();
+  emit({ ...image, capture: 'two' });
+  other.remove();
+  stop();
+
+  assert.equal(pasted.length, 1);
+  assert.deepEqual([pasted[0]!.name, pasted[0]!.type], ['pasted-image.png', 'image/png']);
+  assert.deepEqual([...new Uint8Array(await pasted[0]!.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47]);
+});
+
 test('a large download reaches the phone complete and in order', async () => {
   const chunks: string[] = [];
   answers['download.begin'] = () => 'content://downloads/1';

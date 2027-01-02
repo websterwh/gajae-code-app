@@ -62,12 +62,14 @@ rust {
     rootDirRel = "../../../"
 }
 
-// Without this hook, the WebView refuses certificates that the user accepted.
+// Without these hooks, the WebView refuses certificates that the user accepted
+// and images inserted from the keyboard.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    val client = file("src/main/java/com/gajae/mobile/generated/RustWebViewClient.kt")
+    val hooks = mapOf("RustWebViewClient.kt" to "AcceptedCertificate.review", "RustWebView.kt" to "ImagePaste.connect")
+        .mapKeys { (name, _) -> file("src/main/java/com/gajae/mobile/generated/$name") }
     doFirst {
-        check("AcceptedCertificate.review" in client.readText()) {
-            "RustWebViewClient.kt lacks the hook from mobile-rs/.cargo/config.toml."
+        for ((generated, hook) in hooks) check(hook in generated.readText()) {
+            "${generated.name} lacks the hook from mobile-rs/.cargo/config.toml."
         }
     }
 }
