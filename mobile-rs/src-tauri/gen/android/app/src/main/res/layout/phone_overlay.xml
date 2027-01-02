@@ -8,6 +8,7 @@
         android:layout_width="60dp"
         android:layout_height="60dp"
         android:background="@drawable/phone_bubble"
+        android:elevation="1dp"
         android:contentDescription="@string/phone_expand">
 
             <com.gajae.mobile.RingView
@@ -103,6 +104,17 @@
                 android:text="@string/phone_stop"
                 android:textColor="@color/phone_text" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/phone_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:ellipsize="middle"
+            android:singleLine="true"
+            android:textColor="@color/phone_muted"
+            android:textSize="13sp"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/phone_prompt"

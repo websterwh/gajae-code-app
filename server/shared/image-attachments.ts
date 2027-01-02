@@ -452,6 +452,12 @@ const RASTER_EXTENSIONS: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp',
 };
 
+/** Inspect only the first 12 bytes, even for large images replayed on every tool step. */
+export function replayImageType(data: string): string | undefined {
+  if (data.startsWith('blob:')) return undefined;
+  return rasterMediaType(Buffer.from(data.slice(0, 16), 'base64'));
+}
+
 /** The type the bytes really have, whatever the file name or upload claimed. */
 function rasterMediaType(data: Buffer): string | undefined {
   if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
