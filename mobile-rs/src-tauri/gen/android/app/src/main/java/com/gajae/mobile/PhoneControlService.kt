@@ -21,6 +21,8 @@ import org.json.JSONObject
 
 /** A run ends, and needs a new approval, after this long without requests. */
 private const val RUN_IDLE_MS = 2 * 60_000L
+// A tap settles in half a second. Leave time to open the card between gestures.
+private const val DRIVE_LINGER_MS = 4_000L
 /** Shorter than the server's 90 second action timeout, so the user's answer still arrives. */
 private const val PROMPT_MS = 75_000L
 private const val TAP_MS = 60L
@@ -33,7 +35,27 @@ private const val SHELL_MS = 60_000L
 private const val SHELL_AFTER_PROMPT_MS = 10_000L
 /** A shorter swipe is a tap to the app that receives it. */
 private const val MIN_SWIPE_DP = 32
-private val ACTIONS = setOf("screen", "open", "tap", "swipe", "back", "home", "type", "shell")
+private val DRIVING_ACTIONS = setOf("open", "tap", "swipe", "back", "home", "type")
+private val ACTIONS = DRIVING_ACTIONS + setOf("screen", "shell")
+
+/** Approval and status span requests, but a bubble belongs to one driving action only. */
+internal class PhoneRun {
+  var approved = false
+  var running = false
+    private set
+  private var steps = 0
+  var drivingStep: Int? = null
+    private set
+
+  fun start(action: String) {
+    running = true
+    drivingStep = if (action in DRIVING_ACTIONS) ++steps else null
+  }
+
+  fun finish() {
+    drivingStep = null
+  }
+}
 
 /**
  * Performs the agent's actions on this phone and shows them in [PhoneOverlay].
@@ -52,9 +74,10 @@ class PhoneControlService : AccessibilityService() {
   }
 
   private val main = Handler(Looper.getMainLooper())
+  private val hideDrive = Runnable { overlay.hide() }
   private val endRun = Runnable {
-    approved = false
-    steps = 0
+    main.removeCallbacks(hideDrive)
+    run = PhoneRun()
     overlay.hide()
     watchApps(false)
   }
@@ -62,8 +85,7 @@ class PhoneControlService : AccessibilityService() {
   private lateinit var overlay: PhoneOverlay
   private var onStop: ((revoked: Boolean) -> Unit)? = null
   private var current: Request? = null
-  private var approved = false
-  private var steps = 0
+  private var run = PhoneRun()
 
   override fun onServiceConnected() {
     screen = PhoneScreen(this)
@@ -123,10 +145,10 @@ class PhoneControlService : AccessibilityService() {
   private fun end(reason: String, notify: Boolean, revoked: Boolean = true) {
     val stopped = onStop
     onStop = null
-    approved = false
-    steps = 0
+    run = PhoneRun()
     current?.let { finish(it, failure(reason)) }
     main.removeCallbacks(endRun)
+    main.removeCallbacks(hideDrive)
     overlay.hide()
     PhoneShell.release()
     if (service === this) watchApps(false)
@@ -136,7 +158,7 @@ class PhoneControlService : AccessibilityService() {
   private fun handle(action: JSONObject, reply: (JSONObject) -> Unit) {
     val name = action.optString("action")
     if (name == "status") {
-      return reply(success(JSONObject().put("active", onStop != null).put("running", steps > 0)))
+      return reply(success(JSONObject().put("active", onStop != null).put("running", run.running)))
     }
     if (onStop == null) return reply(failure("Phone control is off. Ask the user to turn it on in the Gajae app."))
     if (name !in ACTIONS) return reply(failure("Unknown phone action."))
@@ -144,15 +166,17 @@ class PhoneControlService : AccessibilityService() {
     val request = Request(name == "shell", action.optString("approval"), reply)
     current = request
     main.removeCallbacks(endRun)
-    if (steps == 0) watchApps(true)
+    main.removeCallbacks(hideDrive)
+    if (name !in DRIVING_ACTIONS) overlay.hide()
+    if (!run.running) watchApps(true)
     attempt(request) {
       requireAllowed(name)
       // A command always brings its own question.
-      if (request.trusted || if (request.each) request.shell else approved) {
+      if (request.trusted || if (request.each) request.shell else run.approved) {
         perform(request, name, action)
       } else {
         ask(request, getString(R.string.phone_allow_run)) {
-          if (!request.each) approved = true
+          if (!request.each) run.approved = true
           requireAllowed(name)
           perform(request, name, action)
         }
@@ -167,12 +191,9 @@ class PhoneControlService : AccessibilityService() {
   }
 
   private fun perform(request: Request, name: String, action: JSONObject) {
-    steps++
+    run.start(name)
     when (name) {
-      "screen" -> {
-        overlay.working(getString(R.string.phone_reading), steps)
-        finish(request, success(screen.describe()))
-      }
+      "screen" -> finish(request, success(screen.describe()))
       "open" -> open(request, action.optString("app").trim())
       "tap" -> tap(request, point(action, "x", "y"))
       "swipe" -> swipe(request, point(action, "x", "y"), point(action, "endX", "endY"))
@@ -189,7 +210,6 @@ class PhoneControlService : AccessibilityService() {
     if (!confirmed) {
       return ask(request, getString(R.string.phone_allow_shell, command)) { shell(request, command, confirmed = true) }
     }
-    overlay.working(getString(R.string.phone_shell), steps)
     val left = request.deadline + SHELL_AFTER_PROMPT_MS - SystemClock.elapsedRealtime()
     PhoneShell.run(this, command, left.coerceIn(SHELL_AFTER_PROMPT_MS, SHELL_MS)) { finish(request, it) }
   }
@@ -211,30 +231,36 @@ class PhoneControlService : AccessibilityService() {
     val (app, label) = matches.single()
     val intent = packageManager.getLaunchIntentForPackage(app)
       ?: throw PhoneRefusal("$label cannot be opened.")
-    overlay.working(getString(R.string.phone_opening, label), steps)
+    working(getString(R.string.phone_opening, label), app)
     startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     settle(request, OPEN_SETTLE_MS)
   }
 
   /** [confirmed] is the sensitive control the user has just allowed. */
   private fun tap(request: Request, at: Point, confirmed: PhoneScreen.Target? = null) {
+    if (confirmed != null) requireAllowed("tap")
+    if (!request.trusted) screen.requireKeyboardAllowed(at.x, at.y)
+    val target = screen.target(at.x, at.y)
+    if (confirmed != null && !confirmed.sameAs(target)) {
+      throw PhoneRefusal("The screen changed while the user was deciding. Read it again.")
+    }
+    if (target.sensitive && confirmed == null && !request.trusted) {
+      return ask(request, getString(R.string.phone_allow_tap, target.label.ifEmpty { getString(R.string.phone_unnamed) }, appName(target.app))) {
+        tap(request, at, target)
+      }
+    }
+    working(
+      if (target.label.isEmpty()) getString(R.string.phone_tapping)
+      else getString(R.string.phone_tapping_label, target.label),
+      "${appName(target.app)} · (${at.x}, ${at.y})"
+    )
     reach(request, at) {
-      val target = screen.target(at.x, at.y)
-      if (confirmed != null && !confirmed.sameAs(target)) {
-        throw PhoneRefusal("The screen changed while the user was deciding. Read it again.")
+      // Attaching and moving the bubble can take a frame or more.
+      val actual = screen.target(at.x, at.y)
+      if (!target.sameAs(actual) || target.sensitive != actual.sensitive) {
+        throw PhoneRefusal("The screen changed before the tap. Read it again.")
       }
-      if (target.sensitive && confirmed == null && !request.trusted) {
-        ask(request, getString(R.string.phone_allow_tap, target.label.ifEmpty { getString(R.string.phone_unnamed) }, appName(target.app))) {
-          tap(request, at, target)
-        }
-      } else {
-        overlay.working(
-          if (target.label.isEmpty()) getString(R.string.phone_tapping)
-          else getString(R.string.phone_tapping_label, target.label),
-          steps
-        )
-        gesture(request, Path().apply { moveTo(at.x.toFloat(), at.y.toFloat()) }, TAP_MS)
-      }
+      gesture(request, Path().apply { moveTo(at.x.toFloat(), at.y.toFloat()) }, TAP_MS)
     }
   }
 
@@ -243,8 +269,8 @@ class PhoneControlService : AccessibilityService() {
     if (distance < MIN_SWIPE_DP * resources.displayMetrics.density) {
       throw PhoneRefusal("The swipe is too short. Use tap to press something.")
     }
+    working(getString(R.string.phone_swiping), "(${from.x}, ${from.y}) → (${to.x}, ${to.y})")
     reach(request, from) {
-      overlay.working(getString(R.string.phone_swiping), steps)
       gesture(request, Path().apply {
         moveTo(from.x.toFloat(), from.y.toFloat())
         lineTo(to.x.toFloat(), to.y.toFloat())
@@ -276,8 +302,12 @@ class PhoneControlService : AccessibilityService() {
     if (!started) throw PhoneRefusal("Android did not accept the gesture.")
   }
 
+  private fun working(action: String, detail: String) {
+    run.drivingStep?.let { overlay.working(action, it, detail) }
+  }
+
   private fun global(request: Request, id: Int, label: Int) {
-    overlay.working(getString(label), steps)
+    working(getString(label), screen.foreground?.let(::appName).orEmpty())
     if (!performGlobalAction(id)) throw PhoneRefusal("Android did not accept the action.")
     settle(request, SETTLE_MS)
   }
@@ -295,7 +325,7 @@ class PhoneControlService : AccessibilityService() {
         type(request, action, passwordAllowed = true)
       }
     }
-    overlay.working(getString(R.string.phone_typing), steps)
+    working(getString(R.string.phone_typing), field.packageName?.toString()?.let(::appName).orEmpty())
     if (at != null) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     val text = Bundle().apply {
       putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.getString("text"))
@@ -331,7 +361,8 @@ class PhoneControlService : AccessibilityService() {
     overlay.ask(question) { allowed ->
       main.removeCallbacks(expire)
       if (allowed) {
-        // The card shrinks first, so its new size is known before a gesture.
+        // A prompt is not a driving indicator, especially for reads and shell commands.
+        overlay.hide()
         main.postDelayed({ attempt(request, onAllowed) }, SETTLE_MS)
       } else {
         finish(request, failure("The user denied this on the phone. Do not retry without asking them."))
@@ -364,12 +395,15 @@ class PhoneControlService : AccessibilityService() {
     if (current !== request) return
     current = null
     if (request.shell) PhoneShell.cancel()
-    overlay.dismissPrompt()
-    if (steps > 0) {
-      overlay.waiting()
+    val showLastStep = run.drivingStep != null && result.optBoolean("ok")
+    run.finish()
+    if (showLastStep) {
+      overlay.settled()
+      main.postDelayed(hideDrive, DRIVE_LINGER_MS)
+    } else overlay.hide()
+    if (run.running) {
       main.postDelayed(endRun, RUN_IDLE_MS)
     } else {
-      overlay.hide()
       watchApps(false)
     }
     request.reply(result)

@@ -212,6 +212,7 @@ class FakeAgentSession {
   /** Transcript the adapter's retry reads and rewrites, as the SDK exposes it. */
   readonly agent = {
     state: { messages: [] as Array<Record<string, unknown>> },
+    streamFn: (_model: unknown, context: { messages: Array<Record<string, unknown>> }) => context.messages,
     replaceMessages: (next: Array<Record<string, unknown>>) => { this.agent.state.messages = next.slice(); },
   };
   /** Messages that arrived while a turn was already running. */
@@ -621,6 +622,25 @@ test('retry asks the SDK to retry the existing turn instead of prompting again',
     assert.equal(session.promptCalls, 0);
     assert.deepEqual(session.promptTexts, []);
     assert.equal((response(f.frames, 'retry-existing-turn').payload as { ok: boolean }).ok, true);
+  } finally { await f.close(); }
+});
+
+test('retry and follow-ups repair historical image labels only in the provider request', async () => {
+  const image = { type: 'image', mimeType: 'image/jpeg', data: Buffer.from('RIFF1234WEBPVP8 ').toString('base64') };
+  const saved = { role: 'user', content: [{ type: 'text', text: 'look' }, image] };
+  pendingSessionMessages = [saved, { role: 'assistant', stopReason: 'error', content: [] }];
+  const f = await fixture();
+  try {
+    await f.host.handle(request('session.start', 'retry-image', {
+      message: '', options: { ...f.options, retryLastTurn: true },
+    }));
+    const session = await firstSession(f.sessions);
+    assert.equal(session.retryCalls, 1);
+    const next = { role: 'user', content: 'follow-up' };
+    const outgoing = session.agent.streamFn(null, { messages: [saved, next] });
+    assert.deepEqual(outgoing[0]?.content, [saved.content[0], { ...image, mimeType: 'image/webp' }]);
+    assert.equal(outgoing[1], next);
+    assert.equal(image.mimeType, 'image/jpeg');
   } finally { await f.close(); }
 });
 

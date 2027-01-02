@@ -17,16 +17,13 @@
     <string name="phone_allow_password">Let the agent enter a password in %1$s?</string>
     <string name="phone_unnamed">an unnamed control</string>
     <string name="phone_allow_shell">Let the agent run this command with ADB access?\n\n%1$s</string>
-    <string name="phone_shell">Running a command</string>
     <string name="phone_expand">Gajae is using this phone. Show status and Stop</string>
     <string name="phone_collapse">Shrink to a bubble</string>
     <string name="phone_allow">Allow</string>
     <string name="phone_deny">Don’t allow</string>
     <string name="phone_stop">Stop</string>
     <string name="phone_step">Gajae · step %1$d</string>
-    <string name="phone_waiting">Waiting for the agent</string>
     <string name="phone_needs_approval">Needs your approval</string>
-    <string name="phone_reading">Reading the screen</string>
     <string name="phone_opening">Opening %1$s</string>
     <string name="phone_tapping">Tapping</string>
     <string name="phone_tapping_label">Tapping “%1$s”</string>

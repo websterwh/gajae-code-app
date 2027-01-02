@@ -22,7 +22,7 @@ An Android client for an existing Gajae server. It contains no server and does n
 Turn on Settings > Phone > *Allow phone control*, and Gajae in Android's accessibility settings. An app installed from an APK may first need *Allow restricted settings* in its Android app info. The agent's `phone` tool can then open apps, read the screen, tap, swipe, type, and go back or home, from any session on the server, on the phone or on a computer.
 
 - **Connection:** the app opens an authenticated `/phone` WebSocket itself (`PhoneLink.kt`), because Android suspends the page while another app is in front. With notifications on, *Allow phone control* only permits it: the first action of a session wakes the phone with a push, and the phone disconnects when the last session that used it ends, or after five minutes without an action (`PhoneConnection.kt`). Without notifications nothing could wake it, so it stays connected while unlocked. A locked phone answers that it is locked and connects if it is unlocked within two minutes. One phone is connected at a time; the newest wins.
-- **Overlay:** a floating bubble (`PhoneOverlay.kt`) whose ring spins while the agent works. A tap opens a card with the current step and *Stop*; another tap shrinks it. Both can be dragged. It opens by itself for a question. 
+- **Overlay:** a draggable bubble appears for opening apps, gestures, navigation and typing. Tap to see the step, action, target and *Stop*; tap the header to shrink it. Screen reads, shell commands and ADB tunnel traffic do not start the bubble. Required approval questions still open directly.
 - **Permissions:** the session's permission mode decides. *Ask* asks in the chat, then on the card at the start of a run, after two idle minutes, before taps that look sensitive (send, pay, delete) and before entering a password. *Auto-approve edits* only reads the screen and asks for each ADB command. *Bypass* asks nothing.
 - **ADB access:** optional, through the [Shizuku](https://shizuku.rikka.app/) app, without root or a computer. The `shell` action then runs a command as the ADB shell user, and Settings can turn on accessibility access directly. *Ask* and *Auto-approve edits* show every command on the card first. The shell process (`PhoneShellService.kt`) runs only while needed. Shizuku must be started again after each reboot.
 - **ADB tunnel:** Settings > Phone > *ADB tunnel* opens a port on the server's loopback address that leads to port 5555 of the phone over the `/phone` WebSocket (`PhoneAdbTunnel.kt`), so `adb connect` on the server works without a VPN. ADB on the phone must listen on that port. Connecting wakes the phone.
@@ -36,7 +36,7 @@ Turn on Settings > Phone > *Allow phone control*, and Gajae in Android's accessi
 - Notifications use the push service of the phone.
 - The phone control socket pings every 50 seconds, just inside the usual proxy timeout, and closes while the phone is locked.
 - The accessibility service listens to other apps only during a run. Listening makes every app prepare events.
-- The bubble's ring stops 20 seconds after the last step, and the Shizuku process ends after 30 idle seconds.
+- The ring stops when a gesture finishes. The bubble stays available for up to four seconds between actions, closing immediately on a screen read, shell command or run end. The Shizuku process ends after 30 idle seconds.
 - A hidden page pauses its polling and catches up when it becomes visible (`src/utils/pollWhileVisible.ts`).
 
 ## HTTP and untrusted certificates

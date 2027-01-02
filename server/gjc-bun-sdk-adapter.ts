@@ -35,7 +35,7 @@ import { CHAT_SYSTEM_PROMPT, CHAT_TOOL_NAMES } from '../shared/conversationMode.
 import { parseGjcGoalCommand, type GjcGoalCommand, type GjcGoalSnapshot } from '../shared/gjc-goal.js';
 import type { ProviderQuotaSnapshot } from '../shared/providerQuota.js';
 
-import { preparePromptAttachments } from './shared/image-attachments.js';
+import { preparePromptAttachments, replayImageType } from './shared/image-attachments.js';
 import { GjcBunOAuthController, type GjcBunOAuthControllerOptions, type GjcOAuthActivitySnapshot } from './gjc-bun-oauth-controller.js';
 import { GJC_COPILOT_AUTO_MODEL_ID, copilotAutoModelApi, resolveCopilotAutoSelection, withCopilotAutoSession } from './shared/copilot-auto.js';
 import { GJC_APP_BUILTIN_COMMAND_NAMES } from './gjc-command-surface.generated.js';
@@ -1745,6 +1745,26 @@ export class GjcBunSdkAdapter implements GjcWorkerRuntime {
         if (ownership.unknown.includes('sdk_background_ownership_unproven')) this.#sdkBackgroundOwnershipUnproven = true;
         else this.#sdkSessionOwners.add(result.session);
         setCreated(result.session);
+        // Retry and follow-ups reuse hydrated history, bypassing attachment intake.
+        // Correct only the provider copy, never the session's persisted messages.
+        const agent = result.session.agent;
+        const stream = agent.streamFn.bind(agent);
+        type StreamMessage = { role: string; content: string | Array<{ type: string; data?: string; mimeType?: string }> };
+        agent.streamFn = (model: unknown, context: { messages: StreamMessage[] }, options: unknown) => {
+          const messages = context.messages.map(message => {
+            if (message.role !== 'user' || !Array.isArray(message.content)) return message;
+            let content: typeof message.content | undefined;
+            for (const [index, part] of message.content.entries()) {
+              if (part.type !== 'image' || typeof part.data !== 'string') continue;
+              const mimeType = replayImageType(part.data);
+              if (!mimeType || mimeType === part.mimeType) continue;
+              content ??= message.content.slice();
+              content[index] = { ...part, mimeType };
+            }
+            return content ? { ...message, content } : message;
+          });
+          return stream(model, { ...context, messages }, options);
+        };
         this.#revision += 1;
         if (config.chatMode && result.session.getActiveToolNames().some((name: string) => !(CHAT_TOOL_NAMES as readonly string[]).includes(name))) {
           throw new Error('Chat mode refused unexpected runtime tools.');
