@@ -846,15 +846,18 @@ export function useChatComposerState(args: UseChatComposerStateArgs) {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ maxSize: MAX_COMPOSER_IMAGE_BYTES, maxFiles: MAX_COMPOSER_IMAGES, getFilesFromEvent, onError: attachmentError, noClick: true, noKeyboard: true });
   const open = () => chooseComposerAttachments(handleImageFiles, attachmentError);
   const handleInputChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { if (isComposerSealed()) { event.preventDefault?.(); event.target.value = inputRef.current; return; } const value = event.target.value; const position = event.target.selectionStart; if (voiceInsertion.active) voiceInsertion.anchor(value, position, event.target.selectionEnd, true); setVoicePaint(null); setInput(value); inputRef.current = value; setCursorPosition(position); if (!value.trim()) { event.target.style.height = 'auto'; setExpanded(false); resetCommandMenuState(); } else handleCommandInputChange(value, position); }, [handleCommandInputChange, resetCommandMenuState, setCursorPosition, setInput, voiceInsertion]);
-  // Only clipboard entries that really are files reach the attachment path: a
-  // text entry yields null here, so pasted text is never reported as a refused
-  // attachment. A pasted non-image file is refused out loud like any other.
   const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (isComposerSealed()) { event.preventDefault?.(); return; }
-    const items = Array.from(event.clipboardData.items);
-    const pasted = items.map((item) => item.getAsFile?.()).filter((file): file is File => file instanceof File);
-    const files = items.length ? pasted : Array.from(event.clipboardData.files);
-    if (files.length) handleImageFiles(files);
+    // Clipboard items may only describe the text alternative of a copied image.
+    // Use one file list, never both, and don't insert the source URL as text.
+    const { files, items } = event.clipboardData;
+    const pasted = files?.length ? Array.from(files) : Array.from(items ?? [])
+      .map((item) => item.getAsFile?.()).filter((file): file is File => file instanceof File);
+    if (pasted.length) {
+      event.preventDefault?.();
+      handleImageFiles(pasted);
+      return;
+    }
     // Some clipboard providers expose files or restricted text entries but
     // throw when synchronous text access is attempted. Keep normal browser
     // paste and the attachment flow working when that happens.

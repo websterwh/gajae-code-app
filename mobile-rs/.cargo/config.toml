@@ -5,3 +5,8 @@
 WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = """
 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) =
         AcceptedCertificate.review(view, handler, error)"""
+
+# RustWebView has no other hook for images inserted from the keyboard.
+WRY_RUSTWEBVIEW_CLASS_EXTENSION = """
+override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? =
+        ImagePaste.connect(this, super.onCreateInputConnection(outAttrs), outAttrs)"""

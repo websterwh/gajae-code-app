@@ -4,6 +4,8 @@
     <string name="push_channel">Runs and approvals</string>
     <string name="push_progress_channel">Running status</string>
     <string name="download_saved">Saved to Downloads</string>
+    <item type="id" name="image_paste_handler" />
+    <string name="image_paste_failed">Could not paste the image</string>
     <string name="download_failed">Download failed</string>
     <string name="certificate_rejected">This server\'s certificate is not accepted. Tap Connect to review it.</string>
     <string name="change_server">Change server</string>

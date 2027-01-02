@@ -95,6 +95,7 @@ Automated tests do not cover these. Check them on a real phone before a release:
 - Connect over HTTP and to a self-signed HTTPS server: compare the fingerprint, chat, download a file, sign in with a password and with single sign-on. Replace the certificate and confirm the app asks again.
 - Force-stop and reboot, then confirm the app is still signed in.
 - Upload several files and a photo; download an export.
+- Copy an image, then paste it into the composer from the keyboard's clipboard and from the long-press menu.
 - Receive a notification with the app closed, and open its session by tapping it.
 - Phone control from a session on the phone and from a computer: approve a run, watch the bubble over another app, drag it, open and shrink it, rotate, press *Stop* during an approval and during a gesture, tap under the bubble and the card, try a password field, and restart the app. Repeat over HTTP and with an accepted certificate.
 - Voice input over HTTPS and over HTTP, including refusing the microphone and leaving the app while recording.

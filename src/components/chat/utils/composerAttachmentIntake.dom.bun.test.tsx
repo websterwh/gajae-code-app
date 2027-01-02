@@ -135,6 +135,26 @@ test('pasted text is never mistaken for an attachment, and a pasted non-image fi
   assert.equal(notice(), null);
 });
 
+test('a clipboard image with a text alternative uploads once without inserting the URL', async () => {
+  const uploads: File[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith('/api/assets/images')) return new Response('[]');
+    uploads.push((init!.body as FormData).get('images') as File);
+    return Response.json({ images: [{ path: 'clipboard.png' }] });
+  };
+  render(<Composer />);
+  const textarea = screen.getByPlaceholderText('Attachment fixture');
+  const image = png('clipboard.png', 12);
+  await act(async () => {
+    assert.equal(fireEvent.paste(textarea, { clipboardData: {
+      files: [image], items: [{ kind: 'string', getAsFile: () => null }],
+      getData: () => 'https://example.org/image.png',
+    } }), false);
+  });
+  await waitFor(() => assert.equal(attached(), image.name));
+  assert.deepEqual(uploads.map(file => file.name), [image.name]);
+});
+
 test('the refusal can be dismissed', async () => {
   render(<Composer />);
   await chooseFiles([new File([], 'empty.txt', { type: 'text/plain' })]);
